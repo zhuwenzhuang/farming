@@ -2,18 +2,32 @@ import { useEffect, useRef, useState } from 'react'
 import { CheckGlyph, ChevronDownGlyph } from '@/components/IconGlyphs'
 import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import { loadReviewComparisonSources, type ReviewComparisonSources } from '@/lib/review/api'
+import type { ReviewDataAdapter, ReviewEndpointChoice } from '@/lib/review/adapter'
 import '@/components/CodeSelect.css'
 
 type Props = {
   disabled: boolean
   label: string
+  loadComparisonSourcesFn?: ReviewDataAdapter['loadComparisonSources']
+  nameLabel?: string
+  options?: ReviewEndpointChoice[]
   revision: string
   root: string
   side: 'base' | 'head'
   onSelect: (revision: string) => void
 }
 
-export function ReviewEndpointPicker({ disabled, label, revision, root, side, onSelect }: Props) {
+export function ReviewEndpointPicker({
+  disabled,
+  label,
+  loadComparisonSourcesFn,
+  nameLabel,
+  options,
+  revision,
+  root,
+  side,
+  onSelect,
+}: Props) {
   const [open, setOpen] = useState(false)
   const [sources, setSources] = useState<ReviewComparisonSources | null>(null)
   const [error, setError] = useState('')
@@ -21,7 +35,8 @@ export function ReviewEndpointPicker({ disabled, label, revision, root, side, on
   const boundaryRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const name = side === 'base' ? 'Base (left)' : 'Candidate (right)'
+  const name = nameLabel ?? (side === 'base' ? 'Base (left)' : 'Candidate (right)')
+  const hasStaticOptions = Array.isArray(options)
   useInteractionLayer({
     enabled: open,
     elements: () => [boundaryRef.current],
@@ -29,29 +44,34 @@ export function ReviewEndpointPicker({ disabled, label, revision, root, side, on
     returnFocus: () => triggerRef.current,
   })
   useEffect(() => {
-    if (!open) return
+    if (!open || hasStaticOptions) return
     let active = true
     setSources(null)
     setError('')
-    void loadReviewComparisonSources({ root })
+    const loader = loadComparisonSourcesFn ?? loadReviewComparisonSources
+    void loader({ root })
       .then(result => { if (active) setSources(result) })
       .catch(caught => { if (active) setError(caught instanceof Error ? caught.message : 'Could not load versions') })
     return () => { active = false }
-  }, [open, root, retry])
+  }, [hasStaticOptions, loadComparisonSourcesFn, open, root, retry])
   useEffect(() => {
-    if (open && sources && document.activeElement === triggerRef.current) {
+    if (open && (hasStaticOptions || sources) && document.activeElement === triggerRef.current) {
       menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
     }
-  }, [open, sources])
+  }, [hasStaticOptions, open, sources])
   const toggle = () => { setSources(null); setError(''); setOpen(current => !current) }
   const select = (value: string) => {
     setOpen(false)
     triggerRef.current?.focus({ preventScroll: true })
     onSelect(value)
   }
-  const option = (value: string, text: string) => (
-    <button type="button" role="menuitemradio" key={`${value}:${text}`} title={text} aria-checked={value === revision} onClick={() => select(value)}>
-      <span>{text}</span>{value === revision ? <CheckGlyph /> : null}
+  const option = (value: string, text: string, key = `${value}:${text}`, badge?: string, title = text) => (
+    <button type="button" role="menuitemradio" key={key} title={title} aria-checked={value === revision} onClick={() => select(value)}>
+      <span className="review-endpoint-option-label">
+        <span>{text}</span>
+        {badge ? <em className="review-endpoint-option-badge">{badge}</em> : null}
+      </span>
+      {value === revision ? <CheckGlyph /> : null}
     </button>
   )
   return (
@@ -71,7 +91,19 @@ export function ReviewEndpointPicker({ disabled, label, revision, root, side, on
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : event.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length
         items[next]?.focus({ preventScroll: true })
       }}>
-        {error ? <p role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>RETRY</button></p> : !sources ? <p role="status">Loading versions…</p> : <>
+        {hasStaticOptions ? (
+          <div className="review-source-submenu"><div tabIndex={0} aria-label={`${name} versions`}>
+            {options.length
+              ? options.map(choice => option(
+                choice.revision,
+                choice.label,
+                choice.id,
+                choice.badge,
+                choice.detail ? `${choice.label}\n${choice.detail}` : choice.label,
+              ))
+              : <p>No versions available</p>}
+          </div></div>
+        ) : error ? <p role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>RETRY</button></p> : !sources ? <p role="status">Loading versions…</p> : <>
           {option(revision, `Current · ${label}`)}
           {side === 'head' ? option('now', 'Latest working tree · capture now') : null}
           {sources.staged.head ? option(sources.staged.head, `Index snapshot · ${sources.staged.head.slice(0, 12)}`) : <p>{sources.staged.unavailableReason}</p>}

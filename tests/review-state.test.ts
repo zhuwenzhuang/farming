@@ -7,6 +7,7 @@ import {
   DEFAULT_REVIEW_PREFERENCES,
   isFileReviewed,
   isReviewFileDiffLoading,
+  normalizeReviewComment,
   normalizeReviewDiffMode,
   normalizeReviewPreferences,
   normalizeStoredReviewPreferences,
@@ -1418,4 +1419,52 @@ test('migrates legacy 11-key unconfirmed preference dumps while honoring saved m
   const automaticSerialized = serializeReviewPreferences(DEFAULT_REVIEW_PREFERENCES)
   assert.equal(automaticSerialized.manualReview, false)
   assert.equal(normalizeStoredReviewPreferences(automaticSerialized).autoMarkReviewed, true)
+})
+
+test('normalizes threaded remote comment metadata and rejects invalid parent ids', () => {
+  const valid = normalizeReviewComment({
+    author: '厉正',
+    body: '建议限制数量上限',
+    createdAt: '2026-11-28T10:00:00Z',
+    diffContext: '@@ -10,3 +10,4 @@\n+  int limit = 8;',
+    id: 'note-2',
+    isAi: false,
+    line: 42,
+    outdated: true,
+    parentId: 'note-1',
+    patchset: 'Patchset 20',
+    path: 'clis/diagnose.py',
+    side: 'right',
+    status: 'open',
+  })
+  assert.ok(valid)
+  assert.equal(valid.author, '厉正')
+  assert.equal(valid.parentId, 'note-1')
+  assert.equal(valid.outdated, true)
+  assert.equal(valid.createdAt, '2026-11-28T10:00:00Z')
+  assert.equal(valid.diffContext, '@@ -10,3 +10,4 @@\n+  int limit = 8;')
+  assert.equal(valid.isAi, undefined)
+
+  const aiComment = normalizeReviewComment({
+    author: 'CodeBot',
+    body: 'AI suggestion',
+    id: 'note-3',
+    isAi: true,
+    line: 10,
+    patchset: 'Patchset 20',
+    path: 'clis/diagnose.py',
+    side: 'right',
+  })
+  assert.equal(aiComment?.isAi, true)
+
+  const invalidParent = normalizeReviewComment({
+    body: 'bad parent',
+    id: 'note-4',
+    line: 10,
+    parentId: '../invalid',
+    patchset: 'Patchset 20',
+    path: 'clis/diagnose.py',
+    side: 'right',
+  })
+  assert.equal(invalidParent, undefined)
 })

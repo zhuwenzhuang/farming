@@ -70,9 +70,32 @@ import {
   type ReviewPreferences,
   type ReviewState,
 } from '@/lib/review/state'
-import { createAcpReviewSession, createReviewSession, deleteReviewComment, loadReviewComments, loadReviewComparisonSources, loadReviewDiffSnapshot, loadReviewFileContext, loadReviewFileDiff, loadReviewedPatchsetState, loadReviewSession, refreshReviewSession, reviewRequestForSessionRevision, ReviewApiError, REVIEW_FIXTURE_ID, saveReviewComment, saveReviewedFilesStatus, updateReviewCommentStatus, type ReviewComparisonSource, type ReviewComparisonSources, type ReviewContextRange, type ReviewSessionRevision } from '@/lib/review/api'
+import { reviewRequestForSessionRevision, ReviewApiError, REVIEW_FIXTURE_ID, type ReviewComparisonSource, type ReviewComparisonSources, type ReviewContextRange, type ReviewSessionRevision } from '@/lib/review/api'
+import { DEFAULT_FARMING_REVIEW_ADAPTER, type ReviewComparisonPreset, type ReviewDataAdapter, type ReviewEndpointChoice } from '@/lib/review/adapter'
 
 import type { ReviewFileRowModel } from '@/lib/review/file-list'
+
+export type ReviewSurfaceProps = {
+  adapter?: ReviewDataAdapter
+  appearance?: 'light' | 'dark' | 'paper'
+  autoExpandMaxFiles?: number
+  collapseInactiveComments?: boolean
+  comparisonPresets?: ReviewComparisonPreset[]
+  embedded?: boolean
+  emptyMessage?: string
+  endpointOptions?: {
+    base: ReviewEndpointChoice[]
+    head: ReviewEndpointChoice[]
+  }
+  hideCommitMessage?: boolean
+  initialComparisonId?: string
+  initialComparisonLabel?: string
+  initialRequest?: ReviewDiffSnapshotRequest | null
+  onComparisonChange?: (range: { base: string; head: string; presetId?: string }) => void
+  portalContainer?: HTMLElement | null
+  readOnlyComments?: boolean
+  syncUrl?: boolean
+}
 
 type DiffMode = ReviewDiffMode
 type IgnoreWhitespace = ReviewPreferences['ignoreWhitespace']
@@ -1036,15 +1059,85 @@ function CommentEditor({
   )
 }
 
+type GroupedCommentThread = {
+  replies: ReviewComment[]
+  root: ReviewComment
+}
+
+function groupCommentThreads(comments: readonly ReviewComment[]): GroupedCommentThread[] {
+  const byId = new Map<string, ReviewComment>()
+  for (const comment of comments) byId.set(comment.id, comment)
+  const rootIdFor = (comment: ReviewComment) => {
+    const visited = new Set<string>([comment.id])
+    let current = comment
+    while (current.parentId && byId.has(current.parentId) && !visited.has(current.parentId)) {
+      visited.add(current.parentId)
+      current = byId.get(current.parentId)!
+    }
+    return current.id
+  }
+  const threadMap = new Map<string, GroupedCommentThread>()
+  for (const comment of comments) {
+    const rootId = rootIdFor(comment)
+    if (comment.id === rootId) {
+      if (!threadMap.has(rootId)) threadMap.set(rootId, { replies: [], root: comment })
+    }
+  }
+  for (const comment of comments) {
+    const rootId = rootIdFor(comment)
+    if (comment.id === rootId) continue
+    const thread = threadMap.get(rootId)
+    if (thread) thread.replies.push(comment)
+    else threadMap.set(comment.id, { replies: [], root: comment })
+  }
+  return Array.from(threadMap.values())
+}
+
+function formatCommentTime(value?: string) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+function renderedLineSetForFile(
+  file: ReviewFile,
+  contextKeyPrefix: string,
+  contextGapExpansions: Record<string, ContextGapExpansion>,
+) {
+  const left = new Set<number>()
+  const right = new Set<number>()
+  const recordRows = (rows: readonly ReviewDiffRow[]) => {
+    for (const row of rows) {
+      if (row.left) left.add(row.left.line)
+      if (row.right) right.add(row.right.line)
+    }
+  }
+  for (const hunk of file.diff.hunks) recordRows(hunk.rows)
+  const prefix = `${contextKeyPrefix}:${file.path}:`
+  for (const [key, expansion] of Object.entries(contextGapExpansions)) {
+    if (!key.startsWith(prefix)) continue
+    recordRows(expansion.aboveRows)
+    recordRows(expansion.belowRows)
+  }
+  return { left, right }
+}
+
 function CommentThread({
+  collapsed = false,
   comment,
   disabled,
+  readOnly = false,
+  replies = [],
   onDelete,
   onHoverChange,
   onStatusChange,
 }: {
+  collapsed?: boolean
   comment: ReviewComment
   disabled: boolean
+  readOnly?: boolean
+  replies?: ReviewComment[]
   onDelete: () => void
   onHoverChange?: (hovering: boolean) => void
   onStatusChange: (status: 'open' | 'resolved') => void
@@ -1056,7 +1149,8 @@ function CommentThread({
       ? `${targetName} line ${comment.range.start_line}, columns ${comment.range.start_character + 1}–${comment.range.end_character}`
       : `${targetName} lines ${comment.range.start_line}–${comment.range.end_line}`
     : `${targetName} line ${comment.line}`
-  return (
+  const timeText = formatCommentTime(comment.createdAt)
+  const article = (
     <article
       tabIndex={-1}
       className={`review-comment-thread ${status}${comment.outdated ? ' outdated' : ''}`}
@@ -1064,14 +1158,59 @@ function CommentThread({
       onMouseLeave={() => onHoverChange?.(false)}
     >
       <header>
-        <span>{comment.outdated ? `Outdated · ${targetLabel}` : targetLabel}</span>
-        <span className="review-comment-actions">
-          <button type="button" disabled={disabled} onClick={() => onStatusChange(status === 'resolved' ? 'open' : 'resolved')}>{status === 'resolved' ? 'REOPEN' : 'RESOLVE'}</button>
-          <button type="button" aria-label={`Delete comment on line ${comment.line}`} disabled={disabled} onClick={onDelete}><CloseGlyph /></button>
-        </span>
+        {comment.author ? (
+          <span className="review-comment-meta">
+            <span className="review-comment-author">{comment.author}</span>
+            {comment.isAi ? <span className="review-comment-badge ai">AI</span> : null}
+            {comment.outdated ? <span className="review-comment-badge outdated">Outdated</span> : null}
+            {status === 'resolved' ? <span className="review-comment-badge resolved">Resolved</span> : null}
+            <span className="review-comment-location">{targetLabel}</span>
+            {timeText ? <span className="review-comment-time">{timeText}</span> : null}
+          </span>
+        ) : (
+          <span>{comment.outdated ? `Outdated · ${targetLabel}` : targetLabel}</span>
+        )}
+        {!readOnly ? (
+          <span className="review-comment-actions">
+            <button type="button" disabled={disabled} onClick={() => onStatusChange(status === 'resolved' ? 'open' : 'resolved')}>{status === 'resolved' ? 'REOPEN' : 'RESOLVE'}</button>
+            <button type="button" aria-label={`Delete comment on line ${comment.line}`} disabled={disabled} onClick={onDelete}><CloseGlyph /></button>
+          </span>
+        ) : null}
       </header>
+      {comment.diffContext ? <pre className="review-comment-context">{comment.diffContext}</pre> : null}
       <p>{comment.body}</p>
+      {replies.length > 0 ? (
+        <div className="review-comment-replies">
+          {replies.map(reply => {
+            const replyTime = formatCommentTime(reply.createdAt)
+            return (
+              <div className="review-comment-reply" key={reply.id}>
+                <div className="review-comment-reply-header">
+                  {reply.author ? <span className="review-comment-author">{reply.author}</span> : null}
+                  {reply.isAi ? <span className="review-comment-badge ai">AI</span> : null}
+                  {replyTime ? <span className="review-comment-time">{replyTime}</span> : null}
+                </div>
+                <p>{reply.body}</p>
+              </div>
+            )
+          })}
+        </div>
+      ) : null}
     </article>
+  )
+  if (!collapsed) return article
+  const firstLine = comment.body.split('\n')[0]?.trim() ?? ''
+  const preview = firstLine.length > 80 ? `${firstLine.slice(0, 80)}…` : firstLine
+  return (
+    <details className="review-comment-collapsed-pill">
+      <summary>
+        <span className="review-comment-badge resolved">Resolved</span>
+        {comment.author ? <span className="review-comment-author">{comment.author}</span> : null}
+        <span className="review-comment-collapsed-preview">{preview}</span>
+        {replies.length > 0 ? <span className="review-comment-time">({replies.length + 1})</span> : null}
+      </summary>
+      {article}
+    </details>
   )
 }
 
@@ -1222,7 +1361,20 @@ function reviewDraftKey(reviewId: string, patchset: string) {
   return `farming:review-draft:${reviewId}:${patchset}`
 }
 
-export function ReviewPage() {
+export function ReviewSurface(props: ReviewSurfaceProps = {}) {
+  const adapter = props.adapter ?? DEFAULT_FARMING_REVIEW_ADAPTER
+  const adapterRef = useRef(adapter)
+  adapterRef.current = adapter
+  const embedded = Boolean(props.embedded)
+  const syncUrl = props.syncUrl ?? !embedded
+  const readOnlyComments = Boolean(props.readOnlyComments)
+  const collapseInactiveComments = Boolean(props.collapseInactiveComments)
+  const hasComparisonPresets = Array.isArray(props.comparisonPresets) && props.comparisonPresets.length > 0
+  const rootRef = useRef<HTMLElement>(null)
+  const [showInactiveComments, setShowInactiveComments] = useState(!collapseInactiveComments)
+  useEffect(() => {
+    setShowInactiveComments(!collapseInactiveComments)
+  }, [collapseInactiveComments])
   const [compact, setCompact] = useState(isCompactViewport)
   useEffect(() => {
     const query = window.matchMedia(COMPACT_VIEWPORT_QUERY)
@@ -1231,8 +1383,9 @@ export function ReviewPage() {
     query.addEventListener('change', sync)
     return () => query.removeEventListener('change', sync)
   }, [])
-  const fixtureMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('fixture') === '1'
+  const fixtureMode = !embedded && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('fixture') === '1'
   const [acpCaptureTarget] = useState(() => {
+    if (embedded) return { requested: false, route: null }
     const search = typeof window === 'undefined' ? '' : window.location.search
     return {
       requested: new URLSearchParams(search).has('acpItem'),
@@ -1240,8 +1393,12 @@ export function ReviewPage() {
     }
   })
   const acpCaptureRoute = acpCaptureTarget.route
-  const [reviewRouteTarget] = useState(() => reviewSnapshotRequestFromLocation(typeof window === 'undefined' ? null : window.location))
-  const captureRouteRequest = !fixtureMode && !acpCaptureTarget.requested && reviewRouteTarget.request
+  const [reviewRouteTarget] = useState(() => (
+    embedded
+      ? { request: props.initialRequest ?? null, error: undefined }
+      : reviewSnapshotRequestFromLocation(typeof window === 'undefined' ? null : window.location)
+  ))
+  const captureRouteRequest = !embedded && !fixtureMode && !acpCaptureTarget.requested && reviewRouteTarget.request
     && (reviewRouteTarget.request.source === 'working-copy' || reviewRouteTarget.request.head === 'now')
     ? reviewRouteTarget.request
     : null
@@ -1355,10 +1512,13 @@ export function ReviewPage() {
   const [comparisonSources, setComparisonSources] = useState<ReviewComparisonSources | null>(null)
   const [comparisonSourceError, setComparisonSourceError] = useState('')
   const [comparisonSourcesPending, setComparisonSourcesPending] = useState(false)
-  const [comparisonSourceId, setComparisonSourceId] = useState(() => new URLSearchParams(window.location.search).get('comparison') || '')
+  const [comparisonSourceId, setComparisonSourceId] = useState(() => (
+    embedded ? (props.initialComparisonId ?? '') : (new URLSearchParams(window.location.search).get('comparison') || '')
+  ))
   // Capture freezes a comparison; it does not turn workspace edits into an Agent turn.
   // Legacy last-turn links have no evidence of an Agent origin, so use Changes.
   const [capturedSourceId, setCapturedSourceId] = useState(() => {
+    if (embedded) return props.initialComparisonId ?? 'changes'
     if (acpCaptureRoute) return 'agent-changes'
     const source = new URLSearchParams(window.location.search).get('comparison')
     if (source && source !== 'last-turn') return source
@@ -1367,6 +1527,21 @@ export function ReviewPage() {
     if (request?.source === 'working-copy' && request.scope === 'tracked') return 'changes'
     return request?.source === 'working-copy' ? 'working-copy' : 'changes'
   })
+  const externalInitialRequestKey = embedded ? reviewRequestIdentityKey(props.initialRequest ?? null) : ''
+  const initialRequestPropRef = useRef(props.initialRequest ?? null)
+  initialRequestPropRef.current = props.initialRequest ?? null
+  const autoExpandMaxFilesRef = useRef(props.autoExpandMaxFiles ?? 0)
+  autoExpandMaxFilesRef.current = props.autoExpandMaxFiles ?? 0
+  const initialRequestSyncMountRef = useRef(true)
+  useEffect(() => {
+    if (!embedded) return
+    if (initialRequestSyncMountRef.current) {
+      initialRequestSyncMountRef.current = false
+      return
+    }
+    setComparisonSourceId(props.initialComparisonId ?? '')
+    replaceReviewRequestRef.current(initialRequestPropRef.current)
+  }, [embedded, externalInitialRequestKey, props.initialComparisonId])
   const initialCapturedSourceId = useRef(capturedSourceId).current
   const [showComparisonSources, setShowComparisonSources] = useState(false)
   const comparisonSourceRef = useRef<HTMLDivElement>(null)
@@ -1436,7 +1611,7 @@ export function ReviewPage() {
           applyReviewAction(failReviewFileDiffLoad(effect, 'review file diff source is unavailable'))
           continue
         }
-        enqueueDiff(() => loadReviewFileDiff(request, effect.path)
+        enqueueDiff(() => adapterRef.current.loadFileDiff(request, effect.path)
           .then(file => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity || diffGenerationRef.current !== generation) return
             const completed = completeReviewFileDiffLoad(catalogRef.current, effect, file, { reviewId: reviewStateRef.current.reviewId })
@@ -1451,7 +1626,7 @@ export function ReviewPage() {
       }
       if (effect.type === 'save-reviewed-status') {
         const effectReviewId = effect.reviewId ?? reviewId
-        void saveReviewedFilesStatus({ ...effect, reviewId: effectReviewId })
+        void adapterRef.current.saveReviewedFilesStatus({ ...effect, reviewId: effectReviewId })
           .then(saved => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             applyReviewAction({
@@ -1467,7 +1642,7 @@ export function ReviewPage() {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             const restored = error instanceof ReviewApiError && error.state
               ? error.state
-              : await loadReviewedPatchsetState(effectReviewId, effect.patchset).catch(() => null)
+              : await adapterRef.current.loadReviewedPatchsetState(effectReviewId, effect.patchset).catch(() => null)
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             if (!restored) {
               applyReviewAction({ patchset: effect.patchset, reviewId: effect.reviewId, type: 'invalidate-reviewed-status' })
@@ -1486,7 +1661,9 @@ export function ReviewPage() {
       }
       if (effect.type === 'save-comment') {
         const effectReviewId = effect.reviewId ?? reviewId
-        void saveReviewComment(effectReviewId, effect.comment)
+        const saveCommentFn = adapterRef.current.saveComment
+        if (!saveCommentFn) continue
+        void saveCommentFn(effectReviewId, effect.comment)
           .then(() => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             applyReviewAction({
@@ -1499,7 +1676,7 @@ export function ReviewPage() {
           })
           .catch(async error => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
-            const comments = await loadReviewComments(effectReviewId, effect.comment.patchset).catch(() => null)
+            const comments = await adapterRef.current.loadComments(effectReviewId, effect.comment.patchset).catch(() => null)
             if (!comments) {
               if (reviewRequestIdentityRef.current === effectRequestIdentity) {
                 uncertainCommentRef.current = effect.comment.id
@@ -1521,7 +1698,9 @@ export function ReviewPage() {
       }
       if (effect.type === 'delete-comment') {
         const effectReviewId = effect.reviewId ?? reviewId
-        void deleteReviewComment(effectReviewId, effect.comment.patchset, effect.comment.id)
+        const deleteCommentFn = adapterRef.current.deleteComment
+        if (!deleteCommentFn) continue
+        void deleteCommentFn(effectReviewId, effect.comment.patchset, effect.comment.id)
           .then(() => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             applyReviewAction({
@@ -1534,7 +1713,7 @@ export function ReviewPage() {
           })
           .catch(async error => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
-            const comments = await loadReviewComments(effectReviewId, effect.comment.patchset)
+            const comments = await adapterRef.current.loadComments(effectReviewId, effect.comment.patchset)
               .catch(() => [...reviewStateRef.current.comments, effect.comment])
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             applyReviewAction({
@@ -1557,9 +1736,10 @@ export function ReviewPage() {
   applyReviewActionRef.current = applyReviewAction
 
   useEffect(() => {
+    if (embedded) return
     document.body.classList.add('review-body')
     return () => document.body.classList.remove('review-body')
-  }, [])
+  }, [embedded])
 
   useInteractionLayer({
     enabled: showComparisonSources,
@@ -1576,10 +1756,13 @@ export function ReviewPage() {
 
   useEffect(() => {
     if (!captureRouteRequest && !acpCaptureRoute) return
+    const createAcp = adapterRef.current.createAcpReviewSession
+    const createSession = adapterRef.current.createReviewSession
+    if ((acpCaptureRoute && !createAcp) || (!acpCaptureRoute && !createSession)) return
     let active = true
     setCapturePending(true)
     const capture = acpCaptureRoute
-      ? createAcpReviewSession(acpCaptureRoute.agentId, acpCaptureRoute.itemIds)
+      ? createAcp!(acpCaptureRoute.agentId, acpCaptureRoute.itemIds)
       : (() => {
           const request = captureRouteRequest!
           const target = 'root' in request && typeof request.root === 'string'
@@ -1593,21 +1776,23 @@ export function ReviewPage() {
                 scope: request.scope,
               }
             : undefined
-          return createReviewSession(target, base, captureOptions)
+          return createSession!(target, base, captureOptions)
         })()
     void capture
       .then(revision => {
         if (!active) return
         const request = reviewRequestForSessionRevision(revision, 'final')
-        const params = new URLSearchParams(window.location.search)
-        params.delete('agentId')
-        params.delete('acpItem')
-        params.set('root', revision.root)
-        params.set('base', request.base)
-        params.set('head', request.head)
-        params.set('reviewId', revision.reviewId)
-        params.set('comparison', initialCapturedSourceId)
-        replaceInteractionHistoryState(null, `${window.location.pathname}?${params.toString()}`)
+        if (syncUrl) {
+          const params = new URLSearchParams(window.location.search)
+          params.delete('agentId')
+          params.delete('acpItem')
+          params.set('root', revision.root)
+          params.set('base', request.base)
+          params.set('head', request.head)
+          params.set('reviewId', revision.reviewId)
+          params.set('comparison', initialCapturedSourceId)
+          replaceInteractionHistoryState(null, `${window.location.pathname}?${params.toString()}`)
+        }
         setSessionRevisions([revision])
         setReviewSessionRevision(revision)
         setReviewView('final')
@@ -1621,12 +1806,12 @@ export function ReviewPage() {
       })
       .finally(() => { if (active) setCapturePending(false) })
     return () => { active = false }
-  }, [acpCaptureRoute, captureRouteRequest, initialCapturedSourceId])
+  }, [acpCaptureRoute, captureRouteRequest, initialCapturedSourceId, syncUrl])
 
   useEffect(() => {
-    if (reviewRequestBase?.source !== 'git-range' || !reviewRequestBase.reviewId) return
+    if (reviewRequestBase?.source !== 'git-range' || !reviewRequestBase.reviewId || !adapterRef.current.loadReviewSession) return
     let active = true
-    void loadReviewSession(reviewRequestBase.reviewId)
+    void adapterRef.current.loadReviewSession(reviewRequestBase.reviewId)
       .then(session => {
         if (!active) return
         setSessionRevisions(session.revisions)
@@ -1647,7 +1832,7 @@ export function ReviewPage() {
     const requestIdentity = reviewRequestIdentityKey(reviewRequestBase)
     const preferences = readStoredDiffPreferences()
     setSnapshotPending(true)
-    void loadReviewDiffSnapshot({ ...reviewRequestBase, context: preferences.context, ignoreWhitespace: preferences.ignoreWhitespace, metadataOnly: true })
+    void adapterRef.current.loadDiffSnapshot({ ...reviewRequestBase, context: preferences.context, ignoreWhitespace: preferences.ignoreWhitespace, metadataOnly: true })
       .then(review => {
         if (review.truncated) throw new Error('Review file list exceeds its limit. Narrow the comparison before reviewing.')
         const loadedComments: ReviewComment[] = []
@@ -1663,12 +1848,14 @@ export function ReviewPage() {
             ...(reviewRequestBase.reviewId ? { reviewId: reviewRequestBase.reviewId } : {}),
             metadataOnly: true,
           }
-          const params = new URLSearchParams(window.location.search)
-          params.delete('agentId')
-          params.set('root', review.root)
-          params.set('base', review.basePatchset)
-          params.set('head', review.patchset)
-          replaceInteractionHistoryState(null, `${window.location.pathname}?${params}`)
+          if (syncUrl) {
+            const params = new URLSearchParams(window.location.search)
+            params.delete('agentId')
+            params.set('root', review.root)
+            params.set('base', review.basePatchset)
+            params.set('head', review.patchset)
+            replaceInteractionHistoryState(null, `${window.location.pathname}?${params}`)
+          }
           replaceReviewRequestRef.current(request)
           return
         }
@@ -1687,6 +1874,14 @@ export function ReviewPage() {
         setReviewComparison(review.comparison ?? null)
         setCatalog(nextCatalog)
         setReviewState(nextState)
+        const autoExpandLimit = autoExpandMaxFilesRef.current
+        if (autoExpandLimit > 0 && review.files.length > 0 && review.files.length <= autoExpandLimit) {
+          applyReviewActionRef.current({
+            expanded: true,
+            paths: review.files.map(file => file.path),
+            type: 'set-all-files-expanded',
+          })
+        }
         // Retrying the same range also replaces local state. Rehydrate even
         // when its review and patchset identities have not changed.
         setStateRetry(value => value + 1)
@@ -1698,7 +1893,7 @@ export function ReviewPage() {
       })
       .finally(() => { if (active) setSnapshotPending(false) })
     return () => { active = false }
-  }, [reviewRequestBase, snapshotRetry])
+  }, [reviewRequestBase, snapshotRetry, syncUrl])
 
   useEffect(() => {
     return () => {
@@ -1708,6 +1903,10 @@ export function ReviewPage() {
   }, [])
 
   useEffect(() => {
+    if (readOnlyComments) {
+      setSelectedCommentTarget(null)
+      return
+    }
     const syncSelectionFromDocument = () => {
       const selection = window.getSelection()
       if (!selection || selection.isCollapsed || !selection.anchorNode || !selection.focusNode) {
@@ -1720,6 +1919,10 @@ export function ReviewPage() {
       const fileRow = inlineDiff?.closest<HTMLElement>('.review-file-change[data-file-path]')
       const filePath = fileRow?.dataset.filePath
       if (!diffCode || !inlineDiff || !filePath) {
+        setSelectedCommentTarget(null)
+        return
+      }
+      if (rootRef.current && !rootRef.current.contains(fileRow)) {
         setSelectedCommentTarget(null)
         return
       }
@@ -1762,13 +1965,13 @@ export function ReviewPage() {
         selectionChangeTimerRef.current = null
       }
     }
-  }, [patchset])
+  }, [patchset, readOnlyComments])
 
   useEffect(() => {
     if (!reviewId || !catalogRef.current[patchset]) return
     let active = true
     const requestIdentity = reviewRequestIdentityRef.current
-    void loadReviewedPatchsetState(reviewId, patchset)
+    void adapterRef.current.loadReviewedPatchsetState(reviewId, patchset)
       .then(saved => {
         if (!active || reviewRequestIdentityRef.current !== requestIdentity) return
         setReviewStatusError('')
@@ -1783,7 +1986,7 @@ export function ReviewPage() {
       .catch(error => { if (active) setReviewStatusError(`Could not load Reviewed: ${error instanceof Error ? error.message : 'request failed'}`) })
     setCommentsLoadState('loading')
     const uncertainCommentAtRead = uncertainCommentRef.current
-    void loadReviewComments(reviewId, patchset)
+    void adapterRef.current.loadComments(reviewId, patchset)
       .then(loadedComments => {
         if (!active || reviewRequestIdentityRef.current !== requestIdentity) return
         setReviewCommentError('')
@@ -1799,7 +2002,7 @@ export function ReviewPage() {
           uncertainCommentRef.current = null
         }
         else applyReviewActionRef.current({ comments: loadedComments, patchset, reviewId, type: 'hydrate-comments' })
-        if (!reviewStateRef.current.commentDraft) {
+        if (!readOnlyComments && !reviewStateRef.current.commentDraft) {
           try {
             const raw: unknown = JSON.parse(window.localStorage.getItem(reviewDraftKey(reviewId, patchset)) || 'null')
             if (raw && typeof raw === 'object') {
@@ -1821,7 +2024,7 @@ export function ReviewPage() {
       })
       .catch(error => { if (active) { setCommentsLoadState('error'); setReviewCommentError(`Could not load comments: ${error instanceof Error ? error.message : 'request failed'}`) } })
     return () => { active = false }
-  }, [patchset, reviewId, stateRetry])
+  }, [patchset, readOnlyComments, reviewId, stateRetry])
 
   useEffect(() => {
     if (!CSS.highlights || typeof Highlight === 'undefined') return
@@ -1837,7 +2040,8 @@ export function ReviewPage() {
         target.push(range)
       }
     }
-    for (const row of document.querySelectorAll<HTMLElement>('.review-file-change[data-file-path]')) {
+    const queryRoot = rootRef.current ?? document
+    for (const row of queryRoot.querySelectorAll<HTMLElement>('.review-file-change[data-file-path]')) {
       const file = catalog[patchset]?.find(file => file.path === row.dataset.filePath)
       if (!file) continue
       for (const comment of reviewState.comments) {
@@ -1876,7 +2080,8 @@ export function ReviewPage() {
   useEffect(() => {
     const updateReviewingPath = () => {
       let nextPath = ''
-      for (const article of document.querySelectorAll<HTMLElement>('.review-file-change.expanded[data-file-path]')) {
+      const queryRoot = rootRef.current ?? document
+      for (const article of queryRoot.querySelectorAll<HTMLElement>('.review-file-change.expanded[data-file-path]')) {
         const header = article.querySelector<HTMLElement>('.review-file-change-header')
         if (!header) continue
         const articleRect = article.getBoundingClientRect()
@@ -1993,7 +2198,7 @@ export function ReviewPage() {
     const generation = diffGenerationRef.current
     const targetPatchset = patchset
     setContextLoadPaths(current => [...current, path])
-    void loadReviewFileDiff({ ...request, context }, path)
+    void adapterRef.current.loadFileDiff({ ...request, context }, path)
       .then(file => {
         if (reviewRequestIdentityRef.current !== requestIdentity || diffGenerationRef.current !== generation) return
         const nextCatalog = reviewCatalogWithFile(catalogRef.current, targetPatchset, file)
@@ -2053,12 +2258,12 @@ export function ReviewPage() {
       else failRows(new Error('review context is unavailable'))
       return
     }
-    void loadReviewFileContext(request, file.path, range)
+    void adapterRef.current.loadFileContext(request, file.path, range)
       .then(result => commitRows(result.rows))
       .catch(failRows)
   }
   const startComment = (path: string, line: number, side: CommentSide, range?: ReviewCommentRange) => {
-    if (guardDraft()) return
+    if (readOnlyComments || guardDraft()) return
     if (reviewSessionActive && reviewView === 'fixes' && side === 'left') {
       setReviewCommentError('Switch to Final change to comment on the original base. In this view, comment on the current revision on the right.')
       return
@@ -2083,10 +2288,10 @@ export function ReviewPage() {
     })
   }
   const changeCommentStatus = (comment: ReviewComment, status: 'open' | 'resolved') => {
-    if (!reviewId) return
+    if (readOnlyComments || !reviewId || !adapterRef.current.updateCommentStatus) return
     const requestIdentity = reviewRequestIdentityRef.current
-    void updateReviewCommentStatus(reviewId, comment.patchset, comment.id, status)
-      .then(() => loadReviewComments(reviewId, comment.patchset))
+    void adapterRef.current.updateCommentStatus(reviewId, comment.patchset, comment.id, status)
+      .then(() => adapterRef.current.loadComments(reviewId, comment.patchset))
       .then(comments => {
         if (reviewRequestIdentityRef.current !== requestIdentity) return
         applyReviewAction({ comments, patchset: comment.patchset, reviewId, type: 'hydrate-comments' })
@@ -2099,14 +2304,16 @@ export function ReviewPage() {
   const setSessionRequest = (revision: ReviewSessionRevision, view: 'final' | 'fixes', sourceId = capturedSourceId) => {
     if (guardDraft()) return
     const request = reviewRequestForSessionRevision(revision, view)
-    const params = new URLSearchParams(window.location.search)
-    for (const key of ['agentId', 'acpItem', 'scope', 'path', 'modifiedWithinDays']) params.delete(key)
-    params.set('root', revision.root)
-    params.set('base', request.base)
-    params.set('head', request.head)
-    params.set('reviewId', revision.reviewId)
-    params.set('comparison', sourceId)
-    replaceInteractionHistoryState(null, `${window.location.pathname}?${params.toString()}`)
+    if (syncUrl) {
+      const params = new URLSearchParams(window.location.search)
+      for (const key of ['agentId', 'acpItem', 'scope', 'path', 'modifiedWithinDays']) params.delete(key)
+      params.set('root', revision.root)
+      params.set('base', request.base)
+      params.set('head', request.head)
+      params.set('reviewId', revision.reviewId)
+      params.set('comparison', sourceId)
+      replaceInteractionHistoryState(null, `${window.location.pathname}?${params.toString()}`)
+    }
     setSessionRevisions(current => [...current.filter(item => item.reviewId === revision.reviewId && item.head !== revision.head), revision].sort((a, b) => a.number - b.number))
     setReviewSessionRevision(revision)
     setReviewView(view)
@@ -2125,22 +2332,39 @@ export function ReviewPage() {
   const openComparisonSources = () => {
     const nextOpen = !showComparisonSources
     setShowComparisonSources(nextOpen)
-    if (!nextOpen || comparisonSourcesPending || !reviewWorkspaceTarget) return
+    if (!nextOpen || hasComparisonPresets || comparisonSourcesPending || !reviewWorkspaceTarget || !adapterRef.current.loadComparisonSources) return
     setComparisonSources(null)
     setComparisonSourcesPending(true)
     setComparisonSourceError('')
-    void loadReviewComparisonSources(reviewWorkspaceTarget)
+    void adapterRef.current.loadComparisonSources(reviewWorkspaceTarget)
       .then(setComparisonSources)
       .catch(error => setComparisonSourceError(error instanceof Error ? error.message : 'Comparison sources could not be loaded'))
       .finally(() => setComparisonSourcesPending(false))
   }
+  const selectComparisonPreset = (preset: ReviewComparisonPreset) => {
+    if (!endpointRequest || guardDraft()) return
+    const request: ReviewDiffSnapshotRequest = {
+      base: preset.base,
+      head: preset.head,
+      metadataOnly: true,
+      ...(endpointRequest.reviewId ? { reviewId: endpointRequest.reviewId } : {}),
+      root: endpointRequest.root,
+      source: 'git-range',
+    }
+    setComparisonSourceId(preset.id)
+    setShowComparisonSources(false)
+    setReviewView('final')
+    replaceReviewRequest(request)
+    props.onComparisonChange?.({ base: preset.base, head: preset.head, presetId: preset.id })
+  }
   const selectComparisonSource = (source: ReviewComparisonSource, root = comparisonSources?.root) => {
     if (!root || source.available === false || !source.base || !source.head || capturePending || guardDraft()) return
     if (source.head === 'now') {
+      if (!adapterRef.current.createReviewSession) return
       setCapturePending(true)
       setReviewLoadError('')
       setShowComparisonSources(false)
-      void createReviewSession({ root }, source.base)
+      void adapterRef.current.createReviewSession({ root }, source.base)
         .then(revision => { setSessionRevisions([revision]); setSessionRequest(revision, 'final', source.id) })
         .catch(error => setReviewLoadError(error instanceof Error ? error.message : 'review capture failed'))
         .finally(() => setCapturePending(false))
@@ -2150,30 +2374,36 @@ export function ReviewPage() {
       base: source.base,
       head: source.head,
       metadataOnly: true,
+      ...(embedded && reviewRequestBase?.source === 'git-range' && reviewRequestBase.reviewId ? { reviewId: reviewRequestBase.reviewId } : {}),
       root,
       source: 'git-range',
     }
-    const params = new URLSearchParams(window.location.search)
-    params.delete('agentId')
-    params.delete('reviewId')
-    params.delete('path')
-    params.delete('scope')
-    params.delete('modifiedWithinDays')
-    params.set('root', root)
-    params.set('base', source.base)
-    params.set('head', source.head)
-    params.set('comparison', source.id)
-    replaceInteractionHistoryState(null, `${window.location.pathname}?${params.toString()}`)
+    if (syncUrl) {
+      const params = new URLSearchParams(window.location.search)
+      params.delete('agentId')
+      params.delete('reviewId')
+      params.delete('path')
+      params.delete('scope')
+      params.delete('modifiedWithinDays')
+      params.set('root', root)
+      params.set('base', source.base)
+      params.set('head', source.head)
+      params.set('comparison', source.id)
+      replaceInteractionHistoryState(null, `${window.location.pathname}?${params.toString()}`)
+    }
     setComparisonSourceId(source.id)
     setShowComparisonSources(false)
     setReviewView('final')
     replaceReviewRequest(request)
+    props.onComparisonChange?.({ base: source.base, head: source.head, presetId: source.id })
   }
   const endpointRequest = reviewRequestBase?.source === 'git-range' && reviewRequestBase.root
     ? { ...reviewRequestBase, root: reviewRequestBase.root }
     : null
   const endpointLabel = (side: 'base' | 'head') => {
     const revision = endpointRequest?.[side] ?? ''
+    const customOption = props.endpointOptions?.[side]?.find(option => option.revision === revision)
+    if (customOption) return customOption.label
     if (side === 'head' && reviewSessionActive && reviewSessionRevision) {
       const source = capturedSourceId === 'agent-changes' ? 'Agent changes' : 'working tree'
       return `Captured ${source} · Revision ${reviewSessionRevision.number} · ${revision.slice(0, 12)}`
@@ -2195,9 +2425,9 @@ export function ReviewPage() {
     }, endpointRequest.root)
   }
   const refreshCapturedReview = () => {
-    if (!reviewSessionRevision || capturePending || guardDraft()) return
+    if (!reviewSessionRevision || capturePending || guardDraft() || !adapterRef.current.refreshReviewSession) return
     setCapturePending(true)
-    void refreshReviewSession(reviewSessionRevision.reviewId)
+    void adapterRef.current.refreshReviewSession(reviewSessionRevision.reviewId)
       .then(revision => {
         setSessionRequest(revision, revision.number > 1 ? 'fixes' : 'final')
         setReviewLoadError('')
@@ -2221,13 +2451,15 @@ export function ReviewPage() {
       : reviewAdjacentFilePath(files, current, direction)
     if (!path) return
     if (!expandedPaths.has(path)) applyReviewAction({ path, type: 'toggle-file-expanded' })
-    const row = Array.from(document.querySelectorAll<HTMLElement>('.review-file-change')).find(row => row.dataset.filePath === path)
+    const queryRoot = rootRef.current ?? document
+    const row = Array.from(queryRoot.querySelectorAll<HTMLElement>('.review-file-change')).find(row => row.dataset.filePath === path)
     row?.scrollIntoView({ block: 'start' })
     row?.querySelector<HTMLButtonElement>('.review-file-expand')?.focus({ preventScroll: true })
     setSelectedPath(path)
   }
   const navigateContent = (kind: 'hunk' | 'comment', direction: 'next' | 'previous') => {
-    const elements = Array.from(document.querySelectorAll<HTMLElement>(kind === 'hunk' ? '[data-review-hunk]' : '.review-comment-thread'))
+    const queryRoot = rootRef.current ?? document
+    const elements = Array.from(queryRoot.querySelectorAll<HTMLElement>(kind === 'hunk' ? '[data-review-hunk]' : '.review-comment-thread'))
     const target = direction === 'next' ? elements.find(element => element.getBoundingClientRect().top > 60)
       : elements.reverse().find(element => element.getBoundingClientRect().top < 0)
     target?.scrollIntoView({ block: 'start' })
@@ -2235,18 +2467,28 @@ export function ReviewPage() {
   }
   const workingCopyScope = reviewScope
   const filesLabel = workingCopyScope === 'tracked' ? 'Changes' : workingCopyScope === 'untracked' ? 'Untracked' : 'Files'
+  const selectedPreset = hasComparisonPresets
+    ? props.comparisonPresets?.find(preset => (
+        preset.id === comparisonSourceId
+        || (endpointRequest && preset.base === endpointRequest.base && preset.head === endpointRequest.head)
+      )) ?? null
+    : null
   const selectedComparisonSource = comparisonSources
     ? [comparisonSources.unstaged, comparisonSources.staged, ...comparisonSources.commits, ...comparisonSources.branches]
       .find(source => source.id === comparisonSourceId)
     : null
-  const comparisonSourceLabel = reviewSessionActive
-    ? comparisonLabel(capturedSourceId)
-    : selectedComparisonSource?.id.startsWith('commit:')
-      ? `Commit · ${selectedComparisonSource.label}`
-      : selectedComparisonSource?.id.startsWith('branch:')
-        ? `Branch · ${selectedComparisonSource.label}`
-        : selectedComparisonSource?.label
-          ?? (comparisonSourceId ? comparisonLabel(comparisonSourceId) : workingCopy ? 'Working copy' : gitRange ? 'Changes' : filesLabel)
+  const comparisonSourceLabel = selectedPreset
+    ? selectedPreset.label
+    : hasComparisonPresets
+      ? (props.initialComparisonLabel ?? 'Custom range')
+      : reviewSessionActive
+        ? comparisonLabel(capturedSourceId)
+        : selectedComparisonSource?.id.startsWith('commit:')
+          ? `Commit · ${selectedComparisonSource.label}`
+          : selectedComparisonSource?.id.startsWith('branch:')
+            ? `Branch · ${selectedComparisonSource.label}`
+            : selectedComparisonSource?.label
+              ?? (comparisonSourceId ? comparisonLabel(comparisonSourceId) : workingCopy ? 'Working copy' : gitRange ? 'Changes' : filesLabel)
   const comparisonMessageTitle = comparisonSourceId === 'staged'
     ? 'Staged changes'
     : displayedComparison?.workingTree
@@ -2263,7 +2505,7 @@ export function ReviewPage() {
   const emptyReviewMessage = snapshotPending ? 'Loading review…' : capturePending
     ? 'Capturing an immutable workspace revision…'
     : !reviewRequestBase
-      ? 'Open a real review with: farming review <git-dir> <base> <head|now>'
+      ? (props.emptyMessage ?? 'Open a real review with: farming review <git-dir> <base> <head|now>')
       : workingCopy
         ? workingCopyScope === 'tracked'
           ? 'No tracked changes in this workspace.'
@@ -2272,9 +2514,18 @@ export function ReviewPage() {
             : 'No uncommitted files in this workspace.'
         : 'No changed files in this range.'
   const reviewLoadLabel = routeTargetError ? 'Could not load review target' : gitRange ? 'Could not load git range' : 'Could not load working copy'
+  const allCommentThreads = groupCommentThreads(reviewState.comments)
+  const activeThreadCount = allCommentThreads.filter(thread => !thread.root.outdated && (!thread.root.status || thread.root.status === 'open')).length
+  const inactiveThreadCount = allCommentThreads.length - activeThreadCount
+  const hideInactiveThreads = collapseInactiveComments && !showInactiveComments
 
   return (
-    <main className="review-root" data-testid="review-page" onKeyDown={event => {
+    <main
+      ref={rootRef}
+      className={embedded ? 'review-root embedded farming-theme-host' : 'review-root'}
+      data-appearance={embedded ? (props.appearance ?? 'light') : undefined}
+      data-testid="review-page"
+      onKeyDown={event => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing
         || (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]'))) return
       const lowerKey = event.key.toLowerCase()
@@ -2320,36 +2571,53 @@ export function ReviewPage() {
                 <strong>{comparisonSourceLabel}</strong><ChevronDownGlyph />
               </button>
               {showComparisonSources ? <div className="code-menu-surface code-menu-list review-source-menu" role="menu" aria-label="Compare changes from">
-                {comparisonSourcesPending ? <p>Loading comparisons…</p> : null}
-                {comparisonSourceError ? <p className="error">{comparisonSourceError}</p> : null}
-                {comparisonSources ? <>
-                  {comparisonSources.staged.unavailableReason ? <p role="status">{comparisonSources.staged.unavailableReason}</p> : null}
-                  <button type="button" role="menuitemradio" aria-checked={!reviewSessionActive && comparisonSourceId === 'unstaged'} disabled={!comparisonSources.unstaged.available} onClick={() => selectComparisonSource(comparisonSources.unstaged)}>
-                    <span>Unstaged</span>{!reviewSessionActive && comparisonSourceId === 'unstaged' ? <CheckGlyph /> : null}
-                  </button>
-                  <button type="button" role="menuitemradio" aria-checked={comparisonSourceId === 'staged'} disabled={!comparisonSources.staged.available} onClick={() => selectComparisonSource(comparisonSources.staged)}>
-                    <span>Staged</span>{comparisonSourceId === 'staged' ? <CheckGlyph /> : null}
-                  </button>
-                  <details className="review-source-submenu">
-                    <summary>Commit <ChevronRightGlyph /></summary>
-                    <div tabIndex={0} aria-label="Commit comparisons">{comparisonSources.commits.length ? comparisonSources.commits.map(source => (
-                      <button type="button" role="menuitemradio" title={source.label} aria-checked={comparisonSourceId === source.id} key={source.id} onClick={() => selectComparisonSource(source)}>
-                        <span>{source.label}</span>{comparisonSourceId === source.id ? <CheckGlyph /> : null}
+                {hasComparisonPresets ? (
+                  props.comparisonPresets!.map(preset => (
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      key={preset.id}
+                      title={preset.detail ? `${preset.label}\n${preset.detail}` : preset.label}
+                      aria-checked={selectedPreset?.id === preset.id}
+                      onClick={() => selectComparisonPreset(preset)}
+                    >
+                      <span>{preset.label}</span>{selectedPreset?.id === preset.id ? <CheckGlyph /> : null}
+                    </button>
+                  ))
+                ) : (
+                  <>
+                    {comparisonSourcesPending ? <p>Loading comparisons…</p> : null}
+                    {comparisonSourceError ? <p className="error">{comparisonSourceError}</p> : null}
+                    {comparisonSources ? <>
+                      {comparisonSources.staged.unavailableReason ? <p role="status">{comparisonSources.staged.unavailableReason}</p> : null}
+                      <button type="button" role="menuitemradio" aria-checked={!reviewSessionActive && comparisonSourceId === 'unstaged'} disabled={!comparisonSources.unstaged.available} onClick={() => selectComparisonSource(comparisonSources.unstaged)}>
+                        <span>Unstaged</span>{!reviewSessionActive && comparisonSourceId === 'unstaged' ? <CheckGlyph /> : null}
                       </button>
-                    )) : <p>No commits available</p>}</div>
-                  </details>
-                  <details className="review-source-submenu">
-                    <summary>Branch <ChevronRightGlyph /></summary>
-                    <div tabIndex={0} aria-label="Branch comparisons">{comparisonSources.branches.length ? comparisonSources.branches.map(source => (
-                      <button type="button" role="menuitemradio" title={source.label} aria-checked={comparisonSourceId === source.id} key={source.id} onClick={() => selectComparisonSource(source)}>
-                        <span>{source.label}</span>{comparisonSourceId === source.id ? <CheckGlyph /> : null}
+                      <button type="button" role="menuitemradio" aria-checked={comparisonSourceId === 'staged'} disabled={!comparisonSources.staged.available} onClick={() => selectComparisonSource(comparisonSources.staged)}>
+                        <span>Staged</span>{comparisonSourceId === 'staged' ? <CheckGlyph /> : null}
                       </button>
-                    )) : <p>No other branches</p>}</div>
-                  </details>
-                  {reviewSessionRevision ? <button type="button" role="menuitemradio" aria-checked={reviewSessionActive} onClick={() => setSessionRequest(reviewSessionRevision, reviewView)}>
-                    <span>Captured · {comparisonLabel(capturedSourceId)}</span>{reviewSessionActive ? <CheckGlyph /> : null}
-                  </button> : null}
-                </> : null}
+                      <details className="review-source-submenu">
+                        <summary>Commit <ChevronRightGlyph /></summary>
+                        <div tabIndex={0} aria-label="Commit comparisons">{comparisonSources.commits.length ? comparisonSources.commits.map(source => (
+                          <button type="button" role="menuitemradio" title={source.label} aria-checked={comparisonSourceId === source.id} key={source.id} onClick={() => selectComparisonSource(source)}>
+                            <span>{source.label}</span>{comparisonSourceId === source.id ? <CheckGlyph /> : null}
+                          </button>
+                        )) : <p>No commits available</p>}</div>
+                      </details>
+                      <details className="review-source-submenu">
+                        <summary>Branch <ChevronRightGlyph /></summary>
+                        <div tabIndex={0} aria-label="Branch comparisons">{comparisonSources.branches.length ? comparisonSources.branches.map(source => (
+                          <button type="button" role="menuitemradio" title={source.label} aria-checked={comparisonSourceId === source.id} key={source.id} onClick={() => selectComparisonSource(source)}>
+                            <span>{source.label}</span>{comparisonSourceId === source.id ? <CheckGlyph /> : null}
+                          </button>
+                        )) : <p>No other branches</p>}</div>
+                      </details>
+                      {reviewSessionRevision ? <button type="button" role="menuitemradio" aria-checked={reviewSessionActive} onClick={() => setSessionRequest(reviewSessionRevision, reviewView)}>
+                        <span>Captured · {comparisonLabel(capturedSourceId)}</span>{reviewSessionActive ? <CheckGlyph /> : null}
+                      </button> : null}
+                    </> : null}
+                  </>
+                )}
               </div> : null}
             </div>
             <span className="review-total-stats"><b>+{totalAdded}</b><i>−{totalRemoved}</i></span>
@@ -2397,11 +2665,11 @@ export function ReviewPage() {
         </header>
         {reviewStatusError || reviewCommentError ? <div className="review-review-error code-content-toolbar" role="status"><span>{reviewStatusError || reviewCommentError}</span><button type="button" className="code-content-toolbar-text" onClick={() => setStateRetry(value => value + 1)}>RELOAD REVIEW STATE</button></div> : null}
         {externalReview && endpointRequest ? <div className="review-comparison-endpoints" aria-label="Comparison versions">
-          <ReviewEndpointPicker disabled={capturePending} label={endpointLabel('base')} revision={endpointRequest.base} root={endpointRequest.root} side="base" onSelect={revision => selectEndpoint('base', revision)} />
+          <ReviewEndpointPicker disabled={capturePending} label={endpointLabel('base')} loadComparisonSourcesFn={adapter.loadComparisonSources} options={props.endpointOptions?.base} revision={endpointRequest.base} root={endpointRequest.root} side="base" onSelect={revision => selectEndpoint('base', revision)} />
           <span aria-hidden="true">→</span>
-          <ReviewEndpointPicker disabled={capturePending} label={endpointLabel('head')} revision={endpointRequest.head} root={endpointRequest.root} side="head" onSelect={revision => selectEndpoint('head', revision)} />
+          <ReviewEndpointPicker disabled={capturePending} label={endpointLabel('head')} loadComparisonSourcesFn={adapter.loadComparisonSources} options={props.endpointOptions?.head} revision={endpointRequest.head} root={endpointRequest.root} side="head" onSelect={revision => selectEndpoint('head', revision)} />
         </div> : null}
-        {externalReview && displayedComparison ? (
+        {externalReview && !props.hideCommitMessage && displayedComparison ? (
           <details className="review-commit-message">
             <summary>
               <span>{comparisonMessageLabel}</span>
@@ -2426,7 +2694,20 @@ export function ReviewPage() {
           </details>
         ) : null}
         <div className="review-navigation code-content-toolbar" aria-label="Review navigation">
-          <span>{patchsetState.reviewedLoaded ? `${patchsetState.reviewedPaths.length}/${files.length} reviewed` : 'Reviewed status unavailable'} · {commentsLoadState === 'loaded' ? `${reviewState.comments.filter(comment => !comment.status || comment.status === 'open').length} unresolved` : commentsLoadState === 'loading' ? 'Comments loading…' : 'Comments unavailable'}</span>
+          <span>
+            {patchsetState.reviewedLoaded ? `${patchsetState.reviewedPaths.length}/${files.length} reviewed` : 'Reviewed status unavailable'}
+            {' · '}
+            {commentsLoadState === 'loaded'
+              ? collapseInactiveComments
+                ? `${activeThreadCount} open${inactiveThreadCount ? ` · ${inactiveThreadCount} archived` : ''}`
+                : `${reviewState.comments.filter(comment => !comment.status || comment.status === 'open').length} unresolved`
+              : commentsLoadState === 'loading' ? 'Comments loading…' : 'Comments unavailable'}
+          </span>
+          {collapseInactiveComments && inactiveThreadCount > 0 ? (
+            <button type="button" className="code-content-toolbar-text" onClick={() => setShowInactiveComments(current => !current)}>
+              {showInactiveComments ? 'HIDE OUTDATED/RESOLVED' : `SHOW OUTDATED/RESOLVED (${inactiveThreadCount})`}
+            </button>
+          ) : null}
           <button type="button" className="code-content-toolbar-text" disabled={!previousFile} onClick={() => navigateFile('previous')} title="Previous file ([)">PREVIOUS FILE</button>
           <button type="button" className="code-content-toolbar-text" disabled={!nextFile} onClick={() => navigateFile('next')} title="Next file (])">NEXT FILE</button>
           <button type="button" className="code-content-toolbar-text" disabled={!nextUnreviewedFile} onClick={() => navigateFile('next', true)} title={nextUnreviewedFile ? 'Next unreviewed file' : 'All files reviewed'}>NEXT UNREVIEWED</button>
@@ -2462,10 +2743,34 @@ export function ReviewPage() {
             const previousRowPath = fileIndex > 0 && !isFirstUnmodified ? displayFiles[fileIndex - 1]?.path : undefined
             const rowModel = reviewFileRowModel(reviewState, file, { mutationPending: reviewMutationPending })
             const fileComments = commentsForFilePaths(reviewState, rowModel.commentPaths)
-            const openCommentsCount = fileComments.filter(comment => !comment.status || comment.status === 'open').length
-            const outdatedComments = fileComments.filter(comment => comment.outdated || (reviewSessionActive && reviewView === 'fixes' && comment.side === 'left'))
+            const fileThreads = groupCommentThreads(fileComments)
+            const openCommentsCount = collapseInactiveComments
+              ? fileThreads.filter(thread => !thread.root.outdated && (!thread.root.status || thread.root.status === 'open')).length
+              : fileComments.filter(comment => !comment.status || comment.status === 'open').length
+            const archivedCommentsCount = fileThreads.length - openCommentsCount
+            const outdatedThreads = fileThreads.filter(thread => thread.root.outdated || (reviewSessionActive && reviewView === 'fixes' && thread.root.side === 'left'))
+            const renderedLines = (embedded || file.kind === 'unmodified')
+              ? renderedLineSetForFile(file, `${reviewId}:${patchset}`, contextGapExpansions)
+              : null
             const commentPathForSide = (side: CommentSide) => reviewCommentPathForSide(file, side)
+            const offHunkThreads = renderedLines
+              ? fileThreads.filter(thread => {
+                  const root = thread.root
+                  if (root.outdated || (reviewSessionActive && reviewView === 'fixes' && root.side === 'left')) return false
+                  if (commentMutationPending && patchsetState.pendingComment?.type === 'save' && patchsetState.pendingComment.id === root.id) return false
+                  if (root.path !== commentPathForSide(root.side)) return false
+                  if (root.side === 'left') return !renderedLines.left.has(root.line)
+                  if (root.side === 'right') return !renderedLines.right.has(root.line)
+                  return !renderedLines.right.has(root.line) && !renderedLines.left.has(root.line)
+                })
+              : []
+            const offHunkActiveThreads = offHunkThreads.filter(thread => !thread.root.status || thread.root.status === 'open')
+            const offHunkResolvedThreads = offHunkThreads.filter(thread => thread.root.status === 'resolved')
+            const collapsedTopThreads = hideInactiveThreads
+              ? [...outdatedThreads, ...offHunkResolvedThreads]
+              : outdatedThreads
             const syncSelectionOverlay = (diffCode: HTMLElement) => {
+              if (readOnlyComments) return
               const inlineDiff = diffCode.closest<HTMLElement>('.review-inline-diff')
               if (!inlineDiff) return
               const selected = commentRangeFromSelection(diffCode)
@@ -2482,19 +2787,22 @@ export function ReviewPage() {
               ))
             }
             const renderLineAttachment = (line: number, sides: CommentSide[]) => {
-              const activeTarget = commentTarget
+              const activeTarget = !readOnlyComments && commentTarget
                 && commentTarget.path === commentPathForSide(commentTarget.side)
                 && commentTarget.line === line
                 && sides.includes(commentTarget.side)
                 ? commentTarget
                 : null
-              const lineComments = fileComments.filter(comment => {
-                return !(reviewSessionActive && reviewView === 'fixes' && comment.side === 'left') && !(commentMutationPending && patchsetState.pendingComment?.type === 'save' && patchsetState.pendingComment.id === comment.id) && !comment.outdated
+              const lineThreads = fileThreads.filter(thread => {
+                const comment = thread.root
+                return !(reviewSessionActive && reviewView === 'fixes' && comment.side === 'left')
+                  && !(commentMutationPending && patchsetState.pendingComment?.type === 'save' && patchsetState.pendingComment.id === comment.id)
+                  && !comment.outdated
                   && comment.line === line
                   && sides.includes(comment.side)
                   && comment.path === commentPathForSide(comment.side)
               })
-              if (!activeTarget && lineComments.length === 0) return null
+              if (!activeTarget && lineThreads.length === 0) return null
               return (
                 <div className="review-line-attachment" data-review-comment-line={line}>
                   {activeTarget ? (
@@ -2507,14 +2815,17 @@ export function ReviewPage() {
                       onSave={saveComment}
                     />
                   ) : null}
-                  {lineComments.map(comment => (
+                  {lineThreads.map(thread => (
                     <CommentThread
-                      comment={comment}
+                      collapsed={hideInactiveThreads && thread.root.status === 'resolved'}
+                      comment={thread.root}
                       disabled={commentMutationPending}
-                      key={comment.id}
-                      onDelete={() => applyReviewAction({ id: comment.id, type: 'delete-comment' })}
-                      onHoverChange={hovering => setHoveredCommentId(hovering ? comment.id : current => current === comment.id ? null : current)}
-                      onStatusChange={status => changeCommentStatus(comment, status)}
+                      key={thread.root.id}
+                      readOnly={readOnlyComments}
+                      replies={thread.replies}
+                      onDelete={() => applyReviewAction({ id: thread.root.id, type: 'delete-comment' })}
+                      onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
+                      onStatusChange={status => changeCommentStatus(thread.root, status)}
                     />
                   ))}
                 </div>
@@ -2601,14 +2912,16 @@ export function ReviewPage() {
                       </span>
                       {file.previousPath ? <ReviewPath path={file.previousPath} previous /> : null}
                     </div>
-                    <span className="review-file-comments-col" title={fileComments.length ? `${openCommentsCount} unresolved · ${fileComments.length} comments` : undefined}>
+                    <span className="review-file-comments-col" title={fileComments.length ? (collapseInactiveComments ? `${openCommentsCount} open · ${archivedCommentsCount} outdated/resolved` : `${openCommentsCount} unresolved · ${fileComments.length} comments`) : undefined}>
                       {fileComments.length ? (
                         <span className="review-file-metadata">
                           <span className="review-file-comments-full">
-                            {openCommentsCount ? `${openCommentsCount} unresolved · ` : ''}{fileComments.length} {fileComments.length === 1 ? 'comment' : 'comments'}
+                            {collapseInactiveComments
+                              ? `${openCommentsCount ? `${openCommentsCount} open` : ''}${openCommentsCount && archivedCommentsCount ? ' · ' : ''}${archivedCommentsCount ? `${archivedCommentsCount} archived` : ''}`
+                              : `${openCommentsCount ? `${openCommentsCount} unresolved · ` : ''}${fileComments.length} ${fileComments.length === 1 ? 'comment' : 'comments'}`}
                           </span>
                           <span className="review-file-comments-compact" aria-hidden="true">
-                            {openCommentsCount ? `${openCommentsCount}u ` : ''}{fileComments.length}c
+                            {openCommentsCount ? `${openCommentsCount}u ` : ''}{collapseInactiveComments ? `${fileThreads.length}t` : `${fileComments.length}c`}
                           </span>
                         </span>
                       ) : null}
@@ -2623,16 +2936,60 @@ export function ReviewPage() {
                   </header>
                   {rowModel.expanded ? (
                     <section className={`review-inline-diff ${effectiveDiffMode} ${fitDiffToScreen ? 'fit-to-screen' : ''}`} aria-label={`Diff for ${file.path}`}>
-                      {outdatedComments.length ? <div className="review-outdated-comments">
-                        {reviewView === 'fixes' && outdatedComments.some(comment => comment.side === 'left') ? <p>Comments on the original base (see Final change)</p> : null}
-                        {outdatedComments.map(comment => <CommentThread
-                          comment={comment}
+                      {offHunkActiveThreads.length ? <div className="review-offhunk-comments">
+                        <span className="review-offhunk-label">Comments outside current diff hunks ({offHunkActiveThreads.length})</span>
+                        {offHunkActiveThreads.map(thread => <CommentThread
+                          comment={thread.root}
                           disabled={commentMutationPending}
-                          key={comment.id}
-                          onDelete={() => applyReviewAction({ id: comment.id, type: 'delete-comment' })}
-                          onHoverChange={hovering => setHoveredCommentId(hovering ? comment.id : current => current === comment.id ? null : current)}
-                          onStatusChange={status => changeCommentStatus(comment, status)}
+                          key={thread.root.id}
+                          readOnly={readOnlyComments}
+                          replies={thread.replies}
+                          onDelete={() => applyReviewAction({ id: thread.root.id, type: 'delete-comment' })}
+                          onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
+                          onStatusChange={status => changeCommentStatus(thread.root, status)}
                         />)}
+                      </div> : null}
+                      {collapsedTopThreads.length ? <div className={`review-outdated-comments${collapseInactiveComments ? '' : ' expanded-legacy'}`}>
+                        {hideInactiveThreads ? (
+                          <details className="review-outdated-disclosure">
+                            <summary>
+                              <ChevronRightGlyph />
+                              <span>
+                                {outdatedThreads.length && offHunkResolvedThreads.length
+                                  ? `${outdatedThreads.length} outdated · ${offHunkResolvedThreads.length} resolved`
+                                  : outdatedThreads.length
+                                    ? `${outdatedThreads.length} outdated ${outdatedThreads.length === 1 ? 'thread' : 'threads'}`
+                                    : `${offHunkResolvedThreads.length} resolved ${offHunkResolvedThreads.length === 1 ? 'thread' : 'threads'}`}
+                              </span>
+                            </summary>
+                            <div className="review-outdated-disclosure-list">
+                              {collapsedTopThreads.map(thread => <CommentThread
+                                comment={thread.root}
+                                disabled={commentMutationPending}
+                                key={thread.root.id}
+                                readOnly={readOnlyComments}
+                                replies={thread.replies}
+                                onDelete={() => applyReviewAction({ id: thread.root.id, type: 'delete-comment' })}
+                                onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
+                                onStatusChange={status => changeCommentStatus(thread.root, status)}
+                              />)}
+                            </div>
+                          </details>
+                        ) : (
+                          <>
+                            {reviewView === 'fixes' && outdatedThreads.some(thread => thread.root.side === 'left') ? <p>Comments on the original base (see Final change)</p> : null}
+                            {[...outdatedThreads, ...(!hideInactiveThreads ? offHunkResolvedThreads : [])].map(thread => <CommentThread
+                              comment={thread.root}
+                              disabled={commentMutationPending}
+                              key={thread.root.id}
+                              readOnly={readOnlyComments}
+                              replies={thread.replies}
+                              onDelete={() => applyReviewAction({ id: thread.root.id, type: 'delete-comment' })}
+                              onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
+                              onStatusChange={status => changeCommentStatus(thread.root, status)}
+                            />)}
+                          </>
+                        )}
                       </div> : null}
                       {file.submoduleError ? <div className="review-diff-status" role="alert">{file.submoduleError}</div> : null}
                       {(file.previousPath || (file.oldMode && file.newMode && file.oldMode !== file.newMode)) ? (
@@ -2779,8 +3136,12 @@ export function ReviewPage() {
             </div>
             <footer className="code-dialog-actions"><button ref={preferencesCancelRef} type="button" onClick={() => setShowPreferences(false)}>CANCEL</button><button className="primary" type="button" onClick={savePreferences}>SAVE</button></footer>
           </section>
-        </div>, document.body,
+        </div>, props.portalContainer ?? (embedded ? rootRef.current : null) ?? document.body,
       ) : null}
     </main>
   )
+}
+
+export function ReviewPage() {
+  return <ReviewSurface />
 }

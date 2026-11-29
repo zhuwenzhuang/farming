@@ -23,8 +23,8 @@ for (const appearance of RESOLVED_APPEARANCES) {
 function renderAppearance(appearance: typeof RESOLVED_APPEARANCES[number]) {
   const theme = APPEARANCE_THEMES[appearance]
   const selector = appearance === 'light'
-    ? 'body.code-mode'
-    : `body.code-mode[data-appearance='${appearance}']`
+    ? 'body.code-mode,\n.farming-theme-host'
+    : `body.code-mode[data-appearance='${appearance}'],\n.farming-theme-host[data-appearance='${appearance}']`
   const declarations = lightProperties.map(property => `  ${property}: ${theme.css[property]};`)
   return [
     `${selector} {`,

@@ -29,6 +29,50 @@
   background: var(--code-bg-canvas);
 }
 
+.review-root.embedded {
+  --code-bg-surface: var(--code-bg-canvas);
+  min-height: 0;
+  color: var(--code-text);
+  font-family: var(--code-ui-font-family);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
+  text-shadow: none;
+}
+
+.review-root.embedded * {
+  box-sizing: border-box;
+}
+
+.review-root.embedded .review-files {
+  min-height: 0;
+}
+
+.review-endpoint-option-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.review-endpoint-option-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-endpoint-option-badge {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--code-warning-soft);
+  color: var(--code-warning);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+}
+
 /* Native button chrome is not a second skin for portalled Code dialogs. */
 :where(.review-root button) {
   border: 0;
@@ -1165,14 +1209,173 @@
   }
 }
 .review-comment-thread > header svg { width: 12px; height: 12px; fill: currentColor; }
-.review-comment-thread p { margin: 0; padding: 8px; line-height: 1.45; white-space: pre-wrap; }
+.review-comment-thread p { margin: 0; padding: 8px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-comment-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.review-comment-author {
+  font-weight: 600;
+  color: var(--code-text-strong);
+}
+.review-comment-time,
+.review-comment-location {
+  color: var(--code-text-subtle);
+  font-size: 11px;
+}
+.review-comment-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  background: var(--code-bg-muted);
+  color: var(--code-text-muted);
+}
+.review-comment-badge.outdated {
+  background: var(--code-warning-soft);
+  color: var(--code-warning);
+}
+.review-comment-badge.resolved {
+  background: var(--code-success-soft);
+  color: var(--code-success);
+}
+.review-comment-badge.ai {
+  background: var(--code-accent-soft);
+  color: var(--code-accent);
+}
+.review-comment-context {
+  margin: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--code-border-subtle);
+  background: var(--code-bg-inset);
+  color: var(--code-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre;
+}
+.review-comment-replies {
+  border-top: 1px solid var(--code-border-subtle);
+  background: var(--code-bg-canvas);
+}
+.review-comment-reply {
+  padding: 6px 8px 6px 16px;
+  border-top: 1px solid var(--code-border-subtle);
+}
+.review-comment-reply:first-child {
+  border-top: 0;
+}
+.review-comment-reply-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+  font-size: 11px;
+}
+.review-comment-reply p {
+  padding: 0;
+}
+.review-comment-collapsed-pill {
+  max-width: 80ch;
+  border: 1px solid var(--code-border);
+  border-left: 3px solid var(--code-success);
+  background: var(--code-bg-inset);
+  color: var(--code-text-muted);
+  font-family: var(--code-ui-font-family);
+  font-size: 12px;
+}
+.review-comment-collapsed-pill > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.review-comment-collapsed-pill > summary::-webkit-details-marker {
+  display: none;
+}
+.review-comment-collapsed-pill > summary:hover {
+  background: var(--code-bg-hover);
+}
+.review-comment-collapsed-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--code-text-subtle);
+}
 
 .review-outdated-comments {
   display: grid;
-  gap: 1px;
+  gap: 6px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--code-warning);
+  border-bottom: 1px solid var(--code-border);
+  background: var(--code-bg-inset);
+}
+.review-outdated-comments.expanded-legacy {
+  gap: 1px;
+  border-bottom-color: var(--code-warning);
   background: var(--code-warning-soft);
+}
+.review-outdated-disclosure {
+  display: grid;
+  gap: 6px;
+}
+.review-outdated-disclosure > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--code-text-muted);
+  font-family: var(--code-ui-font-family);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  width: fit-content;
+}
+.review-outdated-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.review-outdated-disclosure > summary:hover {
+  background: var(--code-bg-hover);
+  color: var(--code-text);
+}
+.review-outdated-disclosure > summary svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  transition: transform 120ms ease;
+}
+.review-outdated-disclosure[open] > summary svg {
+  transform: rotate(90deg);
+}
+.review-outdated-disclosure-list {
+  display: grid;
+  gap: 6px;
+  padding-top: 2px;
+}
+.review-offhunk-comments {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--code-border);
+  background: var(--code-bg-canvas);
+}
+.review-offhunk-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--code-text-subtle);
 }
 
 .review-preferences-backdrop {

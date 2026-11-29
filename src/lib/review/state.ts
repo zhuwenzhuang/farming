@@ -125,10 +125,15 @@ export type ReviewPatchsetSummary = {
 }
 
 export type ReviewComment = {
-  outdated?: boolean
+  author?: string
   body: string
+  createdAt?: string
+  diffContext?: string
   id: string
+  isAi?: boolean
   line: number
+  outdated?: boolean
+  parentId?: string
   patchset: string
   path: string
   range?: ReviewCommentRange
@@ -341,11 +346,21 @@ export function normalizeReviewComment(value: unknown, patchset?: string): Revie
     || !validCommentSide(candidate.side)
     || !body || body.length > 20000
     || (candidate.outdated !== undefined && typeof candidate.outdated !== 'boolean')
+    || (candidate.parentId !== undefined && (typeof candidate.parentId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(candidate.parentId)))
+    || (candidate.isAi !== undefined && typeof candidate.isAi !== 'boolean')
   ) return undefined
+  const author = typeof candidate.author === 'string' && candidate.author.trim() ? candidate.author.trim().slice(0, 200) : undefined
+  const createdAt = typeof candidate.createdAt === 'string' && candidate.createdAt.trim() ? candidate.createdAt.trim().slice(0, 80) : undefined
+  const diffContext = typeof candidate.diffContext === 'string' && candidate.diffContext.trim() ? candidate.diffContext.slice(0, 20000) : undefined
   return {
+    ...(author ? { author } : {}),
     body,
+    ...(createdAt ? { createdAt } : {}),
+    ...(diffContext ? { diffContext } : {}),
     id: candidate.id,
+    ...(candidate.isAi === true ? { isAi: true } : {}),
     line,
+    ...(candidate.parentId ? { parentId: candidate.parentId } : {}),
     patchset: candidate.patchset,
     path: candidate.path,
     ...(validReviewCommentRange(candidate.range) ? { range: candidate.range } : {}),

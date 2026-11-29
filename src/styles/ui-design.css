@@ -89,14 +89,14 @@
 .code-info-card-stats svg { color: var(--code-text-subtle); }
 
 /* Native button chrome is not a second skin for portalled Code dialogs. */
-:where(body.code-mode, .review-body) :where(button) {
+:where(body.code-mode, .review-body, .farming-theme-host) :where(button) {
   appearance: none;
   -webkit-appearance: none;
   border: 0;
 }
 
 /* Resets must never outrank a component's typography, including Review. */
-:where(body.code-mode, .review-body) :where(button, textarea, input, select) {
+:where(body.code-mode, .review-body, .farming-theme-host) :where(button, textarea, input, select) {
   font: inherit;
 }
 
