@@ -245,8 +245,10 @@ export type ReviewAction =
   | { id: string; type: 'save-comment' }
   | { id: string; type: 'delete-comment' }
   | { comments: ReviewComment[]; patchset: string; reviewId?: string; type: 'hydrate-comments' }
-  | { id: string; patchset: string; pendingType: 'delete' | 'save'; reviewId?: string; type: 'commit-comment' }
+  | { comment?: ReviewComment; id: string; patchset: string; pendingType: 'delete' | 'save'; reviewId?: string; type: 'commit-comment' }
   | { comments: ReviewComment[]; id: string; patchset: string; pendingType: 'delete' | 'save'; reviewId?: string; type: 'restore-comments' }
+  | { comment: ReviewComment; patchset: string; reviewId?: string; type: 'append-comment' }
+  | { id: string; patchset: string; reviewId?: string; status: 'open' | 'resolved'; type: 'set-comment-status' }
 
 export type ReviewTransition = {
   effects: ReviewEffect[]
@@ -1142,9 +1144,65 @@ function transitionReviewStateCore(state: ReviewState, action: ReviewAction, cat
       if (!matchesReviewIdentity(state, action.reviewId)) return ignored(state)
       const current = reviewStateForPatchset(state, action.patchset)
       if (!matchesPendingComment(current.pendingComment, action)) return ignored(state)
+      let nextComments = state.comments
+      if (action.pendingType === 'save' && action.comment) {
+        const normalized = normalizeReviewComments([action.comment], catalog, action.patchset)[0]
+        if (normalized) {
+          let replaced = false
+          nextComments = state.comments.map(item => {
+            if (item.patchset === action.patchset && item.id === action.id) {
+              replaced = true
+              return normalized
+            }
+            return item
+          })
+          if (!replaced) nextComments = [...state.comments, normalized]
+        }
+      }
       return {
         effects: [],
-        state: updatePatchset({ ...state, commentDraft: action.pendingType === 'save' ? undefined : state.commentDraft }, action.patchset, patchsetState => ({ ...patchsetState, pendingComment: undefined })),
+        state: updatePatchset(
+          {
+            ...state,
+            commentDraft: action.pendingType === 'save' ? undefined : state.commentDraft,
+            comments: nextComments,
+          },
+          action.patchset,
+          patchsetState => ({ ...patchsetState, pendingComment: undefined }),
+        ),
+      }
+    }
+    case 'append-comment': {
+      if (!catalog[action.patchset]) return ignored(state)
+      if (!matchesReviewIdentity(state, action.reviewId)) return ignored(state)
+      const normalized = normalizeReviewComments([action.comment], catalog, action.patchset)[0]
+      if (!normalized) return ignored(state)
+      const exists = state.comments.some(item => item.patchset === action.patchset && item.id === normalized.id)
+      return {
+        effects: [],
+        state: {
+          ...state,
+          comments: exists
+            ? state.comments.map(item => (item.patchset === action.patchset && item.id === normalized.id ? normalized : item))
+            : [...state.comments, normalized],
+        },
+      }
+    }
+    case 'set-comment-status': {
+      if (!catalog[action.patchset]) return ignored(state)
+      if (!matchesReviewIdentity(state, action.reviewId)) return ignored(state)
+      const found = state.comments.some(item => item.patchset === action.patchset && item.id === action.id)
+      if (!found) return ignored(state)
+      return {
+        effects: [],
+        state: {
+          ...state,
+          comments: state.comments.map(item => (
+            item.patchset === action.patchset && item.id === action.id
+              ? { ...item, status: action.status }
+              : item
+          )),
+        },
       }
     }
     case 'restore-comments': {

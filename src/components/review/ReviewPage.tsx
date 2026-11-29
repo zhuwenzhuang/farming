@@ -81,6 +81,7 @@ export type ReviewSurfaceProps = {
   autoExpandMaxFiles?: number
   collapseInactiveComments?: boolean
   comparisonPresets?: ReviewComparisonPreset[]
+  draftNamespace?: string
   embedded?: boolean
   emptyMessage?: string
   endpointOptions?: {
@@ -1104,21 +1105,31 @@ function renderedLineSetForFile(
   file: ReviewFile,
   contextKeyPrefix: string,
   contextGapExpansions: Record<string, ContextGapExpansion>,
+  preferences: Pick<DiffPreferences, 'context' | 'ignoreWhitespace'>,
 ) {
   const left = new Set<number>()
   const right = new Set<number>()
   const recordRows = (rows: readonly ReviewDiffRow[]) => {
-    for (const row of rows) {
+    const visible = preferences.ignoreWhitespace === 'NONE'
+      ? rows
+      : rows.filter(row => !row.whitespaceOnly)
+    for (const row of visible) {
       if (row.left) left.add(row.left.line)
       if (row.right) right.add(row.right.line)
     }
   }
-  for (const hunk of file.diff.hunks) recordRows(hunk.rows)
-  const prefix = `${contextKeyPrefix}:${file.path}:`
-  for (const [key, expansion] of Object.entries(contextGapExpansions)) {
-    if (!key.startsWith(prefix)) continue
-    recordRows(expansion.aboveRows)
-    recordRows(expansion.belowRows)
+  file.diff.hunks.forEach((hunk, hunkIndex) => {
+    const gap = contextGapBeforeHunk(contextKeyPrefix, contextGapExpansions, file, hunkIndex, preferences.context)
+    recordRows(gap.baseAboveRows)
+    recordRows(gap.expansion.aboveRows)
+    recordRows(gap.expansion.belowRows)
+    recordRows(gap.baseBelowRows)
+    recordRows(hunk.rows)
+  })
+  const bottomGap = contextGapAfterFile(contextKeyPrefix, contextGapExpansions, file, preferences.context)
+  if (bottomGap) {
+    recordRows(bottomGap.baseAboveRows)
+    recordRows(bottomGap.expansion.aboveRows)
   }
   return { left, right }
 }
@@ -1157,6 +1168,10 @@ function renderInlineMarkdown(text: string): ReactNode[] {
     nodes.push(text.slice(lastIndex))
   }
   return nodes
+}
+
+export function ReviewMarkdownBody({ body }: { body: string }) {
+  return <CommentBody body={body} />
 }
 
 function CommentBody({ body }: { body: string }) {
@@ -1230,7 +1245,7 @@ function CommentThread({
   onDelete?: () => void
   onDeleteReply?: (reply: ReviewComment) => void
   onHoverChange?: (hovering: boolean) => void
-  onJumpToSourcePatchset?: (sha: string) => void
+  onJumpToSourcePatchset?: (sha: string, target?: { commentId?: string; filePath?: string }) => void
   onReply?: (body: string) => Promise<void>
   onStatusChange?: (status: 'open' | 'resolved') => void
 }) {
@@ -1283,6 +1298,7 @@ function CommentThread({
   const article = (
     <article
       tabIndex={-1}
+      data-comment-id={comment.id}
       className={`review-comment-thread ${status}${comment.outdated ? ' outdated' : ''}`}
       onMouseEnter={() => onHoverChange?.(true)}
       onMouseLeave={() => onHoverChange?.(false)}
@@ -1302,7 +1318,7 @@ function CommentThread({
                 type="button"
                 className="review-comment-jump-ps"
                 title={`Compare ${comment.sourcePatchset} against current Patchset to view this comment inline`}
-                onClick={() => onJumpToSourcePatchset(comment.sourcePatchsetSha!)}
+                onClick={() => onJumpToSourcePatchset(comment.sourcePatchsetSha!, { commentId: comment.id, filePath: comment.path })}
               >
                 View in {comment.sourcePatchset} →
               </button>
@@ -1554,20 +1570,50 @@ function measureSelectionOverlay(
   }
 }
 
-function reviewDraftKey(reviewId: string, patchset: string) {
-  return `farming:review-draft:${reviewId}:${patchset}`
+const reviewSurfaceHighlights = new Map<symbol, { hover: Range[]; normal: Range[] }>()
+
+function syncSharedReviewHighlights() {
+  if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return
+  const normal: Range[] = []
+  const hover: Range[] = []
+  for (const entry of reviewSurfaceHighlights.values()) {
+    normal.push(...entry.normal)
+    hover.push(...entry.hover)
+  }
+  if (normal.length) CSS.highlights.set('review-comment-range', new Highlight(...normal))
+  else CSS.highlights.delete('review-comment-range')
+  if (hover.length) CSS.highlights.set('review-comment-range-hover', new Highlight(...hover))
+  else CSS.highlights.delete('review-comment-range-hover')
+}
+
+function reviewDraftKey(reviewId: string, patchset: string, basePatchset?: string, namespace?: string) {
+  const ns = namespace ? `:${namespace}` : ''
+  const base = basePatchset ? `:${basePatchset}` : ''
+  return `farming:review-draft${ns}:${reviewId}:${patchset}${base}`
 }
 
 export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const adapter = props.adapter ?? DEFAULT_FARMING_REVIEW_ADAPTER
   const adapterRef = useRef(adapter)
+  const prevAdapterRef = useRef(adapter)
+  const adapterGenerationRef = useRef(0)
+  if (prevAdapterRef.current !== adapter) {
+    prevAdapterRef.current = adapter
+    adapterGenerationRef.current += 1
+  }
   adapterRef.current = adapter
+  const surfaceIdRef = useRef<symbol>(Symbol('review-surface'))
   const embedded = Boolean(props.embedded)
   const syncUrl = props.syncUrl ?? !embedded
   const readOnlyComments = Boolean(props.readOnlyComments)
+  const canCreateComments = !readOnlyComments && Boolean(adapter.saveComment)
+  const draftNamespace = props.draftNamespace ?? ''
   const collapseInactiveComments = Boolean(props.collapseInactiveComments)
   const hasComparisonPresets = Array.isArray(props.comparisonPresets) && props.comparisonPresets.length > 0
   const rootRef = useRef<HTMLElement>(null)
+  const commentLoadSeqRef = useRef(0)
+  const lastNavTargetRef = useRef<{ comment?: HTMLElement | null; hunk?: HTMLElement | null }>({})
+  const pendingFocusCommentRef = useRef<{ commentId?: string; filePath?: string } | null>(null)
   const [showInactiveComments, setShowInactiveComments] = useState(!collapseInactiveComments)
   useEffect(() => {
     setShowInactiveComments(!collapseInactiveComments)
@@ -1794,7 +1840,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     setReviewState(transition.state)
     if (transition.state.reviewId && ['start-comment', 'update-comment-draft', 'cancel-comment', 'save-comment', 'commit-comment', 'restore-comments'].includes(action.type)) {
       try {
-        const key = reviewDraftKey(transition.state.reviewId, transition.state.patchRange.patchset)
+        const key = reviewDraftKey(
+          transition.state.reviewId,
+          transition.state.patchRange.patchset,
+          transition.state.patchRange.basePatchset,
+          draftNamespace,
+        )
         if (transition.state.commentDraft) window.localStorage.setItem(key, JSON.stringify(transition.state.commentDraft))
         else window.localStorage.removeItem(key)
       } catch { setReviewCommentError('Draft is kept in this page, but browser storage is unavailable. Save before closing.') }
@@ -1859,12 +1910,27 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       if (effect.type === 'save-comment') {
         const effectReviewId = effect.reviewId ?? reviewId
         const effectBase = reviewStateRef.current.patchRange.basePatchset
+        const effectAdapterGen = adapterGenerationRef.current
         const saveCommentFn = adapterRef.current.saveComment
-        if (!saveCommentFn) continue
+        if (!saveCommentFn) {
+          applyReviewAction({
+            comments: reviewStateRef.current.comments.filter(item => item.patchset === effect.comment.patchset && item.id !== effect.comment.id),
+            id: effect.comment.id,
+            patchset: effect.comment.patchset,
+            pendingType: 'save',
+            ...(effect.reviewId ? { reviewId: effect.reviewId } : {}),
+            type: 'restore-comments',
+          })
+          continue
+        }
         void saveCommentFn(effectReviewId, effect.comment, { base: effectBase, head: effect.comment.patchset })
           .then(saved => {
-            if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
+            if (reviewRequestIdentityRef.current !== effectRequestIdentity || adapterGenerationRef.current !== effectAdapterGen) return
+            const authoritativeComment: ReviewComment = saved && saved.id
+              ? { ...effect.comment, ...saved, patchset: effect.comment.patchset }
+              : effect.comment
             applyReviewAction({
+              comment: authoritativeComment,
               id: effect.comment.id,
               patchset: effect.comment.patchset,
               pendingType: 'save',
@@ -1872,25 +1938,26 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               type: 'commit-comment',
             })
             if (saved && saved.id && saved.id !== effect.comment.id) {
+              const seq = ++commentLoadSeqRef.current
               void adapterRef.current.loadComments(effectReviewId, effect.comment.patchset, effectBase)
                 .then(comments => {
-                  if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
+                  if (reviewRequestIdentityRef.current !== effectRequestIdentity || adapterGenerationRef.current !== effectAdapterGen || commentLoadSeqRef.current !== seq) return
                   applyReviewAction({ comments, patchset: effect.comment.patchset, reviewId: effectReviewId, type: 'hydrate-comments' })
                 })
                 .catch(() => {})
             }
           })
           .catch(async error => {
-            if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
+            if (reviewRequestIdentityRef.current !== effectRequestIdentity || adapterGenerationRef.current !== effectAdapterGen) return
             const comments = await adapterRef.current.loadComments(effectReviewId, effect.comment.patchset, effectBase).catch(() => null)
             if (!comments) {
-              if (reviewRequestIdentityRef.current === effectRequestIdentity) {
+              if (reviewRequestIdentityRef.current === effectRequestIdentity && adapterGenerationRef.current === effectAdapterGen) {
                 uncertainCommentRef.current = effect.comment.id
                 setReviewCommentError('Comment save outcome is unknown. Reload review state to reconcile; your draft is retained.')
               }
               return
             }
-            if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
+            if (reviewRequestIdentityRef.current !== effectRequestIdentity || adapterGenerationRef.current !== effectAdapterGen) return
             applyReviewAction({
               comments,
               id: effect.comment.id,
@@ -2034,16 +2101,20 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   }, [acpCaptureRoute, captureRouteRequest, capturedSourceId, reviewRequestBase])
 
   useEffect(() => {
-    if (!reviewRequestBase) return
+    if (!reviewRequestBase) {
+      setSnapshotPending(false)
+      return
+    }
     let active = true
     const requestIdentity = reviewRequestIdentityKey(reviewRequestBase)
+    const adapterGen = adapterGenerationRef.current
     const preferences = readStoredDiffPreferences()
     setSnapshotPending(true)
     void adapterRef.current.loadDiffSnapshot({ ...reviewRequestBase, context: preferences.context, ignoreWhitespace: preferences.ignoreWhitespace, metadataOnly: true })
       .then(review => {
         if (review.truncated) throw new Error('Review file list exceeds its limit. Narrow the comparison before reviewing.')
         const loadedComments: ReviewComment[] = []
-        if (!active || reviewRequestIdentityRef.current !== requestIdentity) return
+        if (!active || reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
         if (reviewRequestBase.source === 'git-range' && !review.basePatchset) throw new Error('Review base is unavailable')
         if (reviewRequestBase.source === 'git-range' && review.basePatchset
           && (reviewRequestBase.base !== review.basePatchset || reviewRequestBase.head !== review.patchset
@@ -2095,12 +2166,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         setReviewLoadError('')
       })
       .catch(error => {
-        if (!active || reviewRequestIdentityRef.current !== requestIdentity) return
+        if (!active || reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
         setReviewLoadError(error instanceof Error ? error.message : 'review diff request failed')
       })
       .finally(() => { if (active) setSnapshotPending(false) })
     return () => { active = false }
-  }, [reviewRequestBase, snapshotRetry, syncUrl])
+  }, [adapter, reviewRequestBase, snapshotRetry, syncUrl])
 
   useEffect(() => {
     return () => {
@@ -2110,7 +2181,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   }, [])
 
   useEffect(() => {
-    if (readOnlyComments) {
+    if (!canCreateComments) {
       setSelectedCommentTarget(null)
       return
     }
@@ -2172,15 +2243,17 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         selectionChangeTimerRef.current = null
       }
     }
-  }, [patchset, readOnlyComments])
+  }, [canCreateComments, patchset])
 
   useEffect(() => {
     if (!reviewId || !catalogRef.current[patchset]) return
     let active = true
     const requestIdentity = reviewRequestIdentityRef.current
+    const adapterGen = adapterGenerationRef.current
+    const commentSeq = ++commentLoadSeqRef.current
     void adapterRef.current.loadReviewedPatchsetState(reviewId, patchset)
       .then(saved => {
-        if (!active || reviewRequestIdentityRef.current !== requestIdentity) return
+        if (!active || reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
         setReviewStatusError('')
         applyReviewActionRef.current({
           patchset,
@@ -2195,7 +2268,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     const uncertainCommentAtRead = uncertainCommentRef.current
     void adapterRef.current.loadComments(reviewId, patchset, basePatch)
       .then(loadedComments => {
-        if (!active || reviewRequestIdentityRef.current !== requestIdentity) return
+        if (!active || reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen || commentLoadSeqRef.current !== commentSeq) return
         setReviewCommentError('')
         setCommentsLoadState('loaded')
         const nextCatalog = reviewCatalogWithUnmodifiedPaths(catalogRef.current, patchset, loadedComments.map(comment => comment.path))
@@ -2209,13 +2282,40 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
           uncertainCommentRef.current = null
         }
         else applyReviewActionRef.current({ comments: loadedComments, patchset, reviewId, type: 'hydrate-comments' })
-        if (!readOnlyComments && !reviewStateRef.current.commentDraft) {
+        const pendingFocus = pendingFocusCommentRef.current
+        if (pendingFocus) {
+          pendingFocusCommentRef.current = null
+          const targetComment = pendingFocus.commentId
+            ? loadedComments.find(item => item.id === pendingFocus.commentId)
+            : undefined
+          const targetFilePath = targetComment?.path || pendingFocus.filePath
+          if (targetFilePath) {
+            const matchedFile = nextCatalog[patchset]?.find(file => file.path === targetFilePath || file.previousPath === targetFilePath)
+            if (matchedFile && !reviewStateForPatchset(reviewStateRef.current, patchset).expandedPaths.includes(matchedFile.path)) {
+              applyReviewActionRef.current({ path: matchedFile.path, type: 'toggle-file-expanded' })
+            }
+          }
+          if (pendingFocus.commentId) {
+            window.setTimeout(() => {
+              const queryRoot = rootRef.current ?? document
+              const el = Array.from(queryRoot.querySelectorAll<HTMLElement>('.review-comment-thread'))
+                .find(node => node.dataset.commentId === pendingFocus.commentId)
+              if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                el.focus({ preventScroll: true })
+                lastNavTargetRef.current.comment = el
+              }
+            }, 120)
+          }
+        }
+        if (canCreateComments && !reviewStateRef.current.commentDraft) {
           try {
-            const raw: unknown = JSON.parse(window.localStorage.getItem(reviewDraftKey(reviewId, patchset)) || 'null')
+            const draftKey = reviewDraftKey(reviewId, patchset, basePatch, draftNamespace)
+            const raw: unknown = JSON.parse(window.localStorage.getItem(draftKey) || 'null')
             if (raw && typeof raw === 'object') {
               const draft = raw as ReviewCommentDraft
               if (loadedComments.some(comment => comment.id === draft.id)) {
-                window.localStorage.removeItem(reviewDraftKey(reviewId, patchset))
+                window.localStorage.removeItem(draftKey)
               } else if (draft.patchset === patchset && typeof draft.body === 'string' && typeof draft.path === 'string') {
                 applyReviewActionRef.current({ ...draft, type: 'start-comment' })
                 if (reviewStateRef.current.commentDraft) {
@@ -2231,7 +2331,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       })
       .catch(error => { if (active) { setCommentsLoadState('error'); setReviewCommentError(`Could not load comments: ${error instanceof Error ? error.message : 'request failed'}`) } })
     return () => { active = false }
-  }, [basePatch, patchset, readOnlyComments, reviewId, stateRetry])
+  }, [adapter, basePatch, canCreateComments, draftNamespace, patchset, reviewId, stateRetry])
 
   useEffect(() => {
     if (!CSS.highlights || typeof Highlight === 'undefined') return
@@ -2261,11 +2361,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         pushRange(row, commentTarget.side, commentTarget.range, ranges)
       }
     }
-    CSS.highlights.set('review-comment-range', new Highlight(...ranges))
-    CSS.highlights.set('review-comment-range-hover', new Highlight(...hoverRanges))
+    const sid = surfaceIdRef.current
+    reviewSurfaceHighlights.set(sid, { hover: hoverRanges, normal: ranges })
+    syncSharedReviewHighlights()
     return () => {
-      CSS.highlights.delete('review-comment-range')
-      CSS.highlights.delete('review-comment-range-hover')
+      reviewSurfaceHighlights.delete(sid)
+      syncSharedReviewHighlights()
     }
   }, [catalog, patchset, reviewState.comments, commentTarget, hoveredCommentId, patchsetState.expandedPaths, diffPreferences, effectiveDiffMode, contextGapExpansions, reviewSessionActive, reviewView])
 
@@ -2470,7 +2571,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       .catch(failRows)
   }
   const startComment = (path: string, line: number, side: CommentSide, range?: ReviewCommentRange) => {
-    if (readOnlyComments || guardDraft()) return
+    if (!canCreateComments || guardDraft()) return
     if (reviewSessionActive && reviewView === 'fixes' && side === 'left') {
       setReviewCommentError('Switch to Final change to comment on the original base. In this view, comment on the current revision on the right.')
       return
@@ -2486,7 +2587,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     return true
   }
   const saveComment = () => {
-    if (!commentTarget || !commentDraft.trim()) return
+    if (!canCreateComments || !commentTarget || !commentDraft.trim()) return
     applyReviewAction({
       id: commentTarget.id ?? (typeof crypto?.randomUUID === 'function'
         ? crypto.randomUUID()
@@ -2497,40 +2598,80 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const reloadAuthoritativeComments = (targetPatchset: string) => {
     if (!reviewId) return Promise.resolve()
     const requestIdentity = reviewRequestIdentityRef.current
+    const adapterGen = adapterGenerationRef.current
     const currentBase = reviewStateRef.current.patchRange.basePatchset
+    const seq = ++commentLoadSeqRef.current
     return adapterRef.current.loadComments(reviewId, targetPatchset, currentBase)
       .then(comments => {
-        if (reviewRequestIdentityRef.current !== requestIdentity) return
+        if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen || commentLoadSeqRef.current !== seq) return
+        setReviewCommentError('')
         applyReviewAction({ comments, patchset: targetPatchset, reviewId, type: 'hydrate-comments' })
       })
   }
   const changeCommentStatus = (comment: ReviewComment, status: 'open' | 'resolved') => {
     if (readOnlyComments || !reviewId || !adapterRef.current.updateCommentStatus) return
     const requestIdentity = reviewRequestIdentityRef.current
+    const adapterGen = adapterGenerationRef.current
     void adapterRef.current.updateCommentStatus(reviewId, comment.patchset, comment.id, status)
-      .then(() => reloadAuthoritativeComments(comment.patchset))
+      .then(() => {
+        if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
+        applyReviewAction({ id: comment.id, patchset: comment.patchset, reviewId, status, type: 'set-comment-status' })
+        void reloadAuthoritativeComments(comment.patchset).catch(error => {
+          if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
+          setReviewCommentError(`Status updated, but refresh failed: ${error instanceof Error ? error.message : 'reload required'}`)
+        })
+      })
       .catch(error => {
-        if (reviewRequestIdentityRef.current !== requestIdentity) return
+        if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
         setReviewCommentError(error instanceof Error ? error.message : 'review comment status failed')
       })
   }
   const replyToThread = async (parentComment: ReviewComment, body: string) => {
     if (readOnlyComments || !reviewId || !adapterRef.current.replyToComment) return
-    await adapterRef.current.replyToComment(reviewId, parentComment, body)
-    await reloadAuthoritativeComments(parentComment.patchset)
+    const requestIdentity = reviewRequestIdentityRef.current
+    const adapterGen = adapterGenerationRef.current
+    const created = await adapterRef.current.replyToComment(reviewId, parentComment, body)
+    if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
+    if (created && created.id) {
+      applyReviewAction({
+        comment: {
+          ...created,
+          line: created.line || parentComment.line,
+          parentId: created.parentId || parentComment.id,
+          patchset: parentComment.patchset,
+          path: created.path || parentComment.path,
+          side: created.side || parentComment.side,
+        },
+        patchset: parentComment.patchset,
+        reviewId,
+        type: 'append-comment',
+      })
+    }
+    void reloadAuthoritativeComments(parentComment.patchset).catch(error => {
+      if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
+      setReviewCommentError(`Reply saved, but refresh failed: ${error instanceof Error ? error.message : 'reload required'}`)
+    })
   }
   const triageAiThread = async (comment: ReviewComment, action: 'adopt' | 'ignore' | 'reject') => {
     if (readOnlyComments || !reviewId || !adapterRef.current.triageAiComment) return
+    const requestIdentity = reviewRequestIdentityRef.current
+    const adapterGen = adapterGenerationRef.current
     await adapterRef.current.triageAiComment(reviewId, comment, action)
-    await reloadAuthoritativeComments(comment.patchset)
+    if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
+    applyReviewAction({ id: comment.id, patchset: comment.patchset, reviewId, status: 'resolved', type: 'set-comment-status' })
+    void reloadAuthoritativeComments(comment.patchset).catch(error => {
+      if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
+      setReviewCommentError(`AI action saved, but refresh failed: ${error instanceof Error ? error.message : 'reload required'}`)
+    })
   }
   const deleteReplyComment = (reply: ReviewComment) => {
     if (readOnlyComments || !reviewId || !adapterRef.current.deleteComment) return
     const requestIdentity = reviewRequestIdentityRef.current
+    const adapterGen = adapterGenerationRef.current
     void adapterRef.current.deleteComment(reviewId, reply.patchset, reply.id)
       .then(() => reloadAuthoritativeComments(reply.patchset))
       .catch(error => {
-        if (reviewRequestIdentityRef.current !== requestIdentity) return
+        if (reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
         setReviewCommentError(error instanceof Error ? error.message : 'Could not delete reply')
       })
   }
@@ -2584,6 +2725,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       root: endpointRequest.root,
       source: 'git-range',
     }
+    const baseOpts = props.endpointOptions?.base ?? []
+    const headOpts = props.endpointOptions?.head ?? []
+    const matchedBase = baseOpts.find(opt => opt.revision === preset.base)
+    const matchedHead = headOpts.find(opt => opt.revision === preset.head)
+    setSelectedEndpointIds({ base: matchedBase?.id ?? '', head: matchedHead?.id ?? '' })
+    setBaseFollowsSemanticBase(Boolean(matchedBase?.isBase))
     setComparisonSourceId(preset.id)
     setShowComparisonSources(false)
     setReviewView('final')
@@ -2634,12 +2781,41 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     ? { ...reviewRequestBase, root: reviewRequestBase.root }
     : null
   const hasEndpointOptions = Boolean(props.endpointOptions?.base?.length || props.endpointOptions?.head?.length)
+  const [selectedEndpointIds, setSelectedEndpointIds] = useState<{ base: string; head: string }>({ base: '', head: '' })
+  const [baseFollowsSemanticBase, setBaseFollowsSemanticBase] = useState<boolean>(() => {
+    const baseOpts = props.endpointOptions?.base ?? []
+    const defaultBase = baseOpts.find(opt => opt.isBase)
+    const initBase = reviewRequestBase?.source === 'git-range' ? reviewRequestBase.base : ''
+    return Boolean(defaultBase && initBase && initBase === defaultBase.revision)
+  })
+  const resolvedSelectedOptionId = (side: 'base' | 'head') => {
+    const options = props.endpointOptions?.[side] ?? []
+    if (!options.length || !endpointRequest) return ''
+    const rev = endpointRequest[side]
+    const explicitId = selectedEndpointIds[side]
+    if (explicitId) {
+      const explicitOpt = options.find(opt => opt.id === explicitId)
+      if (explicitOpt && (explicitOpt.revision === rev || (side === 'base' && explicitOpt.isBase && baseFollowsSemanticBase))) {
+        return explicitOpt.id
+      }
+    }
+    if (side === 'base' && baseFollowsSemanticBase) {
+      const baseOpt = options.find(opt => opt.isBase)
+      if (baseOpt) return baseOpt.id
+    }
+    return options.find(opt => opt.revision === rev)?.id ?? ''
+  }
   const endpointLabel = (side: 'base' | 'head', compact = false) => {
     const revision = endpointRequest?.[side] ?? ''
-    const customOption = props.endpointOptions?.[side]?.find(option => option.revision === revision)
+    const options = props.endpointOptions?.[side] ?? []
+    const selectedId = resolvedSelectedOptionId(side)
+    const customOption = (selectedId ? options.find(option => option.id === selectedId) : undefined)
+      ?? options.find(option => option.revision === revision)
     if (customOption) return compact ? (customOption.shortLabel || customOption.label) : customOption.label
     if (side === 'base' && hasEndpointOptions) {
-      const headChoice = props.endpointOptions?.head?.find(option => option.revision === endpointRequest?.head)
+      const headOptId = resolvedSelectedOptionId('head')
+      const headChoice = (headOptId ? props.endpointOptions?.head?.find(o => o.id === headOptId) : undefined)
+        ?? props.endpointOptions?.head?.find(option => option.revision === endpointRequest?.head)
       if (headChoice?.baseRevision && headChoice.baseRevision === revision) {
         const baseChoice = props.endpointOptions?.base?.find(option => option.isBase)
         return compact ? (baseChoice?.shortLabel || 'Base') : (baseChoice?.label || `Base · ${revision.slice(0, 8)}`)
@@ -2656,48 +2832,89 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     }
     return compact ? revision.slice(0, 8) : `Revision · ${revision.slice(0, 12)}`
   }
-  const selectEndpoint = (side: 'base' | 'head', revision: string) => {
+  const selectEndpoint = (side: 'base' | 'head', revision: string, choice?: ReviewEndpointChoice) => {
     if (!endpointRequest) return
+    if (!hasEndpointOptions) {
+      // Standalone Farming pickers allow comparing identical revisions (e.g. A..A) without swapping the opposite side.
+      if (revision === endpointRequest[side]) return
+      selectComparisonSource({
+        base: side === 'base' ? revision : endpointRequest.base,
+        head: side === 'head' ? revision : endpointRequest.head,
+        id: 'custom-range',
+        label: 'Custom comparison',
+      }, endpointRequest.root)
+      return
+    }
     const baseOptions = props.endpointOptions?.base ?? []
     const headOptions = props.endpointOptions?.head ?? []
     const defaultBaseOption = baseOptions.find(option => option.isBase) ?? baseOptions[0]
-    const currentHeadOption = headOptions.find(option => option.revision === endpointRequest.head)
+    const currentHeadId = resolvedSelectedOptionId('head')
+    const currentBaseId = resolvedSelectedOptionId('base')
+    const currentHeadOption = (currentHeadId ? headOptions.find(o => o.id === currentHeadId) : undefined)
+      ?? headOptions.find(option => option.revision === endpointRequest.head)
     let nextBase = side === 'base' ? revision : endpointRequest.base
     let nextHead = side === 'head' ? revision : endpointRequest.head
+    let nextBaseId = side === 'base' ? (choice?.id ?? baseOptions.find(o => o.revision === revision)?.id ?? '') : currentBaseId
+    let nextHeadId = side === 'head' ? (choice?.id ?? headOptions.find(o => o.revision === revision)?.id ?? '') : currentHeadId
+    let nextFollowsBase = baseFollowsSemanticBase
 
     if (side === 'head') {
-      const nextHeadOption = headOptions.find(option => option.revision === revision)
-      const wasComparingAgainstBase = Boolean(
-        (defaultBaseOption && endpointRequest.base === defaultBaseOption.revision)
-        || (currentHeadOption?.baseRevision && endpointRequest.base === currentHeadOption.baseRevision),
-      )
-      if (wasComparingAgainstBase && nextHeadOption?.baseRevision) {
+      const nextHeadOption = choice ?? headOptions.find(option => option.revision === revision)
+      if (choice && choice.id === currentHeadId && revision === endpointRequest.head) return
+      const isDistinctCommitChoice = Boolean(choice && choice.group === 'Commits')
+      if ((baseFollowsSemanticBase || isDistinctCommitChoice) && nextHeadOption?.baseRevision) {
         nextBase = nextHeadOption.baseRevision
+        if (isDistinctCommitChoice) {
+          nextFollowsBase = false
+          nextBaseId = baseOptions.find(o => o.revision === nextBase && !o.isBase)?.id
+            ?? baseOptions.find(o => o.revision === nextBase)?.id
+            ?? ''
+        } else {
+          nextFollowsBase = true
+          nextBaseId = defaultBaseOption?.id ?? ''
+        }
       }
       if (nextBase === nextHead) {
         if (nextHeadOption?.baseRevision && nextHeadOption.baseRevision !== nextHead) {
           nextBase = nextHeadOption.baseRevision
+          nextFollowsBase = !isDistinctCommitChoice
+          nextBaseId = isDistinctCommitChoice
+            ? (baseOptions.find(o => o.revision === nextBase)?.id ?? '')
+            : (defaultBaseOption?.id ?? '')
         } else if (defaultBaseOption && defaultBaseOption.revision !== nextHead) {
           nextBase = defaultBaseOption.revision
+          nextFollowsBase = true
+          nextBaseId = defaultBaseOption.id
         } else if (endpointRequest.head !== nextHead) {
           nextBase = endpointRequest.head
+          nextFollowsBase = false
+          nextBaseId = baseOptions.find(o => o.revision === nextBase)?.id ?? ''
         }
       }
     } else {
-      const pickedOption = baseOptions.find(option => option.revision === revision)
-      if (pickedOption?.isBase && currentHeadOption?.baseRevision) {
-        nextBase = currentHeadOption.baseRevision
+      const pickedOption = choice ?? baseOptions.find(option => option.revision === revision)
+      if (choice && choice.id === currentBaseId && revision === endpointRequest.base) return
+      if (pickedOption?.isBase) {
+        nextFollowsBase = true
+        nextBaseId = pickedOption.id
+        if (currentHeadOption?.baseRevision) nextBase = currentHeadOption.baseRevision
+      } else {
+        nextFollowsBase = false
       }
       if (nextBase === nextHead) {
         const alternateHead = headOptions.find(option => option.revision !== nextBase)
         if (alternateHead) {
           nextHead = alternateHead.revision
+          nextHeadId = alternateHead.id
         } else if (endpointRequest.base !== nextBase) {
           nextHead = endpointRequest.base
+          nextHeadId = headOptions.find(o => o.revision === nextHead)?.id ?? ''
         }
       }
     }
 
+    setSelectedEndpointIds({ base: nextBaseId, head: nextHeadId })
+    setBaseFollowsSemanticBase(nextFollowsBase)
     if (nextBase === endpointRequest.base && nextHead === endpointRequest.head) return
     const matchedPreset = props.comparisonPresets?.find(p => p.base === nextBase && p.head === nextHead)
     selectComparisonSource({
@@ -2749,11 +2966,30 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       const rect = element.getBoundingClientRect()
       return rect.height > 0 && rect.width > 0
     })
-    let target = direction === 'next'
-      ? visible.find(element => element.getBoundingClientRect().top > 72) ?? visible[0]
-      : [...visible].reverse().find(element => element.getBoundingClientRect().top < -4) ?? visible[visible.length - 1]
+    let target: HTMLElement | undefined
+    if (visible.length > 0) {
+      const activeEl = document.activeElement instanceof HTMLElement
+        ? document.activeElement.closest<HTMLElement>(selector)
+        : null
+      const anchor = (activeEl && visible.includes(activeEl))
+        ? activeEl
+        : (lastNavTargetRef.current[kind] && visible.includes(lastNavTargetRef.current[kind]!)
+            ? lastNavTargetRef.current[kind]!
+            : null)
+      if (anchor) {
+        const idx = visible.indexOf(anchor)
+        const nextIdx = direction === 'next'
+          ? (idx + 1) % visible.length
+          : (idx - 1 + visible.length) % visible.length
+        target = visible[nextIdx]
+      } else {
+        target = direction === 'next'
+          ? visible.find(element => element.getBoundingClientRect().top > 72) ?? visible[0]
+          : [...visible].reverse().find(element => element.getBoundingClientRect().top < -4) ?? visible[visible.length - 1]
+      }
+    }
     if (!target && kind === 'comment') {
-      const collapsedDisclosure = queryRoot.querySelector<HTMLDetailsElement>('.review-outdated-disclosure.unresolved, .review-outdated-disclosure')
+      const collapsedDisclosure = queryRoot.querySelector<HTMLDetailsElement>('.review-outdated-disclosure.unresolved:not([open]), .review-outdated-disclosure:not([open])')
       if (collapsedDisclosure) {
         collapsedDisclosure.open = true
         target = collapsedDisclosure.querySelector<HTMLElement>('.review-comment-thread') ?? collapsedDisclosure
@@ -2772,8 +3008,11 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       }
       return
     }
-    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    target?.focus({ preventScroll: true })
+    if (target) {
+      lastNavTargetRef.current[kind] = target
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      target.focus({ preventScroll: true })
+    }
   }
   const workingCopyScope = reviewScope
   const filesLabel = workingCopyScope === 'tracked' ? 'Changes' : workingCopyScope === 'untracked' ? 'Untracked' : 'Files'
@@ -2831,7 +3070,10 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const inactiveThreadCount = openOutdatedThreadCount + resolvedThreadCount
   const hideInactiveThreads = collapseInactiveComments && !showInactiveComments
   const jumpToSourcePatchset = props.endpointOptions && endpointRequest
-    ? (sha: string) => selectEndpoint('base', sha)
+    ? (sha: string, target?: { commentId?: string; filePath?: string }) => {
+        if (target) pendingFocusCommentRef.current = target
+        selectEndpoint('base', sha)
+      }
     : undefined
 
   return (
@@ -2893,8 +3135,9 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                   otherRevision={endpointRequest.head}
                   revision={endpointRequest.base}
                   root={endpointRequest.root}
+                  selectedId={resolvedSelectedOptionId('base')}
                   side="base"
-                  onSelect={revision => selectEndpoint('base', revision)}
+                  onSelect={(revision, choice) => selectEndpoint('base', revision, choice)}
                 />
                 <span className="review-gerrit-arrow" aria-hidden="true">→</span>
                 <ReviewEndpointPicker
@@ -2907,8 +3150,9 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                   otherRevision={endpointRequest.base}
                   revision={endpointRequest.head}
                   root={endpointRequest.root}
+                  selectedId={resolvedSelectedOptionId('head')}
                   side="head"
-                  onSelect={revision => selectEndpoint('head', revision)}
+                  onSelect={(revision, choice) => selectEndpoint('head', revision, choice)}
                 />
               </div>
             ) : (
@@ -3118,7 +3362,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             const openOutdatedThreads = outdatedThreads.filter(thread => !thread.root.status || thread.root.status === 'open')
             const resolvedOutdatedThreads = outdatedThreads.filter(thread => thread.root.status === 'resolved')
             const renderedLines = (embedded || file.kind === 'unmodified')
-              ? renderedLineSetForFile(file, `${reviewId}:${patchset}`, contextGapExpansions)
+              ? renderedLineSetForFile(file, `${reviewId}:${patchset}`, contextGapExpansions, diffPreferences)
               : null
             const commentPathForSide = (side: CommentSide) => reviewCommentPathForSide(file, side)
             const offHunkThreads = renderedLines
@@ -3165,7 +3409,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               />
             )
             const syncSelectionOverlay = (diffCode: HTMLElement) => {
-              if (readOnlyComments) return
+              if (!canCreateComments) return
               const inlineDiff = diffCode.closest<HTMLElement>('.review-inline-diff')
               if (!inlineDiff) return
               const selected = commentRangeFromSelection(diffCode)
@@ -3182,7 +3426,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               ))
             }
             const renderLineAttachment = (line: number, sides: CommentSide[]) => {
-              const activeTarget = !readOnlyComments && commentTarget
+              const activeTarget = canCreateComments && commentTarget
                 && commentTarget.path === commentPathForSide(commentTarget.side)
                 && commentTarget.line === line
                 && sides.includes(commentTarget.side)
@@ -3344,7 +3588,10 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                                       onClick={event => {
                                         event.preventDefault()
                                         event.stopPropagation()
-                                        jumpToSourcePatchset(commonOutdatedSource.sha)
+                                        jumpToSourcePatchset(commonOutdatedSource.sha, {
+                                          commentId: openOutdatedThreads[0]?.root.id,
+                                          filePath: file.path,
+                                        })
                                       }}
                                     >
                                       View inline in {commonOutdatedSource.ps} →
