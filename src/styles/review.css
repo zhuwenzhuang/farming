@@ -203,8 +203,9 @@
 }
 
 .review-endpoint-list {
-  max-height: 360px;
+  max-height: min(440px, calc(100dvh - 180px));
   overflow-y: auto;
+  padding-bottom: 6px;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -1108,7 +1109,7 @@
   min-height: 20px;
 }
 
-.review-diff-row code {
+.review-diff-row > .review-diff-cell > code {
   display: block;
   min-width: 0;
   overflow: hidden;
@@ -1128,7 +1129,7 @@
 
 .review-diff-row code[data-review-line] { cursor: text; }
 
-.review-inline-diff.fit-to-screen .review-diff-row code {
+.review-inline-diff.fit-to-screen .review-diff-row > .review-diff-cell > code {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1389,26 +1390,36 @@
 .review-comment-thread > header .review-comment-actions button.review-comment-delete-btn:hover {
   color: var(--code-danger);
 }
+.review-comment-thread:focus {
+  outline: 2px solid var(--code-accent);
+  outline-offset: -2px;
+}
 .review-comment-body {
   padding: 8px 10px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.review-comment-thread .review-comment-body p,
 .review-comment-body p {
   margin: 0 0 6px;
   padding: 0;
   line-height: 1.5;
   white-space: pre-wrap;
 }
+.review-comment-thread .review-comment-body p:last-child,
 .review-comment-body p:last-child {
   margin-bottom: 0;
 }
 .review-comment-body code {
-  padding: 1px 4px;
+  display: inline;
+  padding: 1px 5px;
   border-radius: 4px;
   background: var(--code-bg-inset);
+  color: var(--code-text-strong);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
+  white-space: break-spaces;
+  overflow: visible;
 }
 .review-comment-body pre {
   margin: 6px 0;
@@ -1423,8 +1434,11 @@
   white-space: pre;
 }
 .review-comment-body pre code {
+  display: block;
   padding: 0;
   background: transparent;
+  white-space: pre;
+  overflow: visible;
 }
 .review-comment-body ul {
   margin: 4px 0 6px;
@@ -1569,23 +1583,40 @@
   color: var(--code-warning);
   font-weight: 600;
 }
-.review-outdated-disclosure-header {
+.review-outdated-disclosure-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  align-items: flex-start;
   flex-wrap: wrap;
+  gap: 8px;
 }
-.review-comment-jump-ps {
-  padding: 1px 6px;
+.review-outdated-disclosure-bar > .review-outdated-disclosure {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.review-outdated-disclosure-bar > .review-comment-jump-ps {
+  margin-top: 3px;
+}
+.review-comment-jump-ps,
+.review-comment-thread > header button.review-comment-jump-ps {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  height: auto;
+  padding: 2px 8px;
   border-radius: 4px;
   background: var(--code-accent-soft);
   color: var(--code-accent);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex: 0 0 auto;
   cursor: pointer;
 }
-.review-comment-jump-ps:hover {
+.review-comment-jump-ps:hover,
+.review-comment-thread > header button.review-comment-jump-ps:hover {
+  background: var(--code-accent-soft);
+  color: var(--code-accent);
   filter: brightness(0.95);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -1980,6 +2011,10 @@
 }
 
 .review-navigation-select { display: none; }
+.review-navigation-select .code-select-trigger {
+  min-width: 112px;
+  gap: 8px;
+}
 @media (max-width: 767px), (max-width: 980px) and (pointer: coarse) {
   .review-navigation > button { display: none; }
   .review-navigation-select { display: block; margin-left: auto; }

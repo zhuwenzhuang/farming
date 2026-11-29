@@ -2962,7 +2962,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     const selector = kind === 'hunk' ? '[data-review-hunk]' : '.review-comment-thread'
     const allElements = Array.from(queryRoot.querySelectorAll<HTMLElement>(selector))
     const visible = allElements.filter(element => {
-      if (element.offsetParent === null) return false
+      if (element.closest('details:not([open])')) return false
       const rect = element.getBoundingClientRect()
       return rect.height > 0 && rect.width > 0
     })
@@ -3004,13 +3004,13 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         applyReviewAction({ path: commentedFile.path, type: 'toggle-file-expanded' })
         const row = Array.from(queryRoot.querySelectorAll<HTMLElement>('.review-file-change'))
           .find(item => item.dataset.filePath === commentedFile.path)
-        row?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        row?.scrollIntoView({ block: 'start' })
       }
       return
     }
     if (target) {
       lastNavTargetRef.current[kind] = target
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      target.scrollIntoView({ block: 'center', inline: 'nearest' })
       target.focus({ preventScroll: true })
     }
   }
@@ -3574,34 +3574,32 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                         {hideInactiveThreads ? (
                           <>
                             {openOutdatedThreads.length ? (
-                              <details className="review-outdated-disclosure unresolved">
-                                <summary>
-                                  <ChevronRightGlyph />
-                                  <span>
-                                    {openOutdatedThreads.length} unresolved outdated {openOutdatedThreads.length === 1 ? 'thread' : 'threads'}
-                                    {commonOutdatedSource ? ` (${commonOutdatedSource.ps})` : ''}
-                                  </span>
-                                  {commonOutdatedSource && jumpToSourcePatchset ? (
-                                    <button
-                                      type="button"
-                                      className="review-comment-jump-ps"
-                                      onClick={event => {
-                                        event.preventDefault()
-                                        event.stopPropagation()
-                                        jumpToSourcePatchset(commonOutdatedSource.sha, {
-                                          commentId: openOutdatedThreads[0]?.root.id,
-                                          filePath: file.path,
-                                        })
-                                      }}
-                                    >
-                                      View inline in {commonOutdatedSource.ps} →
-                                    </button>
-                                  ) : null}
-                                </summary>
-                                <div className="review-outdated-disclosure-list">
-                                  {openOutdatedThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
-                                </div>
-                              </details>
+                              <div className="review-outdated-disclosure-bar">
+                                <details className="review-outdated-disclosure unresolved">
+                                  <summary>
+                                    <ChevronRightGlyph />
+                                    <span>
+                                      {openOutdatedThreads.length} unresolved outdated {openOutdatedThreads.length === 1 ? 'thread' : 'threads'}
+                                      {commonOutdatedSource ? ` (${commonOutdatedSource.ps})` : ''}
+                                    </span>
+                                  </summary>
+                                  <div className="review-outdated-disclosure-list">
+                                    {openOutdatedThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
+                                  </div>
+                                </details>
+                                {commonOutdatedSource && jumpToSourcePatchset ? (
+                                  <button
+                                    type="button"
+                                    className="review-comment-jump-ps"
+                                    onClick={() => jumpToSourcePatchset(commonOutdatedSource.sha, {
+                                      commentId: openOutdatedThreads[0]?.root.id,
+                                      filePath: file.path,
+                                    })}
+                                  >
+                                    View inline in {commonOutdatedSource.ps} →
+                                  </button>
+                                ) : null}
+                              </div>
                             ) : null}
                             {resolvedTopThreads.length ? (
                               <details className="review-outdated-disclosure resolved">
