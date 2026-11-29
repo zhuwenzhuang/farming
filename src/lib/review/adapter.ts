@@ -48,7 +48,7 @@ export type ReviewDataAdapter = {
     options?: { modifiedWithinDays?: number; paths?: string[]; scope?: 'tracked' | 'untracked' },
   ) => Promise<ReviewSessionRevision>
   deleteComment?: (reviewId: string, patchset: string, commentId: string) => Promise<ReviewComment[]>
-  loadComments: (reviewId: string, patchset: string) => Promise<ReviewComment[]>
+  loadComments: (reviewId: string, patchset: string, basePatchset?: string) => Promise<ReviewComment[]>
   loadComparisonSources?: (
     target: { agentId: string } | { root: string },
     options?: { signal?: AbortSignal },
@@ -63,13 +63,23 @@ export type ReviewDataAdapter = {
   loadReviewedPatchsetState: (reviewId: string, patchset: string) => Promise<ReviewedPatchsetState>
   loadReviewSession?: (reviewId: string) => Promise<ReviewSession>
   refreshReviewSession?: (reviewId: string) => Promise<ReviewSessionRevision>
-  saveComment?: (reviewId: string, comment: ReviewComment) => Promise<ReviewComment>
+  replyToComment?: (reviewId: string, parentComment: ReviewComment, body: string) => Promise<ReviewComment>
+  saveComment?: (
+    reviewId: string,
+    comment: ReviewComment,
+    range?: { base?: string; head?: string },
+  ) => Promise<ReviewComment>
   saveReviewedFilesStatus: (args: {
     changes: ReviewedFileChange[]
     patchset: string
     reviewId: string
     revision: number
   }) => Promise<ReviewedPatchsetState>
+  triageAiComment?: (
+    reviewId: string,
+    comment: ReviewComment,
+    action: 'adopt' | 'ignore' | 'reject',
+  ) => Promise<void>
   updateCommentStatus?: (
     reviewId: string,
     patchset: string,

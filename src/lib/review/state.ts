@@ -127,6 +127,7 @@ export type ReviewPatchsetSummary = {
 export type ReviewComment = {
   author?: string
   body: string
+  canDelete?: boolean
   createdAt?: string
   diffContext?: string
   id: string
@@ -139,6 +140,7 @@ export type ReviewComment = {
   range?: ReviewCommentRange
   side: ReviewCommentSide
   sourcePatchset?: string
+  sourcePatchsetSha?: string
   status?: 'open' | 'resolved'
 }
 
@@ -348,13 +350,18 @@ export function normalizeReviewComment(value: unknown, patchset?: string): Revie
     || (candidate.outdated !== undefined && typeof candidate.outdated !== 'boolean')
     || (candidate.parentId !== undefined && (typeof candidate.parentId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(candidate.parentId)))
     || (candidate.isAi !== undefined && typeof candidate.isAi !== 'boolean')
+    || (candidate.canDelete !== undefined && typeof candidate.canDelete !== 'boolean')
   ) return undefined
   const author = typeof candidate.author === 'string' && candidate.author.trim() ? candidate.author.trim().slice(0, 200) : undefined
   const createdAt = typeof candidate.createdAt === 'string' && candidate.createdAt.trim() ? candidate.createdAt.trim().slice(0, 80) : undefined
   const diffContext = typeof candidate.diffContext === 'string' && candidate.diffContext.trim() ? candidate.diffContext.slice(0, 20000) : undefined
+  const sourcePatchsetSha = typeof candidate.sourcePatchsetSha === 'string' && /^[0-9a-fA-F]{7,64}$/.test(candidate.sourcePatchsetSha.trim())
+    ? candidate.sourcePatchsetSha.trim().toLowerCase()
+    : undefined
   return {
     ...(author ? { author } : {}),
     body,
+    ...(candidate.canDelete !== undefined ? { canDelete: candidate.canDelete } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(diffContext ? { diffContext } : {}),
     id: candidate.id,
@@ -366,6 +373,7 @@ export function normalizeReviewComment(value: unknown, patchset?: string): Revie
     ...(validReviewCommentRange(candidate.range) ? { range: candidate.range } : {}),
     side: candidate.side,
     ...(typeof candidate.sourcePatchset === 'string' && candidate.sourcePatchset.trim() ? { sourcePatchset: candidate.sourcePatchset } : {}),
+    ...(sourcePatchsetSha ? { sourcePatchsetSha } : {}),
     ...(candidate.status === 'open' || candidate.status === 'resolved' ? { status: candidate.status }
       : candidate.status === 'outdated' ? { status: 'open' as const } : {}),
     ...(candidate.outdated === true || candidate.status === 'outdated'

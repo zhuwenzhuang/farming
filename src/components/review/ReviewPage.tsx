@@ -1123,14 +1123,101 @@ function renderedLineSetForFile(
   return { left, right }
 }
 
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const nodes: ReactNode[] = []
+  const tokenRe = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*/g
+  let lastIndex = 0
+  let key = 0
+  for (let match = tokenRe.exec(text); match !== null; match = tokenRe.exec(text)) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index))
+    }
+    if (match[1] !== undefined && match[2]) {
+      const alt = match[1] || 'badge'
+      const url = match[2]
+      const lowerUrl = url.toLowerCase()
+      const tone = lowerUrl.endsWith('-red') || lowerUrl.includes('red')
+        ? 'red'
+        : lowerUrl.endsWith('-orange') || lowerUrl.endsWith('-yellow')
+          ? 'orange'
+          : lowerUrl.endsWith('-green') || lowerUrl.endsWith('-brightgreen')
+            ? 'green'
+            : ''
+      nodes.push(<span key={`sh-${key++}`} className={`review-comment-shield ${tone}`}>{alt}</span>)
+    } else if (match[3] && match[4]) {
+      nodes.push(<a key={`lk-${key++}`} href={match[4]} target="_blank" rel="noopener noreferrer">{match[3]}</a>)
+    } else if (match[5] !== undefined) {
+      nodes.push(<code key={`cd-${key++}`}>{match[5]}</code>)
+    } else if (match[6] !== undefined) {
+      nodes.push(<strong key={`st-${key++}`}>{match[6]}</strong>)
+    }
+    lastIndex = match.index + match[0].length
+  }
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex))
+  }
+  return nodes
+}
+
+function CommentBody({ body }: { body: string }) {
+  const parts: Array<{ content: string; kind: 'code' | 'text' }> = []
+  const fenceRe = /```[^\n]*\n([\s\S]*?)```/g
+  let cursor = 0
+  for (let match = fenceRe.exec(body); match !== null; match = fenceRe.exec(body)) {
+    if (match.index > cursor) parts.push({ kind: 'text', content: body.slice(cursor, match.index) })
+    parts.push({ kind: 'code', content: match[1] ?? '' })
+    cursor = match.index + match[0].length
+  }
+  if (cursor < body.length) parts.push({ kind: 'text', content: body.slice(cursor) })
+
+  const blocks: ReactNode[] = []
+  let key = 0
+  for (const part of parts) {
+    if (part.kind === 'code') {
+      blocks.push(<pre key={`pre-${key++}`}><code>{part.content.replace(/\n$/, '')}</code></pre>)
+      continue
+    }
+    const paragraphs = part.content.split(/\n{2,}/).map(chunk => chunk.trim()).filter(Boolean)
+    for (const para of paragraphs) {
+      const lines = para.split('\n')
+      if (lines.every(line => /^\s*[-*]\s+/.test(line))) {
+        blocks.push(
+          <ul key={`ul-${key++}`}>
+            {lines.map((line, idx) => (
+              <li key={idx}>{renderInlineMarkdown(line.replace(/^\s*[-*]\s+/, ''))}</li>
+            ))}
+          </ul>,
+        )
+      } else {
+        blocks.push(
+          <p key={`p-${key++}`}>
+            {lines.map((line, idx) => (
+              <Fragment key={idx}>
+                {idx > 0 ? '\n' : null}
+                {renderInlineMarkdown(line)}
+              </Fragment>
+            ))}
+          </p>,
+        )
+      }
+    }
+  }
+  return <div className="review-comment-body">{blocks.length ? blocks : <p>{body}</p>}</div>
+}
+
 function CommentThread({
   collapsed = false,
   comment,
   disabled,
   readOnly = false,
   replies = [],
+  showDiffContext,
+  onAiAction,
   onDelete,
+  onDeleteReply,
   onHoverChange,
+  onJumpToSourcePatchset,
+  onReply,
   onStatusChange,
 }: {
   collapsed?: boolean
@@ -1138,10 +1225,20 @@ function CommentThread({
   disabled: boolean
   readOnly?: boolean
   replies?: ReviewComment[]
-  onDelete: () => void
+  showDiffContext?: boolean
+  onAiAction?: (action: 'adopt' | 'ignore' | 'reject') => Promise<void>
+  onDelete?: () => void
+  onDeleteReply?: (reply: ReviewComment) => void
   onHoverChange?: (hovering: boolean) => void
-  onStatusChange: (status: 'open' | 'resolved') => void
+  onJumpToSourcePatchset?: (sha: string) => void
+  onReply?: (body: string) => Promise<void>
+  onStatusChange?: (status: 'open' | 'resolved') => void
 }) {
+  const [replyOpen, setReplyOpen] = useState(false)
+  const [replyText, setReplyText] = useState('')
+  const [replyPending, setReplyPending] = useState(false)
+  const [replyError, setReplyError] = useState('')
+  const [aiPending, setAiPending] = useState(false)
   const targetName = comment.side === 'right' ? 'Patchset' : comment.side === 'left' ? 'Base' : 'File'
   const status = comment.status || 'open'
   const targetLabel = comment.range
@@ -1150,6 +1247,39 @@ function CommentThread({
       : `${targetName} lines ${comment.range.start_line}–${comment.range.end_line}`
     : `${targetName} line ${comment.line}`
   const timeText = formatCommentTime(comment.createdAt)
+  const shouldShowDiffContext = (showDiffContext ?? Boolean(comment.outdated)) && Boolean(comment.diffContext)
+  const canDeleteRoot = !readOnly && comment.canDelete !== false && Boolean(onDelete)
+  const busy = disabled || replyPending || aiPending
+
+  const submitReply = async () => {
+    const trimmed = replyText.trim()
+    if (!trimmed || !onReply || replyPending) return
+    setReplyPending(true)
+    setReplyError('')
+    try {
+      await onReply(trimmed)
+      setReplyText('')
+      setReplyOpen(false)
+    } catch (error) {
+      setReplyError(error instanceof Error ? error.message : 'Reply failed')
+    } finally {
+      setReplyPending(false)
+    }
+  }
+
+  const triggerAiAction = async (action: 'adopt' | 'ignore' | 'reject') => {
+    if (!onAiAction || aiPending) return
+    setAiPending(true)
+    setReplyError('')
+    try {
+      await onAiAction(action)
+    } catch (error) {
+      setReplyError(error instanceof Error ? error.message : 'Action failed')
+    } finally {
+      setAiPending(false)
+    }
+  }
+
   const article = (
     <article
       tabIndex={-1}
@@ -1162,23 +1292,48 @@ function CommentThread({
           <span className="review-comment-meta">
             <span className="review-comment-author">{comment.author}</span>
             {comment.isAi ? <span className="review-comment-badge ai">AI</span> : null}
+            {comment.sourcePatchset ? <span className="review-comment-badge">{comment.sourcePatchset}</span> : null}
             {comment.outdated ? <span className="review-comment-badge outdated">Outdated</span> : null}
             {status === 'resolved' ? <span className="review-comment-badge resolved">Resolved</span> : null}
             <span className="review-comment-location">{targetLabel}</span>
             {timeText ? <span className="review-comment-time">{timeText}</span> : null}
+            {comment.outdated && comment.sourcePatchset && comment.sourcePatchsetSha && onJumpToSourcePatchset ? (
+              <button
+                type="button"
+                className="review-comment-jump-ps"
+                title={`Compare ${comment.sourcePatchset} against current Patchset to view this comment inline`}
+                onClick={() => onJumpToSourcePatchset(comment.sourcePatchsetSha!)}
+              >
+                View in {comment.sourcePatchset} →
+              </button>
+            ) : null}
           </span>
         ) : (
           <span>{comment.outdated ? `Outdated · ${targetLabel}` : targetLabel}</span>
         )}
         {!readOnly ? (
           <span className="review-comment-actions">
-            <button type="button" disabled={disabled} onClick={() => onStatusChange(status === 'resolved' ? 'open' : 'resolved')}>{status === 'resolved' ? 'REOPEN' : 'RESOLVE'}</button>
-            <button type="button" aria-label={`Delete comment on line ${comment.line}`} disabled={disabled} onClick={onDelete}><CloseGlyph /></button>
+            {comment.isAi && status !== 'resolved' && onAiAction ? (
+              <>
+                <button type="button" disabled={busy} onClick={() => void triggerAiAction('adopt')}>ADOPT</button>
+                <button type="button" disabled={busy} onClick={() => void triggerAiAction('ignore')}>IGNORE</button>
+                <button type="button" disabled={busy} onClick={() => void triggerAiAction('reject')}>REJECT</button>
+              </>
+            ) : null}
+            {onReply ? (
+              <button type="button" disabled={busy} onClick={() => { setReplyError(''); setReplyOpen(current => !current) }}>REPLY</button>
+            ) : null}
+            {onStatusChange ? (
+              <button type="button" disabled={busy} onClick={() => onStatusChange(status === 'resolved' ? 'open' : 'resolved')}>{status === 'resolved' ? 'REOPEN' : 'RESOLVE'}</button>
+            ) : null}
+            {canDeleteRoot ? (
+              <button type="button" className="review-comment-delete-btn" aria-label={`Delete comment on line ${comment.line}`} disabled={busy} onClick={onDelete}><CloseGlyph /></button>
+            ) : null}
           </span>
         ) : null}
       </header>
-      {comment.diffContext ? <pre className="review-comment-context">{comment.diffContext}</pre> : null}
-      <p>{comment.body}</p>
+      {shouldShowDiffContext ? <pre className="review-comment-context">{comment.diffContext}</pre> : null}
+      <CommentBody body={comment.body} />
       {replies.length > 0 ? (
         <div className="review-comment-replies">
           {replies.map(reply => {
@@ -1186,16 +1341,58 @@ function CommentThread({
             return (
               <div className="review-comment-reply" key={reply.id}>
                 <div className="review-comment-reply-header">
-                  {reply.author ? <span className="review-comment-author">{reply.author}</span> : null}
-                  {reply.isAi ? <span className="review-comment-badge ai">AI</span> : null}
-                  {replyTime ? <span className="review-comment-time">{replyTime}</span> : null}
+                  <span className="review-comment-reply-meta">
+                    {reply.author ? <span className="review-comment-author">{reply.author}</span> : null}
+                    {reply.isAi ? <span className="review-comment-badge ai">AI</span> : null}
+                    {replyTime ? <span className="review-comment-time">{replyTime}</span> : null}
+                  </span>
+                  {!readOnly && reply.canDelete === true && onDeleteReply ? (
+                    <button
+                      type="button"
+                      className="review-comment-reply-delete"
+                      aria-label="Delete reply"
+                      disabled={busy}
+                      onClick={() => onDeleteReply(reply)}
+                    >
+                      <CloseGlyph />
+                    </button>
+                  ) : null}
                 </div>
-                <p>{reply.body}</p>
+                <CommentBody body={reply.body} />
               </div>
             )
           })}
         </div>
       ) : null}
+      {replyOpen && onReply ? (
+        <form className="review-reply-form" onSubmit={event => { event.preventDefault(); void submitReply() }}>
+          <textarea
+            aria-label="Reply to comment"
+            autoFocus
+            disabled={replyPending}
+            maxLength={20000}
+            placeholder="Write a reply… (Cmd/Ctrl + Enter to send)"
+            value={replyText}
+            onChange={event => setReplyText(event.target.value)}
+            onKeyDown={event => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && !replyPending && replyText.trim()) {
+                event.preventDefault()
+                void submitReply()
+              } else if (event.key === 'Escape') {
+                setReplyOpen(false)
+              }
+            }}
+          />
+          <footer>
+            {replyError ? <span className="review-reply-form-error" role="alert">{replyError}</span> : null}
+            <span className="review-reply-form-actions">
+              <button type="button" disabled={replyPending} onClick={() => setReplyOpen(false)}>CANCEL</button>
+              <button type="submit" disabled={replyPending || !replyText.trim()}>{replyPending ? 'SENDING…' : 'REPLY'}</button>
+            </span>
+          </footer>
+        </form>
+      ) : null}
+      {!replyOpen && replyError ? <div className="review-reply-form"><span className="review-reply-form-error" role="alert">{replyError}</span></div> : null}
     </article>
   )
   if (!collapsed) return article
@@ -1661,10 +1858,11 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       }
       if (effect.type === 'save-comment') {
         const effectReviewId = effect.reviewId ?? reviewId
+        const effectBase = reviewStateRef.current.patchRange.basePatchset
         const saveCommentFn = adapterRef.current.saveComment
         if (!saveCommentFn) continue
-        void saveCommentFn(effectReviewId, effect.comment)
-          .then(() => {
+        void saveCommentFn(effectReviewId, effect.comment, { base: effectBase, head: effect.comment.patchset })
+          .then(saved => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             applyReviewAction({
               id: effect.comment.id,
@@ -1673,10 +1871,18 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               ...(effect.reviewId ? { reviewId: effect.reviewId } : {}),
               type: 'commit-comment',
             })
+            if (saved && saved.id && saved.id !== effect.comment.id) {
+              void adapterRef.current.loadComments(effectReviewId, effect.comment.patchset, effectBase)
+                .then(comments => {
+                  if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
+                  applyReviewAction({ comments, patchset: effect.comment.patchset, reviewId: effectReviewId, type: 'hydrate-comments' })
+                })
+                .catch(() => {})
+            }
           })
           .catch(async error => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
-            const comments = await adapterRef.current.loadComments(effectReviewId, effect.comment.patchset).catch(() => null)
+            const comments = await adapterRef.current.loadComments(effectReviewId, effect.comment.patchset, effectBase).catch(() => null)
             if (!comments) {
               if (reviewRequestIdentityRef.current === effectRequestIdentity) {
                 uncertainCommentRef.current = effect.comment.id
@@ -1698,6 +1904,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       }
       if (effect.type === 'delete-comment') {
         const effectReviewId = effect.reviewId ?? reviewId
+        const effectBase = reviewStateRef.current.patchRange.basePatchset
         const deleteCommentFn = adapterRef.current.deleteComment
         if (!deleteCommentFn) continue
         void deleteCommentFn(effectReviewId, effect.comment.patchset, effect.comment.id)
@@ -1713,7 +1920,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
           })
           .catch(async error => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
-            const comments = await adapterRef.current.loadComments(effectReviewId, effect.comment.patchset)
+            const comments = await adapterRef.current.loadComments(effectReviewId, effect.comment.patchset, effectBase)
               .catch(() => [...reviewStateRef.current.comments, effect.comment])
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             applyReviewAction({
@@ -1986,7 +2193,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       .catch(error => { if (active) setReviewStatusError(`Could not load Reviewed: ${error instanceof Error ? error.message : 'request failed'}`) })
     setCommentsLoadState('loading')
     const uncertainCommentAtRead = uncertainCommentRef.current
-    void adapterRef.current.loadComments(reviewId, patchset)
+    void adapterRef.current.loadComments(reviewId, patchset, basePatch)
       .then(loadedComments => {
         if (!active || reviewRequestIdentityRef.current !== requestIdentity) return
         setReviewCommentError('')
@@ -2024,7 +2231,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       })
       .catch(error => { if (active) { setCommentsLoadState('error'); setReviewCommentError(`Could not load comments: ${error instanceof Error ? error.message : 'request failed'}`) } })
     return () => { active = false }
-  }, [patchset, readOnlyComments, reviewId, stateRetry])
+  }, [basePatch, patchset, readOnlyComments, reviewId, stateRetry])
 
   useEffect(() => {
     if (!CSS.highlights || typeof Highlight === 'undefined') return
@@ -2287,18 +2494,44 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       type: 'save-comment',
     })
   }
+  const reloadAuthoritativeComments = (targetPatchset: string) => {
+    if (!reviewId) return Promise.resolve()
+    const requestIdentity = reviewRequestIdentityRef.current
+    const currentBase = reviewStateRef.current.patchRange.basePatchset
+    return adapterRef.current.loadComments(reviewId, targetPatchset, currentBase)
+      .then(comments => {
+        if (reviewRequestIdentityRef.current !== requestIdentity) return
+        applyReviewAction({ comments, patchset: targetPatchset, reviewId, type: 'hydrate-comments' })
+      })
+  }
   const changeCommentStatus = (comment: ReviewComment, status: 'open' | 'resolved') => {
     if (readOnlyComments || !reviewId || !adapterRef.current.updateCommentStatus) return
     const requestIdentity = reviewRequestIdentityRef.current
     void adapterRef.current.updateCommentStatus(reviewId, comment.patchset, comment.id, status)
-      .then(() => adapterRef.current.loadComments(reviewId, comment.patchset))
-      .then(comments => {
-        if (reviewRequestIdentityRef.current !== requestIdentity) return
-        applyReviewAction({ comments, patchset: comment.patchset, reviewId, type: 'hydrate-comments' })
-      })
+      .then(() => reloadAuthoritativeComments(comment.patchset))
       .catch(error => {
         if (reviewRequestIdentityRef.current !== requestIdentity) return
         setReviewCommentError(error instanceof Error ? error.message : 'review comment status failed')
+      })
+  }
+  const replyToThread = async (parentComment: ReviewComment, body: string) => {
+    if (readOnlyComments || !reviewId || !adapterRef.current.replyToComment) return
+    await adapterRef.current.replyToComment(reviewId, parentComment, body)
+    await reloadAuthoritativeComments(parentComment.patchset)
+  }
+  const triageAiThread = async (comment: ReviewComment, action: 'adopt' | 'ignore' | 'reject') => {
+    if (readOnlyComments || !reviewId || !adapterRef.current.triageAiComment) return
+    await adapterRef.current.triageAiComment(reviewId, comment, action)
+    await reloadAuthoritativeComments(comment.patchset)
+  }
+  const deleteReplyComment = (reply: ReviewComment) => {
+    if (readOnlyComments || !reviewId || !adapterRef.current.deleteComment) return
+    const requestIdentity = reviewRequestIdentityRef.current
+    void adapterRef.current.deleteComment(reviewId, reply.patchset, reply.id)
+      .then(() => reloadAuthoritativeComments(reply.patchset))
+      .catch(error => {
+        if (reviewRequestIdentityRef.current !== requestIdentity) return
+        setReviewCommentError(error instanceof Error ? error.message : 'Could not delete reply')
       })
   }
   const setSessionRequest = (revision: ReviewSessionRevision, view: 'final' | 'fixes', sourceId = capturedSourceId) => {
@@ -2459,10 +2692,37 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   }
   const navigateContent = (kind: 'hunk' | 'comment', direction: 'next' | 'previous') => {
     const queryRoot = rootRef.current ?? document
-    const elements = Array.from(queryRoot.querySelectorAll<HTMLElement>(kind === 'hunk' ? '[data-review-hunk]' : '.review-comment-thread'))
-    const target = direction === 'next' ? elements.find(element => element.getBoundingClientRect().top > 60)
-      : elements.reverse().find(element => element.getBoundingClientRect().top < 0)
-    target?.scrollIntoView({ block: 'start' })
+    const selector = kind === 'hunk' ? '[data-review-hunk]' : '.review-comment-thread'
+    const allElements = Array.from(queryRoot.querySelectorAll<HTMLElement>(selector))
+    const visible = allElements.filter(element => {
+      if (element.offsetParent === null) return false
+      const rect = element.getBoundingClientRect()
+      return rect.height > 0 && rect.width > 0
+    })
+    let target = direction === 'next'
+      ? visible.find(element => element.getBoundingClientRect().top > 72) ?? visible[0]
+      : [...visible].reverse().find(element => element.getBoundingClientRect().top < -4) ?? visible[visible.length - 1]
+    if (!target && kind === 'comment') {
+      const collapsedDisclosure = queryRoot.querySelector<HTMLDetailsElement>('.review-outdated-disclosure.unresolved, .review-outdated-disclosure')
+      if (collapsedDisclosure) {
+        collapsedDisclosure.open = true
+        target = collapsedDisclosure.querySelector<HTMLElement>('.review-comment-thread') ?? collapsedDisclosure
+      }
+    }
+    if (!target && kind === 'comment') {
+      const commentedFile = displayFiles.find(file => (
+        !expandedPaths.has(file.path)
+        && commentsForFilePaths(reviewStateRef.current, reviewFileRowModel(reviewStateRef.current, file).commentPaths).length > 0
+      ))
+      if (commentedFile) {
+        applyReviewAction({ path: commentedFile.path, type: 'toggle-file-expanded' })
+        const row = Array.from(queryRoot.querySelectorAll<HTMLElement>('.review-file-change'))
+          .find(item => item.dataset.filePath === commentedFile.path)
+        row?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+      return
+    }
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     target?.focus({ preventScroll: true })
   }
   const workingCopyScope = reviewScope
@@ -2515,9 +2775,14 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         : 'No changed files in this range.'
   const reviewLoadLabel = routeTargetError ? 'Could not load review target' : gitRange ? 'Could not load git range' : 'Could not load working copy'
   const allCommentThreads = groupCommentThreads(reviewState.comments)
-  const activeThreadCount = allCommentThreads.filter(thread => !thread.root.outdated && (!thread.root.status || thread.root.status === 'open')).length
-  const inactiveThreadCount = allCommentThreads.length - activeThreadCount
+  const totalOpenThreadCount = allCommentThreads.filter(thread => !thread.root.status || thread.root.status === 'open').length
+  const openOutdatedThreadCount = allCommentThreads.filter(thread => thread.root.outdated && (!thread.root.status || thread.root.status === 'open')).length
+  const resolvedThreadCount = allCommentThreads.filter(thread => thread.root.status === 'resolved').length
+  const inactiveThreadCount = openOutdatedThreadCount + resolvedThreadCount
   const hideInactiveThreads = collapseInactiveComments && !showInactiveComments
+  const jumpToSourcePatchset = props.endpointOptions && endpointRequest
+    ? (sha: string) => selectEndpoint('base', sha)
+    : undefined
 
   return (
     <main
@@ -2699,13 +2964,13 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             {' · '}
             {commentsLoadState === 'loaded'
               ? collapseInactiveComments
-                ? `${activeThreadCount} open${inactiveThreadCount ? ` · ${inactiveThreadCount} archived` : ''}`
+                ? `${totalOpenThreadCount} open${openOutdatedThreadCount ? ` (${openOutdatedThreadCount} outdated)` : ''}${resolvedThreadCount ? ` · ${resolvedThreadCount} resolved` : ''}`
                 : `${reviewState.comments.filter(comment => !comment.status || comment.status === 'open').length} unresolved`
               : commentsLoadState === 'loading' ? 'Comments loading…' : 'Comments unavailable'}
           </span>
           {collapseInactiveComments && inactiveThreadCount > 0 ? (
             <button type="button" className="code-content-toolbar-text" onClick={() => setShowInactiveComments(current => !current)}>
-              {showInactiveComments ? 'HIDE ARCHIVED' : `SHOW ARCHIVED (${inactiveThreadCount})`}
+              {showInactiveComments ? 'HIDE ARCHIVED' : `SHOW ALL (${inactiveThreadCount})`}
             </button>
           ) : null}
           <button type="button" className="code-content-toolbar-text" disabled={!previousFile} onClick={() => navigateFile('previous')} title="Previous file ([)">PREVIOUS FILE</button>
@@ -2745,10 +3010,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             const fileComments = commentsForFilePaths(reviewState, rowModel.commentPaths)
             const fileThreads = groupCommentThreads(fileComments)
             const openCommentsCount = collapseInactiveComments
-              ? fileThreads.filter(thread => !thread.root.outdated && (!thread.root.status || thread.root.status === 'open')).length
+              ? fileThreads.filter(thread => !thread.root.status || thread.root.status === 'open').length
               : fileComments.filter(comment => !comment.status || comment.status === 'open').length
-            const archivedCommentsCount = fileThreads.length - openCommentsCount
+            const fileResolvedCount = fileThreads.filter(thread => thread.root.status === 'resolved').length
             const outdatedThreads = fileThreads.filter(thread => thread.root.outdated || (reviewSessionActive && reviewView === 'fixes' && thread.root.side === 'left'))
+            const openOutdatedThreads = outdatedThreads.filter(thread => !thread.root.status || thread.root.status === 'open')
+            const resolvedOutdatedThreads = outdatedThreads.filter(thread => thread.root.status === 'resolved')
             const renderedLines = (embedded || file.kind === 'unmodified')
               ? renderedLineSetForFile(file, `${reviewId}:${patchset}`, contextGapExpansions)
               : null
@@ -2766,9 +3033,36 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               : []
             const offHunkActiveThreads = offHunkThreads.filter(thread => !thread.root.status || thread.root.status === 'open')
             const offHunkResolvedThreads = offHunkThreads.filter(thread => thread.root.status === 'resolved')
-            const collapsedTopThreads = hideInactiveThreads
-              ? [...outdatedThreads, ...offHunkResolvedThreads]
-              : outdatedThreads
+            const resolvedTopThreads = [...resolvedOutdatedThreads, ...offHunkResolvedThreads]
+            const hasTopCollapsedSections = openOutdatedThreads.length > 0 || resolvedTopThreads.length > 0
+            const commonOutdatedSource = (() => {
+              const first = openOutdatedThreads.find(t => t.root.sourcePatchset && t.root.sourcePatchsetSha)
+              if (!first) return null
+              const ps = first.root.sourcePatchset!
+              const sha = first.root.sourcePatchsetSha!
+              if (openOutdatedThreads.every(t => !t.root.sourcePatchsetSha || t.root.sourcePatchsetSha === sha)) {
+                return { ps, sha }
+              }
+              return null
+            })()
+            const renderThreadCard = (thread: GroupedCommentThread, { collapsed = false, showDiffContext = false }: { collapsed?: boolean; showDiffContext?: boolean } = {}) => (
+              <CommentThread
+                collapsed={collapsed}
+                comment={thread.root}
+                disabled={commentMutationPending}
+                key={thread.root.id}
+                readOnly={readOnlyComments}
+                replies={thread.replies}
+                showDiffContext={showDiffContext}
+                onAiAction={adapter.triageAiComment ? action => triageAiThread(thread.root, action) : undefined}
+                onDelete={adapter.deleteComment ? () => applyReviewAction({ id: thread.root.id, type: 'delete-comment' }) : undefined}
+                onDeleteReply={adapter.deleteComment ? reply => deleteReplyComment(reply) : undefined}
+                onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
+                onJumpToSourcePatchset={jumpToSourcePatchset}
+                onReply={adapter.replyToComment ? body => replyToThread(thread.root, body) : undefined}
+                onStatusChange={adapter.updateCommentStatus ? status => changeCommentStatus(thread.root, status) : undefined}
+              />
+            )
             const syncSelectionOverlay = (diffCode: HTMLElement) => {
               if (readOnlyComments) return
               const inlineDiff = diffCode.closest<HTMLElement>('.review-inline-diff')
@@ -2815,19 +3109,10 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                       onSave={saveComment}
                     />
                   ) : null}
-                  {lineThreads.map(thread => (
-                    <CommentThread
-                      collapsed={hideInactiveThreads && thread.root.status === 'resolved'}
-                      comment={thread.root}
-                      disabled={commentMutationPending}
-                      key={thread.root.id}
-                      readOnly={readOnlyComments}
-                      replies={thread.replies}
-                      onDelete={() => applyReviewAction({ id: thread.root.id, type: 'delete-comment' })}
-                      onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
-                      onStatusChange={status => changeCommentStatus(thread.root, status)}
-                    />
-                  ))}
+                  {lineThreads.map(thread => renderThreadCard(thread, {
+                    collapsed: hideInactiveThreads && thread.root.status === 'resolved',
+                    showDiffContext: false,
+                  }))}
                 </div>
               )
             }
@@ -2912,12 +3197,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                       </span>
                       {file.previousPath ? <ReviewPath path={file.previousPath} previous /> : null}
                     </div>
-                    <span className="review-file-comments-col" title={fileComments.length ? (collapseInactiveComments ? `${openCommentsCount} open · ${archivedCommentsCount} outdated/resolved` : `${openCommentsCount} unresolved · ${fileComments.length} comments`) : undefined}>
+                    <span className="review-file-comments-col" title={fileComments.length ? (collapseInactiveComments ? `${openCommentsCount} open${openOutdatedThreads.length ? ` (${openOutdatedThreads.length} outdated)` : ''}${fileResolvedCount ? ` · ${fileResolvedCount} resolved` : ''}` : `${openCommentsCount} unresolved · ${fileComments.length} comments`) : undefined}>
                       {fileComments.length ? (
                         <span className="review-file-metadata">
                           <span className="review-file-comments-full">
                             {collapseInactiveComments
-                              ? `${openCommentsCount ? `${openCommentsCount} open` : ''}${openCommentsCount && archivedCommentsCount ? ' · ' : ''}${archivedCommentsCount ? `${archivedCommentsCount} archived` : ''}`
+                              ? `${openCommentsCount ? `${openCommentsCount} open` : ''}${openCommentsCount && fileResolvedCount ? ' · ' : ''}${fileResolvedCount ? `${fileResolvedCount} resolved` : ''}`
                               : `${openCommentsCount ? `${openCommentsCount} unresolved · ` : ''}${fileComments.length} ${fileComments.length === 1 ? 'comment' : 'comments'}`}
                           </span>
                           <span className="review-file-comments-compact" aria-hidden="true">
@@ -2938,56 +3223,56 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                     <section className={`review-inline-diff ${effectiveDiffMode} ${fitDiffToScreen ? 'fit-to-screen' : ''}`} aria-label={`Diff for ${file.path}`}>
                       {offHunkActiveThreads.length ? <div className="review-offhunk-comments">
                         <span className="review-offhunk-label">Comments outside current diff hunks ({offHunkActiveThreads.length})</span>
-                        {offHunkActiveThreads.map(thread => <CommentThread
-                          comment={thread.root}
-                          disabled={commentMutationPending}
-                          key={thread.root.id}
-                          readOnly={readOnlyComments}
-                          replies={thread.replies}
-                          onDelete={() => applyReviewAction({ id: thread.root.id, type: 'delete-comment' })}
-                          onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
-                          onStatusChange={status => changeCommentStatus(thread.root, status)}
-                        />)}
+                        {offHunkActiveThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
                       </div> : null}
-                      {collapsedTopThreads.length ? <div className={`review-outdated-comments${collapseInactiveComments ? '' : ' expanded-legacy'}`}>
+                      {hasTopCollapsedSections ? <div className={`review-outdated-comments${collapseInactiveComments ? '' : ' expanded-legacy'}`}>
                         {hideInactiveThreads ? (
-                          <details className="review-outdated-disclosure">
-                            <summary>
-                              <ChevronRightGlyph />
-                              <span>
-                                {outdatedThreads.length && offHunkResolvedThreads.length
-                                  ? `${outdatedThreads.length} outdated · ${offHunkResolvedThreads.length} resolved`
-                                  : outdatedThreads.length
-                                    ? `${outdatedThreads.length} outdated ${outdatedThreads.length === 1 ? 'thread' : 'threads'}`
-                                    : `${offHunkResolvedThreads.length} resolved ${offHunkResolvedThreads.length === 1 ? 'thread' : 'threads'}`}
-                              </span>
-                            </summary>
-                            <div className="review-outdated-disclosure-list">
-                              {collapsedTopThreads.map(thread => <CommentThread
-                                comment={thread.root}
-                                disabled={commentMutationPending}
-                                key={thread.root.id}
-                                readOnly={readOnlyComments}
-                                replies={thread.replies}
-                                onDelete={() => applyReviewAction({ id: thread.root.id, type: 'delete-comment' })}
-                                onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
-                                onStatusChange={status => changeCommentStatus(thread.root, status)}
-                              />)}
-                            </div>
-                          </details>
+                          <>
+                            {openOutdatedThreads.length ? (
+                              <details className="review-outdated-disclosure unresolved">
+                                <summary>
+                                  <ChevronRightGlyph />
+                                  <span>
+                                    {openOutdatedThreads.length} unresolved outdated {openOutdatedThreads.length === 1 ? 'thread' : 'threads'}
+                                    {commonOutdatedSource ? ` (${commonOutdatedSource.ps})` : ''}
+                                  </span>
+                                  {commonOutdatedSource && jumpToSourcePatchset ? (
+                                    <button
+                                      type="button"
+                                      className="review-comment-jump-ps"
+                                      onClick={event => {
+                                        event.preventDefault()
+                                        event.stopPropagation()
+                                        jumpToSourcePatchset(commonOutdatedSource.sha)
+                                      }}
+                                    >
+                                      View inline in {commonOutdatedSource.ps} →
+                                    </button>
+                                  ) : null}
+                                </summary>
+                                <div className="review-outdated-disclosure-list">
+                                  {openOutdatedThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
+                                </div>
+                              </details>
+                            ) : null}
+                            {resolvedTopThreads.length ? (
+                              <details className="review-outdated-disclosure resolved">
+                                <summary>
+                                  <ChevronRightGlyph />
+                                  <span>
+                                    {resolvedTopThreads.length} resolved {resolvedTopThreads.length === 1 ? 'thread' : 'threads'}
+                                  </span>
+                                </summary>
+                                <div className="review-outdated-disclosure-list">
+                                  {resolvedTopThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
+                                </div>
+                              </details>
+                            ) : null}
+                          </>
                         ) : (
                           <>
                             {reviewView === 'fixes' && outdatedThreads.some(thread => thread.root.side === 'left') ? <p>Comments on the original base (see Final change)</p> : null}
-                            {[...outdatedThreads, ...(!hideInactiveThreads ? offHunkResolvedThreads : [])].map(thread => <CommentThread
-                              comment={thread.root}
-                              disabled={commentMutationPending}
-                              key={thread.root.id}
-                              readOnly={readOnlyComments}
-                              replies={thread.replies}
-                              onDelete={() => applyReviewAction({ id: thread.root.id, type: 'delete-comment' })}
-                              onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
-                              onStatusChange={status => changeCommentStatus(thread.root, status)}
-                            />)}
+                            {[...openOutdatedThreads, ...resolvedTopThreads].map(thread => renderThreadCard(thread, { showDiffContext: true }))}
                           </>
                         )}
                       </div> : null}
