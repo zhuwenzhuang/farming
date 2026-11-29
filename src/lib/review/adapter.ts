@@ -26,10 +26,15 @@ import type { ReviewComment, ReviewFile } from './state'
 
 export type ReviewEndpointChoice = {
   badge?: string
+  baseRevision?: string
   detail?: string
+  group?: string
   id: string
+  isBase?: boolean
   label: string
+  meta?: string
   revision: string
+  shortLabel?: string
 }
 
 export type ReviewComparisonPreset = {

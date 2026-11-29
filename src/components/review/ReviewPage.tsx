@@ -2633,10 +2633,18 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const endpointRequest = reviewRequestBase?.source === 'git-range' && reviewRequestBase.root
     ? { ...reviewRequestBase, root: reviewRequestBase.root }
     : null
-  const endpointLabel = (side: 'base' | 'head') => {
+  const hasEndpointOptions = Boolean(props.endpointOptions?.base?.length || props.endpointOptions?.head?.length)
+  const endpointLabel = (side: 'base' | 'head', compact = false) => {
     const revision = endpointRequest?.[side] ?? ''
     const customOption = props.endpointOptions?.[side]?.find(option => option.revision === revision)
-    if (customOption) return customOption.label
+    if (customOption) return compact ? (customOption.shortLabel || customOption.label) : customOption.label
+    if (side === 'base' && hasEndpointOptions) {
+      const headChoice = props.endpointOptions?.head?.find(option => option.revision === endpointRequest?.head)
+      if (headChoice?.baseRevision && headChoice.baseRevision === revision) {
+        const baseChoice = props.endpointOptions?.base?.find(option => option.isBase)
+        return compact ? (baseChoice?.shortLabel || 'Base') : (baseChoice?.label || `Base · ${revision.slice(0, 8)}`)
+      }
+    }
     if (side === 'head' && reviewSessionActive && reviewSessionRevision) {
       const source = capturedSourceId === 'agent-changes' ? 'Agent changes' : 'working tree'
       return `Captured ${source} · Revision ${reviewSessionRevision.number} · ${revision.slice(0, 12)}`
@@ -2646,15 +2654,57 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     if ((side === 'head' && comparisonSourceId === 'staged') || (side === 'base' && comparisonSourceId === 'unstaged')) {
       return `Index snapshot · ${revision.slice(0, 12)}`
     }
-    return `Revision · ${revision.slice(0, 12)}`
+    return compact ? revision.slice(0, 8) : `Revision · ${revision.slice(0, 12)}`
   }
   const selectEndpoint = (side: 'base' | 'head', revision: string) => {
-    if (!endpointRequest || revision === endpointRequest[side]) return
+    if (!endpointRequest) return
+    const baseOptions = props.endpointOptions?.base ?? []
+    const headOptions = props.endpointOptions?.head ?? []
+    const defaultBaseOption = baseOptions.find(option => option.isBase) ?? baseOptions[0]
+    const currentHeadOption = headOptions.find(option => option.revision === endpointRequest.head)
+    let nextBase = side === 'base' ? revision : endpointRequest.base
+    let nextHead = side === 'head' ? revision : endpointRequest.head
+
+    if (side === 'head') {
+      const nextHeadOption = headOptions.find(option => option.revision === revision)
+      const wasComparingAgainstBase = Boolean(
+        (defaultBaseOption && endpointRequest.base === defaultBaseOption.revision)
+        || (currentHeadOption?.baseRevision && endpointRequest.base === currentHeadOption.baseRevision),
+      )
+      if (wasComparingAgainstBase && nextHeadOption?.baseRevision) {
+        nextBase = nextHeadOption.baseRevision
+      }
+      if (nextBase === nextHead) {
+        if (nextHeadOption?.baseRevision && nextHeadOption.baseRevision !== nextHead) {
+          nextBase = nextHeadOption.baseRevision
+        } else if (defaultBaseOption && defaultBaseOption.revision !== nextHead) {
+          nextBase = defaultBaseOption.revision
+        } else if (endpointRequest.head !== nextHead) {
+          nextBase = endpointRequest.head
+        }
+      }
+    } else {
+      const pickedOption = baseOptions.find(option => option.revision === revision)
+      if (pickedOption?.isBase && currentHeadOption?.baseRevision) {
+        nextBase = currentHeadOption.baseRevision
+      }
+      if (nextBase === nextHead) {
+        const alternateHead = headOptions.find(option => option.revision !== nextBase)
+        if (alternateHead) {
+          nextHead = alternateHead.revision
+        } else if (endpointRequest.base !== nextBase) {
+          nextHead = endpointRequest.base
+        }
+      }
+    }
+
+    if (nextBase === endpointRequest.base && nextHead === endpointRequest.head) return
+    const matchedPreset = props.comparisonPresets?.find(p => p.base === nextBase && p.head === nextHead)
     selectComparisonSource({
-      base: side === 'base' ? revision : endpointRequest.base,
-      head: side === 'head' ? revision : endpointRequest.head,
-      id: 'custom-range',
-      label: 'Custom comparison',
+      base: nextBase,
+      head: nextHead,
+      id: matchedPreset?.id ?? 'custom-range',
+      label: matchedPreset?.label ?? 'Custom comparison',
     }, endpointRequest.root)
   }
   const refreshCapturedReview = () => {
@@ -2831,61 +2881,112 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       <section className="review-files" aria-label="Changed files">
         <header className="review-files-toolbar">
           <div className="review-patch-info">
-            <div className="review-source-control" ref={comparisonSourceRef}>
-              <button type="button" className="review-source-trigger" aria-expanded={showComparisonSources} disabled={capturePending} onClick={openComparisonSources}>
-                <strong>{comparisonSourceLabel}</strong><ChevronDownGlyph />
-              </button>
-              {showComparisonSources ? <div className="code-menu-surface code-menu-list review-source-menu" role="menu" aria-label="Compare changes from">
-                {hasComparisonPresets ? (
-                  props.comparisonPresets!.map(preset => (
+            {hasEndpointOptions && endpointRequest ? (
+              <div className="review-gerrit-range" role="group" aria-label="Patch set and commit comparison">
+                <ReviewEndpointPicker
+                  compact
+                  disabled={capturePending}
+                  label={endpointLabel('base', true)}
+                  loadComparisonSourcesFn={adapter.loadComparisonSources}
+                  nameLabel="Base (left)"
+                  options={props.endpointOptions?.base}
+                  otherRevision={endpointRequest.head}
+                  revision={endpointRequest.base}
+                  root={endpointRequest.root}
+                  side="base"
+                  onSelect={revision => selectEndpoint('base', revision)}
+                />
+                <span className="review-gerrit-arrow" aria-hidden="true">→</span>
+                <ReviewEndpointPicker
+                  compact
+                  disabled={capturePending}
+                  label={endpointLabel('head', true)}
+                  loadComparisonSourcesFn={adapter.loadComparisonSources}
+                  nameLabel="Patchset (right)"
+                  options={props.endpointOptions?.head}
+                  otherRevision={endpointRequest.base}
+                  revision={endpointRequest.head}
+                  root={endpointRequest.root}
+                  side="head"
+                  onSelect={revision => selectEndpoint('head', revision)}
+                />
+              </div>
+            ) : (
+              <div className="review-source-control" ref={comparisonSourceRef}>
+                <button type="button" className="review-source-trigger" aria-expanded={showComparisonSources} disabled={capturePending} onClick={openComparisonSources}>
+                  <strong>{comparisonSourceLabel}</strong><ChevronDownGlyph />
+                </button>
+                {showComparisonSources ? <div className="code-menu-surface code-menu-list review-source-menu" role="menu" aria-label="Compare changes from">
+                  {hasComparisonPresets ? (
+                    props.comparisonPresets!.map(preset => (
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        key={preset.id}
+                        title={preset.detail ? `${preset.label}\n${preset.detail}` : preset.label}
+                        aria-checked={selectedPreset?.id === preset.id}
+                        onClick={() => selectComparisonPreset(preset)}
+                      >
+                        <span>{preset.label}</span>{selectedPreset?.id === preset.id ? <CheckGlyph /> : null}
+                      </button>
+                    ))
+                  ) : (
+                    <>
+                      {comparisonSourcesPending ? <p>Loading comparisons…</p> : null}
+                      {comparisonSourceError ? <p className="error">{comparisonSourceError}</p> : null}
+                      {comparisonSources ? <>
+                        {comparisonSources.staged.unavailableReason ? <p role="status">{comparisonSources.staged.unavailableReason}</p> : null}
+                        <button type="button" role="menuitemradio" aria-checked={!reviewSessionActive && comparisonSourceId === 'unstaged'} disabled={!comparisonSources.unstaged.available} onClick={() => selectComparisonSource(comparisonSources.unstaged)}>
+                          <span>Unstaged</span>{!reviewSessionActive && comparisonSourceId === 'unstaged' ? <CheckGlyph /> : null}
+                        </button>
+                        <button type="button" role="menuitemradio" aria-checked={comparisonSourceId === 'staged'} disabled={!comparisonSources.staged.available} onClick={() => selectComparisonSource(comparisonSources.staged)}>
+                          <span>Staged</span>{comparisonSourceId === 'staged' ? <CheckGlyph /> : null}
+                        </button>
+                        <details className="review-source-submenu">
+                          <summary>Commit <ChevronRightGlyph /></summary>
+                          <div tabIndex={0} aria-label="Commit comparisons">{comparisonSources.commits.length ? comparisonSources.commits.map(source => (
+                            <button type="button" role="menuitemradio" title={source.label} aria-checked={comparisonSourceId === source.id} key={source.id} onClick={() => selectComparisonSource(source)}>
+                              <span>{source.label}</span>{comparisonSourceId === source.id ? <CheckGlyph /> : null}
+                            </button>
+                          )) : <p>No commits available</p>}</div>
+                        </details>
+                        <details className="review-source-submenu">
+                          <summary>Branch <ChevronRightGlyph /></summary>
+                          <div tabIndex={0} aria-label="Branch comparisons">{comparisonSources.branches.length ? comparisonSources.branches.map(source => (
+                            <button type="button" role="menuitemradio" title={source.label} aria-checked={comparisonSourceId === source.id} key={source.id} onClick={() => selectComparisonSource(source)}>
+                              <span>{source.label}</span>{comparisonSourceId === source.id ? <CheckGlyph /> : null}
+                            </button>
+                          )) : <p>No other branches</p>}</div>
+                        </details>
+                        {reviewSessionRevision ? <button type="button" role="menuitemradio" aria-checked={reviewSessionActive} onClick={() => setSessionRequest(reviewSessionRevision, reviewView)}>
+                          <span>Captured · {comparisonLabel(capturedSourceId)}</span>{reviewSessionActive ? <CheckGlyph /> : null}
+                        </button> : null}
+                      </> : null}
+                    </>
+                  )}
+                </div> : null}
+              </div>
+            )}
+            <span className="review-total-stats"><b>+{totalAdded}</b><i>−{totalRemoved}</i></span>
+            {hasEndpointOptions && hasComparisonPresets && endpointRequest ? (
+              <div className="review-quick-presets" role="group" aria-label="Quick comparison shortcuts">
+                {props.comparisonPresets!
+                  .filter(preset => !(preset.base === endpointRequest.base && preset.head === endpointRequest.head))
+                  .slice(0, 2)
+                  .map(preset => (
                     <button
                       type="button"
-                      role="menuitemradio"
                       key={preset.id}
+                      className="review-quick-preset-btn"
                       title={preset.detail ? `${preset.label}\n${preset.detail}` : preset.label}
-                      aria-checked={selectedPreset?.id === preset.id}
+                      disabled={capturePending}
                       onClick={() => selectComparisonPreset(preset)}
                     >
-                      <span>{preset.label}</span>{selectedPreset?.id === preset.id ? <CheckGlyph /> : null}
+                      {preset.label}
                     </button>
-                  ))
-                ) : (
-                  <>
-                    {comparisonSourcesPending ? <p>Loading comparisons…</p> : null}
-                    {comparisonSourceError ? <p className="error">{comparisonSourceError}</p> : null}
-                    {comparisonSources ? <>
-                      {comparisonSources.staged.unavailableReason ? <p role="status">{comparisonSources.staged.unavailableReason}</p> : null}
-                      <button type="button" role="menuitemradio" aria-checked={!reviewSessionActive && comparisonSourceId === 'unstaged'} disabled={!comparisonSources.unstaged.available} onClick={() => selectComparisonSource(comparisonSources.unstaged)}>
-                        <span>Unstaged</span>{!reviewSessionActive && comparisonSourceId === 'unstaged' ? <CheckGlyph /> : null}
-                      </button>
-                      <button type="button" role="menuitemradio" aria-checked={comparisonSourceId === 'staged'} disabled={!comparisonSources.staged.available} onClick={() => selectComparisonSource(comparisonSources.staged)}>
-                        <span>Staged</span>{comparisonSourceId === 'staged' ? <CheckGlyph /> : null}
-                      </button>
-                      <details className="review-source-submenu">
-                        <summary>Commit <ChevronRightGlyph /></summary>
-                        <div tabIndex={0} aria-label="Commit comparisons">{comparisonSources.commits.length ? comparisonSources.commits.map(source => (
-                          <button type="button" role="menuitemradio" title={source.label} aria-checked={comparisonSourceId === source.id} key={source.id} onClick={() => selectComparisonSource(source)}>
-                            <span>{source.label}</span>{comparisonSourceId === source.id ? <CheckGlyph /> : null}
-                          </button>
-                        )) : <p>No commits available</p>}</div>
-                      </details>
-                      <details className="review-source-submenu">
-                        <summary>Branch <ChevronRightGlyph /></summary>
-                        <div tabIndex={0} aria-label="Branch comparisons">{comparisonSources.branches.length ? comparisonSources.branches.map(source => (
-                          <button type="button" role="menuitemradio" title={source.label} aria-checked={comparisonSourceId === source.id} key={source.id} onClick={() => selectComparisonSource(source)}>
-                            <span>{source.label}</span>{comparisonSourceId === source.id ? <CheckGlyph /> : null}
-                          </button>
-                        )) : <p>No other branches</p>}</div>
-                      </details>
-                      {reviewSessionRevision ? <button type="button" role="menuitemradio" aria-checked={reviewSessionActive} onClick={() => setSessionRequest(reviewSessionRevision, reviewView)}>
-                        <span>Captured · {comparisonLabel(capturedSourceId)}</span>{reviewSessionActive ? <CheckGlyph /> : null}
-                      </button> : null}
-                    </> : null}
-                  </>
-                )}
-              </div> : null}
-            </div>
-            <span className="review-total-stats"><b>+{totalAdded}</b><i>−{totalRemoved}</i></span>
+                  ))}
+              </div>
+            ) : null}
             {!externalReview ? <>
               <CodeSelect
                 density="toolbar"
@@ -2929,7 +3030,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
           </div>
         </header>
         {reviewStatusError || reviewCommentError ? <div className="review-review-error code-content-toolbar" role="status"><span>{reviewStatusError || reviewCommentError}</span><button type="button" className="code-content-toolbar-text" onClick={() => setStateRetry(value => value + 1)}>RELOAD REVIEW STATE</button></div> : null}
-        {externalReview && endpointRequest ? <div className="review-comparison-endpoints" aria-label="Comparison versions">
+        {externalReview && endpointRequest && !hasEndpointOptions ? <div className="review-comparison-endpoints" aria-label="Comparison versions">
           <ReviewEndpointPicker disabled={capturePending} label={endpointLabel('base')} loadComparisonSourcesFn={adapter.loadComparisonSources} options={props.endpointOptions?.base} revision={endpointRequest.base} root={endpointRequest.root} side="base" onSelect={revision => selectEndpoint('base', revision)} />
           <span aria-hidden="true">→</span>
           <ReviewEndpointPicker disabled={capturePending} label={endpointLabel('head')} loadComparisonSourcesFn={adapter.loadComparisonSources} options={props.endpointOptions?.head} revision={endpointRequest.head} root={endpointRequest.root} side="head" onSelect={revision => selectEndpoint('head', revision)} />

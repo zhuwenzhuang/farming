@@ -6,11 +6,13 @@ import type { ReviewDataAdapter, ReviewEndpointChoice } from '@/lib/review/adapt
 import '@/components/CodeSelect.css'
 
 type Props = {
+  compact?: boolean
   disabled: boolean
   label: string
   loadComparisonSourcesFn?: ReviewDataAdapter['loadComparisonSources']
   nameLabel?: string
   options?: ReviewEndpointChoice[]
+  otherRevision?: string
   revision: string
   root: string
   side: 'base' | 'head'
@@ -18,11 +20,13 @@ type Props = {
 }
 
 export function ReviewEndpointPicker({
+  compact = false,
   disabled,
   label,
   loadComparisonSourcesFn,
   nameLabel,
   options,
+  otherRevision,
   revision,
   root,
   side,
@@ -65,21 +69,78 @@ export function ReviewEndpointPicker({
     triggerRef.current?.focus({ preventScroll: true })
     onSelect(value)
   }
-  const option = (value: string, text: string, key = `${value}:${text}`, badge?: string, title = text) => (
+  const option = (
+    value: string,
+    text: string,
+    key = `${value}:${text}`,
+    badge?: string,
+    title = text,
+    meta?: string,
+    detail?: string,
+    isOtherSide = false,
+  ) => (
     <button type="button" role="menuitemradio" key={key} title={title} aria-checked={value === revision} onClick={() => select(value)}>
-      <span className="review-endpoint-option-label">
-        <span>{text}</span>
-        {badge ? <em className="review-endpoint-option-badge">{badge}</em> : null}
+      <span className="review-endpoint-option-main">
+        <span className="review-endpoint-option-label">
+          <span>{text}</span>
+          {badge ? <em className={`review-endpoint-option-badge${badge === 'Latest' ? ' latest' : ''}`}>{badge}</em> : null}
+          {meta ? <em className="review-endpoint-option-meta">{meta}</em> : null}
+          {isOtherSide && value !== revision ? (
+            <em className="review-endpoint-option-other">{side === 'base' ? 'Right' : 'Left'}</em>
+          ) : null}
+        </span>
+        {detail ? <span className="review-endpoint-option-detail">{detail}</span> : null}
       </span>
       {value === revision ? <CheckGlyph /> : null}
     </button>
   )
+  const renderStaticOptions = () => {
+    if (!options?.length) return <p>No versions available</p>
+    const distinctGroups = new Set(options.map(choice => choice.group).filter(Boolean))
+    const showGroupHeaders = distinctGroups.size > 1
+    let lastGroup: string | undefined
+    return options.flatMap(choice => {
+      const nodes = []
+      if (showGroupHeaders && choice.group && choice.group !== lastGroup) {
+        lastGroup = choice.group
+        nodes.push(
+          <div className="review-endpoint-group-label" key={`grp:${choice.group}`} role="presentation">
+            {choice.group}
+          </div>,
+        )
+      }
+      nodes.push(
+        option(
+          choice.revision,
+          choice.label,
+          choice.id,
+          choice.badge,
+          choice.detail ? `${choice.label}\n${choice.detail}` : choice.label,
+          choice.meta,
+          choice.detail,
+          Boolean(otherRevision && choice.revision === otherRevision),
+        ),
+      )
+      return nodes
+    })
+  }
   return (
-    <div className={`code-select toolbar ${open ? 'open' : ''} review-source-control review-endpoint-picker ${side}`} ref={boundaryRef}>
-      <span className="code-select-label">{name}</span>
-      <button ref={triggerRef} type="button" className="code-field code-select-trigger" aria-label={`Change ${name}`} title={`${label}\n${revision}`} aria-expanded={open} aria-haspopup="menu" disabled={disabled} onClick={toggle} onKeyDown={event => {
-        if (!open && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); toggle() }
-      }}>
+    <div className={`code-select toolbar ${open ? 'open' : ''} review-source-control review-endpoint-picker ${side}${compact ? ' compact' : ''}`} ref={boundaryRef}>
+      {!compact ? <span className="code-select-label">{name}</span> : null}
+      <button
+        ref={triggerRef}
+        type="button"
+        className={compact ? 'review-gerrit-trigger' : 'code-field code-select-trigger'}
+        aria-label={`Change ${name}`}
+        title={`${label}\n${revision}`}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        disabled={disabled}
+        onClick={toggle}
+        onKeyDown={event => {
+          if (!open && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); toggle() }
+        }}
+      >
         <span className="code-select-value">{label}</span><span className="code-select-chevron" aria-hidden="true"><ChevronDownGlyph /></span>
       </button>
       {open ? <div ref={menuRef} className="code-menu-surface code-menu-list review-source-menu review-endpoint-menu" role="menu" aria-label={`Choose ${name}`} onKeyDown={event => {
@@ -92,17 +153,9 @@ export function ReviewEndpointPicker({
         items[next]?.focus({ preventScroll: true })
       }}>
         {hasStaticOptions ? (
-          <div className="review-source-submenu"><div tabIndex={0} aria-label={`${name} versions`}>
-            {options.length
-              ? options.map(choice => option(
-                choice.revision,
-                choice.label,
-                choice.id,
-                choice.badge,
-                choice.detail ? `${choice.label}\n${choice.detail}` : choice.label,
-              ))
-              : <p>No versions available</p>}
-          </div></div>
+          <div className="review-endpoint-list" tabIndex={0} aria-label={`${name} versions`}>
+            {renderStaticOptions()}
+          </div>
         ) : error ? <p role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>RETRY</button></p> : !sources ? <p role="status">Loading versions…</p> : <>
           {option(revision, `Current · ${label}`)}
           {side === 'head' ? option('now', 'Latest working tree · capture now') : null}
