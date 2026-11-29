@@ -2705,7 +2705,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
           </span>
           {collapseInactiveComments && inactiveThreadCount > 0 ? (
             <button type="button" className="code-content-toolbar-text" onClick={() => setShowInactiveComments(current => !current)}>
-              {showInactiveComments ? 'HIDE OUTDATED/RESOLVED' : `SHOW OUTDATED/RESOLVED (${inactiveThreadCount})`}
+              {showInactiveComments ? 'HIDE ARCHIVED' : `SHOW ARCHIVED (${inactiveThreadCount})`}
             </button>
           ) : null}
           <button type="button" className="code-content-toolbar-text" disabled={!previousFile} onClick={() => navigateFile('previous')} title="Previous file ([)">PREVIOUS FILE</button>

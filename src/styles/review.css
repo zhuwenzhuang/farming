@@ -1365,6 +1365,11 @@
   gap: 6px;
   padding-top: 2px;
 }
+.review-outdated-comments .review-comment-thread,
+.review-offhunk-comments .review-comment-thread {
+  max-width: min(1080px, 100%);
+  width: 100%;
+}
 .review-offhunk-comments {
   display: grid;
   gap: 6px;
