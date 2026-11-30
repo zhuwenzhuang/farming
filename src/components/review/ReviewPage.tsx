@@ -642,17 +642,20 @@ function SplitRow({
 }) {
   const leftBlank = leftLine === undefined
   const rightBlank = rightLine === undefined
+  const leftAttachment = leftLine ? renderAttachment?.(leftLine, ['left']) : null
+  const rightAttachment = rightLine ? renderAttachment?.(rightLine, ['right']) : null
+  const hasAttachment = Boolean(leftAttachment || rightAttachment)
   return (
-    <div className={`review-diff-row ${kind}`}>
+    <div className={`review-diff-row ${kind}${hasAttachment ? ' has-attachment' : ''}`}>
       <LineNumber line={leftLine} side="left" />
       <div className={`review-diff-cell left${leftBlank ? ' blank' : ''}`}>
         {!leftBlank ? <CodeCell intraline={leftIntraline} language={language} line={leftLine} side="left" text={leftText ?? ''} preferences={preferences} /> : <span className="review-diff-blank" aria-hidden="true" />}
-        {leftLine ? renderAttachment?.(leftLine, ['left']) : null}
+        {leftAttachment}
       </div>
       <LineNumber line={rightLine} side="right" />
       <div className={`review-diff-cell right${rightBlank ? ' blank' : ''}`}>
         {!rightBlank ? <CodeCell intraline={rightIntraline} language={language} line={rightLine} side="right" text={rightText ?? ''} preferences={preferences} /> : <span className="review-diff-blank" aria-hidden="true" />}
-        {rightLine ? renderAttachment?.(rightLine, ['right']) : null}
+        {rightAttachment}
       </div>
     </div>
   )
