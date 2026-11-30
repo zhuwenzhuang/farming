@@ -44,6 +44,8 @@ import { canForkAgentConversation } from './capabilities'
 import { AgentOpeningPane } from './AgentOpeningPane'
 import type { AgentOpeningState } from './useAgentOpeningController'
 import { HistoryPanel } from './HistoryPanel'
+import { lazy, Suspense } from 'react'
+const KanbanPage = lazy(() => import('../kanban/KanbanPage').then(module => ({ default: module.KanbanPage })))
 import type { ShareNoticeAnchor } from './share-notice'
 import { SearchPanel } from './SearchPanel'
 import type { GlobalWorkspaceFileSearchMatch } from './useGlobalWorkspaceFileSearch'
@@ -387,6 +389,7 @@ interface CodeMainAreaProps {
 function viewTitle(copy: CodeCopy, view: WorkspaceView) {
   if (view === 'search') return copy.search
   if (view === 'history') return copy.history
+  if (view === 'kanban') return copy.kanban
   if (view === 'plugins') return copy.plugins
   return 'Farming'
 }
@@ -1211,6 +1214,10 @@ export function CodeMainArea({
               onOpenContentSearch={onOpenContentSearch}
               copy={copy}
             />
+          ) : sideView === 'kanban' ? (
+            <Suspense fallback={<span role="status">{copy.kanban}…</span>}>
+              <KanbanPage zh={language === 'zh'} />
+            </Suspense>
           ) : sideView === 'history' ? (
             <HistoryPanel
               archivedRuns={archivedRuns}

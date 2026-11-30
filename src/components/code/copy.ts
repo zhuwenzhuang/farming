@@ -6,6 +6,7 @@ export interface CodeCopy {
   newAgent: string
   search: string
   history: string
+  kanban: string
   codex: string
   expandSidebar: string
   collapseSidebar: string
@@ -815,6 +816,7 @@ const EN_COPY: CodeCopy = {
   newAgent: 'New Agent',
   search: 'Search',
   history: 'History',
+  kanban: 'Kanban',
   codex: 'Farming Code',
   expandSidebar: 'Expand sidebar',
   collapseSidebar: 'Collapse sidebar',
@@ -1663,6 +1665,7 @@ const ZH_COPY: CodeCopy = {
   newAgent: '新建 Agent',
   search: '搜索',
   history: '历史',
+  kanban: '看板',
   codex: 'Farming Code',
   expandSidebar: '展开侧边栏',
   collapseSidebar: '收起侧边栏',

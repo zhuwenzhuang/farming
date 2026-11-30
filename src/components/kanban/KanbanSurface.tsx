@@ -1,0 +1,175 @@
+import { KanbanCreate } from './KanbanCreate'
+import { KanbanBee } from './KanbanBee'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { MarkdownSurface } from '../markdown/MarkdownSurface'
+import { RefreshGlyph } from '../IconGlyphs'
+import { KanbanColumnView } from './KanbanColumnView'
+import { KanbanStages } from './KanbanStages'
+import { normalizeMarkdownPreviewSource } from '@/lib/markdown-preview-compatibility'
+import type { KanbanColumn, KanbanDataAdapter, KanbanDetail } from '@/lib/kanban/adapter'
+import '../../styles/kanban.css'
+
+type Result = { columns: KanbanColumn[] } | { item: KanbanDetail }
+
+function httpLink(value?: string | null) {
+  if (!value) return undefined
+  try {
+    const url = value.startsWith('/') && !value.startsWith('//') ? new URL(value, location.origin) : new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : undefined
+  } catch { return undefined }
+}
+
+function CardMarkdown({ body }: { body: string }) {
+  return <div className="code-agent-transcript-assistant code-markdown-preview">
+    <MarkdownSurface components={{
+      table: ({ children }) => <div className="code-transcript-table-scroll"><table>{children}</table></div>,
+      a: ({ href, children }) => httpLink(href) ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <span>{children}</span>,
+    }}>{normalizeMarkdownPreviewSource(body)}</MarkdownSurface>
+  </div>
+}
+
+function CardDetail({ item, zh }: { item: KanbanDetail; zh: boolean }) {
+  const sections = [
+    [zh ? '当前说明' : 'Summary', item.current_summary?.body_md || item.review_md || item.summary || item.context_md],
+    [zh ? '设计说明' : 'Design', item.docs?.design?.body_md || item.context_md],
+    [zh ? '代码导读' : 'Walkthrough', item.docs?.walkthrough?.body_md],
+    [zh ? '测试报告' : 'Test report', item.docs?.test_report?.body_md],
+  ].filter(([, body]) => body?.trim())
+  const [selected, select] = useState(0)
+  const [activityLimit, setActivityLimit] = useState(5)
+  const links = item.external_links || []
+  const attributes = [
+    [zh ? '状态' : 'Status', item.column_label],
+    [zh ? '当前阶段' : 'Stage', item.stage_label],
+    [zh ? '优先级' : 'Priority', item.priority_label],
+    [zh ? '负责人' : 'Assignee', item.assignee],
+    [zh ? '当前跟进' : 'Active agents', item.active_agents?.map(a => a.display_name || a.agent_id).join(' · ')],
+    [zh ? '历史推进' : 'Previous agents', item.historical_agents?.map(a => a.display_name || a.agent_id).join(' · ')],
+    [zh ? '开发分支' : 'Branch', item.branch],
+    [zh ? '开关' : 'Flag', item.flag],
+    [zh ? '标签' : 'Tags', item.tags?.join(' · ')],
+  ].filter(([, value]) => value)
+  return <div className="kanban-detail-layout"><article className="kanban-detail">
+    <header>
+      <small className="kanban-id">{item.id}</small>
+      <h2>{item.title}</h2>
+      {item.impact_metric && <p>{item.impact_metric}</p>}
+    </header>
+    {!!item.human_constraints?.length && <section className="kanban-constraints"><h3>{zh ? '补充说明与约束' : 'Constraints'}</h3>
+      {item.human_constraints.map((c, i) => c.body_md && <CardMarkdown key={i} body={c.body_md} />)}
+    </section>}
+    {item.column !== 'review' && <KanbanStages budget={item.stage_budget} column={item.column || ''} zh={zh} />}
+    {sections.length > 0 && <>
+      <nav className="code-content-toolbar" aria-label={zh ? '卡片文档' : 'Card documents'}>
+        {sections.map(([title], i) => <button className="code-content-toolbar-text" key={title}
+          aria-pressed={selected === i} onClick={() => select(i)}>{title}</button>)}
+      </nav>
+      <CardMarkdown body={sections[selected]?.[1] || ''} />
+    </>}
+    {item.column === 'review' && <KanbanStages budget={item.stage_budget} column={item.column} zh={zh} />}
+    {!!item.timeline?.length && <section className="kanban-activity">
+      <h3>{zh ? '活动与记录' : 'Activity'} <small>{item.timeline.length}</small></h3>
+      {item.timeline.slice(0, activityLimit).map(event => <details key={event.uid}>
+        <summary>{[event.kind_label, event.author, event.created_at?.slice(0, 10)].filter(Boolean).join(' · ')}</summary>
+        {event.body_md && <CardMarkdown body={event.body_md} />}
+      </details>)}
+      {activityLimit < item.timeline.length && <div className="code-content-toolbar"><button className="code-content-toolbar-text"
+        onClick={() => setActivityLimit(n => n + 10)}>{zh ? '更多记录' : 'More activity'}</button></div>}
+    </section>}
+  </article><aside className="kanban-properties">
+    {attributes.length > 0 && <section><h3>{zh ? '条目属性' : 'Properties'}</h3>
+      <dl>{attributes.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    </section>}
+    {links.length > 0 && <section><h3>{zh ? '关联产物' : 'Artifacts'} ({links.length})</h3>
+      <ul>{links.map((link, index) => {
+        const href = httpLink(link.url)
+        const label = [link.kind, link.label || link.ref || link.url].filter(Boolean).join(' · ')
+        return <li key={index}>{href ? <a href={href} target="_blank" rel="noreferrer">{label}</a> : label}</li>
+      })}</ul>
+    </section>}
+  </aside></div>
+}
+
+/** The host owns routing and authentication, the surface owns the current read. */
+export function KanbanSurface({ adapter, id, zh, open, actions }: {
+  adapter: KanbanDataAdapter
+  id: string | null
+  zh: boolean
+  open: (id: string | null) => void
+  actions?: ReactNode
+}) {
+  const [creating, setCreating] = useState(false)
+  const [revision, refresh] = useState(0)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
+  const scroll = useRef<HTMLDivElement>(null)
+  const boardTop = useRef(0)
+  function select(next: string | null) {
+    if (!id) boardTop.current = scroll.current?.scrollTop || 0
+    open(next)
+  }
+  return <div className="kanban-surface" ref={scroll}>
+    <header className="kanban-header">
+      <div className="code-content-toolbar">{id
+        ? <button className="code-content-toolbar-text" onClick={() => select(null)}>← {zh ? '看板' : 'Kanban'}</button>
+        : <h2><KanbanBee />{zh ? 'Agent 看板' : 'Agent Kanban'}</h2>}</div>
+      <div className="kanban-controls code-content-toolbar">
+        {!id && <>
+          <select className="code-field" aria-label={zh ? '筛选卡片' : 'Filter cards'} value={filter} onChange={e => setFilter(e.target.value)}>
+            <option value="all">{zh ? '全部条目' : 'All cards'}</option>
+            <option value="stages">{zh ? '按阶段分组' : 'Group by stage'}</option>
+            <option value="active">{zh ? '在线跟进' : 'Active agents'}</option>
+            <option value="blocked">{zh ? '受阻或状态冲突' : 'Blocked or conflicting'}</option>
+            <option value="muted">{zh ? '已忽略' : 'Muted'}</option>
+          </select>
+          <input className="code-field kanban-search" type="search" aria-label={zh ? '搜索卡片' : 'Search cards'}
+            placeholder={zh ? '搜索编号、标题或标签…' : 'Search ID, title or tag…'} value={query}
+            onChange={e => { boardTop.current = 0; setQuery(e.target.value) }} />
+        </>}
+        {!id && adapter.create && <button onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
+        <button aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
+      </div>
+    </header>
+    {creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} close={() => setCreating(false)} open={select} />}
+    <KanbanRead key={JSON.stringify([id, revision, zh])} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
+      onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />
+  </div>
+}
+
+function KanbanRead({ adapter, id, zh, open, query, filter, onLoaded }: {
+  adapter: KanbanDataAdapter; id: string | null; zh: boolean; open: (id: string) => void
+  query: string; filter: string; onLoaded: () => void
+}) {
+  const [result, setResult] = useState<Result | null>(null)
+  const [error, setError] = useState('')
+  const restore = useRef(onLoaded)
+  useEffect(() => { if (result) restore.current() }, [result])
+  useEffect(() => {
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => {
+      controller.abort()
+      setError(zh ? '读取超时，请刷新重试。' : 'The request timed out. Refresh to retry.')
+    }, 15000)
+    const request = id
+      ? adapter.item(id, controller.signal).then(item => ({ item }))
+      : adapter.columns(controller.signal).then(columns => ({ columns }))
+    request.then(value => { if (!controller.signal.aborted) setResult(value) }).catch((reason: unknown) => {
+      if (controller.signal.aborted) return
+      const status = reason instanceof Error && /^HTTP \d{3}$/.test(reason.message) ? ` (${reason.message})` : ''
+      setError((zh ? '无法读取看板，请检查数据源路径和登录状态。' : 'Could not load Kanban. Check the source path and your sign-in.') + status)
+    }).finally(() => clearTimeout(timeout))
+    return () => { clearTimeout(timeout); controller.abort() }
+  }, [adapter, id, zh])
+  if (error) return <p role="alert">{error}</p>
+  if (!result) return <p role="status">{zh ? '正在读取…' : 'Loading…'}</p>
+  if ('item' in result) return <CardDetail item={result.item} zh={zh} />
+  const needle = query.trim().toLowerCase()
+  const columns = result.columns.map(col => ({ ...col, items: col.items.filter(card => {
+    if (Boolean(card.muted) !== (filter === 'muted')) return false
+    if (filter === 'active' && !card.active_agents?.length) return false
+    if (filter === 'blocked' && !card.is_blocked && !card.link_mismatch_count) return false
+    return !needle || [card.id, card.title, card.assignee, card.impact_metric, card.summary, ...(card.tags || [])]
+      .some(value => value?.toLowerCase().includes(needle))
+  }) }))
+  return <div className="kb-board-scroll"><div className="kb-board">{columns.map(col => <KanbanColumnView key={col.key} column={col} zh={zh} open={open} groupByStage={filter === 'stages'} />)}</div></div>
+}

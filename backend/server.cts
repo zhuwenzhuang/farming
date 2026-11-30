@@ -1,3 +1,4 @@
+import { createKanbanRouter } from './kanban-router.cjs';
 import { A2aExtensionService } from '../extensions/a2a/backend/a2a-service.cjs';
 import { createA2aExtensionRouter } from '../extensions/a2a/backend/a2a-router.cjs';
 import { createAgentCommunicationExchangeRouter } from './agent-communication-exchanges.cjs';
@@ -1119,6 +1120,7 @@ app.use(routePath(BASE_PATH, '/api/computers'), createComputerRouter(
   workspaceRootRegistry,
   agentManager as Parameters<typeof createComputerRouter>[2],
 ));
+app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(configManager.farmingDir));
 app.use(routePath(BASE_PATH, '/api/review-sessions'), createReviewSessionRouter(reviewSessionService));
 app.use(routePath(BASE_PATH, '/api/reviews'), createReviewDiffRouter(reviewDiffService, reviewSessionService));
 app.use(
@@ -1195,6 +1197,7 @@ app.get([
   routePath(BASE_PATH, '/code/'),
   routePath(BASE_PATH, '/error-preview'),
   routePath(BASE_PATH, '/review'),
+  routePath(BASE_PATH, '/kanban'),
 ].filter(Boolean), (req, res) => {
   const builtIndexPath = path.join(staticAppDir, 'index.html');
   const indexPath = fs.existsSync(builtIndexPath) ? builtIndexPath : path.join(__dirname, '../index.html');

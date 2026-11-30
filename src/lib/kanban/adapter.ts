@@ -1,0 +1,51 @@
+import { appPath } from '../base-path'
+import { z } from 'zod'
+import { kanbanColumn, kanbanDetail, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
+export type { KanbanColumn, KanbanDetail, KanbanStage, KanbanStageBudget } from '../../../shared/kanban.ts'
+
+export interface KanbanDataAdapter {
+  columns(signal: AbortSignal): Promise<KanbanColumn[]>
+  item(id: string, signal: AbortSignal): Promise<KanbanDetail>
+  create?(item: KanbanDetail): Promise<void>
+}
+
+/** A path on the current gateway keeps authentication with the original service. */
+export function kanbanSourcePath(input: string) {
+  const path = input.trim().replace(/\/$/, '')
+  return /^\/(?:[\w-]+\/)*kanban$/.test(path) ? path : null
+}
+
+export function kanbanHttpAdapter(path: string): KanbanDataAdapter {
+  const base = kanbanSourcePath(path)
+  if (!base) throw new Error('Invalid Kanban API path')
+  async function read(suffix: string, signal: AbortSignal): Promise<unknown> {
+    const response = await fetch(base + suffix, {
+      cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+      referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' }, signal,
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return response.json()
+  }
+  return {
+    ...(base === appPath('/api/kanban') && {
+      async create(item: KanbanDetail) {
+        const res = await fetch(base + '/items/' + encodeURIComponent(item.id), {
+          method: 'PUT', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
+          signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_version: 0, item }),
+        })
+        if (!res.ok) throw new Error((await res.json()).error || `HTTP ${res.status}`)
+      },
+    }),
+    async columns(signal) {
+      const data = await read('/board', signal)
+      return z.object({ columns: z.array(kanbanColumn) }).parse(data).columns
+    },
+    async item(id, signal) {
+      if (!/^[\w-]+$/.test(id)) throw new Error('Invalid card ID')
+      const result = kanbanDetail.parse(await read('/items/' + encodeURIComponent(id), signal))
+      if (result.id !== id) throw new Error('Card identity mismatch')
+      return result
+    },
+  }
+}

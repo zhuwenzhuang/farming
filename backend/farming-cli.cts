@@ -1,3 +1,4 @@
+import { kanbanUsage, runKanbanCli } from './kanban-cli.cjs';
 import { parseCommunicationCommand, parseCommunicationAdminCommand, runCommunicationCommand, type CommunicationCommand, type CommunicationAdminCommand } from './agent-communication-cli.cjs';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 
@@ -83,6 +84,7 @@ interface CliIo {
 }
 
 type ParsedArgs =
+  | { command: 'kanban'; args: string[] }
   | { command: 'message'; options: CommunicationCommand }
   | { command: 'message-admin'; options: CommunicationAdminCommand }
   | { command: 'help' | 'skills' }
@@ -107,6 +109,7 @@ type ParsedArgs =
 const CONTROL_COMMANDS = new Set([
   'message',
   'skills',
+  'kanban',
   'capabilities',
   'list',
   'spawn',
@@ -126,6 +129,7 @@ function errorMessage(error: unknown): string {
 
 function usage(): string {
   return `Usage:
+  ${kanbanUsage}
   farming skills
   farming capabilities [--json]
   farming list [--json] [--parent <agentId>]
@@ -208,6 +212,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
   }
 
+  if (command === 'kanban') return { command, args: rest };
   if (command === 'message') {
     if (['grant', 'grants', 'revoke'].includes(rest[0])) return { command: 'message-admin', options: parseCommunicationAdminCommand(rest) };
     return { command, options: parseCommunicationCommand(rest) };
@@ -487,6 +492,11 @@ function formatCapabilities(report: CapabilityReport): string {
 async function run(argv: string[] = process.argv.slice(2), io: CliIo = process): Promise<number> {
   const parsed = parseArgs(argv);
 
+  if (parsed.command === 'kanban') {
+    const result = await runKanbanCli(parsed.args, request);
+    io.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return 0;
+  }
   if (parsed.command === 'message-admin') {
     const options = parsed.options;
     const endpoint = '/api/communication/grants';

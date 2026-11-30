@@ -1,0 +1,21 @@
+.kb-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--kb-border);background:var(--kb-surface);color:var(--kb-text);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+.kb-btn:hover{background:var(--kb-hover);border-color:var(--kb-border-strong)}
+.kb-btn.primary{background:var(--kb-accent);border-color:var(--kb-accent);color:#fff}
+.kb-btn.primary:hover{filter:brightness(1.06)}
+.kb-btn.is-active{background:var(--kb-accent-soft);border-color:var(--kb-accent);color:var(--kb-accent);font-weight:600}
+.kb-btn.ghost{background:transparent}
+.kb-btn.sm{height:27px;padding:0 9px;font-size:12px;border-radius:6px}
+.kb-btn:disabled{opacity:.45;cursor:not-allowed}
+.kb-input,.kb-select,.kb-textarea{width:100%;border-radius:7px;border:1px solid var(--kb-border);background:var(--kb-surface);color:var(--kb-text);font:inherit;font-size:13px;padding:6px 10px}
+.kb-textarea{min-height:90px;resize:vertical;line-height:1.55}
+.kb-textarea.tall{min-height:300px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12.5px}
+.kb-form-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:10px}
+.kb-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.kb-field label{font-size:12px;font-weight:600;color:var(--kb-text-secondary)}
+.kb-modal-backdrop{position:fixed;inset:0;z-index:80;background:#0a0e167a;display:flex;align-items:center;justify-content:center;padding:20px}
+.kb-modal{width:min(860px,100%);max-height:86vh;overflow-y:auto;background:var(--kb-surface);border:1px solid var(--kb-border-strong);border-radius:12px;box-shadow:var(--kb-pop-shadow);padding:18px 22px}
+.kb-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;margin-bottom:14px;border-bottom:1px solid var(--kb-border)}
+.kb-modal-head h2{margin:0;font-size:16.5px;font-weight:650}
+.kb-btn.is-muted-active{background:var(--kb-park-bg);border-color:var(--kb-constraint-bd);color:var(--kb-park-fg);font-weight:600}
+.kb-btn.is-pinned-active{background:var(--kb-accent-soft);border-color:color-mix(in srgb,var(--kb-accent) 42%,transparent);color:var(--kb-accent);font-weight:600}
+.kb-btn.is-locked-active{background:var(--kb-park-bg);border-color:var(--kb-constraint-bd);color:var(--kb-park-fg);font-weight:600}

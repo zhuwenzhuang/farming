@@ -16,16 +16,10 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react'
-import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
+import { defaultUrlTransform, type Components } from 'react-markdown'
+import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import { TransformComponent, TransformWrapper, type ReactZoomPanPinchRef } from 'react-zoom-pan-pinch'
-import rehypeHighlight from 'rehype-highlight'
-import rehypeKatex from 'rehype-katex'
-import remarkGfm from 'remark-gfm'
-import { remarkChineseStrong } from '../../lib/remark-chinese-strong'
-import remarkMath from 'remark-math'
-import { remarkLiteralShellDollars } from '@/lib/remark-literal-shell-dollars'
 import { parse as parseYaml } from 'yaml'
-import 'katex/dist/katex.min.css'
 import { LocalErrorBoundary, LocalRenderFault } from '@/components/LocalErrorBoundary'
 import { RefreshGlyph, CopyGlyph, ScreenFullGlyph } from '@/components/IconGlyphs'
 import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
@@ -43,8 +37,6 @@ import {
 } from '@/lib/large-markdown-sections'
 import {
   normalizeMarkdownPreviewSource,
-  rehypeGuardInvalidKatex,
-  remarkMarkdownPreviewCompatibility,
 } from '@/lib/markdown-preview-compatibility'
 import { rawWorkspaceFileUrl } from '@/lib/workspace-files'
 import { decodeMermaidCharacterReferences } from '@/lib/mermaid-source'
@@ -90,9 +82,6 @@ const LARGE_MARKDOWN_PREVIEW_CHARACTERS = 256 * 1024
 const LARGE_MARKDOWN_SECTION_BLOCKS = 40
 const LARGE_MARKDOWN_OVERSCAN_PX = 1_200
 const LARGE_MARKDOWN_INITIAL_SECTIONS = 2
-const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkChineseStrong, remarkMath, remarkLiteralShellDollars, remarkMarkdownPreviewCompatibility]
-const MARKDOWN_REHYPE_PLUGINS = [rehypeGuardInvalidKatex, rehypeKatex]
-const MARKDOWN_HIGHLIGHT_REHYPE_PLUGINS = [rehypeGuardInvalidKatex, rehypeKatex, rehypeHighlight]
 const MarkdownPreviewContext = createContext<MarkdownPreviewContextValue | null>(null)
 
 type LargeMarkdownRenderRange = {
@@ -570,15 +559,13 @@ const LargeMarkdownVirtualSection = memo(function LargeMarkdownVirtualSection({
       data-section-index={index}
     >
       <MarkdownPreviewContext.Provider value={sectionContext}>
-        <ReactMarkdown
-          remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-          rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+        <MarkdownSurface
+          highlight={false}
           components={MARKDOWN_COMPONENTS}
           urlTransform={markdownPreviewUrlTransform}
-          skipHtml
         >
           {section.renderSource}
-        </ReactMarkdown>
+        </MarkdownSurface>
       </MarkdownPreviewContext.Provider>
     </section>
   )
@@ -1271,15 +1258,12 @@ export const FileEditorMarkdownPreview = forwardRef<FileEditorMarkdownPreviewHan
                   sections={largeDocumentSections}
                 />
               ) : (
-                <ReactMarkdown
-                  remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-                  rehypePlugins={MARKDOWN_HIGHLIGHT_REHYPE_PLUGINS}
+                <MarkdownSurface
                   components={MARKDOWN_COMPONENTS}
                   urlTransform={markdownPreviewUrlTransform}
-                  skipHtml
                 >
                   {previewSource}
-                </ReactMarkdown>
+                </MarkdownSurface>
               )}
             </LocalRenderFault>
           </LocalErrorBoundary>

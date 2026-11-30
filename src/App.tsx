@@ -31,6 +31,7 @@ import {
   updateTerminalSessionContentFontSize,
 } from '@/lib/terminal-session-pool'
 import { appPath } from '@/lib/base-path'
+import { atKanban, syncKanbanView } from '@/lib/kanban/navigation'
 import { agentRowTitle } from '@/lib/format'
 import { getStartupSearch } from '@/lib/auth-url'
 import { runtimeBindingForMode } from '@/lib/agent-runtime'
@@ -232,7 +233,16 @@ export function App() {
     agentId: string
     options?: { focusTerminal?: boolean }
   } | null>(null)
-  const [activeWorkspaceView, setActiveWorkspaceView] = useState<WorkspaceView>(() => initialWorkspaceViewState.activeView ?? 'projects')
+  const [activeWorkspaceView, setWorkspaceView] = useState<WorkspaceView>(() => atKanban() ? 'kanban' : initialWorkspaceViewState.activeView ?? 'projects')
+  const setActiveWorkspaceView = useCallback((view: WorkspaceView) => {
+    syncKanbanView(view === 'kanban')
+    setWorkspaceView(view)
+  }, [])
+  useEffect(() => {
+    const restore = () => setWorkspaceView(view => atKanban() ? 'kanban' : view === 'kanban' ? 'projects' : view)
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [])
   const [appNotice, setAppNotice] = useState<{
     id: number
     kind: 'recovering' | 'error'
@@ -746,14 +756,14 @@ export function App() {
         nonce: (previous?.nonce ?? 0) + 1,
       }))
     }
-  }, [])
+  }, [setActiveWorkspaceView])
 
   // Keep the user intent separate from the authoritative agent list. A lifecycle
   // response may name an agent before the matching WebSocket state has rendered.
   const requestTerminalOpen = useCallback((agentId: string, options?: { focusTerminal?: boolean }) => {
     setActiveWorkspaceView('projects')
     setPendingTerminalOpen({ agentId, options })
-  }, [])
+  }, [setActiveWorkspaceView])
 
   const openTerminal = useCallback((agentId: string, options?: { focusTerminal?: boolean }) => {
     if (agentId === activeTerminalId && openTerminalIds.includes(agentId)) {
@@ -859,7 +869,7 @@ export function App() {
     setInputStartError('')
     setActiveWorkspaceView('projects')
     setDialog('input')
-  }, [])
+  }, [setActiveWorkspaceView])
 
   const restoreInputDialogFocus = useCallback(() => {
     inputDialogFocusRestoreCleanupRef.current?.()

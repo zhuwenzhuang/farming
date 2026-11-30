@@ -1983,6 +1983,7 @@ export function CodeWorkspace({
     ? copy.search
     : activeView === 'history'
       ? copy.history
+      : activeView === 'kanban' ? copy.kanban
       : activeView === 'plugins'
         ? copy.plugins
       : mainPaneMode === 'computer' && activeComputerResource

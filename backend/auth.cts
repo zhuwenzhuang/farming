@@ -1454,7 +1454,7 @@ class TokenAuth {
       }
 
       const authorize = (accessMode: AuthAccessMode) => {
-        const entryPaths = ['', '/code', '/crt', '/review', '/error-preview'];
+        const entryPaths = ['', '/code', '/crt', '/review', '/kanban', '/error-preview'];
         const isEntry = ['GET', 'HEAD'].includes(method)
           && entryPaths.some(suffix => url.pathname.replace(/\/$/, '') === `${this.basePath}${suffix}`);
         if (isEntry && token) {

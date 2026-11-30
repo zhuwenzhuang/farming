@@ -28,6 +28,7 @@ Maintainer contracts remain in this directory. Important entry points include:
 - [Rest reminder state model](rest-reminder.md)
 - [Share access model](share-access-model.md)
 - [Review foundation](review-foundation.md)
+- [Kanban foundation](kanban-foundation.md)
 - [Farming Desktop](desktop-app.md)
 - [Desktop Native Browser View](desktop-native-browser.md)
 - [Appearance themes](appearance-themes.md)

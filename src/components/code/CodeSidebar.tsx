@@ -1,3 +1,4 @@
+import { KanbanBee } from '../kanban/KanbanBee'
 import { useAgentSidebarDisclosure } from './AgentSidebarDisclosure'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import { CollaborationAgentIcon } from './CollaborationAgentIcon'
@@ -814,6 +815,17 @@ export const CodeSidebar = memo(function CodeSidebar({
                 <span className="code-sidebar-search-icon" aria-hidden="true">
                   <SearchGlyph />
                 </span>
+              </button>
+              <button
+                type="button"
+                className={`code-sidebar-plugins-toggle ${activeView === 'kanban' ? 'active' : ''}`}
+                data-testid="code-nav-kanban"
+                aria-label={copy.kanban}
+                title={copy.kanban}
+                aria-pressed={activeView === 'kanban'}
+                onClick={() => onOpenWorkspaceView('kanban')}
+              >
+                <KanbanBee />
               </button>
               <button
                 type="button"

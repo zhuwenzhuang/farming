@@ -1,0 +1,311 @@
+# Farming Code Kanban Foundation
+
+> Chinese version: [kanban-foundation.zh_cn.md](./kanban-foundation.zh_cn.md)
+
+Kanban is Farming Code's task-oriented supervision view alongside Projects,
+Files, and Review. While Projects organize live Agent sessions by repository,
+Kanban tracks multi-Agent work across discovery, design, implementation,
+verification, and Review—preserving one authoritative card lifecycle even as
+multiple Agents hand off work over time.
+
+This document owns Farming Kanban's product boundaries, interaction model,
+multi-stage Harness contract, and embeddable surface boundary. Shared visual
+families follow the [UI Design Protocol](../../development/ui-design-protocol.md),
+color roles follow [Appearance Themes](./appearance-themes.md), and code review
+reuses the [Review Foundation](./review-foundation.md).
+
+### Available in Farming Code
+
+Open **Kanban** in the Farming Code sidebar. The default source is the current
+Farming instance's authenticated `/api/kanban` API. A previously selected
+same-origin legacy source remains available through the source selector.
+Legacy cards stay with their existing writer until their workflow is migrated.
+
+The browser, `farming kanban board` and `farming kanban show <id>` use the
+same API. Create an item with `farming kanban create <id> --title <text>`.
+Supply ordered stages and substeps with `--file <item.json>`. An agent can
+claim, release, advance a stage or substep, append a work record, comment,
+publish a document, and move, close or reopen a card. Use `--agent-id` outside
+an agent session. Pass `--if-version` to match a previously observed version.
+A stale write returns 409 and requires reconciliation. Writes are
+serialized and atomically persisted per Config instance. The backend derives
+current stage, completed and exempt substeps, gaps, turn and token totals,
+and the initially expanded stage from the ordered workflow facts.
+
+The bee opens four lanes. Doing preserves source order with optional grouping by stage. Done groups cards by
+outcome. Priority, stage progress and participating bees reflect source data.
+The overview and card detail share one ordered stage model. Each stage can
+declare its own substeps, sequence or parallel joins, owners, notes and
+budget. The connector leaving the current stage displays its reported
+percentage. Select a stage to inspect its substeps without leaving the card.
+Expanding a stage changes only the reader's view. Completion, gaps, revisits
+and budget overruns come from the source and survive navigation.
+Search matches IDs, titles, assignees, tags and summaries. Filters can isolate
+active, blocked or muted work.
+A card opens at `/kanban?id=<id>` with its documents and artifact links.
+The native board can create cards. Cards without an explicit workflow start with design, implementation and verification stages. External read sources expose browsing. Stage dispatch, Agent navigation, multi-CR review
+and replay below describe the intended product.
+
+### Ownership at migration
+
+Farming owns reusable software workflows in both hosts: card identity and
+versions, stage and substage transitions, assignments, dependencies, documents,
+artifact relationships, event history, review and replay. UI and CLI clients
+consume one backend decision and revision. The host supplies domain evidence,
+validators, identity mapping and links to its resources. Workload metrics, benchmark scales and resource-lease policy belong to each host.
+The target architecture applies the same split to features still awaiting
+migration, including transition guards and replay.
+
+The stage rail and bee artwork, six palettes, working/resting motion and
+provider badges are shared across hosts. An embedded host consumes Farming's
+renderer and presentation styles. Each workflow moves its readers and writer
+to Farming together after checking gate decisions, record counts, history
+and permissions. The migration does not synchronize two writable boards.
+
+---
+
+## 1. Naming, Entry Point, And Navigation
+
+- **Unified naming**: View ID, routes, components, and HTTP/WebSocket APIs use
+  `kanban` consistently (`WorkspaceView` adds `'kanban'`, routes use `/kanban`,
+  `/kanban?project=<id>`, `/kanban?id=<cardId>`, `/kanban?id=<cardId>&review=<crId>`,
+  and backend routes live under `/api/kanban/*`). Do not split naming between
+  `board` and `kanban`.
+- **Global primary view**: `Kanban` sits in the top navigation group of the
+  Farming Code sidebar alongside `Search`, `History`, and `Plugins`. It is a
+  global view rather than a repeated child node under each Project.
+- **Restrained attention badge**: The sidebar `Kanban` entry displays only the
+  count of items explicitly waiting on human review or human decision/unblock.
+  Backlog items and autonomous in-progress work never increment the badge.
+- **Coexistence with the persistent sidebar**:
+  - Opening `Kanban` switches the main workspace to Kanban while keeping the
+    sidebar mounted.
+  - Project filtering happens inside the Kanban header (`All Projects` or a
+    selected Project, persisted across reloads).
+  - Hovering a Kanban card highlights its live Agents in the sidebar, and vice
+    versa. While the user is reading or stepping through cards with the
+    keyboard, live state updates surface a non-disruptive refresh cue instead of
+    reordering rows under the pointer.
+- **Full Agent interface on handoff**:
+  - Clicking any live or historical Agent/Bee associated with a card switches
+    directly to that Agent's **full Chat/Terminal interface** (never a cramped
+    split-pane sidebar) so long output and terminal debugging keep full width.
+  - Any Agent bound to a card shows a compact header anchor on the Agent view
+    separating **return to origin** (`← Back to Kanban` / previous queue with
+    preserved filter, tab, and scroll position) from **bound card link**
+    (`Card <ID> · <Stage>`).
+  - Sidebar Agent rows display a restrained secondary tag with their bound card
+    ID so users can distinguish parallel sessions in the same repository.
+
+---
+
+## 2. Kanban Overview, Live Bees, And Replay
+
+### 2.1 Overview Columns And Attention Filters
+- **Four-column workflow**: `Backlog` → `Doing` → `Review` → `Done` (collapsed
+  or de-emphasized by default).
+- **Header controls**: Project filter, quick attention filter (`All Columns`,
+  `Needs Attention`, `Active Agents`), search/tag filter, `+ New Card`, and
+  auxiliary mode triggers (`Replay`, `Harness`).
+- **Card density**: Every card conforms to Farming's shared row/surface
+  contract (no left-edge selection rail; hover and selected share one surface;
+  unified outer radius; Light, Dark, and Paper parity) and shows at most four
+  high-signal bands:
+  1. Card ID, title, and concise outcome/target metric capsule (distinguishing
+     claimed target vs verified evidence level);
+  2. Compact stage-progression dots (neutral during normal progress; semantic
+     highlight only on budget overrun, gate wait, or block);
+  3. Live Agent **Bee** presence (`agent-bee`): online/working/waiting state,
+     model label, and direct click-through to the full Agent interface;
+  4. Explicit human-attention signals (pending review count, failed artifact
+     verification, or active blocking gate).
+
+### 2.2 Live Bee Interactions
+- Bees visualize real-time multi-Agent execution on cards and across the
+  workspace without replacing authoritative backend state.
+- Hovering a Bee summarizes role, model, current stage, and heartbeat/activity;
+  clicking opens that Agent's full session.
+- Unbound active Agents that are running without a card can be surfaced cleanly
+  and bound/promoted into a Kanban card in one action.
+
+### 2.3 Replay Mode
+- **Replay** is an optional full-canvas mode entered from the Kanban header
+  (never intruding on routine triage).
+- It replays multi-Agent progression across pipeline stations along a real-time
+  axis, supporting time-window controls, milestone filtering, flow arcs, and
+  copyable weekly/period summaries.
+
+---
+
+## 3. Card Detail And Unified Markdown Surface
+
+### 3.1 Layout And Reading Flow
+- Two-column layout: **primary content column** + **collapsible right-side
+  metadata and artifacts rail** (collapses to single column on compact
+  viewports).
+- Top summary band shows breadcrumb + keyboard item stepping (`J` / `K`, leaving
+  `↑` / `↓` for scrolling), title, verified metric capsule, one-line status
+  summary, inconsistency/gate alert banner (only when active), and primary
+  actions (dispatch Agent, open Review workspace, toggle domain extension
+  viewers).
+- Structured content tabs preserve familiar separation (`Summary` / `Design` /
+  `Walkthrough` / `Verification`) while adding a lightweight **since-last-view
+  Delta cue** so repeat visits do not require rereading unchanged prose.
+- Right-side rail owns structured properties, stage budget breakdown, full
+  **Agent participation lineage** (current and historical Agents by role, each
+  opening its full session/transcript), verified **Artifacts** list (each with
+  verification status badge and timestamp), and card dependencies
+  (`subtask_of`, `blocked_by`, `discovered_from`, `related`).
+
+### 3.2 Shared `MarkdownSurface`
+- All Kanban documents, constraints, timeline comments, Harness guides, and
+  Review comments render through **one shared Farming component**
+  (`src/components/markdown/MarkdownSurface.tsx` backed by `src/styles/markdown.css`),
+  shared with Farming's File Editor preview and Transcript rendering.
+- Hard visual contracts:
+  - **Wide tables never overflow the main card or collide with sidebars**:
+    every `<table>` renders inside a horizontal scroll container with
+    `overflow-wrap: normal; word-break: normal` inside cells, `tabular-nums`
+    for numeric alignment, and preserved header legibility.
+  - Full parity for GFM, CJK emphasis (`remark-chinese-strong`), literal shell
+    dollars (`remark-literal-shell-dollars`), KaTeX math compatibility, syntax
+    highlighting with copy header, Mermaid pan/zoom, and Light/Dark/Paper
+    tokens.
+  - Repository file paths (including `:line` ranges) open directly in Farming's
+    File Editor at the referenced line, with one-click copy support.
+
+### 3.3 Inline Evidence-Quoted Feedback To Agents
+- Full Agent sessions serve deep debugging; routine edits should not force a
+  context switch.
+- Selecting a passage, table row, or diff line exposes an inline **Quote &
+  Request Edit** action that captures the exact excerpt and document/patchset
+  version, lets the user pick an explicit target Agent role (independent
+  reviewer Agents are locked by default to avoid contaminating blind review),
+  records delivery state (`queued` / `delivered` / `read`), and optionally opens
+  the full Agent interface carrying that reference.
+- Timeline feedback (`review_feedback`, `human_constraint`, `comment`) remains
+  available at the card level and can push updated constraints to active Agents
+  with explicit acknowledgement tracking.
+
+---
+
+## 4. Multi-CR Continuous Review Integration
+
+A single card frequently spans multiple repositories or change requests (for
+example, an engine implementation change paired with golden test-data changes or
+companion tooling updates).
+
+- **Unified full-width Review workspace**: Entering Review from a Kanban card,
+  the header CR summary pill, or global `/review` opens **one full-width
+  `ReviewSurface` workspace** rather than nesting a cramped diff inside a card
+  tab behind a secondary "expand fullscreen" toggle.
+- **Multi-CR switcher & unified tree**:
+  - Cards with multiple linked CRs present a persistent top/tree CR switcher
+    ordered with primary implementation repositories first and companion/data
+    repositories next.
+  - Each CR item shows repository + CR ID, role tag, human review progress
+    (`Unreviewed`, `Delta +N files`, `Reviewed PSx`, `Merged`), CI state, and
+    unresolved comment count.
+  - Switching between CRs preserves each CR's independent patchset comparison
+    range, expanded files, scroll position, and unsent comment drafts.
+  - Keyboard stepping (`n` / `p`) advances seamlessly across files and across
+    CRs in the same card, with walkthrough notes inlineable next to files.
+- **Strict revision-bound approval**:
+  - Checking a companion CR never marks the primary CR complete.
+  - If a new patchset lands while reviewing, the UI preserves prior reviewed
+    state (`Reviewed PS2`) alongside an explicit unreviewed delta (`PS3 +2
+    changed files`) and never silently carries human approval onto unreviewed
+    revisions.
+  - `Mark Read`, `Request Changes`, and `Approve Revision` remain distinct
+    actions.
+
+---
+
+## 5. Declarative Multi-Stage Harness
+
+Kanban incorporates a **declarative, project-configurable multi-stage Harness**
+so disciplined Agent workflows are native to Farming without hard-coding
+domain-specific stage names into core code.
+
+### 5.1 Harness Definition Model
+A Project (or global default) declares its Harness in version-controlled files
+(for example `.farming/harness/` or a host-configured root):
+
+- **`stages[]`**: Ordered stage pipeline where each stage defines:
+  - `id` and display `label`;
+  - `turn_budget` (soft/hard budget thresholds);
+  - `guide` Markdown path;
+  - `required_docs` (expected document slots such as `design`, `walkthrough`,
+    `verification`);
+  - `gates` (declarative entry/exit gates: `human_approval`,
+    `independent_strong_review`, `artifact_checks_clean`,
+    `redesign_circuit_breaker`).
+- **Four-layer guide composition**:
+  1. `common/` — shared team/project stage contracts and deliverable slots;
+  2. `profiles/<owner>/` — per-owner engineering principles and `profile.json`
+     budget overrides;
+  3. `references/` — on-demand domain/tag reference docs injected when matching
+     card domain or tags;
+  4. `overlay` — bounded runtime temporary edits for urgent adjustments before
+     persisting to Git.
+- Farming ships a lightweight default template for ordinary projects; domain
+  hosts supply their own stage definitions and reference sets with zero core
+  code forks.
+
+### 5.2 Runtime Coupling Inside Farming
+When running natively inside Farming (rather than as a detached web page), the
+Harness actively assists Agent orchestration:
+- **Context assembly on stage transition or dispatch**: Launching an Agent for a
+  stage automatically composes `common + profile + matching references` together
+  with the card's active design, constraints, and target metrics.
+- **Automatic progress & budget telemetry**: Farming's authoritative Agent
+  runtime feeds live turn counts, token usage, busy/waiting state, and Bee
+  status directly into the card's stage view instead of relying on manual CLI
+  self-reporting.
+- **Independent review & circuit-breaker gates**: Stages marked for independent
+  review can launch a fresh, isolated strong-model Agent against the exact
+  commit/diff; repeated rejections trigger a visible redesign gate on the stage
+  bar requiring explicit architectural reset or human sign-off.
+- **Built-in Harness viewer & eval slot**: Users can inspect active guides,
+  preview inline reference chips in an overlay drawer, edit temporary overlays,
+  and keep optional `eval/` regression suites alongside the Harness definition.
+
+---
+
+## 6. Embedding Contract (Farming Core + Host Thin Shell)
+
+Mirroring `ReviewSurface` and `ReviewDataAdapter`, Farming exports Kanban as a
+self-contained React surface (`@farming/src/components/kanban/KanbanSurface`)
+consumable both inside Farming Code and by external thin shells compiled
+directly against `vendor/farming`:
+
+- **`KanbanDataAdapter`**: Abstracts all read/write operations under canonical
+  `kanban` semantics (list/get/create/update/move/close cards, docs, records,
+  constraints, links, artifact verification, live Bees/Agents, Replay events,
+  Harness guides/overlays/references, and Review session resolution).
+- **`KanbanExtensions` (declarative slots)**: Keeps domain-specific logic out of
+  Farming core while preserving rich workflows:
+  - `artifactProviders`: custom icons, badges, URL normalizers, and reachability
+    verifiers per artifact kind;
+  - `renderCardDetailEvidence(card)`: collapsible domain evidence blocks (with
+    in-page fullscreen expand) mounted alongside verification evidence;
+  - `markdownPlugins`: optional host remark/rehype plugins (e.g. card-ID
+    auto-linking, before/after comparison blocks, Harness reference chips);
+  - `agentBridge`: inside Farming, navigates directly to native live Agent
+    sessions and dispatches real Agents; in external read/thin-shell hosts,
+    falls back cleanly to host-provided Agent links or status views.
+
+---
+
+## 7. Appearance And Optional Theme References
+
+- Kanban renders exclusively through Farming's semantic appearance tokens
+  (`tokens.css`, `ui-design.css`, `markdown.css`, `kanban.css`) across `System`,
+  `Light`, `Dark`, and `Paper`.
+- **Long-term optional visual skin reference**: The pastoral watercolor
+  illustration stored at
+  [theme-style-watercolor-beekeeper.jpg](./assets/theme-style-watercolor-beekeeper.jpg)
+  is retained strictly as a future optional visual-skin inspiration. Its card
+  layout and information arrangement are **not** a layout reference for Kanban;
+  any future theme skin must remain purely presentational without altering
+  information hierarchy, legibility, or interaction semantics.

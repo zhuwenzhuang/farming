@@ -1,0 +1,301 @@
+"""Board projection and per-viewer caching for the PostgreSQL Kanban provider."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from threading import Lock
+import time
+from typing import Any, Callable
+
+from .postgres import PostgresKanban
+
+
+@dataclass(frozen=True)
+class WorkflowLabels:
+    columns: dict[str, str]
+    priorities: dict[str, str]
+    stages: dict[str, str]
+    domains: dict[str, str]
+    outcomes: dict[str, str]
+    budgets: dict[str, int]
+    extra_facets: dict[str, str] = field(default_factory=dict)
+
+
+def board_view(items, archived_total, labels: WorkflowLabels):
+    columns: dict[str, list[dict[str, Any]]] = {c: [] for c in labels.columns}
+    domain_counts: dict[str, int] = {}
+    priority_counts: dict[str, int] = {}
+    tag_counts: dict[str, int] = {}
+    extra_counts: dict[str, dict[str, int]] = {name: {} for name in labels.extra_facets}
+    outcome_counts: dict[str, int] = {}
+    agent_counts: dict[str, int] = {}
+    assignee_counts: dict[str, int] = {}
+    stage_counts: dict[str, int] = {}
+    unassigned_count = 0
+
+    for it in items:
+        col = it['column']
+        if col in columns:
+            columns[col].append(it)
+        if col == 'doing' and it.get('stage'):
+            st_k = it['stage']
+            stage_counts[st_k] = stage_counts.get(st_k, 0) + 1
+        dom = it['domain']
+        domain_counts[dom] = domain_counts.get(dom, 0) + 1
+        prio = it['priority']
+        priority_counts[prio] = priority_counts.get(prio, 0) + 1
+        for t in it['tags']:
+            tag_counts[t] = tag_counts.get(t, 0) + 1
+        for name, key in labels.extra_facets.items():
+            value = it.get(key)
+            if value:
+                extra_counts[name][value] = extra_counts[name].get(value, 0) + 1
+        if it['outcome']:
+            outcome_counts[it['outcome']] = outcome_counts.get(it['outcome'], 0) + 1
+        asg_label = str(it.get('assignee') or it.get('assignee_id') or '').strip()
+        if asg_label:
+            assignee_counts[asg_label] = assignee_counts.get(asg_label, 0) + 1
+        else:
+            unassigned_count += 1
+        for aid in set(
+            it.get('participant_ids', [])
+            + [a['agent_id'] for a in it.get('active_agents', [])]
+            + ([it['agent']] if it['agent'] else [])
+        ):
+            agent_counts[aid] = agent_counts.get(aid, 0) + 1
+
+    assignee_facets = [
+        {'value': a, 'label': a, 'count': cnt}
+        for a, cnt in sorted(assignee_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    if unassigned_count > 0 and assignee_facets:
+        assignee_facets.append({'value': 'unassigned', 'label': '未指派', 'count': unassigned_count})
+
+    # Dynamic filter facets: ONLY include values that actually exist on the board (count > 0)
+    facets = {
+        'assignees': assignee_facets,
+        'stages': [
+            {'value': st, 'label': labels.stages[st], 'count': stage_counts[st]}
+            for st in labels.stages
+            if stage_counts.get(st, 0) > 0
+        ],
+        'domains': [
+            {'value': d, 'label': f"{d} · {labels.domains[d]}", 'count': domain_counts[d]}
+            for d in labels.domains
+            if domain_counts.get(d, 0) > 0
+        ],
+        'priorities': [
+            {'value': p, 'label': f"优先级:{labels.priorities[p]}", 'count': priority_counts[p]}
+            for p in labels.priorities
+            if priority_counts.get(p, 0) > 0
+        ],
+        'tags': [
+            {'value': t, 'label': t, 'count': cnt}
+            for t, cnt in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+        **{name: [{'value': value, 'label': value, 'count': count}
+                  for value, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+           for name, counts in extra_counts.items()},
+        'outcomes': [
+            {'value': o, 'label': labels.outcomes[o], 'count': outcome_counts[o]}
+            for o in labels.outcomes
+            if outcome_counts.get(o, 0) > 0
+        ],
+        'agents': [
+            {'value': a, 'label': a, 'count': cnt}
+            for a, cnt in sorted(agent_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+    }
+
+    ready_high = sum(
+        1 for it in columns['backlog'] if it['priority'] == 'high' and not it['is_blocked']
+    )
+    ready_total = sum(
+        1 for it in columns['backlog'] if not it['is_blocked']
+    )
+    mismatch_total = sum(
+        1 for it in items if it.get('link_mismatch_count', 0) > 0 and not it.get('archived') and not it.get('muted')
+    )
+    muted_total = sum(
+        1 for it in items if it.get('muted') and not it.get('archived')
+    )
+
+    return {
+        'positioning': 'Agent 自治流转 · 人工观测与补充上下文',
+        'counts': {
+            'total': len(items),
+            'backlog': len(columns['backlog']),
+            'doing': len(columns['doing']),
+            'review': len(columns['review']),
+            'done': len(columns['done']),
+            'ready': ready_total,
+            'ready_high': ready_high,
+            'mismatches': mismatch_total,
+            'muted': muted_total,
+            'archived': archived_total,
+        },
+        'columns': [
+            {
+                'key': col,
+                'label': labels.columns[col],
+                'count': len(columns[col]),
+                'items': columns[col],
+            }
+            for col in labels.columns
+        ],
+        'facets': facets,
+        'meta': {
+            'domains': [{'key': d, 'label': labels.domains[d]} for d in labels.domains],
+            'priorities': [{'key': p, 'label': labels.priorities[p]} for p in labels.priorities],
+            'outcomes': [{'key': o, 'label': labels.outcomes[o]} for o in labels.outcomes],
+            'columns': [{'key': c, 'label': labels.columns[c]} for c in labels.columns],
+            'stages': [
+                {'key': st, 'index': index, 'label': labels.stages[st], 'budget_turns': labels.budgets[st]}
+                for index, st in enumerate(labels.stages, 1)
+            ],
+        },
+    }
+
+@dataclass
+class PostgresBoard:
+    repository: PostgresKanban
+    labels: WorkflowLabels
+    list_items: Callable
+    resource_signature: Callable
+    watermark_query: str
+    priority_rank: dict[str, int]
+    parse_time: Callable
+    cache: dict = field(default_factory=dict, init=False)
+    lock: Lock = field(default_factory=Lock, init=False)
+
+    def _bee_sort_rank(self, item: dict[str, Any]) -> int:
+        active = item.get('active_agents') or []
+        if any(a.get('mode') == 'working' for a in active):
+            return 0
+        if active:
+            return 1
+        return 2
+
+    def _pinned_sort_ts(self, item: dict[str, Any]) -> float:
+        if not item.get('pinned'):
+            return 0.0
+        dt = self.parse_time(item.get('pinned_at'))
+        return -dt.timestamp() if dt is not None else 0.0
+
+    def _sort_compact_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        def _key(x: dict[str, Any]):
+            is_not_pinned = not bool(x.get('pinned', False))
+            pin_order = self._pinned_sort_ts(x)
+            if x.get('column') == 'done':
+                out_rank = {'resolved': 0, 'parked': 1, 'invalid': 2, 'duplicate': 3}.get(x.get('outcome') or '', 4)
+                return (1, out_rank, is_not_pinned, pin_order, False, -int(x.get('value_score', 50)), 0, self.priority_rank.get(x['priority'], 1), x['domain'], int(x['seq']))
+            done_cnt = int((x.get('stage_budget') or {}).get('done_count') or 0)
+            return (
+                0,
+                is_not_pinned,
+                pin_order,
+                self._bee_sort_rank(x),
+                bool(x.get('is_blocked', False)),
+                -int(x.get('value_score', 50)),
+                -done_cnt,
+                self.priority_rank.get(x['priority'], 1),
+                x['domain'],
+                int(x['seq']),
+            )
+
+        return sorted(items, key=_key)
+
+    def _apply_board_viewer_prefs(
+        self,
+        base_items: list[dict[str, Any]],
+        prefs_map: dict[str, dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for raw in base_items:
+            it = dict(raw)
+            pref = prefs_map.get(it['id']) or {}
+            it['muted'] = bool(pref.get('muted'))
+            it['mute_reason'] = str(pref.get('mute_reason') or '')
+            it['pinned'] = bool(pref.get('pinned'))
+            it['pinned_at'] = pref.get('pinned_at')
+            items.append(it)
+        return self._sort_compact_items(items)
+
+    def read(
+        self,
+        idx: object,
+        *,
+        include_archived: bool = False,
+        viewer: Any = None,
+        use_cache: bool,
+    ) -> dict[str, Any]:
+        viewer_pref_key = self.repository.viewer_key(viewer)
+        items: list[dict[str, Any]] | None = None
+        archived_total = 0
+
+        if use_cache:
+            resource_state = self.resource_signature(idx)
+            cache_key = (getattr(idx, 'dsn', None) or id(idx), bool(include_archived))
+            time_bucket = int(time.time() // 30)
+            watermark: tuple[Any, ...] | None = None
+            prefs_map: dict[str, dict[str, Any]] = {}
+            base_items: list[dict[str, Any]] | None = None
+
+            with self.repository.transaction(idx, read_only=True) as conn:
+                self.repository.ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute(self.watermark_query)
+                    wm_row = cur.fetchone()
+                    if wm_row is not None:
+                        archived_total = int(wm_row[0] or 0)
+                        watermark = (wm_row, resource_state, time_bucket)
+                        with self.lock:
+                            cached = self.cache.get(cache_key)
+                        if cached is not None and cached[0] == watermark:
+                            base_items = cached[1]
+                            archived_total = cached[2]
+                            if viewer_pref_key and base_items:
+                                prefs_map = self.repository._fetch_user_prefs_map(cur, viewer_pref_key, [it['id'] for it in base_items])
+
+            if base_items is not None:
+                items = self._apply_board_viewer_prefs(base_items, prefs_map)
+            elif watermark is not None:
+                listing = self.list_items(
+                    idx,
+                    include_archived=include_archived,
+                    viewer=None,
+                    include_muted=True,
+                    limit=500,
+                )
+                base_items = listing['items']
+                if include_archived:
+                    archived_total = sum(1 for it in base_items if it.get('archived'))
+                with self.lock:
+                    if len(self.cache) >= 8 and cache_key not in self.cache:
+                        self.cache.pop(next(iter(self.cache)))
+                    self.cache[cache_key] = (watermark, base_items, archived_total)
+                if viewer_pref_key and base_items:
+                    with self.repository.transaction(idx, read_only=True) as conn:
+                        self.repository.ensure_schema(conn)
+                        with conn.cursor() as cur:
+                            prefs_map = self.repository._fetch_user_prefs_map(cur, viewer_pref_key, [it['id'] for it in base_items])
+                items = self._apply_board_viewer_prefs(base_items, prefs_map)
+
+        if items is None:
+            listing = self.list_items(
+                idx,
+                include_archived=include_archived,
+                viewer=viewer,
+                include_muted=True,
+                limit=500,
+            )
+            items = listing['items']
+            if include_archived:
+                archived_total = sum(1 for it in items if it.get('archived'))
+            else:
+                with self.repository.transaction(idx, read_only=True) as conn:
+                    self.repository.ensure_schema(conn)
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT COUNT(*)::int FROM kanban_items WHERE archived = true")
+                        archived_total = int((cur.fetchone() or [0])[0])
+
+        return board_view(items, archived_total, self.labels)

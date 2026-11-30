@@ -153,7 +153,7 @@ export interface AgentSessionSchedule {
   label?: string
 }
 
-export type WorkspaceView = 'projects' | 'search' | 'history' | 'plugins'
+export type WorkspaceView = 'projects' | 'search' | 'history' | 'plugins' | 'kanban'
 
 export type SpeechRecognitionResultLike = {
   isFinal: boolean

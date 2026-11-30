@@ -1,0 +1,23 @@
+.kb-bee-0{--bee-c: #f0b429;--bee-bg: rgba(240, 180, 41, .14);--bee-bd: rgba(217, 155, 22, .34);--bee-wing: rgba(255, 255, 255, .94);--bee-wing-bd: #526071}
+.kb-bee-1{--bee-c: #56adf2;--bee-bg: rgba(86, 173, 242, .14);--bee-bd: rgba(66, 146, 214, .34);--bee-wing: rgba(255, 255, 255, .94);--bee-wing-bd: #46698a}
+.kb-bee-2{--bee-c: #52c48c;--bee-bg: rgba(82, 196, 140, .14);--bee-bd: rgba(58, 168, 115, .34);--bee-wing: rgba(255, 255, 255, .94);--bee-wing-bd: #42735b}
+.kb-bee-3{--bee-c: #8890f7;--bee-bg: rgba(136, 144, 247, .14);--bee-bd: rgba(108, 116, 219, .34);--bee-wing: rgba(255, 255, 255, .94);--bee-wing-bd: #575d9e}
+.kb-bee-4{--bee-c: #ee7d86;--bee-bg: rgba(238, 125, 134, .14);--bee-bd: rgba(209, 98, 108, .34);--bee-wing: rgba(255, 255, 255, .94);--bee-wing-bd: #8f5258}
+.kb-bee-5{--bee-c: #47c5ca;--bee-bg: rgba(71, 197, 202, .14);--bee-bd: rgba(50, 168, 173, .34);--bee-wing: rgba(255, 255, 255, .94);--bee-wing-bd: #3f767a}
+.kb-bee-svg.is-working .kb-bee-actor{transform-box:view-box;transform-origin:18.5px 19px;animation:kb-bee-hover 1.05s ease-in-out infinite}
+.kb-bee-svg.is-working .kb-wing-front{transform-box:view-box;transform-origin:18.2px 13.4px;animation:kb-flap-front .105s ease-in-out infinite alternate}
+.kb-bee-svg.is-working .kb-wing-back{transform-box:view-box;transform-origin:15.8px 13.4px;animation:kb-flap-back .105s ease-in-out -52ms infinite alternate}
+.kb-bee-svg.is-working .kb-wing-arc{animation:kb-wing-shimmer .21s ease-in-out infinite alternate}
+.kb-bee-svg.is-working .kb-buzz-1{animation:kb-buzz-dash .44s ease-in-out infinite}
+.kb-bee-svg.is-working .kb-buzz-2{animation:kb-buzz-dash .44s ease-in-out -.22s infinite}
+.kb-bee-svg.is-resting .kb-bee-actor{transform-box:view-box;transform-origin:17px 23px;animation:kb-bee-breathe 3s ease-in-out infinite}
+.kb-bee-svg.is-resting .kb-zzz-1{animation:kb-zzz-float 2.4s ease-in-out infinite}
+.kb-bee-svg.is-resting .kb-zzz-2{animation:kb-zzz-float 2.4s ease-in-out -1.2s infinite}
+@keyframes kb-bee-hover{0%,to{transform:translateY(-2px) rotate(-2.5deg)}50%{transform:translateY(1.8px) rotate(2deg)}}
+@keyframes kb-flap-front{0%{transform:rotate(-42deg) scaleY(1.08)}to{transform:rotate(28deg) scaleY(.38)}}
+@keyframes kb-flap-back{0%{transform:rotate(-18deg) scaleY(.45)}to{transform:rotate(38deg) scaleY(1.06)}}
+@keyframes kb-wing-shimmer{0%{opacity:.25}to{opacity:.78}}
+@keyframes kb-buzz-dash{0%,to{opacity:.22;transform:translate(0)}50%{opacity:.85;transform:translate(-2.2px)}}
+@keyframes kb-bee-breathe{0%,to{transform:translateY(1.2px) scale(1)}50%{transform:translateY(1.7px) scale(1.03,.94)}}
+@keyframes kb-zzz-float{0%{opacity:0;transform:translateY(2.5px) scale(.85)}35%{opacity:.95}to{opacity:0;transform:translate(3.5px,-5.5px) scale(1.08)}}
+@media (prefers-reduced-motion: reduce) { .kb-bee-svg * { animation: none !important; } }
