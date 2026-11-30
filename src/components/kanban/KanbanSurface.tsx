@@ -1,3 +1,5 @@
+import { boardHeader, boardGrid } from '@/lib/kanban/board-frame'
+import { reactBoardElement } from './board-element'
 import { KanbanReplay } from './KanbanReplay'
 import { KanbanCreate } from './KanbanCreate'
 import { KanbanBee } from './KanbanBee'
@@ -115,11 +117,9 @@ export function KanbanSurface({ adapter, id, zh, open, actions }: {
     open(next)
   }
   return <div className="kanban-surface" ref={scroll}>
-    <header className="kanban-header">
-      <div className="code-content-toolbar">{id
-        ? <button className="code-content-toolbar-text" onClick={() => select(null)}>← {zh ? '看板' : 'Kanban'}</button>
-        : <h2><KanbanBee />{zh ? 'Agent 看板' : 'Agent Kanban'}</h2>}</div>
-      <div className="kanban-controls code-content-toolbar">
+    {boardHeader(reactBoardElement, id
+        ? <button className="kb-btn" onClick={() => select(null)}>← {zh ? '看板' : 'Kanban'}</button>
+        : <h1><KanbanBee />{zh ? 'Agent 看板' : 'Agent Kanban'}</h1>, <>
         {!id && !replay && <>
           <select className="code-field" aria-label={zh ? '筛选卡片' : 'Filter cards'} value={filter} onChange={e => setFilter(e.target.value)}>
             <option value="all">{zh ? '全部条目' : 'All cards'}</option>
@@ -129,16 +129,15 @@ export function KanbanSurface({ adapter, id, zh, open, actions }: {
             <option value="archived">{zh ? '已归档' : 'Archived'}</option>
             <option value="muted">{zh ? '已忽略' : 'Muted'}</option>
           </select>
-          <input className="code-field kanban-search" type="search" aria-label={zh ? '搜索卡片' : 'Search cards'}
+          <input className="kb-search" type="search" aria-label={zh ? '搜索卡片' : 'Search cards'}
             placeholder={zh ? '搜索编号、标题或标签…' : 'Search ID, title or tag…'} value={query}
             onChange={e => { boardTop.current = 0; setQuery(e.target.value) }} />
         </>}
-        {!id && adapter.replay && <button aria-pressed={replay} onClick={() => setReplay(value => !value)}>
+        {!id && adapter.replay && <button className={replay ? 'kb-btn is-active' : 'kb-btn'} aria-pressed={replay} onClick={() => setReplay(value => !value)}>
           {replay ? (zh ? '返回实时看板' : 'Live board') : (zh ? '▶ 回放' : '▶ Replay')}</button>}
-        {!id && !replay && adapter.create && <button onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
-        <button aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
-      </div>
-    </header>
+        {!id && !replay && adapter.create && <button className="kb-btn primary" onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
+        <button className="kb-btn" aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
+      </>)}
     {creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} close={() => setCreating(false)} open={select} />}
     {!id && replay && adapter.replay ? <KanbanReplay key={revision} read={adapter.replay} zh={zh} open={select} /> : <KanbanRead key={JSON.stringify([id, revision, zh])} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
       onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />}
@@ -181,5 +180,5 @@ function KanbanRead({ adapter, id, zh, open, query, filter, onLoaded }: {
     return !needle || [card.id, card.title, card.assignee, card.impact_metric, card.summary, ...(card.tags || [])]
       .some(value => value?.toLowerCase().includes(needle))
   }) }))
-  return <div className="kb-board-scroll"><div className="kb-board">{columns.map(col => <KanbanColumnView key={col.key} column={col} zh={zh} open={open} groupByStage={filter === 'stages'} />)}</div></div>
+  return boardGrid(reactBoardElement, columns.map(col => <KanbanColumnView key={col.key} column={col} zh={zh} open={open} groupByStage={filter === 'stages'} />), zh)
 }

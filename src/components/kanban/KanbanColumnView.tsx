@@ -1,3 +1,5 @@
+import { boardColumn } from '@/lib/kanban/board-frame'
+import { reactBoardElement } from './board-element'
 import { useMemo, useState } from 'react'
 import { renderBoardCard } from '@/lib/kanban/board-card.mjs'
 import { renderCardBees } from '@/lib/kanban/card-bees.mjs'
@@ -41,8 +43,7 @@ export function KanbanColumnView({ column, zh, open, groupByStage }: {
   }
   const entries = [...groups]
   if (column.key === 'doing') entries.sort((a, b) => (a[1][0]?.stage_index ?? Infinity) - (b[1][0]?.stage_index ?? Infinity))
-  return <section className="kb-col" aria-label={column.label}>
-    <header className="kb-col-head"><h3 className="kb-col-name">{column.label}</h3><small className="kb-col-count">{column.items.length}</small></header>
+  return boardColumn(reactBoardElement, column.key, column.label, column.items.length, <>
     {entries.map(([label, cards]) => {
       const content = <div className="kb-cards">{cards.map(card => <CardButton key={card.id} card={card} column={column.key} zh={zh} open={open} />)}</div>
       return label ? <details key={label} open className="kb-done-group">
@@ -50,5 +51,5 @@ export function KanbanColumnView({ column, zh, open, groupByStage }: {
       </details> : <div key={label}>{content}</div>
     })}
     {!entries.length && <p className="kb-empty">{zh ? '暂无条目' : 'No cards'}</p>}
-  </section>
+  </>)
 }

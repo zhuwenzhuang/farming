@@ -50,6 +50,6 @@ export function KanbanPage({ zh }: { zh: boolean }) {
     </div>
   </form>
   return <KanbanSurface key={source} adapter={adapter} id={id} zh={zh} open={open} actions={
-    <button aria-label={zh ? '数据源' : 'Source'} title={zh ? '数据源' : 'Source'} onClick={() => edit(true)}><SettingsGlyph /></button>
+    <button className="kb-btn" aria-label={zh ? '数据源' : 'Source'} title={zh ? '数据源' : 'Source'} onClick={() => edit(true)}><SettingsGlyph /></button>
   } />
 }

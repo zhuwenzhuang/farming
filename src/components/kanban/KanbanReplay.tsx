@@ -1,3 +1,5 @@
+import { boardGrid } from '@/lib/kanban/board-frame'
+import { reactBoardElement } from './board-element'
 import { useEffect, useMemo, useState } from 'react'
 import { replayTransport } from '@/lib/kanban/replay-transport.mjs'
 import type { KanbanDataAdapter } from '@/lib/kanban/adapter'
@@ -70,10 +72,10 @@ export function KanbanReplay({ read, zh, open }: {
       {event ? <span>{[new Date(event.at).toLocaleString(), event.id, event.action, event.actor].filter(Boolean).join(' · ')}</span>
         : <span>{zh ? '记录开始时的看板' : 'Board at the start of recorded history'}</span>}
     </div>
-    <div className="kb-board-scroll"><div className="kb-board">{['Backlog', 'Doing', 'Review', 'Done'].map((lane, index) => {
+    {boardGrid(reactBoardElement, ['Backlog', 'Doing', 'Review', 'Done'].map((lane, index) => {
       const key = lane.toLowerCase()
       const column = { key, label: zh ? ['待办', '进行中', '评审', '已结束'][index]! : lane, items: cards.filter(card => card.column === key) }
       return <KanbanColumnView key={key} column={column} zh={zh} open={open} groupByStage={false} />
-    })}</div></div>
+    }), zh)}
   </section>
 }
