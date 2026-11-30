@@ -196,9 +196,9 @@
 }
 
 .review-endpoint-picker.compact .review-endpoint-menu {
-  width: min(400px, calc(100vw - 32px));
-  min-width: min(340px, calc(100vw - 32px));
-  max-width: min(460px, calc(100vw - 32px));
+  width: min(460px, calc(100vw - 32px));
+  min-width: min(360px, calc(100vw - 32px));
+  max-width: min(520px, calc(100vw - 32px));
   resize: none;
 }
 
