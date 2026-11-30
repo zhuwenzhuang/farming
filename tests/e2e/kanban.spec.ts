@@ -238,6 +238,16 @@ test('Farming Kanban CLI and browser read the same versioned stages', async ({ p
   await playback.getByTitle('Play / Pause (Space)').click()
   await slider.focus()
   await slider.press('End')
+  const flow = playback.getByRole('region', { name: 'Stage flow' })
+  await expect(flow.locator('.kb-st-name')).toHaveText(['Backlog', 'Design', 'Implementation', 'Verify', 'Review', 'Done'])
+  const station = flow.locator('[data-station="stage:implement"]')
+  await expect(station).toContainText('Implementation')
+  await expect(station.getByRole('link', { name: new RegExp(fromUI) })).toContainText('writer')
+  for (const theme of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
+    await playback.screenshot({ path: info.outputPath('kanban-flow-' + theme + '.png') })
+  }
+  await playback.getByRole('button', { name: 'Card detail', exact: true }).click()
   const latest = playback.getByRole('link', { name: new RegExp(fromUI) })
   await expect(latest).toContainText('Implementation')
   for (const theme of ['light', 'dark', 'paper']) {

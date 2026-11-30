@@ -1,3 +1,4 @@
+import { createBoardControls } from './board-controls.mjs';
 import { directoryContents, copyCoordinate } from './agent-directory.mjs';
 import { buildClientTimeline, filterTimeline, renderActivityTabs, timelineParts } from './timeline.mjs';
 import { fmtReplayClock, REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
@@ -29,8 +30,9 @@ const INCOMING_REL_LABELS = {
 const REPLAY_HOUR_OPTIONS = [[6, '6h'], [24, '24h'], [72, '3天'], [168, '7天']];
 
 /** Browser interactions for an embedded board, using its host transport and Markdown renderer. */
-export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], renderBeeResourceBadges = () => '', guide: guidePage, itemExample = 'TASK-1', formatTitle = esc, cleanFocus = cleanBeeFocusForCard, recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
-  return class KanbanBoardElement extends createReplayView(kbApi, replayWorkflow) {
+export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], renderBeeResourceBadges = () => '', guide: guidePage, filters = {}, forms = {}, itemExample = 'TASK-1', formatTitle = esc, cleanFocus = cleanBeeFocusForCard, recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
+  const Base = createBoardControls(createReplayView(kbApi, replayWorkflow), kbApi, filters, forms);
+  return class KanbanBoardElement extends Base {
     renderParticipationHistory(it) {
     const histAgents = (it.historical_agents && it.historical_agents.length)
       ? it.historical_agents

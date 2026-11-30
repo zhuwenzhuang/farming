@@ -1,3 +1,4 @@
+import { replayFlowBoard, replayPipeCard } from './replay-stations.mjs';
 import { replayTransport } from './replay-transport.mjs';
 import { KanbanReplayElement, fmtReplayClock, REPLAY_SPEEDS, REPLAY_TIME_MODES } from './replay-element.mjs';
 import { agentShortName, beeSvg, honeyPotSvg, humanIconSvg } from './agent-bee.mjs';
@@ -10,11 +11,215 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 export function createReplayView(kbApi, {
   stages: workflowStages = [], stageLabels = {}, refineSteps: refineFlow = [],
   columnLabels = {}, outcomeLabels = {}, stationIndex = {},
+  columns = [], stations = [], kindLabels = {}, formatTitleText = esc, humanAvatarHtml = () => humanIconSvg(14),
+  formatResourcePillLabel = r => String(r.label || r.resource_id || ''), formatResourcePillTitle = formatResourcePillLabel,
+  substepsFor = () => null, formatRibbonTitle = String, highPriority,
   formatAgentName = agentShortName, humanFields = () => ({}),
 } = {}) {
   const stageOrder = workflowStages.map(([key]) => key);
   const firstStage = stageOrder[0] || '';
   return class KanbanReplayView extends KanbanReplayElement {
+    async _copyWeeklyReportMd() {
+      const rp = this.replay;
+      const md = rp?.lastReportMd || '';
+      if (!rp?.active || !md) return;
+      let copied = false;
+      try {
+        if (globalThis.navigator?.clipboard?.writeText) {
+          await globalThis.navigator.clipboard.writeText(md);
+          copied = true;
+        }
+      } catch {}
+      if (!copied) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = md;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand('copy');
+          ta.remove();
+        } catch {}
+      }
+      rp.reportCopied = copied ? 'copied' : 'ready';
+      clearTimeout(this._reportCopyTimer);
+      this.render();
+      this._reportCopyTimer = setTimeout(() => {
+        if (this.replay) {
+          this.replay.reportCopied = '';
+          this.render();
+        }
+      }, 2400);
+    }
+
+    _replayShortFocus(text) {
+      const s = String(text || '').replace(/\s+/g, ' ').trim();
+      return s.length > 48 ? `${s.slice(0, 47)}…` : s;
+    }
+
+    _replayBadgeLabel(ev) {
+      if (ev.pop?.title) return ev.pop.title;
+      if (ev.kind === 'created') return '+ 新建条目';
+      if (ev.kind === 'moved') {
+        const from = columnLabels[ev.from_column] || ev.from_column || '—';
+        const to = columnLabels[ev.to_column] || ev.to_column || '—';
+        return `${from} → ${to}`;
+      }
+      if (ev.kind === 'stage') {
+        const from = stageLabels[ev.from_stage] || '';
+        const to = stageLabels[ev.to_stage] || '阶段推进';
+        return from ? `完成${from}` : to;
+      }
+      if (ev.kind === 'locked') return ev.patch?.cr_locked?.to ? '锁定 CR' : '解除锁定';
+      return kindLabels[ev.kind] || '更新';
+    }
+
+    _focusReplayCard(itemId) {
+      const id = String(itemId || '').trim().toUpperCase();
+      if (!id || !this.replay?.active) return;
+      const rp = this.replay;
+      rp.focusedItemId = id;
+      if (rp.activeOnly) {
+        for (const st of stations) rp.expandedIdleCols.add(st.key);
+        for (const col of columns) rp.expandedIdleCols.add(col.key);
+      }
+      // If card hasn't been created yet at current replay frame, jump right-side reference to its latest event cleanly.
+      const curSnap = this._replaySnapshot();
+      const existsNow = (curSnap.items || []).some(it => it.id === id);
+      if (!existsNow) {
+        const events = this._replayEvents();
+        let lastIdx = -1;
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          if (events[i]?.item_id === id) { lastIdx = i; break; }
+        }
+        if (lastIdx >= 0) {
+          rp.playing = false;
+          clearTimeout(this._replayTimer);
+          this._replayTimer = null;
+          rp.frame = lastIdx + 1;
+          rp.clockMs = this._parseReplayMs(events[lastIdx].ts) ?? rp.clockMs;
+          rp.skipNote = '';
+          rp._warping = false;
+        }
+      }
+      this.render();
+      const card = this.shadowRoot?.querySelector(`[data-open-item="${CSS.escape(id)}"]`);
+      if (!card) return;
+      const bay = card.closest('.kb-st-cards, .kb-cards');
+      if (bay && bay.scrollHeight > bay.clientHeight + 4) {
+        const targetTop = Math.max(0, card.offsetTop - bay.offsetTop - 4);
+        bay.scrollTop = targetTop;
+      } else if (!this.replay.reportOpen) {
+        card.scrollIntoView({behavior: 'smooth', block: 'nearest', inline: 'center'});
+      }
+      card.classList.remove('kb-replay-pulse-once');
+      void card.offsetWidth;
+      card.classList.add('kb-replay-pulse-once');
+    }
+
+    renderReplayCompanionPanel(snap, {bumps = null, stageHtml = ''} = {}) {
+      const d = bumps?.deltas || {};
+      const activeBees = snap?.activeBeeCount || 0;
+      const c = snap?.counters || {};
+      return `<aside class="kb-rp-companion" aria-label="看板状态回放">
+        <div class="kb-rp-comp-head">
+          <span class="kb-rp-comp-title">看板状态回放</span>
+          <div class="kb-comp-kpis">
+            <span class="kb-comp-kpi${d.bees ? ' is-bump is-bump-honey' : ''}" title="当前活跃 Agent">${beeSvg(0, activeBees ? 'working' : 'resting')}<span>Agent</span><strong class="kb-rc-num">${activeBees}</strong>${d.bees ? `<em class="kb-bump-delta">+${d.bees}</em>` : ''}</span>
+            <span class="kb-comp-kpi is-rev${d.to_review ? ' is-bump is-bump-rev' : ''}" title="累计送审（待人工评审）"><span class="kb-rc-rev-ico">${humanIconSvg(13)}</span><span>送审</span><strong class="kb-rc-num">${c.to_review || 0}</strong>${d.to_review ? `<em class="kb-bump-delta">+${d.to_review}</em>` : ''}</span>
+            <span class="kb-comp-kpi is-honey${d.resolved ? ' is-bump is-bump-honey' : ''}" title="已解决产出">${honeyPotSvg(13)}<span>产出</span><strong class="kb-rc-num">${c.resolved || 0}</strong>${d.resolved ? `<em class="kb-bump-delta">+${d.resolved}</em>` : ''}</span>
+          </div>
+        </div>
+        ${stageHtml}
+      </aside>`;
+    }
+
+    renderReplayDetailBoard(snap, {companion = false, bumps = null} = {}) {
+      const rp = this.replay;
+      const zoom = rp.zoom || 'detail';
+      const focusedId = rp.focusedItemId || '';
+      const columns = {backlog: [], doing: [], review: [], done: []};
+      for (const it of snap.items) {
+        (columns[it.column] || columns.backlog).push(it);
+      }
+      for (const key of Object.keys(columns)) {
+        columns[key].sort((a, b) =>
+          ((a.id === focusedId ? -1 : 0) - (b.id === focusedId ? -1 : 0))
+          || (a._replayFloatRank - b._replayFloatRank)
+          || (Boolean(a.is_blocked) - Boolean(b.is_blocked))
+          || ((Number(b.value_score) || 0) - (Number(a.value_score) || 0))
+          || String(a.id).localeCompare(String(b.id))
+        );
+      }
+      const renderReplayItem = it => this.renderCard(it);
+      const renderReplayColItems = (colKey) => {
+        const list = columns[colKey] || [];
+        if (!list.length) return '<div class="kb-empty">暂无条目</div>';
+        const activeList = [];
+        const idleList = [];
+        for (const it of list) {
+          if (it.id === focusedId || it._replayTouched || it._replayFloatRank <= 1) activeList.push(it);
+          else idleList.push(it);
+        }
+        const shouldFold = Boolean(
+          rp.activeOnly
+          && !(rp.expandedIdleCols && rp.expandedIdleCols.has(colKey))
+          && idleList.length > 4
+        );
+        if (!shouldFold) return list.map(renderReplayItem).join('');
+        const head = activeList.length
+          ? activeList.map(renderReplayItem).join('')
+          : '<div class="kb-empty kb-empty-compact">本窗口内暂无活跃变动</div>';
+        return `${head}<button type="button" class="kb-replay-idle-fold" data-replay-expand-idle="${esc(colKey)}">+ ${idleList.length} 张未变动卡片（点击展开）</button>`;
+      };
+      const colsHtml = columns.map(col => {
+        const list = columns[col.key] || [];
+        const activeCnt = list.filter(it => it.id === focusedId || it._replayTouched || it._replayFloatRank <= 1).length;
+        const cntHint = (rp.activeOnly && activeCnt < list.length && (list.length - activeCnt) > 4)
+          ? `${activeCnt}/${list.length}`
+          : String(list.length);
+        return `
+        <div class="kb-col" data-column="${esc(col.key)}">
+          <div class="kb-col-head">
+            <span class="kb-col-name">${esc(col.label)}</span>
+            <span class="kb-col-count" title="活跃 / 总数">${esc(cntHint)}</span>
+          </div>
+          <div class="kb-cards">${renderReplayColItems(col.key)}</div>
+        </div>`;
+      }).join('');
+      if (companion) {
+        return this.renderReplayCompanionPanel(snap, {
+          bumps,
+          stageHtml: `<div class="kb-replay-stage is-companion">
+            <section class="kb-board is-zoom-${esc(zoom)} is-companion" aria-label="看板状态 · 卡片细节">
+              ${colsHtml}
+            </section>
+            <svg class="kb-flow-arcs" aria-hidden="true"></svg>
+          </div>`,
+        });
+      }
+      return `<div class="kb-replay-stage">
+        <div class="kb-board-scroll is-replay is-zoom-${esc(zoom)}">
+          <section class="kb-board is-zoom-${esc(zoom)}" aria-label="看板回放四列视图">
+            ${colsHtml}
+          </section>
+        </div>
+        <svg class="kb-flow-arcs" aria-hidden="true"></svg>
+      </div>`;
+    }
+
+    renderReplayPipeCard(it, { minimal = false } = {}) {
+      return replayPipeCard(it, { minimal, focusedId: this.replay?.focusedItemId, hit: this._replayHitForItem(it.id),
+        effort: this.replay?.data?.item_effort?.[it.id], formatResourcePillLabel, formatResourcePillTitle, formatAgentName,
+        humanAvatarHtml, formatTitleText, substeps: substepsFor(it), formatRibbonTitle });
+    }
+
+    renderReplayFlowBoard(snap, options) {
+      return replayFlowBoard(snap, { ...options, rp: this.replay, stations, highPriority, renderCard: it => this.renderReplayPipeCard(it),
+        renderCompanion: (snapshot, parts) => this.renderReplayCompanionPanel(snapshot, parts) });
+    }
+
     enrichReplay(data) { return data; }
 
     _replayItemStation(it) {

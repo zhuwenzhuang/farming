@@ -36,7 +36,7 @@ and the initially expanded stage from the ordered workflow facts.
 
 The Agents directory shows current and former participants from persisted card claims. Open a profile to see its cards and contributions. Use `farming kanban agents` to list profiles, `--after <cursor>` to read the next page, or `farming kanban agents <id>` for a profile.
 
-The browser and `farming kanban replay` read the same history. The native replay stores the last 512 accepted card mutations atomically with the board. Earlier frames fold into the initial board snapshot. Existing boards start with their actual state when recording begins. Playback shows the recorded lanes, stages, substeps and participating Agents. Opening a replay card reads its current detail.
+The browser and `farming kanban replay` read the same history. The native replay stores the last 512 accepted card mutations atomically with the board. Earlier frames fold into the initial board snapshot. Existing boards start with their actual state when recording begins. Playback shows the recorded lanes, stages, substeps and participating Agents. Opening a replay card reads its current detail. Replay opens with the original stage flow view. Each station shows the cards at that stage at the selected frame. Switch to Card detail for the four lanes and full substep rails.
 
 Native card details and embedded boards share the document editor, activity filters and stage usage ledger. Saving a native document in the browser checks the observed card version and writer claim, records the human edit as `user`, and returns the new version to both the browser and CLI.
 

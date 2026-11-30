@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { replayTransport } from '@/lib/kanban/replay-transport.mjs'
 import type { KanbanDataAdapter } from '@/lib/kanban/adapter'
 import type { KanbanReplay as Replay } from '../../../shared/kanban'
+import { KanbanReplayFlow } from './KanbanReplayFlow'
 import { KanbanColumnView } from './KanbanColumnView'
 import '@/lib/kanban/replay-transport.css'
 
@@ -13,6 +14,7 @@ export function KanbanReplay({ read, zh, open }: {
   const [history, setHistory] = useState<Replay>()
   const [error, setError] = useState('')
   const [frame, setFrame] = useState(0)
+  const [flow, setFlow] = useState(true)
   const [playing, play] = useState(false)
   const count = history?.events.length || 0
   useEffect(() => {
@@ -68,11 +70,15 @@ export function KanbanReplay({ read, zh, open }: {
         <input type="range" aria-label={label} min="0" max={count} value={frame} disabled={!count}
           onChange={e => seek(Number(e.currentTarget.value))} />
         <output>{frame}/{count}</output>
+        <div role="group" aria-label={zh ? '回放视图' : 'Replay view'}>
+          <button className={'kb-btn sm' + (flow ? ' is-active' : '')} aria-pressed={flow} onClick={() => setFlow(true)}>{zh ? '产线流量' : 'Stage flow'}</button>
+          <button className={'kb-btn sm' + (!flow ? ' is-active' : '')} aria-pressed={!flow} onClick={() => setFlow(false)}>{zh ? '卡片细节' : 'Card detail'}</button>
+        </div>
       </div>
       {event ? <span>{[new Date(event.at).toLocaleString(), event.id, event.action, event.actor].filter(Boolean).join(' · ')}</span>
         : <span>{zh ? '记录开始时的看板' : 'Board at the start of recorded history'}</span>}
     </div>
-    {boardGrid(reactBoardElement, ['Backlog', 'Doing', 'Review', 'Done'].map((lane, index) => {
+    {flow ? <KanbanReplayFlow cards={cards} zh={zh} open={open} /> : boardGrid(reactBoardElement, ['Backlog', 'Doing', 'Review', 'Done'].map((lane, index) => {
       const key = lane.toLowerCase()
       const column = { key, label: zh ? ['待办', '进行中', '评审', '已结束'][index]! : lane, items: cards.filter(card => card.column === key) }
       return <KanbanColumnView key={key} column={column} zh={zh} open={open} groupByStage={false} />
