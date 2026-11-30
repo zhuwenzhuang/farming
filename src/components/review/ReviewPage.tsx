@@ -1249,6 +1249,10 @@ function CommentThread({
   onReply?: (body: string) => Promise<void>
   onStatusChange?: (status: 'open' | 'resolved') => void
 }) {
+  const [isCollapsed, setIsCollapsed] = useState(collapsed)
+  useEffect(() => {
+    setIsCollapsed(collapsed)
+  }, [collapsed])
   const [replyOpen, setReplyOpen] = useState(false)
   const [replyText, setReplyText] = useState('')
   const [replyPending, setReplyPending] = useState(false)
@@ -1295,7 +1299,42 @@ function CommentThread({
     }
   }
 
-  const article = (
+  if (isCollapsed) {
+    const firstLine = comment.body
+      .split('\n')
+      .map(line => line.trim())
+      .find(Boolean) ?? ''
+    const plainPreview = firstLine.replace(/[*`#]+/g, '').trim()
+    const preview = plainPreview.length > 96 ? `${plainPreview.slice(0, 96)}…` : plainPreview
+    return (
+      <article
+        tabIndex={-1}
+        data-comment-id={comment.id}
+        className={`review-comment-thread is-collapsed ${status}${comment.outdated ? ' outdated' : ''}`}
+        onMouseEnter={() => onHoverChange?.(true)}
+        onMouseLeave={() => onHoverChange?.(false)}
+      >
+        <button
+          type="button"
+          className="review-comment-collapsed-toggle"
+          aria-expanded="false"
+          title="Click to expand comment"
+          onClick={() => setIsCollapsed(false)}
+        >
+          <ChevronRightGlyph />
+          {comment.author ? <span className="review-comment-author">{comment.author}</span> : null}
+          {comment.isAi ? <span className="review-comment-badge ai">AI</span> : null}
+          {comment.sourcePatchset ? <span className="review-comment-badge">{comment.sourcePatchset}</span> : null}
+          {comment.outdated ? <span className="review-comment-badge outdated">Outdated</span> : null}
+          {status === 'resolved' ? <span className="review-comment-badge resolved">Resolved</span> : null}
+          <span className="review-comment-collapsed-preview">{preview || targetLabel}</span>
+          {replies.length > 0 ? <span className="review-comment-collapsed-count">+{replies.length}</span> : null}
+        </button>
+      </article>
+    )
+  }
+
+  return (
     <article
       tabIndex={-1}
       data-comment-id={comment.id}
@@ -1303,30 +1342,50 @@ function CommentThread({
       onMouseEnter={() => onHoverChange?.(true)}
       onMouseLeave={() => onHoverChange?.(false)}
     >
-      <header>
-        {comment.author ? (
-          <span className="review-comment-meta">
-            <span className="review-comment-author">{comment.author}</span>
-            {comment.isAi ? <span className="review-comment-badge ai">AI</span> : null}
-            {comment.sourcePatchset ? <span className="review-comment-badge">{comment.sourcePatchset}</span> : null}
-            {comment.outdated ? <span className="review-comment-badge outdated">Outdated</span> : null}
-            {status === 'resolved' ? <span className="review-comment-badge resolved">Resolved</span> : null}
-            <span className="review-comment-location">{targetLabel}</span>
-            {timeText ? <span className="review-comment-time">{timeText}</span> : null}
-            {comment.outdated && comment.sourcePatchset && comment.sourcePatchsetSha && onJumpToSourcePatchset ? (
-              <button
-                type="button"
-                className="review-comment-jump-ps"
-                title={`Compare ${comment.sourcePatchset} against current Patchset to view this comment inline`}
-                onClick={() => onJumpToSourcePatchset(comment.sourcePatchsetSha!, { commentId: comment.id, filePath: comment.path })}
-              >
-                View in {comment.sourcePatchset} →
-              </button>
-            ) : null}
-          </span>
-        ) : (
-          <span>{comment.outdated ? `Outdated · ${targetLabel}` : targetLabel}</span>
-        )}
+      <header
+        className="review-comment-header-collapsible"
+        onClick={event => {
+          if (event.target instanceof Element && event.target.closest('button, a')) return
+          const selection = window.getSelection()
+          if (selection && !selection.isCollapsed) return
+          setIsCollapsed(true)
+        }}
+      >
+        <span className="review-comment-meta">
+          <button
+            type="button"
+            className="review-comment-collapse-btn"
+            aria-expanded="true"
+            aria-label="Collapse comment"
+            title="Collapse comment"
+            onClick={() => setIsCollapsed(true)}
+          >
+            <ChevronDownGlyph />
+          </button>
+          {comment.author ? (
+            <>
+              <span className="review-comment-author">{comment.author}</span>
+              {comment.isAi ? <span className="review-comment-badge ai">AI</span> : null}
+              {comment.sourcePatchset ? <span className="review-comment-badge">{comment.sourcePatchset}</span> : null}
+              {comment.outdated ? <span className="review-comment-badge outdated">Outdated</span> : null}
+              {status === 'resolved' ? <span className="review-comment-badge resolved">Resolved</span> : null}
+              <span className="review-comment-location">{targetLabel}</span>
+              {timeText ? <span className="review-comment-time">{timeText}</span> : null}
+              {comment.outdated && comment.sourcePatchset && comment.sourcePatchsetSha && onJumpToSourcePatchset ? (
+                <button
+                  type="button"
+                  className="review-comment-jump-ps"
+                  title={`Compare ${comment.sourcePatchset} against current Patchset to view this comment inline`}
+                  onClick={() => onJumpToSourcePatchset(comment.sourcePatchsetSha!, { commentId: comment.id, filePath: comment.path })}
+                >
+                  View in {comment.sourcePatchset} →
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <span>{comment.outdated ? `Outdated · ${targetLabel}` : targetLabel}</span>
+          )}
+        </span>
         {!readOnly ? (
           <span className="review-comment-actions">
             {comment.isAi && status !== 'resolved' && onAiAction ? (
@@ -1410,20 +1469,6 @@ function CommentThread({
       ) : null}
       {!replyOpen && replyError ? <div className="review-reply-form"><span className="review-reply-form-error" role="alert">{replyError}</span></div> : null}
     </article>
-  )
-  if (!collapsed) return article
-  const firstLine = comment.body.split('\n')[0]?.trim() ?? ''
-  const preview = firstLine.length > 80 ? `${firstLine.slice(0, 80)}…` : firstLine
-  return (
-    <details className="review-comment-collapsed-pill">
-      <summary>
-        <span className="review-comment-badge resolved">Resolved</span>
-        {comment.author ? <span className="review-comment-author">{comment.author}</span> : null}
-        <span className="review-comment-collapsed-preview">{preview}</span>
-        {replies.length > 0 ? <span className="review-comment-time">({replies.length + 1})</span> : null}
-      </summary>
-      {article}
-    </details>
   )
 }
 

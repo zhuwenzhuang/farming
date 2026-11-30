@@ -1692,35 +1692,74 @@
 .review-comment-reply p {
   padding: 0;
 }
-.review-comment-collapsed-pill {
-  max-width: 80ch;
-  border: 1px solid var(--code-border);
-  border-left: 3px solid var(--code-success);
+.review-comment-thread.is-collapsed {
+  border-top: 1px solid var(--code-border-subtle, var(--code-border));
   background: var(--code-bg-inset);
-  color: var(--code-text-muted);
-  font-family: var(--code-ui-font-family);
-  font-size: 12px;
+  opacity: 0.86;
 }
-.review-comment-collapsed-pill > summary {
+.review-comment-thread.is-collapsed:hover {
+  opacity: 1;
+}
+.review-comment-collapsed-toggle {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 8px;
+  background: transparent;
+  color: var(--code-text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
   cursor: pointer;
-  list-style: none;
-  user-select: none;
 }
-.review-comment-collapsed-pill > summary::-webkit-details-marker {
-  display: none;
-}
-.review-comment-collapsed-pill > summary:hover {
+.review-comment-collapsed-toggle:hover {
   background: var(--code-bg-hover);
+  color: var(--code-text);
+}
+.review-comment-collapsed-toggle > svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: currentColor;
 }
 .review-comment-collapsed-preview {
+  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--code-text-subtle);
+  color: var(--code-text-muted);
+}
+.review-comment-collapsed-count {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--code-bg-raised);
+  border: 1px solid var(--code-border);
+  color: var(--code-text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.review-comment-header-collapsible {
+  cursor: pointer;
+}
+.review-comment-thread > header button.review-comment-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: -3px;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--code-text-muted);
+  flex: none;
+}
+.review-comment-thread > header button.review-comment-collapse-btn:hover {
+  background: var(--code-bg-hover);
+  color: var(--code-text);
 }
 
 .review-outdated-comments {
