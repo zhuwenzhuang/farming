@@ -1,4 +1,4 @@
-import { REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
+import { fmtReplayClock, REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
 import { createReplayView } from './replay-view.mjs';
 import { fmtShortTime, renderBeeRoleBadge } from './card-bees.mjs';
 import { agentModelShort, providerLabel, providerIconSvg, beeBadgeAvatar, beeStatusBadge, shortWorktree } from './agent-bee.mjs';
@@ -84,6 +84,819 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
           `}
           </section>
         </div></main>`;
+    }
+
+    bindReplayControls(q, qa) {
+      qa('[data-open-replay]').forEach(b => { b.onclick = () => this._enterReplay({tag: this.filters?.tag || ''}); });
+      qa('[data-exit-replay]').forEach(b => { b.onclick = () => this._exitReplay(); });
+      if (q('[data-replay-report]')) q('[data-replay-report]').onclick = () => this._toggleReplayReport();
+      if (q('[data-copy-replay-link]')) q('[data-copy-replay-link]').onclick = () => this._copyReplayShareLink();
+      if (q('[data-copy-report-md]')) q('[data-copy-report-md]').onclick = () => this._copyWeeklyReportMd();
+      if (q('[data-replay-end]')) q('[data-replay-end]').onclick = () => this._jumpReplayToEnd();
+      const wrBody = q('.kb-wr-body');
+      if (wrBody) {
+        wrBody.onwheel = () => { if (this.replay) this.replay._reportUserScrolled = true; };
+      }
+      qa('[data-replay-hours]').forEach(b => { b.onclick = () => {
+        const hours = Number(b.getAttribute('data-replay-hours'));
+        if (hours && this.replay && (this.replay.since || hours !== Number(this.replay.hours))) {
+          clearTimeout(this._replayTimer);
+          this._loadReplay(hours, {since: '', until: ''});
+        }
+      }; });
+      if (q('[data-replay-range-toggle]')) q('[data-replay-range-toggle]').onclick = e => {
+        e.stopPropagation();
+        if (this.replay) this.replay.tagPopOpen = false;
+        this._toggleReplayRangePopover();
+      };
+      if (q('[data-replay-tag-toggle]')) q('[data-replay-tag-toggle]').onclick = e => {
+        e.stopPropagation();
+        if (!this.replay) return;
+        this.replay.rangePopOpen = false;
+        this.replay.rangeError = '';
+        this.replay.tagPopOpen = !this.replay.tagPopOpen;
+        this.render();
+      };
+      const tPop = q('.kb-rp-tag-pop');
+      if (tPop) tPop.onclick = e => e.stopPropagation();
+      qa('[data-replay-tag]').forEach(b => {
+        b.onclick = e => {
+          e.stopPropagation();
+          if (!this.replay) return;
+          const nextTag = String(b.getAttribute('data-replay-tag') || '').trim().toLowerCase();
+          this.replay.tagPopOpen = false;
+          if (nextTag === (this.replay.tag || '')) {
+            this.render();
+            return;
+          }
+          clearTimeout(this._replayTimer);
+          this.replay.tag = nextTag;
+          this._loadReplay(this.replay.hours, {since: this.replay.since, until: this.replay.until, autoPlay: true});
+        };
+      });
+      const rPop = q('.kb-rp-range-pop');
+      if (rPop) rPop.onclick = e => e.stopPropagation();
+      if (q('[data-replay-range-cancel]')) q('[data-replay-range-cancel]').onclick = e => {
+        e.stopPropagation();
+        if (this.replay) {
+          this.replay.rangePopOpen = false;
+          this.replay.rangeError = '';
+          this.render();
+        }
+      };
+      const rSinceIn = q('[data-replay-range-since]');
+      const rUntilIn = q('[data-replay-range-until]');
+      if (rSinceIn) rSinceIn.oninput = () => { if (this.replay) { this.replay.rangeSinceDraft = rSinceIn.value; this.replay.rangeError = ''; } };
+      if (rUntilIn) rUntilIn.oninput = () => { if (this.replay) { this.replay.rangeUntilDraft = rUntilIn.value; this.replay.rangeError = ''; } };
+      qa('[data-replay-range-preset]').forEach(b => {
+        b.onclick = e => {
+          e.stopPropagation();
+          this._applyReplayRangePreset(b.getAttribute('data-replay-range-preset'));
+        };
+      });
+      if (q('[data-replay-range-apply]')) q('[data-replay-range-apply]').onclick = e => {
+        e.stopPropagation();
+        const sVal = rSinceIn ? rSinceIn.value : (this.replay?.rangeSinceDraft || '');
+        const uVal = rUntilIn ? rUntilIn.value : (this.replay?.rangeUntilDraft || '');
+        const sinceIso = this._formatLocalIsoWithOffset(sVal, {endOfMinute: false});
+        const untilIso = this._formatLocalIsoWithOffset(uVal, {endOfMinute: true});
+        this._applyReplayCustomRange(sinceIso, untilIso);
+      };
+      qa('[data-replay-speed]').forEach(b => { b.onclick = () => this._setReplaySpeed(b.getAttribute('data-replay-speed')); });
+      qa('[data-replay-zoom]').forEach(b => { b.onclick = () => this._setReplayZoom(b.getAttribute('data-replay-zoom')); });
+      qa('[data-replay-time-mode]').forEach(b => { b.onclick = () => this._setReplayTimeMode(b.getAttribute('data-replay-time-mode')); });
+      if (q('[data-replay-milestones-only]')) q('[data-replay-milestones-only]').onclick = () => this._toggleReplayMilestonesOnly();
+      if (q('[data-replay-active-only]')) q('[data-replay-active-only]').onclick = () => this._toggleReplayActiveOnly();
+      qa('[data-replay-expand-idle]').forEach(b => { b.onclick = () => this._expandReplayIdle(b.getAttribute('data-replay-expand-idle')); });
+      if (q('[data-replay-toggle]')) q('[data-replay-toggle]').onclick = () => this._toggleReplayPlay();
+      if (q('[data-replay-first]')) q('[data-replay-first]').onclick = () => {
+        if (!this.replay?.data) return;
+        this.replay.playing = false;
+        clearTimeout(this._replayTimer);
+        this._goReplayFrame(0);
+      };
+      if (q('[data-replay-prev]')) q('[data-replay-prev]').onclick = () => {
+        if (!this.replay?.data) return;
+        this.replay.playing = false;
+        clearTimeout(this._replayTimer);
+        this._stepReplayMilestone(-1);
+      };
+      if (q('[data-replay-next]')) q('[data-replay-next]').onclick = () => {
+        if (!this.replay?.data) return;
+        this.replay.playing = false;
+        clearTimeout(this._replayTimer);
+        this._stepReplayMilestone(1);
+      };
+      qa('[data-replay-ticker-item]').forEach(b => { b.onclick = () => this._focusReplayCard(b.getAttribute('data-replay-ticker-item')); });
+      qa('[data-report-focus]').forEach(b => { b.onclick = () => this._focusReplayCard(b.getAttribute('data-report-focus')); });
+      qa('[data-report-expand]').forEach(b => { b.onclick = () => this._toggleReportGroup(b.getAttribute('data-report-expand')); });
+      qa('[data-replay-back]').forEach(b => { b.onclick = () => this._closeReplayDetail({resume: b.getAttribute('data-replay-back') === 'resume'}); });
+      const replayRange = q('[data-replay-range]');
+      if (replayRange) {
+        replayRange.oninput = () => {
+          if (!this.replay?.active) return;
+          const val = Number(replayRange.value) || 0;
+          const pct = Math.max(0, Math.min(100, val / 10));
+          const {sinceMs, spanMs} = this._replayWindowBounds();
+          const targetMs = sinceMs + (pct / 100) * spanMs;
+          const clockEl = this.shadowRoot.querySelector('.kb-replay-clock');
+          const needle = this.shadowRoot.querySelector('.kb-wave-needle');
+          const prog = this.shadowRoot.querySelector('.kb-wave-prog');
+          if (clockEl) clockEl.textContent = fmtReplayClock(new Date(targetMs).toISOString());
+          if (needle) needle.style.left = `${pct.toFixed(2)}%`;
+          if (prog) prog.style.width = `${pct.toFixed(2)}%`;
+        };
+        replayRange.onchange = () => {
+          if (!this.replay?.active) return;
+          this.replay.playing = false;
+          clearTimeout(this._replayTimer);
+          this._seekReplayTimePct(Number(replayRange.value));
+        };
+      }
+
+    }
+
+    bindAgentDirectory(q, qa) {
+      const loadAgents = async (after) => {
+        try {
+          const data = await kbApi('/agents' + (after ? '?after=' + encodeURIComponent(after) : ''));
+          this.agents = after ? [...(this.agents || []), ...data.agents] : data.agents;
+          this.agentsNext = data.next_after;
+          this.selectedAgent = null;
+          this.agentsModalOpen = true;
+          this.render();
+        } catch (err) { this.error = err.message; this.render(); }
+      };
+      qa('[data-open-agents]').forEach(b => { b.onclick = () => loadAgents(); });
+      qa('[data-more-agents]').forEach(b => { b.onclick = () => loadAgents(b.dataset.moreAgents); });
+      qa('[data-close-agents]').forEach(b => { b.onclick = () => {
+        this.agentsModalOpen = false;
+        try {
+          const u = new URL(globalThis.location.href);
+          if (u.searchParams.has('agent')) {
+            u.searchParams.delete('agent');
+            history.replaceState(null, '', u.pathname + (u.search ? u.search : ''));
+          }
+        } catch {}
+        this.render();
+      }; });
+      qa('[data-nav-href]').forEach(b => { b.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const target = b.dataset.navHref;
+        if (target) globalThis.location.href = target;
+      }; });
+      qa('[data-agent-id]').forEach(b => { b.onclick = async () => {
+        try { this.selectedAgent = await kbApi('/agents/' + encodeURIComponent(b.dataset.agentId)); this.agentsModalOpen = true; this.render(); }
+        catch (err) { this.error = err.message; this.render(); }
+      }; });
+      qa('[data-more-records]').forEach(b => { b.onclick = async () => {
+        try {
+          const data = await kbApi('/items/' + encodeURIComponent(this.activeItemId) + '/records?after=' + encodeURIComponent(b.dataset.moreRecords));
+          this.detail.records = b.dataset.moreRecords ? [...this.detail.records, ...data.records] : data.records;
+          this.detail.next_after = data.next_after;
+          this.detail.has_earlier_records = false;
+          this.detail._recordsAppended = true;
+          this.render();
+        } catch (err) { this.error = err.message; this.render(); }
+      }; });
+
+
+    }
+
+    bindBoardCardControls(q, qa) {
+      qa('[data-tl-filter]').forEach(btn => {
+        btn.onclick = () => {
+          this.timelineFilter = btn.getAttribute('data-tl-filter') || 'core';
+          this.render();
+        };
+      });
+
+      qa('[data-toggle-tl]').forEach(btn => {
+        btn.onclick = () => {
+          const uid = btn.getAttribute('data-toggle-tl');
+          if (!uid) return;
+          if (this.expandedTl.has(uid)) this.expandedTl.delete(uid);
+          else this.expandedTl.add(uid);
+          this.render();
+        };
+      });
+
+      qa('details[data-done-group]').forEach(det => {
+        det.ontoggle = () => {
+          const gKey = det.getAttribute('data-done-group');
+          if (!gKey) return;
+          const wasCollapsed = this.collapsedDoneGroups.has(gKey);
+          const nowCollapsed = !det.open;
+          if (wasCollapsed === nowCollapsed) return;
+          if (nowCollapsed) this.collapsedDoneGroups.add(gKey);
+          else this.collapsedDoneGroups.delete(gKey);
+          this._saveCollapsedDoneGroups();
+        };
+      });
+
+      qa('details[data-doing-stage]').forEach(det => {
+        det.ontoggle = () => {
+          const sKey = det.getAttribute('data-doing-stage');
+          if (!sKey) return;
+          const wasCollapsed = this.collapsedDoingStages.has(sKey);
+          const nowCollapsed = !det.open;
+          if (wasCollapsed === nowCollapsed) return;
+          if (nowCollapsed) this.collapsedDoingStages.add(sKey);
+          else this.collapsedDoingStages.delete(sKey);
+          this._saveCollapsedDoingStages();
+        };
+      });
+
+      qa('[data-copy-text]').forEach(btn => {
+        btn.onclick = async e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const txt = btn.getAttribute('data-copy-text') || '';
+          if (!txt) return;
+          try {
+            await globalThis.navigator?.clipboard?.writeText(txt);
+            const prev = btn.textContent;
+            btn.textContent = '已复制';
+            setTimeout(() => { if (btn.isConnected) btn.textContent = prev; }, 1100);
+          } catch {}
+        };
+      });
+
+      if (q('[data-toggle-comment]')) {
+        q('[data-toggle-comment]').onclick = () => { this.commentOpen = true; this.render(); };
+      }
+      if (q('[data-cancel-comment]')) {
+        q('[data-cancel-comment]').onclick = () => { this.commentOpen = false; this.render(); };
+      }
+
+      if (q('[data-toggle-mismatch-filter]')) {
+        q('[data-toggle-mismatch-filter]').onclick = () => {
+          this.filters.mismatchOnly = !this.filters.mismatchOnly;
+          this.render();
+        };
+      }
+
+      qa('[data-toggle-muted-filter]').forEach(btn => {
+        btn.onclick = e => {
+          e.stopPropagation();
+          this.filters.mutedOnly = !this.filters.mutedOnly;
+          this.filterMenuOpen = false;
+          this.render();
+        };
+      });
+
+      qa('[data-toggle-archived-filter]').forEach(btn => {
+        btn.onclick = e => {
+          e.stopPropagation();
+          this.filters.includeArchived = !this.filters.includeArchived;
+          this.filterMenuOpen = false;
+          this.refreshAll(false);
+          this.render();
+        };
+      });
+
+      qa('[data-card-pin]').forEach(btn => {
+        btn.onclick = async e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const itemId = btn.getAttribute('data-card-pin');
+          const nextPinned = btn.getAttribute('data-pin-next') === '1';
+          if (!itemId) return;
+          try {
+            const res = await kbApi(`/items/${encodeURIComponent(itemId)}/pin`, {
+              method: 'POST',
+              body: {pinned: nextPinned},
+            });
+            const pinnedVal = Boolean(res?.pinned ?? nextPinned);
+            const pinnedAt = pinnedVal ? (res?.pinned_at || new Date().toISOString()) : null;
+            for (const col of (this.board?.columns || [])) {
+              for (const it of (col.items || [])) {
+                if (it.id === itemId) {
+                  it.pinned = pinnedVal;
+                  it.pinned_at = pinnedAt;
+                }
+              }
+            }
+            if (this.detail && this.detail.id === itemId) {
+              this.detail.pinned = pinnedVal;
+              this.detail.pinned_at = pinnedAt;
+            }
+            this.render();
+            this.refreshAll(true);
+          } catch (err) {
+            this.error = err.message;
+            this.render();
+          }
+        };
+      });
+
+      qa('[data-card-mute]').forEach(btn => {
+        btn.onclick = async e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const itemId = btn.getAttribute('data-card-mute');
+          const nextMuted = btn.getAttribute('data-mute-next') === '1';
+          if (!itemId) return;
+          try {
+            await kbApi(`/items/${encodeURIComponent(itemId)}/mute`, {
+              method: 'POST',
+              body: {muted: nextMuted},
+            });
+            for (const col of (this.board?.columns || [])) {
+              for (const it of (col.items || [])) {
+                if (it.id === itemId) {
+                  it.muted = nextMuted;
+                  if (!nextMuted) it.mute_reason = '';
+                }
+              }
+            }
+            if (this.filters.mutedOnly && this._boardMutedCount() === 0) {
+              this.filters.mutedOnly = false;
+            }
+            this.render();
+            this.refreshAll(true);
+          } catch (err) {
+            this.error = err.message;
+            this.render();
+          }
+        };
+      });
+
+      qa('[data-peek-stage]').forEach(dot => {
+        dot.onclick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const itemId = dot.getAttribute('data-peek-item');
+          const stKey = dot.getAttribute('data-peek-stage');
+          if (!itemId || !stKey) return;
+          const prev = this._cardPeekStage.get(itemId);
+          if (prev === stKey) this._cardPeekStage.delete(itemId);
+          else this._cardPeekStage.set(itemId, stKey);
+          this.render();
+        };
+      });
+
+      qa('[data-peek-close]').forEach(btn => {
+        btn.onclick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const itemId = btn.getAttribute('data-peek-close');
+          if (itemId) this._cardPeekStage.delete(itemId);
+          this.render();
+        };
+      });
+
+      const reviewFold = q('[data-review-stages-fold]');
+      if (reviewFold) {
+        reviewFold.ontoggle = () => {
+          this._reviewStagesFoldOpen = Boolean(reviewFold.open);
+        };
+      }
+
+      qa('[data-detail-stage]').forEach(btn => {
+        btn.onclick = e => {
+          e.preventDefault();
+          const stKey = btn.getAttribute('data-detail-stage') || '';
+          const sb = this.detail?.stage_budget;
+          const curExpanded = this._detailSubstageStage !== null ? this._detailSubstageStage : (sb?.active_substage_stage || '');
+          this._reviewStagesFoldOpen = true;
+          if (!stKey || curExpanded === stKey) {
+            this._detailSubstageStage = '';
+          } else {
+            this._detailSubstageStage = stKey;
+          }
+          this.render();
+        };
+      });
+
+      qa('[data-open-item], [data-jump-item]').forEach(el => {
+        el.onclick = e => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          const id = el.getAttribute('data-open-item') || el.getAttribute('data-jump-item');
+          if (!id) return;
+          if (this.replay?.active) {
+            this._openReplayDetail(id);
+            return;
+          }
+          this.navigateItem(id);
+        };
+      });
+
+      if (q('[data-back-board]')) {
+        q('[data-back-board]').onclick = () => {
+          if (this.replay?.active && this.replay.inspectItemId) this._closeReplayDetail({resume: true});
+          else this.navigateItem('');
+        };
+      }
+
+      qa('[data-nav-item]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute('data-nav-item');
+          if (!id) return;
+          if (this.replay?.active && this.replay.inspectItemId) this._openReplayDetail(id);
+          else this.navigateItem(id);
+        };
+      });
+
+      if (q('[data-open-create]')) {
+        q('[data-open-create]').onclick = () => { this.createModalOpen = true; this.render(); };
+      }
+
+      qa('[data-toggle-pin]').forEach(btn => {
+        btn.onclick = async e => {
+          e.stopPropagation();
+          const nextPinned = btn.getAttribute('data-toggle-pin') === '1';
+          if (!this.activeItemId) return;
+          try {
+            this.busy = true;
+            const res = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/pin`, {
+              method: 'POST',
+              body: {pinned: nextPinned},
+            });
+            const pinnedVal = Boolean(res?.pinned ?? nextPinned);
+            const pinnedAt = pinnedVal ? (res?.pinned_at || new Date().toISOString()) : null;
+            if (this.detail) {
+              this.detail.pinned = pinnedVal;
+              this.detail.pinned_at = pinnedAt;
+            }
+            for (const col of (this.board?.columns || [])) {
+              for (const it of (col.items || [])) {
+                if (it.id === this.activeItemId) {
+                  it.pinned = pinnedVal;
+                  it.pinned_at = pinnedAt;
+                }
+              }
+            }
+            this.error = '';
+            this.refreshAll(true);
+          } catch (err) {
+            this.error = err.message;
+          } finally {
+            this.busy = false;
+            this.render();
+          }
+        };
+      });
+
+      qa('[data-toggle-mute]').forEach(btn => {
+        btn.onclick = async e => {
+          e.stopPropagation();
+          const nextMuted = btn.getAttribute('data-toggle-mute') === '1';
+          if (!this.activeItemId) return;
+          try {
+            this.busy = true;
+            const res = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/mute`, {
+              method: 'POST',
+              body: {muted: nextMuted},
+            });
+            if (this.detail) {
+              this.detail.muted = Boolean(res.muted);
+              this.detail.mute_reason = res.mute_reason || '';
+            }
+            this.statusPop = null;
+            this.moreMenuOpen = false;
+            this.error = '';
+            this.refreshAll(true);
+          } catch (err) {
+            this.error = err.message;
+          } finally {
+            this.busy = false;
+            this.render();
+          }
+        };
+      });
+
+
+    }
+
+    bindGuideControls(q, qa) {
+      if (q('[data-edit-guide]')) {
+        q('[data-edit-guide]').onclick = () => { this.editingGuide = true; this.render(); };
+      }
+      if (q('[data-reset-guide]')) {
+        q('[data-reset-guide]').onclick = async () => {
+          try {
+            this.busy = true;
+            const active = (this.guides || []).find(g => g.slug === this.selectedGuideSlug) || (this.guides || [])[0];
+            if (active) {
+              await kbApi(`/guides/${encodeURIComponent(active.slug)}`, { method: 'PUT', body: { reset: true } });
+              const res = await kbApi('/guides');
+              this.guides = res.guides || [];
+            }
+          } catch (err) {
+            this.error = err.message;
+          } finally {
+            this.busy = false;
+            this.render();
+          }
+        };
+      }
+      if (q('[data-cancel-guide-edit]')) {
+        q('[data-cancel-guide-edit]').onclick = () => { this.editingGuide = false; this.render(); };
+      }
+      if (q('[data-guide-form]')) {
+        q('[data-guide-form]').onsubmit = async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            this.busy = true;
+            await kbApi(`/guides/${encodeURIComponent(this.selectedGuideSlug)}`, {
+              method: 'PUT',
+              body: {
+                title: fd.get('title'),
+                summary: fd.get('summary'),
+                body_md: fd.get('body_md'),
+              },
+            });
+            const res = await kbApi('/guides');
+            this.guides = res.guides || [];
+            this.editingGuide = false;
+          } catch (err) {
+            this.error = err.message;
+          } finally {
+            this.busy = false;
+            this.render();
+          }
+        };
+      }
+
+
+    }
+
+    bindDocumentControls(q, qa) {
+      qa('[data-detail-tab]').forEach(btn => {
+        btn.onclick = () => {
+          this.detailTab = btn.getAttribute('data-detail-tab') || 'human';
+          this.editingDocType = '';
+          this.render();
+        };
+      });
+
+      qa('[data-open-ref-doc]').forEach(el => {
+        el.onclick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const refPath = el.getAttribute('data-open-ref-doc') || '';
+          if (refPath) this.openRefDocModal(refPath);
+        };
+      });
+      qa('[data-close-ref-doc]').forEach(btn => {
+        btn.onclick = () => {
+          this.refDocModal = null;
+          this.render();
+        };
+      });
+      qa('[data-ref-doc-bg]').forEach(bg => {
+        bg.onclick = e => {
+          if (e.target === bg) {
+            this.refDocModal = null;
+            this.render();
+          }
+        };
+      });
+
+      qa('[data-copy-path]').forEach(el => {
+        el.onclick = async e => {
+          e.stopPropagation();
+          const p = el.getAttribute('data-copy-path') || '';
+          if (!p || !navigator.clipboard?.writeText) return;
+          try {
+            await navigator.clipboard.writeText(p);
+            const origTitle = el.getAttribute('title') || '';
+            el.classList.add('is-copied');
+            el.setAttribute('title', `已复制：${p}`);
+            setTimeout(() => {
+              el.classList.remove('is-copied');
+              el.setAttribute('title', origTitle);
+            }, 1200);
+          } catch {}
+        };
+      });
+
+      qa('[data-edit-doc]').forEach(btn => {
+        btn.onclick = () => {
+          this.editingDocType = btn.getAttribute('data-edit-doc') || '';
+          this.render();
+        };
+      });
+      if (q('[data-cancel-doc-edit]')) {
+        q('[data-cancel-doc-edit]').onclick = () => {
+          this.editingDocType = '';
+          this.render();
+        };
+      }
+      if (q('[data-doc-form]')) {
+        q('[data-doc-form]').onsubmit = async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const dtype = this.editingDocType;
+          try {
+            this.busy = true;
+            await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/docs/${encodeURIComponent(dtype)}`, {
+              method: 'PUT',
+              body: {body_md: fd.get('body_md')},
+            });
+            this.editingDocType = '';
+            await this.loadDetail(this.activeItemId);
+          } catch (err) {
+            this.error = err.message;
+          } finally {
+            this.busy = false;
+            this.render();
+          }
+        };
+      }
+
+      if (q('[data-open-revs]')) {
+        q('[data-open-revs]').onclick = async () => {
+          try {
+            const listRes = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/revisions`);
+            const revs = listRes.revisions || [];
+            const topRev = revs[0]?.rev_no || 1;
+            const snapRes = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/revisions?rev=${topRev}`);
+            this.revModal = {revisions: revs, activeRev: topRev, snapshot: snapRes.revision, diffText: ''};
+            this.render();
+          } catch (err) {
+            this.error = err.message;
+            this.render();
+          }
+        };
+      }
+
+      qa('[data-pick-rev]').forEach(btn => {
+        btn.onclick = async () => {
+          const revNo = Number(btn.getAttribute('data-pick-rev'));
+          try {
+            const snapRes = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/revisions?rev=${revNo}`);
+            this.revModal = {...this.revModal, activeRev: revNo, snapshot: snapRes.revision, diffText: ''};
+            this.render();
+          } catch (err) {
+            this.error = err.message;
+            this.render();
+          }
+        };
+      });
+
+      if (q('[data-diff-prev]')) {
+        q('[data-diff-prev]').onclick = async () => {
+          const cur = Number(q('[data-diff-prev]').getAttribute('data-diff-prev'));
+          try {
+            const d = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/revisions?diff=${cur - 1}:${cur}`);
+            this.revModal = {...this.revModal, diffText: d.unified_diff || '（与上一版无文本差异）'};
+            this.render();
+          } catch (err) {
+            this.error = err.message;
+            this.render();
+          }
+        };
+      }
+
+
+    }
+
+    bindContributionControls(q, qa) {
+      if (q('[data-cancel-constraint]')) {
+        q('[data-cancel-constraint]').onclick = () => { this.addingConstraint = false; this.render(); };
+      }
+      if (q('[data-constraint-form]')) {
+        q('[data-constraint-form]').onsubmit = async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            this.busy = true;
+            this.detail = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/comments`, {
+              method: 'POST',
+              body: {kind: 'human_constraint', body_md: fd.get('body_md'), pinned: true},
+            });
+            this.addingConstraint = false;
+            this.refreshAll(true);
+          } catch (err) {
+            this.error = err.message;
+          } finally {
+            this.busy = false;
+            this.render();
+          }
+        };
+      }
+
+      if (q('[data-comment-form]')) {
+        q('[data-comment-form]').onsubmit = async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            this.busy = true;
+            this.detail = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/comments`, {
+              method: 'POST',
+              body: {kind: fd.get('kind'), body_md: fd.get('body_md')},
+            });
+            this.commentOpen = false;
+            this.refreshAll(true);
+          } catch (err) {
+            this.error = err.message;
+          } finally {
+            this.busy = false;
+            this.render();
+          }
+        };
+      }
+
+
+    }
+
+    bindRelationControls(q, qa) {
+      qa('[data-toggle-archive]').forEach(btn => {
+        btn.onclick = async e => {
+          e.stopPropagation();
+          const nextArch = btn.getAttribute('data-toggle-archive') === '1';
+          if (!this.activeItemId) return;
+          try {
+            this.busy = true;
+            this.detail = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}`, {
+              method: 'PATCH',
+              body: {archived: nextArch},
+            });
+            this.moreMenuOpen = false;
+            this.statusPop = null;
+            this.error = '';
+            this.refreshAll(true);
+          } catch (err) {
+            this.error = err.message;
+          } finally {
+            this.busy = false;
+            this.render();
+          }
+        };
+      });
+
+      qa('[data-quick-field]').forEach(sel => {
+        sel.onchange = async () => {
+          const field = sel.getAttribute('data-quick-field');
+          const val = sel.value;
+          try {
+            this.detail = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}`, {
+              method: 'PATCH',
+              body: {[field]: val},
+            });
+            this.refreshAll(true);
+            this.render();
+          } catch (err) {
+            this.error = err.message;
+            this.render();
+          }
+        };
+      });
+
+      qa('[data-toggle-link]').forEach(btn => {
+        btn.onclick = () => {
+          const kind = btn.getAttribute('data-toggle-link');
+          this.addingLinkKind = this.addingLinkKind === kind ? '' : kind;
+          this.render();
+        };
+      });
+      qa('[data-cancel-link]').forEach(btn => {
+        btn.onclick = () => { this.addingLinkKind = ''; this.render(); };
+      });
+
+      qa('[data-unlink-ext]').forEach(btn => {
+        btn.onclick = async () => {
+          const ref = btn.getAttribute('data-unlink-ext');
+          if (!ref) return;
+          try {
+            this.detail = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/unlink`, {
+              method: 'POST',
+              body: {ref},
+            });
+            this.refreshAll(true);
+            this.render();
+          } catch (err) {
+            this.error = err.message;
+            this.render();
+          }
+        };
+      });
+
+      if (q('[data-item-link-form]')) {
+        q('[data-item-link-form]').onsubmit = async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            this.detail = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}/links`, {
+              method: 'POST',
+              body: {rel: fd.get('rel'), target_id: fd.get('target_id')},
+            });
+            this.addingLinkKind = '';
+            this.refreshAll(true);
+            this.render();
+          } catch (err) {
+            this.error = err.message;
+            this.render();
+          }
+        };
+      }
+
+
     }
 
     _readUrlItemId() {
