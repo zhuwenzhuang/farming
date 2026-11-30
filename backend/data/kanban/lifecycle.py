@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from .postgres import PostgresKanban, _record_event
+from .postgres import PostgresKanban, _record_event, write_card_fields
 
 
 @dataclass(frozen=True)
@@ -20,16 +20,9 @@ class PostgresLifecycle:
 
     @staticmethod
     def _write(cur, item_id, fields, extra):
-        from psycopg2 import sql
-
         if fields.keys() & extra.keys():
             raise ValueError("Host fields overlap a Kanban lifecycle field")
-        updates = {**fields, **extra}
-        assignments = sql.SQL(', ').join(
-            sql.SQL('{} = %s').format(sql.Identifier(name)) for name in updates
-        )
-        cur.execute(sql.SQL('UPDATE kanban_items SET {} WHERE id = %s').format(assignments),
-                    (*updates.values(), item_id))
+        write_card_fields(cur, item_id, {**fields, **extra})
 
     def close_kanban_item(
         self,

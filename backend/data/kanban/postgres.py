@@ -648,3 +648,12 @@ class PostgresKanban:
             res_facade=res_facade,
             can_write_fn=can_write_fn,
         )
+
+
+def write_card_fields(cur, item_id, fields):
+    from psycopg2 import sql
+    assignments = sql.SQL(', ').join(
+        sql.SQL('{} = %s').format(sql.Identifier(name)) for name in fields
+    )
+    cur.execute(sql.SQL('UPDATE kanban_items SET {} WHERE id = %s').format(assignments),
+                (*fields.values(), item_id))
