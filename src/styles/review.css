@@ -206,10 +206,15 @@
   padding-bottom: 6px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+}
+
+.review-endpoint-list > * {
+  flex: none;
 }
 
 .review-endpoint-list > button {
+  flex: none;
   width: 100%;
   min-width: 0;
   display: grid;
@@ -1138,7 +1143,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  background: var(--code-bg-inset);
+  background: var(--code-bg-canvas);
 }
 .review-diff-cell.unified {
   background: var(--code-bg-canvas);
@@ -1157,6 +1162,7 @@
 .review-diff-row > .review-diff-cell > code {
   display: block;
   min-width: 0;
+  min-height: calc(1.3em + 4px);
   overflow: hidden;
   padding: 2px 8px;
   background: var(--code-bg-canvas);
