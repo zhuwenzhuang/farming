@@ -1104,11 +1104,11 @@ function groupCommentThreads(comments: readonly ReviewComment[]): GroupedComment
   return Array.from(threadMap.values())
 }
 
-function formatCommentTime(value?: string) {
+function formatCommentTime(value?: string, locale?: string) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return date.toLocaleString(locale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 }
 
 function renderedLineSetForFile(
@@ -1271,7 +1271,7 @@ function CommentThread({
   const t = useReviewLabels()
   const status = comment.status || 'open'
   const targetLabel = commentTargetLabel(t, comment.side, comment.line, comment.range)
-  const timeText = formatCommentTime(comment.createdAt)
+  const timeText = formatCommentTime(comment.createdAt, t.timeLocale)
   const shouldShowDiffContext = (showDiffContext ?? Boolean(comment.outdated)) && Boolean(comment.diffContext)
   const canDeleteRoot = !readOnly && comment.canDelete !== false && Boolean(onDelete)
   const busy = disabled || replyPending || aiPending
@@ -1422,7 +1422,7 @@ function CommentThread({
       {replies.length > 0 ? (
         <div className="review-comment-replies">
           {replies.map(reply => {
-            const replyTime = formatCommentTime(reply.createdAt)
+            const replyTime = formatCommentTime(reply.createdAt, t.timeLocale)
             return (
               <div className="review-comment-reply" key={reply.id}>
                 <div className="review-comment-reply-header">
@@ -3786,43 +3786,43 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       {showPreferences ? createPortal(
         <div className="review-preferences-backdrop" role="presentation">
           <section ref={preferencesDialogRef} className="review-preferences" role="dialog" aria-modal="true" aria-labelledby="review-preferences-title">
-            <header><h2 id="review-preferences-title">Diff Preferences</h2></header>
+            <header><h2 id="review-preferences-title">{t.diffPreferencesTitle}</h2></header>
             <div className="review-preferences-form">
               <CodeSelect
                 className="review-preferences-select"
-                label="Context"
+                label={t.prefContext}
                 value={String(draftPreferences.context)}
                 options={[
-                  { value: '3', label: '3 lines' },
-                  { value: '10', label: '10 lines' },
-                  { value: '25', label: '25 lines' },
-                  { value: '100', label: '100 lines' },
+                  { value: '3', label: t.prefContextLines(3) },
+                  { value: '10', label: t.prefContextLines(10) },
+                  { value: '25', label: t.prefContextLines(25) },
+                  { value: '100', label: t.prefContextLines(100) },
                 ]}
                 onChange={value => setDraftPreferences(current => ({ ...current, context: Number(value) }))}
               />
-              <label className="checkbox-row">Fit to screen<input aria-label="Fit to screen" type="checkbox" checked={compact || draftPreferences.fitToScreen} disabled={compact} onChange={event => setDraftPreferences(current => ({ ...current, fitToScreen: event.target.checked }))} /></label>
-              <label>Diff width<input className="code-field" aria-label="Diff width" type="number" autoComplete="off" data-form-type="other" disabled={compact} min={40} max={240} value={draftPreferences.lineLength} onChange={event => setDraftPreferences(current => ({ ...current, lineLength: Number(event.target.value) || current.lineLength }))} /></label>
-              <label>Tab width<input className="code-field" aria-label="Tab width" type="number" autoComplete="off" data-form-type="other" min={2} max={16} value={draftPreferences.tabSize} onChange={event => setDraftPreferences(current => ({ ...current, tabSize: Number(event.target.value) || current.tabSize }))} /></label>
-              <label>Font size<input className="code-field" aria-label="Font size" type="number" autoComplete="off" data-form-type="other" min={10} max={20} value={draftPreferences.fontSize} onChange={event => setDraftPreferences(current => ({ ...current, fontSize: Number(event.target.value) || current.fontSize }))} /></label>
-              <label className="checkbox-row">Automatically mark opened files reviewed<input aria-label="Automatically mark opened files reviewed" type="checkbox" checked={draftPreferences.autoMarkReviewed} onChange={event => setDraftPreferences(current => ({ ...current, autoMarkReviewed: event.target.checked }))} /></label>
-              <label className="checkbox-row">Intraline differences<input aria-label="Intraline differences" type="checkbox" checked={draftPreferences.intralineDifference} onChange={event => setDraftPreferences(current => ({ ...current, intralineDifference: event.target.checked }))} /></label>
-              <label className="checkbox-row">Show tabs<input aria-label="Show tabs" type="checkbox" checked={draftPreferences.showTabs} onChange={event => setDraftPreferences(current => ({ ...current, showTabs: event.target.checked }))} /></label>
-              <label className="checkbox-row">Show trailing whitespace<input aria-label="Show trailing whitespace" type="checkbox" checked={draftPreferences.showTrailingWhitespace} onChange={event => setDraftPreferences(current => ({ ...current, showTrailingWhitespace: event.target.checked }))} /></label>
-              <label className="checkbox-row">Syntax highlighting<input aria-label="Syntax highlighting" type="checkbox" checked={draftPreferences.syntaxHighlighting} onChange={event => setDraftPreferences(current => ({ ...current, syntaxHighlighting: event.target.checked }))} /></label>
+              <label className="checkbox-row">{t.prefFitToScreen}<input aria-label={t.prefFitToScreen} type="checkbox" checked={compact || draftPreferences.fitToScreen} disabled={compact} onChange={event => setDraftPreferences(current => ({ ...current, fitToScreen: event.target.checked }))} /></label>
+              <label>{t.prefDiffWidth}<input className="code-field" aria-label={t.prefDiffWidth} type="number" autoComplete="off" data-form-type="other" disabled={compact} min={40} max={240} value={draftPreferences.lineLength} onChange={event => setDraftPreferences(current => ({ ...current, lineLength: Number(event.target.value) || current.lineLength }))} /></label>
+              <label>{t.prefTabWidth}<input className="code-field" aria-label={t.prefTabWidth} type="number" autoComplete="off" data-form-type="other" min={2} max={16} value={draftPreferences.tabSize} onChange={event => setDraftPreferences(current => ({ ...current, tabSize: Number(event.target.value) || current.tabSize }))} /></label>
+              <label>{t.prefFontSize}<input className="code-field" aria-label={t.prefFontSize} type="number" autoComplete="off" data-form-type="other" min={10} max={20} value={draftPreferences.fontSize} onChange={event => setDraftPreferences(current => ({ ...current, fontSize: Number(event.target.value) || current.fontSize }))} /></label>
+              <label className="checkbox-row">{t.prefAutoMarkReviewed}<input aria-label={t.prefAutoMarkReviewed} type="checkbox" checked={draftPreferences.autoMarkReviewed} onChange={event => setDraftPreferences(current => ({ ...current, autoMarkReviewed: event.target.checked }))} /></label>
+              <label className="checkbox-row">{t.prefIntraline}<input aria-label={t.prefIntraline} type="checkbox" checked={draftPreferences.intralineDifference} onChange={event => setDraftPreferences(current => ({ ...current, intralineDifference: event.target.checked }))} /></label>
+              <label className="checkbox-row">{t.prefShowTabs}<input aria-label={t.prefShowTabs} type="checkbox" checked={draftPreferences.showTabs} onChange={event => setDraftPreferences(current => ({ ...current, showTabs: event.target.checked }))} /></label>
+              <label className="checkbox-row">{t.prefShowTrailingWhitespace}<input aria-label={t.prefShowTrailingWhitespace} type="checkbox" checked={draftPreferences.showTrailingWhitespace} onChange={event => setDraftPreferences(current => ({ ...current, showTrailingWhitespace: event.target.checked }))} /></label>
+              <label className="checkbox-row">{t.prefSyntaxHighlighting}<input aria-label={t.prefSyntaxHighlighting} type="checkbox" checked={draftPreferences.syntaxHighlighting} onChange={event => setDraftPreferences(current => ({ ...current, syntaxHighlighting: event.target.checked }))} /></label>
               <CodeSelect
                 className="review-preferences-select"
-                label="Ignore Whitespace"
+                label={t.prefIgnoreWhitespace}
                 value={draftPreferences.ignoreWhitespace}
                 options={[
-                  { value: 'NONE', label: 'None' },
-                  { value: 'TRAILING', label: 'Trailing' },
-                  { value: 'LEADING_AND_TRAILING', label: 'Leading + trailing' },
-                  { value: 'ALL', label: 'All' },
+                  { value: 'NONE', label: t.prefWhitespaceNone },
+                  { value: 'TRAILING', label: t.prefWhitespaceTrailing },
+                  { value: 'LEADING_AND_TRAILING', label: t.prefWhitespaceLeadingTrailing },
+                  { value: 'ALL', label: t.prefWhitespaceAll },
                 ]}
                 onChange={value => setDraftPreferences(current => ({ ...current, ignoreWhitespace: value as IgnoreWhitespace }))}
               />
             </div>
-            <footer className="code-dialog-actions"><button ref={preferencesCancelRef} type="button" onClick={() => setShowPreferences(false)}>CANCEL</button><button className="primary" type="button" onClick={savePreferences}>SAVE</button></footer>
+            <footer className="code-dialog-actions"><button ref={preferencesCancelRef} type="button" onClick={() => setShowPreferences(false)}>{t.cancel}</button><button className="primary" type="button" onClick={savePreferences}>{t.save}</button></footer>
           </section>
         </div>, props.portalContainer ?? (embedded ? rootRef.current : null) ?? document.body,
       ) : null}

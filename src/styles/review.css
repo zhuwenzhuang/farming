@@ -977,14 +977,20 @@
     visibility: hidden;
   }
   .review-file-change:not(.expanded) .review-file-path-line {
+    display: flex;
     flex-wrap: nowrap;
+    overflow: hidden;
   }
   .review-file-change:not(.expanded) .review-file-name,
   .review-file-change:not(.expanded) .review-file-previous-path {
     display: block;
+    flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .review-file-change:not(.expanded) .review-path-basename {
+    display: inline;
   }
   .review-file-change:not(.expanded) .review-path-with-directory .review-path-matching,
   .review-file-change:not(.expanded) .review-path-with-directory .review-path-new {
