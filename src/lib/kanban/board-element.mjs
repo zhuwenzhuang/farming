@@ -9,7 +9,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 const REPLAY_HOUR_OPTIONS = [[6, '6h'], [24, '24h'], [72, '3天'], [168, '7天']];
 
 /** Browser interactions for an embedded board, using its host transport and Markdown renderer. */
-export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], renderBeeResourceBadges = () => '', guide, recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
+export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], renderBeeResourceBadges = () => '', guide: guidePage, recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
   return class KanbanBoardElement extends createReplayView(kbApi, replayWorkflow) {
     renderAgentsModal() {
       if (!this.agentsModalOpen) return '';
@@ -42,15 +42,15 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
     }
 
     renderGuidePage() {
-      if (!guide) return '';
+      if (!guidePage) return '';
       const guides = this.guides || [];
       const active = guides.find(g => g.slug === this.selectedGuideSlug);
       const ownerTag = active?.owner ? `@${active.owner}` : '@default';
       return `<main class="kb-guide">
-        <header class="kb-guide-header"><a href="${esc(guide.boardUrl())}">Agent 看板</a><span aria-hidden="true">/</span><h1>研发规范</h1></header>
+        <header class="kb-guide-header"><a href="${esc(guidePage.boardUrl())}">Agent 看板</a><span aria-hidden="true">/</span><h1>研发规范</h1></header>
         <div class="kb-guide-layout">
           <nav aria-label="规范目录"><h2>目录</h2>${guides.map(guide => `
-            <a href="${esc(guide.pageUrl())}#${encodeURIComponent(guide.slug)}" data-select-guide="${esc(guide.slug)}"
+            <a href="${esc(guidePage.pageUrl())}#${encodeURIComponent(guide.slug)}" data-select-guide="${esc(guide.slug)}"
                ${guide.slug === active?.slug ? 'aria-current="page"' : ''}>${esc(guide.title)}</a>`).join('')}</nav>
           <section class="kb-guide-content" aria-label="规范正文">
             ${this.error ? `<p role="alert">${esc(this.error)}</p>` : ''}
@@ -79,7 +79,7 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
             <footer class="kb-guide-source"><strong>维护来源</strong>
               ${[active.slug !== 'overview' && active.common_path, active.source_path].filter(Boolean).map(path => `<code>${esc(path)}</code>`).join('')}
               ${active.has_overlay ? `<span>${esc(ownerTag)} 临时覆盖 rev ${esc(active.rev_no)} · ${esc(fmtShortTime(active.updated_at))}</span>` : ''}
-              <span>CLI <code>${esc(guide.cli)} ${esc(active.slug)}</code></span>
+              <span>CLI <code>${esc(guidePage.cli)} ${esc(active.slug)}</code></span>
             </footer>
           `}
           </section>
