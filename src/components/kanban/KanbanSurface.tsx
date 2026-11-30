@@ -1,3 +1,8 @@
+import { KanbanActivity } from './KanbanActivity'
+import { KanbanDocumentEditor } from './KanbanDocumentEditor'
+import { docTabs, type DocumentKind } from '@/lib/kanban/document-editor'
+import { renderStageLedger } from '@/lib/kanban/stage-ledger.mjs'
+import '@/lib/kanban/detail-sections.css'
 import { boardHeader, boardGrid } from '@/lib/kanban/board-frame'
 import { reactBoardElement } from './board-element'
 import { KanbanReplay } from './KanbanReplay'
@@ -35,11 +40,13 @@ function CardMarkdown({ body }: { body: string }) {
   </div>
 }
 
-function CardDetail({ item, zh }: { item: KanbanDetail; zh: boolean }) {
+function CardDetail({ item, zh, saveDocument, saved }: {
+  item: KanbanDetail; zh: boolean; saveDocument: KanbanDataAdapter['saveDocument']; saved: (value: KanbanDetail) => void
+}) {
   const documents = cardDocuments(item)
   const [selected, select] = useState<DocumentTab>('human')
   const body = documents[selected] || (selected === 'human' ? item.summary : '')
-  const [activityLimit, setActivityLimit] = useState(5)
+  const [editing, edit] = useState<DocumentKind | null>(null)
   const links = item.external_links || []
   const attributes = [
     [zh ? '状态' : 'Status', item.column_label],
@@ -66,25 +73,23 @@ function CardDetail({ item, zh }: { item: KanbanDetail; zh: boolean }) {
     </section>}
     {item.column !== 'review' && <KanbanStages budget={item.stage_budget} column={item.column || ''} zh={zh} />}
     <div onClick={event => {
-      const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-detail-tab]')?.dataset.detailTab : null
-      const tab = documentTabs.find(key => key === target)
-      if (tab) select(tab)
-    }} dangerouslySetInnerHTML={{ __html: renderDocumentTabs(item, selected, zh) }} />
-    {body ? <CardMarkdown body={body} /> : selected !== 'human' && <p className="kb-empty">{zh ? '尚未提交该文档' : 'No document yet'}</p>}
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>('button') : null
+      const tab = documentTabs.find(key => key === target?.dataset.detailTab)
+      if (tab) { select(tab); edit(null) }
+      const type = target?.dataset.editDoc
+      if (type === 'design' || type === 'walkthrough' || type === 'test_report') edit(type)
+    }} dangerouslySetInnerHTML={{ __html: renderDocumentTabs(item, selected, zh, '', !!saveDocument && !editing) }} />
+    {editing && saveDocument && docTabs[editing] === selected
+      ? <KanbanDocumentEditor item={item} kind={editing} zh={zh} save={saveDocument} cancel={() => edit(null)}
+        saved={value => { saved(value); edit(null) }} />
+      : body ? <CardMarkdown body={body} /> : selected !== 'human' && <p className="kb-empty">{zh ? '尚未提交该文档' : 'No document yet'}</p>}
     {item.column === 'review' && <KanbanStages budget={item.stage_budget} column={item.column} zh={zh} />}
-    {!!item.timeline?.length && <section className="kanban-activity">
-      <h3>{zh ? '活动与记录' : 'Activity'} <small>{item.timeline.length}</small></h3>
-      {item.timeline.slice(0, activityLimit).map(event => <details key={event.uid}>
-        <summary>{[event.kind_label, event.author, event.created_at?.slice(0, 10)].filter(Boolean).join(' · ')}</summary>
-        {event.body_md && <CardMarkdown body={event.body_md} />}
-      </details>)}
-      {activityLimit < item.timeline.length && <div className="code-content-toolbar"><button className="code-content-toolbar-text"
-        onClick={() => setActivityLimit(n => n + 10)}>{zh ? '更多记录' : 'More activity'}</button></div>}
-    </section>}
+    {!!item.timeline?.length && <KanbanActivity entries={item.timeline} zh={zh} markdown={value => <CardMarkdown body={value} />} />}
   </div>,
     properties: <>
     {attributes.length > 0 && <section className="kb-side-card kanban-properties"><h3>{zh ? '条目属性' : 'Properties'}</h3>
       <dl>{attributes.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      <div dangerouslySetInnerHTML={{ __html: renderStageLedger(item, zh) }} />
     </section>}
     {links.length > 0 && <section className="kb-side-card kanban-properties"><h3>{zh ? '关联产物' : 'Artifacts'} ({links.length})</h3>
       <ul>{links.map((link, index) => {
@@ -170,7 +175,7 @@ function KanbanRead({ adapter, id, zh, open, query, filter, onLoaded }: {
   }, [adapter, id, zh])
   if (error) return <p role="alert">{error}</p>
   if (!result) return <p role="status">{zh ? '正在读取…' : 'Loading…'}</p>
-  if ('item' in result) return <CardDetail item={result.item} zh={zh} />
+  if ('item' in result) return <CardDetail item={result.item} zh={zh} saveDocument={adapter.saveDocument} saved={item => setResult({ item })} />
   const needle = query.trim().toLowerCase()
   const columns = result.columns.map(col => ({ ...col, items: col.items.filter(card => {
     if (Boolean(card.archived) !== (filter === 'archived')) return false

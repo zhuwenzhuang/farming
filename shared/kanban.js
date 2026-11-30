@@ -55,7 +55,9 @@ exports.kanbanDetail = card.extend({
     historical_agents: zod_1.z.array(agent).optional(),
     human_constraints: zod_1.z.array(zod_1.z.object({ body_md: optionalText, author: optionalText })).optional(),
     timeline: zod_1.z.array(zod_1.z.object({
-        uid: zod_1.z.string(), author: optionalText, kind_label: optionalText, body_md: optionalText, created_at: optionalText,
+        uid: zod_1.z.string(), source: optionalText, category: optionalText, kind: optionalText,
+        agent_id: optionalText, provider: optionalText, model: optionalText, references: zod_1.z.array(zod_1.z.string()).optional(),
+        is_unsummarized: zod_1.z.boolean().optional(), author: optionalText, kind_label: optionalText, body_md: optionalText, created_at: optionalText,
     })).optional(),
     current_summary: documentBody,
     docs: zod_1.z.object({ design: documentBody, walkthrough: documentBody, test_report: documentBody }).nullish(),

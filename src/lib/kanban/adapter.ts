@@ -1,3 +1,4 @@
+import type { DocumentKind } from './document-editor'
 import { appPath } from '../base-path'
 import { z } from 'zod'
 import { kanbanColumn, kanbanDetail, kanbanReplay, type KanbanReplay, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
@@ -7,6 +8,7 @@ export interface KanbanDataAdapter {
   columns(signal: AbortSignal): Promise<KanbanColumn[]>
   item(id: string, signal: AbortSignal): Promise<KanbanDetail>
   replay?(signal: AbortSignal): Promise<KanbanReplay>
+  saveDocument?(item: KanbanDetail, type: DocumentKind, body: string): Promise<KanbanDetail>
   create?(item: KanbanDetail): Promise<void>
 }
 
@@ -30,6 +32,17 @@ export function kanbanHttpAdapter(path: string): KanbanDataAdapter {
   return {
     ...(base === appPath('/api/kanban') && {
       async replay(signal: AbortSignal) { return kanbanReplay.parse(await read('/replay', signal)) },
+      async saveDocument(item: KanbanDetail, type: DocumentKind, body: string) {
+        const response = await fetch(base + '/items/' + encodeURIComponent(item.id) + '/actions', {
+          method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+          signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_version: item.version, action: { op: 'doc', actor: 'user', type, body } }),
+        })
+        if (!response.ok) throw new Error((await response.json()).error || `HTTP ${response.status}`)
+        const saved = kanbanDetail.parse(await response.json())
+        if (saved.id !== item.id) throw new Error('Card identity mismatch')
+        return saved
+      },
       async create(item: KanbanDetail) {
         const res = await fetch(base + '/items/' + encodeURIComponent(item.id), {
           method: 'PUT', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',

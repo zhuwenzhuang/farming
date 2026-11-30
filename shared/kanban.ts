@@ -52,7 +52,9 @@ export const kanbanDetail = card.extend({
   historical_agents: z.array(agent).optional(),
   human_constraints: z.array(z.object({ body_md: optionalText, author: optionalText })).optional(),
   timeline: z.array(z.object({
-    uid: z.string(), author: optionalText, kind_label: optionalText, body_md: optionalText, created_at: optionalText,
+    uid: z.string(), source: optionalText, category: optionalText, kind: optionalText,
+    agent_id: optionalText, provider: optionalText, model: optionalText, references: z.array(z.string()).optional(),
+    is_unsummarized: z.boolean().optional(), author: optionalText, kind_label: optionalText, body_md: optionalText, created_at: optionalText,
   })).optional(),
   current_summary: documentBody,
   docs: z.object({ design: documentBody, walkthrough: documentBody, test_report: documentBody }).nullish(),

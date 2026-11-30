@@ -1,3 +1,4 @@
+import { timelineParts } from './timeline.mjs';
 import { fmtReplayClock, REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
 import { createReplayView } from './replay-view.mjs';
 import { fmtShortTime, renderBeeRoleBadge } from './card-bees.mjs';
@@ -1545,54 +1546,11 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
     }
 
     renderTimelineEntry(e) {
-      if (e.source === 'event') {
-        return `<div class="kb-tl-sys-row" id="${esc(e.uid)}">
-          <span><strong>${esc(e.author)}</strong> · ${esc(e.body_md)}</span>
-          <span style="white-space:nowrap;color:var(--kb-text-muted)">${esc(fmtShortTime(e.created_at))}</span>
-        </div>`;
-      }
-      const rawBody = String(e.body_md || '').trim();
-      const lineCount = rawBody ? rawBody.split('\n').length : 0;
-      const isLong = rawBody.length > 280 || lineCount > 6;
-      const expanded = !isLong || this.expandedTl.has(e.uid);
-      let kindCls = 'kb-prio-medium';
-      if (e.kind === 'evidence') kindCls = 'kb-link-ok';
-      else if (e.kind === 'review') kindCls = 'kb-link-open';
-      else if (Object.hasOwn(recordStyles, e.kind)) kindCls = esc(recordStyles[e.kind]);
-      else if (e.kind === 'correction' || e.kind === 'constraint') kindCls = 'kb-constraint-pill';
-
-      let verdictBadge = '';
-      if (e.category === 'review') {
-        if (/^(\*\*PASS|PASS\b)/i.test(rawBody)) verdictBadge = `<span class="kb-badge kb-out-resolved">复审通过</span>`;
-        else if (/^(\*\*REJECT|REJECT\b)/i.test(rawBody)) verdictBadge = `<span class="kb-badge kb-link-err">待修改</span>`;
-      }
-
-      const tlProvIcon = e.provider ? `<span class="kb-inline-provider-icon" title="${esc(providerLabel(e.provider))}">${providerIconSvg(e.provider, 12)}</span>` : '';
-      const tlMdl = formatModel(e);
-      const tlMdlHtml = tlMdl ? `<span class="kb-bee-model">${esc(tlMdl)}</span>` : '';
-      const authorHtml = e.agent_id
-        ? `<button type="button" class="kb-agent-link" data-agent-id="${esc(e.agent_id)}" style="display:inline-flex;align-items:center;gap:4px">${tlProvIcon}<strong>${esc(e.author)}</strong>${tlMdlHtml}</button>`
-        : `<strong>${esc(e.author)}</strong>`;
-      const uidTag = e.source === 'record' ? `<span class="kb-mono" style="color:var(--kb-text-muted)">${esc(e.uid)}</span>` : '';
-      const unsummarizedTag = e.is_unsummarized ? `<span class="kb-badge kb-stalled-pill" title="该记录尚未合并进上方当前说明">最新</span>` : '';
-      const refsHtml = (e.references && e.references.length)
-        ? `<span style="color:var(--kb-text-muted)">引用 ${e.references.map(esc).join('、')}</span>`
-        : '';
-
-      return `<div class="kb-tl-card" id="${esc(e.uid)}">
-        <div class="kb-comment-meta">
-          <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <span class="kb-badge ${kindCls}">${esc(e.kind_label || '记录')}</span>
-            ${verdictBadge}${unsummarizedTag}
-            ${authorHtml}
-            ${uidTag}
-            ${refsHtml}
-          </span>
-          <span style="white-space:nowrap">${esc(fmtShortTime(e.created_at))}</span>
-        </div>
-        <div class="kb-md kb-tl-body ${expanded ? '' : 'is-collapsed'}" style="font-size:13px">${renderMarkdown(rawBody)}</div>
-        ${isLong ? `<button type="button" class="kb-tl-expand" data-toggle-tl="${esc(e.uid)}">${expanded ? '收起' : `展开全文 (${lineCount} 行)`}</button>` : ''}
-      </div>`;
+      const parts = timelineParts(e, { expandedIds: this.expandedTl, recordStyles, formatModel });
+      return parts.system ? `<div class="kb-tl-sys-row" id="${esc(e.uid)}">${parts.meta}</div>`
+        : `<div class="kb-tl-card" id="${esc(e.uid)}">${parts.meta}
+          <div class="kb-md kb-tl-body ${parts.expanded ? '' : 'is-collapsed'}" style="font-size:13px">${renderMarkdown(parts.rawBody)}</div>
+          ${parts.toggle}</div>`;
     }
 
     renderAssigneePopover(it) {

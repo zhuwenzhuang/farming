@@ -21,6 +21,17 @@ function project(item: Item) {
     stage_index: budget?.current_index ?? item.stage_index, stage_budget: budget && { ...item.stage_budget, ...budget } };
 }
 
+// Older native rows recorded the operation in kind_label without separate activity fields.
+function detailed(item: Item) {
+  const detail = project(item);
+  return { ...detail, timeline: detail.timeline?.map(event => {
+    if (event.category) return event;
+    const kind = event.kind_label || 'note';
+    const source = kind === 'comment' ? 'comment' : ['claim', 'release', 'move'].includes(kind) ? 'event' : 'record';
+    return { ...event, kind, source, category: source === 'comment' ? 'review' : source === 'event' ? 'system' : 'record' };
+  }) };
+}
+
 function validStages(stages: KanbanStage[]) {
   const unique = (keys: string[]) => keys.every(key => key.length > 0) && new Set(keys).size === keys.length;
   return unique(stages.map(s => s.key)) && stages.filter(s => s.status === 'current').length <= 1
@@ -101,7 +112,7 @@ export function createKanbanRouter(configDir: string) {
   router.get('/items/:id', async (req, res) => {
     const item = (await read()).find(i => i.id === req.params.id);
     if (!item) { res.status(404).json({ error: 'Kanban item not found' }); return; }
-    res.json(project(item));
+    res.json(detailed(item));
   });
   router.post('/items/:id/actions', express.json({ limit: '1mb' }), async (req, res) => {
     const parsed = z.object({ expected_version: z.number().int().positive(), action: kanbanAction }).safeParse(req.body);
@@ -122,7 +133,7 @@ export function createKanbanRouter(configDir: string) {
     writes = persist.catch(() => undefined);
     try {
       const item = await persist;
-      if (item) res.json(project(item)); else res.status(404).json({ error: 'Kanban item not found' });
+      if (item) res.json(detailed(item)); else res.status(404).json({ error: 'Kanban item not found' });
     } catch (err) {
       if (!(err instanceof KanbanConflict)) throw err;
       res.status(409).json({ error: err.message });
