@@ -42,7 +42,7 @@ const card = zod_1.z.object({
     transition_reason: optionalText, close_reason: optionalText,
     tags: zod_1.z.array(zod_1.z.string()).optional(), active_agents: zod_1.z.array(agent).optional(),
     is_blocked: zod_1.z.boolean().optional(), link_mismatch_count: zod_1.z.number().nullish(),
-    pinned: zod_1.z.boolean().optional(), pinned_at: optionalText, muted: zod_1.z.boolean().optional(),
+    archived: zod_1.z.boolean().optional(), pinned: zod_1.z.boolean().optional(), pinned_at: optionalText, muted: zod_1.z.boolean().optional(),
 });
 exports.cardBadges = zod_1.z.array(zod_1.z.object({ label: zod_1.z.string(), measured: zod_1.z.boolean().optional() })).optional();
 const overviewCard = card.extend({

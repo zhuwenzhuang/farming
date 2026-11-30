@@ -128,3 +128,34 @@ export function agentShortName(a) {
   const label = String(a?.display_name || a?.agent_id || 'agent').trim().replace(/^@+/, '');
   return label.length > 15 ? label.slice(0, 14) + '…' : label;
 }
+
+export function honeyPotSvg(size = 15) {
+  const s = Math.max(10, Number(size) || 15);
+  return `<svg class="kb-honey-svg" style="width:${s}px;height:${s}px" viewBox="0 0 32 32" aria-hidden="true">
+    <path d="M8.6 11.6 C5.3 13.6 4.7 19.0 6.4 23.7 C7.7 27.2 11.2 28.9 16 28.9 C20.8 28.9 24.3 27.2 25.6 23.7 C27.3 19.0 26.7 13.6 23.4 11.6 Z" fill="#f59e0b" stroke="#1e2430" stroke-width="1.75" stroke-linejoin="round"/>
+    <path d="M7.6 23.2 C9.2 26.5 12.2 27.8 16 27.8 C19.8 27.8 22.8 26.5 24.4 23.2 C22.1 25.0 19.2 25.8 16 25.8 C12.8 25.8 9.9 25.0 7.6 23.2 Z" fill="#d97706" opacity=".42"/>
+    <ellipse cx="10.9" cy="20.0" rx="2.0" ry="3.8" transform="rotate(-14 10.9 20.0)" fill="#fef3c7" opacity=".76"/>
+    <path d="M9.6 10.2 C9.6 14.0 11.8 14.6 12.6 13.0 C13.3 11.6 14.9 12.0 15.3 14.4 C15.7 16.9 18.1 16.9 18.5 14.4 C18.9 12.2 20.6 11.6 21.4 15.7 C21.9 18.1 24.1 17.7 23.7 14.7 C23.4 12.6 22.9 11.2 22.3 10.2 Z" fill="#fbbf24" stroke="#1e2430" stroke-width="1.4" stroke-linejoin="round"/>
+    <rect x="7.8" y="6.1" width="16.4" height="4.5" rx="2.2" fill="#fde68a" stroke="#1e2430" stroke-width="1.6"/>
+    <ellipse cx="16" cy="6.1" rx="6.6" ry="2.0" fill="#fbbf24" stroke="#1e2430" stroke-width="1.4"/>
+  </svg>`;
+}
+
+export function humanIconSvg(size = 14) {
+  const s = Math.max(10, Number(size) || 14);
+  return `<svg class="kb-human-ico-svg" style="width:${s}px;height:${s}px" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="7.6" r="4.1" fill="currentColor" opacity=".22" stroke="currentColor" stroke-width="1.85"/>
+    <path d="M4.5 20.2 C4.9 15.8 7.9 13.4 12 13.4 C16.1 13.4 19.1 15.8 19.5 20.2 Z" fill="currentColor" opacity=".18" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+export function shortWorktree(wt) {
+  const s = String(wt || '').trim();
+  if (!s) return '';
+  const hostMatch = s.match(/^([^:/]+):(.+)$/);
+  const host = hostMatch ? hostMatch[1] + ':' : '';
+  const p = hostMatch ? hostMatch[2] : s;
+  const parts = p.split('/').filter(Boolean);
+  if (parts.length <= 2) return s;
+  return `${host}…/${parts.slice(-2).join('/')}`;
+}
