@@ -37,7 +37,7 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
   let entry: string = action.op;
   switch (action.op) {
     case 'claim':
-      if (item.column === 'done') throw new KanbanConflict('Reopen the item before claiming it');
+      if (item.archived || item.column === 'done') throw new KanbanConflict('Reopen the item before claiming it');
       if (item.is_blocked) throw new KanbanConflict('The item is blocked');
       if (participant) throw new KanbanConflict('The agent already holds a claim on this item');
       item.active_agents = [...agents, { agent_id: actor, role: action.role, mode: 'working', focus: action.focus }];

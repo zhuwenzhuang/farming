@@ -169,6 +169,10 @@ test('Farming Kanban CLI and browser read the same versioned stages', async ({ p
   expect(JSON.parse((await run(['show', fromUI])).stdout).stage_budget.stages.map((s: { key: string }) => s.key)).toEqual(['design', 'implement', 'verify'])
   // Move the reopened card out of the ready queue before asking for the next one.
   await run(['claim', id, '--agent-id', 'builder'])
+  const archivedId = 'ARCHIVED-' + crypto.randomUUID()
+  await writeFile(input, JSON.stringify({ title: 'Archived card', archived: true }))
+  await run(['create', archivedId, '--file', input])
+  await expect(run(['claim', archivedId, '--agent-id', 'writer'])).rejects.toThrow('Reopen the item')
   const next = JSON.parse((await run(['claim', '--next', '--agent-id', 'writer'])).stdout)
   expect(next.id).toBe(fromUI)
   expect(JSON.parse((await run(['ready'])).stdout)).toEqual([])

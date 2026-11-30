@@ -40,7 +40,7 @@ export function createKanbanRouter(configDir: string) {
     return storedSchema.parse(JSON.parse(raw));
   }
   const ready = (items: Item[]) => items.filter(item =>
-    item.column === 'backlog' && !item.is_blocked && !item.active_agents?.length);
+    item.column === 'backlog' && !item.archived && !item.muted && !item.is_blocked && !item.active_agents?.length);
   const setNoStoreHeader: express.RequestHandler = (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); };
   router.use(setNoStoreHeader);
   router.get('/board', async (_req, res) => {

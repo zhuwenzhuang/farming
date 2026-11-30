@@ -1,4 +1,5 @@
-import { KanbanReplayElement, REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
+import { REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
+import { createReplayView } from './replay-view.mjs';
 import { fmtShortTime } from './card-bees.mjs';
 import { agentModelShort, providerLabel, providerIconSvg } from './agent-bee.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -8,8 +9,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 const REPLAY_HOUR_OPTIONS = [[6, '6h'], [24, '24h'], [72, '3天'], [168, '7天']];
 
 /** Browser interactions for an embedded board, using its host transport and Markdown renderer. */
-export function createKanbanBoardElement({ kbApi, renderMarkdown, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
-  return class KanbanBoardElement extends KanbanReplayElement {
+export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
+  return class KanbanBoardElement extends createReplayView(kbApi, replayWorkflow) {
     _readUrlItemId() {
       try {
         const u = new URL(globalThis.location?.href || 'http://localhost/');
