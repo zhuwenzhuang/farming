@@ -1,11 +1,12 @@
 import { appPath } from '../base-path'
 import { z } from 'zod'
-import { kanbanColumn, kanbanDetail, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
+import { kanbanColumn, kanbanDetail, kanbanReplay, type KanbanReplay, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
 export type { KanbanColumn, KanbanDetail, KanbanStage, KanbanStageBudget } from '../../../shared/kanban.ts'
 
 export interface KanbanDataAdapter {
   columns(signal: AbortSignal): Promise<KanbanColumn[]>
   item(id: string, signal: AbortSignal): Promise<KanbanDetail>
+  replay?(signal: AbortSignal): Promise<KanbanReplay>
   create?(item: KanbanDetail): Promise<void>
 }
 
@@ -28,6 +29,7 @@ export function kanbanHttpAdapter(path: string): KanbanDataAdapter {
   }
   return {
     ...(base === appPath('/api/kanban') && {
+      async replay(signal: AbortSignal) { return kanbanReplay.parse(await read('/replay', signal)) },
       async create(item: KanbanDetail) {
         const res = await fetch(base + '/items/' + encodeURIComponent(item.id), {
           method: 'PUT', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',

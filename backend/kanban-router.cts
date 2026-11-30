@@ -4,7 +4,7 @@ import express from 'express';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { cardBadges, kanbanDetail, type KanbanStage } from '../shared/kanban.js';
+import { cardBadges, kanbanDetail, kanbanReplay, replayCard, type KanbanReplay, type KanbanStage } from '../shared/kanban.js';
 import { atomicWriteJsonAsync } from './atomic-json-store.cjs';
 
 const lanes = { backlog: 'Backlog', doing: 'Doing', review: 'Review', done: 'Done' } as const satisfies Record<z.infer<typeof lane>, string>;
@@ -33,11 +33,34 @@ export function createKanbanRouter(configDir: string) {
   const router = express.Router();
   const file = path.join(configDir, 'kanban', 'items.json');
   let writes: Promise<unknown> = Promise.resolve();
-  async function read() {
+  const storage = z.object({ items: storedSchema, replay: kanbanReplay });
+  function historyCard(item: Item) { return replayCard.parse(project(item)); }
+
+  async function readStore(): Promise<z.output<typeof storage>> {
     let raw;
     try { raw = await readFile(file, 'utf8'); }
-    catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err; }
-    return storedSchema.parse(JSON.parse(raw));
+    catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { items: [], replay: { baseline: [], events: [] } }; throw err; }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return storage.parse(parsed);
+    const items = storedSchema.parse(parsed);
+    return { items, replay: { baseline: items.map(historyCard), events: [] } };
+  }
+  async function read() { return (await readStore()).items; }
+  async function persistFrame(store: z.output<typeof storage>, item: Item, action: string, before?: ReturnType<typeof historyCard>, actor?: string) {
+    const card = historyCard(item);
+    const event: KanbanReplay['events'][number] = { id: item.id, at: new Date().toISOString(), action, actor };
+    if (JSON.stringify(before) !== JSON.stringify(card)) event.card = card;
+    const { events, baseline } = store.replay;
+    events.push(event);
+    if (events.length > 512) {
+      const prior = events.shift()?.card;
+      if (prior) {
+        const index = baseline.findIndex(it => it.id === prior.id);
+        if (index < 0) baseline.push(prior);
+        else baseline[index] = prior;
+      }
+    }
+    await atomicWriteJsonAsync(file, store, { mode: 0o600 });
   }
   const ready = (items: Item[]) => items.filter(item =>
     item.column === 'backlog' && !item.archived && !item.muted && !item.is_blocked && !item.active_agents?.length);
@@ -51,6 +74,7 @@ export function createKanbanRouter(configDir: string) {
         .map(({ docs, timeline, context_md, review_md, human_constraints, historical_agents, current_summary, external_links, ...card }) => card),
     })) });
   });
+  router.get('/replay', async (_req, res) => { res.json((await readStore()).replay); });
   router.get('/ready', async (_req, res) => { res.json(ready(await read()).map(project)); });
   router.post('/claim', express.json({ limit: '16kb' }), async (req, res) => {
     const parsed = claimAction.safeParse(req.body);
@@ -59,12 +83,14 @@ export function createKanbanRouter(configDir: string) {
       return;
     }
     const persist = writes.then(async () => {
-      const items = await read();
+      const store = await readStore();
+      const { items } = store;
       const item = ready(items)[0];
       if (!item) return null;
+      const before = historyCard(item);
       applyKanbanAction(item, parsed.data);
       item.version = (item.version ?? 0) + 1;
-      await atomicWriteJsonAsync(file, items, { mode: 0o600 });
+      await persistFrame(store, item, parsed.data.op, before, parsed.data.actor);
       return project(item);
     });
     writes = persist.catch(() => undefined);
@@ -82,13 +108,15 @@ export function createKanbanRouter(configDir: string) {
     if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0]?.message }); return; }
     const { expected_version, action } = parsed.data;
     const persist = writes.then(async () => {
-      const items = await read();
+      const store = await readStore();
+      const { items } = store;
       const record = items.find(i => i.id === req.params.id);
       if (!record) return null;
       if (record.version !== expected_version) throw new KanbanConflict('Kanban version conflict. Read the current item.');
+      const before = historyCard(record);
       applyKanbanAction(record, action);
       record.version++;
-      await atomicWriteJsonAsync(file, items, { mode: 0o600 });
+      await persistFrame(store, record, action.op, before, action.actor);
       return record;
     });
     writes = persist.catch(() => undefined);
@@ -119,7 +147,8 @@ export function createKanbanRouter(configDir: string) {
       }
     }
     const persist = writes.then(async () => {
-      const items = await read();
+      const store = await readStore();
+      const { items } = store;
       if (items.some(i => i.id === item.id)) return null;
       // Only persist workflow facts. Counts, current-stage readings and automatic
       // expansion are computed for each response, including after a restart.
@@ -129,7 +158,7 @@ export function createKanbanRouter(configDir: string) {
         refine_detail: item.stage_budget.refine_detail,
       } };
       items.push(next);
-      await atomicWriteJsonAsync(file, items, { mode: 0o600 });
+      await persistFrame(store, next, 'created');
       return next;
     });
     writes = persist.catch(() => undefined);

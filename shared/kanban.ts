@@ -66,3 +66,17 @@ export type KanbanColumn = {
 export type KanbanStage = z.input<typeof stage>
 export type KanbanStageBudget = z.input<typeof stageBudget>
 export type KanbanDetail = z.input<typeof kanbanDetail>
+
+// Historical frames retain only the fields needed to draw a board card.
+export const replayCard = overviewCard.pick({
+  id: true, title: true, column: true, priority: true, priority_label: true, stage_label: true,
+  stage_budget: true, active_agents: true, archived: true, outcome_label: true, tags: true,
+})
+export const kanbanReplay = z.object({
+  baseline: z.array(replayCard),
+  events: z.array(z.object({
+    id: z.string(), at: z.string().datetime(), action: z.string(), actor: z.string().optional(),
+    card: replayCard.optional(),
+  })),
+})
+export type KanbanReplay = z.output<typeof kanbanReplay>

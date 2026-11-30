@@ -1,3 +1,4 @@
+import { KanbanReplay } from './KanbanReplay'
 import { KanbanCreate } from './KanbanCreate'
 import { KanbanBee } from './KanbanBee'
 import { createElement, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -102,6 +103,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions }: {
   open: (id: string | null) => void
   actions?: ReactNode
 }) {
+  const [replay, setReplay] = useState(false)
   const [creating, setCreating] = useState(false)
   const [revision, refresh] = useState(0)
   const [query, setQuery] = useState('')
@@ -118,7 +120,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions }: {
         ? <button className="code-content-toolbar-text" onClick={() => select(null)}>← {zh ? '看板' : 'Kanban'}</button>
         : <h2><KanbanBee />{zh ? 'Agent 看板' : 'Agent Kanban'}</h2>}</div>
       <div className="kanban-controls code-content-toolbar">
-        {!id && <>
+        {!id && !replay && <>
           <select className="code-field" aria-label={zh ? '筛选卡片' : 'Filter cards'} value={filter} onChange={e => setFilter(e.target.value)}>
             <option value="all">{zh ? '全部条目' : 'All cards'}</option>
             <option value="stages">{zh ? '按阶段分组' : 'Group by stage'}</option>
@@ -131,13 +133,15 @@ export function KanbanSurface({ adapter, id, zh, open, actions }: {
             placeholder={zh ? '搜索编号、标题或标签…' : 'Search ID, title or tag…'} value={query}
             onChange={e => { boardTop.current = 0; setQuery(e.target.value) }} />
         </>}
-        {!id && adapter.create && <button onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
+        {!id && adapter.replay && <button aria-pressed={replay} onClick={() => setReplay(value => !value)}>
+          {replay ? (zh ? '返回实时看板' : 'Live board') : (zh ? '▶ 回放' : '▶ Replay')}</button>}
+        {!id && !replay && adapter.create && <button onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
         <button aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
       </div>
     </header>
     {creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} close={() => setCreating(false)} open={select} />}
-    <KanbanRead key={JSON.stringify([id, revision, zh])} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
-      onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />
+    {!id && replay && adapter.replay ? <KanbanReplay key={revision} read={adapter.replay} zh={zh} open={select} /> : <KanbanRead key={JSON.stringify([id, revision, zh])} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
+      onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />}
   </div>
 }
 

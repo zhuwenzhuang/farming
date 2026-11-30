@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { claimAction, kanbanAction } from './kanban-actions.cjs';
 
-export const kanbanUsage = `farming kanban board | ready | show <id> | log <id>
+export const kanbanUsage = `farming kanban board | ready | replay | show <id> | log <id>
   farming kanban create <id> --title <text> [--file <item.json>]
   farming kanban claim <id>|--next [--role author|reviewer|refine] [--focus <text>]
   farming kanban release <id>
@@ -21,7 +21,7 @@ export async function runKanbanCli(args: string[], request: Request) {
     options: { next: { type: 'boolean' }, title: { type: 'string' }, file: { type: 'string' }, focus: { type: 'string' }, body: { type: 'string' },
       role: { type: 'string' }, type: { type: 'string' }, reason: { type: 'string' }, status: { type: 'string' }, 'agent-id': { type: 'string' },
       'if-version': { type: 'string' }, turns: { type: 'string' }, tokens: { type: 'string' } } });
-  if (op === 'board' || op === 'ready') {
+  if (op === 'board' || op === 'ready' || op === 'replay') {
     if (id || values.next) throw new Error(kanbanUsage);
     return request('/api/kanban/' + op);
   }

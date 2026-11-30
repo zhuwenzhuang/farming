@@ -34,6 +34,8 @@ serialized and atomically persisted per Config instance. The backend derives
 current stage, completed and exempt substeps, gaps, turn and token totals,
 and the initially expanded stage from the ordered workflow facts.
 
+The browser and `farming kanban replay` read the same history. The native replay stores the last 512 accepted card mutations atomically with the board. Earlier frames fold into the initial board snapshot. Existing boards start with their actual state when recording begins. Playback shows the recorded lanes, stages, substeps and participating Agents. Opening a replay card reads its current detail.
+
 The bee opens four lanes. Doing preserves source order with optional grouping by stage. Done groups cards by
 outcome. Priority, stage progress and participating bees reflect source data.
 The overview and card detail share one ordered stage model. Each stage can

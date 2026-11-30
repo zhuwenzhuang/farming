@@ -1,7 +1,7 @@
 import { REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
 import { createReplayView } from './replay-view.mjs';
-import { fmtShortTime } from './card-bees.mjs';
-import { agentModelShort, providerLabel, providerIconSvg } from './agent-bee.mjs';
+import { fmtShortTime, renderBeeRoleBadge } from './card-bees.mjs';
+import { agentModelShort, providerLabel, providerIconSvg, beeBadgeAvatar, beeStatusBadge, shortWorktree } from './agent-bee.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
@@ -9,8 +9,83 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 const REPLAY_HOUR_OPTIONS = [[6, '6h'], [24, '24h'], [72, '3天'], [168, '7天']];
 
 /** Browser interactions for an embedded board, using its host transport and Markdown renderer. */
-export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
+export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], renderBeeResourceBadges = () => '', guide, recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
   return class KanbanBoardElement extends createReplayView(kbApi, replayWorkflow) {
+    renderAgentsModal() {
+      if (!this.agentsModalOpen) return '';
+      const a = this.selectedAgent;
+      return `<div class="kb-modal-backdrop"><div class="kb-modal" role="dialog" aria-label="Agent 贡献" style="width:min(880px,100%)"><div class="kb-modal-head"><h2>${a ? esc(a.agent_id) : 'Agents'}</h2><div style="display:flex;gap:6px">${a ? '<button class="kb-btn sm" data-open-agents>返回列表</button>' : ''}<button class="kb-btn sm" data-close-agents>关闭</button></div></div>
+        ${a ? (() => {
+          const mdl = formatModel(a);
+          const effRole = a.alive !== false ? (a.role || (a.active_issues || [])[0]?.role || 'author') : 'author';
+          const roleTag = renderBeeRoleBadge(effRole);
+          const resTags = renderBeeResourceBadges(a.active_resources);
+          return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">${beeBadgeAvatar(a.bee_color, a.mode === 'working' ? 'working' : 'resting', a.provider)}<div><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><strong>${esc(a.display_name || a.agent_id)}</strong>${mdl ? `<span class="kb-bee-model">${esc(mdl)}</span>` : ''}${roleTag}${resTags}${a.alive ? beeStatusBadge(a.mode === 'resting' ? 'resting' : 'working') : '<span class="kb-badge kb-prio-low">历史推进</span>'}</div><div style="font-size:12.5px;color:var(--kb-text-secondary);margin-top:2px">${esc(providerLabel(a.provider))}${a.model ? ` (${esc(a.model)})` : ''} · ${esc(a.owner)}${a.alive && a.focus ? ` · ${esc(a.focus)}` : ''}</div></div></div>
+          <div class="kb-coord-row" style="margin-bottom:8px">
+            ${a.provider_session_id ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(a.provider_session_id)}" title="点击复制原生 session_id">session_id: ${esc(a.provider_session_id)}</button>` : ''}
+            ${a.worktree ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(a.worktree)}" title="点击复制 worktree 路径">worktree: ${esc(a.worktree)}</button>` : ''}
+          </div>
+          <p style="font-size:12.5px;color:var(--kb-text-secondary)">最近追加：${esc(fmtShortTime(a.last_contribution_at)) || '—'} · ${a.record_count} 条记录</p><p>${(a.issue_ids || []).map(id => `<a class="kb-link" href="?id=${encodeURIComponent(id)}" data-open-item="${esc(id)}">${esc(id)}</a>`).join(' · ')}</p>${(a.records || []).map(r => this.renderRecord(r)).join('')}`;
+        })() :
+        `<div class="kb-agent-directory">${(this.agents || []).map(v => {
+          const mdl = formatModel(v);
+          const effRole = v.alive !== false ? (v.role || (v.active_issues || [])[0]?.role || 'author') : 'author';
+          const roleTag = renderBeeRoleBadge(effRole);
+          const resTags = renderBeeResourceBadges(v.active_resources, {useButton: true});
+          return `<button class="kb-agent-row" data-agent-id="${esc(v.agent_id)}"><div style="display:flex;align-items:center;gap:10px">${beeBadgeAvatar(v.bee_color, v.mode === 'working' ? 'working' : 'resting', v.provider)}<div style="min-width:0;flex:1"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><strong>${esc(v.agent_id)}${v.display_name ? ' · ' + esc(v.display_name) : ''}</strong>${mdl ? `<span class="kb-bee-model">${esc(mdl)}</span>` : ''}${roleTag}${resTags}${v.alive ? beeStatusBadge(v.mode === 'resting' ? 'resting' : 'working') : '<span class="kb-badge kb-prio-low">历史推进</span>'}</div><div style="font-size:12px;color:var(--kb-text-secondary);margin-top:2px">${esc(providerLabel(v.provider))}${v.worktree ? ` · ${esc(shortWorktree(v.worktree))}` : ''}${v.alive && v.focus ? ' · ' + esc(v.focus) : ''}</div><div style="font-size:11.5px;color:var(--kb-text-muted);margin-top:1px">${v.record_count} 条记录 · 最近追加 ${esc(fmtShortTime(v.last_contribution_at)) || '—'}</div></div></div></button>`;
+        }).join('') || '<p>暂无登记的 Agent</p>'}</div>${this.agentsNext ? `<button class="kb-btn" data-more-agents="${esc(this.agentsNext)}">更多 Agents</button>` : ''}`}
+      </div></div>`;
+    }
+
+    get selectedGuideSlug() {
+      return this.guides?.find(guide => guide.slug === location.hash.slice(1))?.slug || this.guides?.[0]?.slug;
+    }
+
+    renderGuidePage() {
+      if (!guide) return '';
+      const guides = this.guides || [];
+      const active = guides.find(g => g.slug === this.selectedGuideSlug);
+      const ownerTag = active?.owner ? `@${active.owner}` : '@default';
+      return `<main class="kb-guide">
+        <header class="kb-guide-header"><a href="${esc(guide.boardUrl())}">Agent 看板</a><span aria-hidden="true">/</span><h1>研发规范</h1></header>
+        <div class="kb-guide-layout">
+          <nav aria-label="规范目录"><h2>目录</h2>${guides.map(guide => `
+            <a href="${esc(guide.pageUrl())}#${encodeURIComponent(guide.slug)}" data-select-guide="${esc(guide.slug)}"
+               ${guide.slug === active?.slug ? 'aria-current="page"' : ''}>${esc(guide.title)}</a>`).join('')}</nav>
+          <section class="kb-guide-content" aria-label="规范正文">
+            ${this.error ? `<p role="alert">${esc(this.error)}</p>` : ''}
+            ${active ? `<header class="kb-guide-section"><h2>${esc(active.title)}</h2><div>
+              ${active && active.has_overlay && this.canWrite() && !this.editingGuide ? `<button type="button" class="kb-btn sm" data-reset-guide>恢复 Git 版本</button>` : ''}
+              ${active && this.canWrite() && !this.editingGuide ? `<button type="button" class="kb-btn sm" data-edit-guide>临时覆盖本节</button>` : ''}
+            </div></header>` : ''}
+          ${!active ? (this.error ? '' : `<p>${this.guides ? '暂无规范章节' : '正在加载规范…'}</p>`) : this.editingGuide ? `
+            <form data-guide-form>
+              <div style="font-size:12px;color:var(--kb-text-muted);margin-bottom:10px">
+                在线保存仅写入 <code>${esc(ownerTag)}</code> 本人名下的盘中临时覆写；长期演进请修改仓库 <code>${esc(active.owner_path || active.source_path || '')}</code> 并提交 Git（Git 文件更新后临时覆写自动失效）。
+              </div>
+              <div class="kb-field"><label>标题</label><input class="kb-input" name="title" required value="${esc(active.title)}"></div>
+              <div class="kb-field"><label>摘要</label><input class="kb-input" name="summary" value="${esc(active.summary || '')}"></div>
+              <div class="kb-field"><label>个人工程理念正文（Markdown）</label><textarea class="kb-textarea tall" name="body_md">${esc(active.body_md || '')}</textarea></div>
+              <div style="display:flex;gap:8px;justify-content:flex-end">
+                <button type="button" class="kb-btn" data-cancel-guide-edit>取消</button>
+                <button type="submit" class="kb-btn primary">保存临时覆盖 (rev ${active.rev_no + 1})</button>
+              </div>
+            </form>
+          ` : `
+            ${active.common_md && active.slug !== 'overview' ? `
+              <article class="kb-md">${renderMarkdown(active.common_md, {baseSourcePath: active.common_path || active.source_path})}</article>
+            ` : ''}
+            <article class="kb-md">${renderMarkdown(active.body_md, {baseSourcePath: active.has_overlay ? (active.owner_path || active.source_path) : active.source_path})}</article>
+            <footer class="kb-guide-source"><strong>维护来源</strong>
+              ${[active.slug !== 'overview' && active.common_path, active.source_path].filter(Boolean).map(path => `<code>${esc(path)}</code>`).join('')}
+              ${active.has_overlay ? `<span>${esc(ownerTag)} 临时覆盖 rev ${esc(active.rev_no)} · ${esc(fmtShortTime(active.updated_at))}</span>` : ''}
+              <span>CLI <code>${esc(guide.cli)} ${esc(active.slug)}</code></span>
+            </footer>
+          `}
+          </section>
+        </div></main>`;
+    }
+
     _readUrlItemId() {
       try {
         const u = new URL(globalThis.location?.href || 'http://localhost/');

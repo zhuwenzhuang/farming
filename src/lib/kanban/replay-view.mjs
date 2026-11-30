@@ -1,3 +1,4 @@
+import { replayTransport } from './replay-transport.mjs';
 import { KanbanReplayElement, fmtReplayClock, REPLAY_SPEEDS, REPLAY_TIME_MODES } from './replay-element.mjs';
 import { agentShortName, beeSvg, honeyPotSvg, humanIconSvg } from './agent-bee.mjs';
 
@@ -956,10 +957,7 @@ export function createReplayView(kbApi, {
       return `<section class="kb-rp-deck ${rp.loading ? 'is-loading' : ''}" aria-label="回放控制台与真实时间轴">
         <div class="kb-deck-main">
           <div class="kb-deck-transport">
-            <button type="button" class="kb-replay-icon" data-replay-first title="回到起点" ${disabled}>⏮</button>
-            <button type="button" class="kb-replay-icon" data-replay-prev title="上一里程碑（←）" ${disabled}>⏪</button>
-            <button type="button" class="kb-replay-play ${rp.playing ? 'is-playing' : ''}" data-replay-toggle title="播放 / 暂停（空格）" ${disabled}>${rp.playing ? '⏸ 暂停' : '▶ 播放'}</button>
-            <button type="button" class="kb-replay-icon" data-replay-next title="下一里程碑（→）" ${disabled}>⏩</button>
+            ${replayTransport(rp.playing, Boolean(disabled))}
             <div class="kb-rp-spds" role="group" aria-label="倍速">${speedBtns}</div>
             <div class="kb-rp-seg" role="group" aria-label="播放节奏">${timeBtns}</div>
           </div>

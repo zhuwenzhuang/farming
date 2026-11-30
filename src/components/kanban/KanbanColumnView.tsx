@@ -11,10 +11,10 @@ function CardButton({ card, column, open, zh }: { card: Card; column: string; op
   const [peek, setPeek] = useState<string | null>()
   const html = useMemo(() => {
     const item = { ...card, column }
-    return renderBoardCard(item, { zh,
+    return { __html: renderBoardCard(item, { zh,
       rail: renderStageRail(item, { peek, zh, keyboard: true }),
       bees: renderCardBees(item.active_agents || [], { id: item.id, zh }),
-    })
+    }) }
   }, [card, column, peek, zh])
   return <div onClick={event => {
     if (!(event.target instanceof Element) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -26,7 +26,7 @@ function CardButton({ card, column, open, zh }: { card: Card; column: string; op
     const key = control.dataset.peekStage
     if (key) setPeek(key === (peek === undefined ? card.stage_budget?.active_substage_stage : peek) ? null : key)
     else if (control.hasAttribute('data-peek-close')) setPeek(undefined)
-  }} dangerouslySetInnerHTML={{ __html: html }} />
+  }} dangerouslySetInnerHTML={html} />
 }
 
 export function KanbanColumnView({ column, zh, open, groupByStage }: {

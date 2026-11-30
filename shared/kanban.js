@@ -1,7 +1,7 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.kanbanDetail = exports.kanbanColumn = exports.cardBadges = void 0;
+exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanColumn = exports.cardBadges = void 0;
 const zod_1 = require("zod");
 const optionalText = zod_1.z.string().nullish();
 const agent = zod_1.z.object({
@@ -60,4 +60,16 @@ exports.kanbanDetail = card.extend({
     current_summary: documentBody,
     docs: zod_1.z.object({ design: documentBody, walkthrough: documentBody, test_report: documentBody }).nullish(),
     external_links: zod_1.z.array(zod_1.z.object({ kind: zod_1.z.string(), ref: optionalText, label: optionalText, url: optionalText })).optional(),
+});
+// Historical frames retain only the fields needed to draw a board card.
+exports.replayCard = overviewCard.pick({
+    id: true, title: true, column: true, priority: true, priority_label: true, stage_label: true,
+    stage_budget: true, active_agents: true, archived: true, outcome_label: true, tags: true,
+});
+exports.kanbanReplay = zod_1.z.object({
+    baseline: zod_1.z.array(exports.replayCard),
+    events: zod_1.z.array(zod_1.z.object({
+        id: zod_1.z.string(), at: zod_1.z.string().datetime(), action: zod_1.z.string(), actor: zod_1.z.string().optional(),
+        card: exports.replayCard.optional(),
+    })),
 });
