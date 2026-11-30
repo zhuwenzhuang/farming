@@ -61,6 +61,7 @@ versions, stage and substage transitions, assignments, dependencies, documents,
 artifact relationships, event history, review and replay. UI and CLI clients
 consume one backend decision and revision. The host supplies domain evidence,
 validators, identity mapping and links to its resources. Workload metrics, benchmark scales and resource-lease policy belong to each host.
+Farming initializes the PostgreSQL board, documents, contributions and guide tables under a transaction-scoped lock. Hosts extend that schema in the same transaction and keep their own identities, evidence and migrations.
 For PostgreSQL-backed boards, Farming selects and locks the claimed card, writes
 close/reopen transitions, releases its leases on close, and appends the event in
 the same transaction. The host supplies eligibility and review checks. Replay
