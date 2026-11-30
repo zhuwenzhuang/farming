@@ -1,13 +1,15 @@
 import type { DocumentKind } from './document-editor'
 import { appPath } from '../base-path'
 import { z } from 'zod'
-import { kanbanColumn, kanbanDetail, kanbanReplay, type KanbanReplay, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
+import { agentDirectory, directoryAgent, kanbanColumn, kanbanDetail, kanbanReplay, type KanbanReplay, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
 export type { KanbanColumn, KanbanDetail, KanbanStage, KanbanStageBudget } from '../../../shared/kanban.ts'
 
 export interface KanbanDataAdapter {
   columns(signal: AbortSignal): Promise<KanbanColumn[]>
   item(id: string, signal: AbortSignal): Promise<KanbanDetail>
   replay?(signal: AbortSignal): Promise<KanbanReplay>
+  agents?(signal: AbortSignal, after?: string): Promise<z.output<typeof agentDirectory>>
+  agent?(id: string, signal: AbortSignal): Promise<z.output<typeof directoryAgent>>
   saveDocument?(item: KanbanDetail, type: DocumentKind, body: string): Promise<KanbanDetail>
   create?(item: KanbanDetail): Promise<void>
 }
@@ -31,6 +33,14 @@ export function kanbanHttpAdapter(path: string): KanbanDataAdapter {
   }
   return {
     ...(base === appPath('/api/kanban') && {
+      async agents(signal: AbortSignal, after?: string) {
+        return agentDirectory.parse(await read('/agents' + (after ? '?' + new URLSearchParams({ after }) : ''), signal))
+      },
+      async agent(id: string, signal: AbortSignal) {
+        const result = directoryAgent.parse(await read('/agents?' + new URLSearchParams({ id }), signal))
+        if (result.agent_id !== id) throw new Error('Agent identity mismatch')
+        return result
+      },
       async replay(signal: AbortSignal) { return kanbanReplay.parse(await read('/replay', signal)) },
       async saveDocument(item: KanbanDetail, type: DocumentKind, body: string) {
         const response = await fetch(base + '/items/' + encodeURIComponent(item.id) + '/actions', {

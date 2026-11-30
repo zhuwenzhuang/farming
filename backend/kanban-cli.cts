@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { claimAction, kanbanAction } from './kanban-actions.cjs';
 
-export const kanbanUsage = `farming kanban board | ready | replay | show <id> | log <id>
+export const kanbanUsage = `farming kanban board | ready | replay | agents [id] [--after <cursor>] | show <id> | log <id>
   farming kanban create <id> --title <text> [--file <item.json>]
   farming kanban claim <id>|--next [--role author|reviewer|refine] [--focus <text>]
   farming kanban release <id>
@@ -18,12 +18,18 @@ type Request = <T>(path: string, options?: { method: string; body: unknown }) =>
 
 export async function runKanbanCli(args: string[], request: Request) {
   const { positionals: [op, id, stage, step, ...extra], values } = parseArgs({ args, allowPositionals: true,
-    options: { next: { type: 'boolean' }, title: { type: 'string' }, file: { type: 'string' }, focus: { type: 'string' }, body: { type: 'string' },
+    options: { after: { type: 'string' }, next: { type: 'boolean' }, title: { type: 'string' }, file: { type: 'string' }, focus: { type: 'string' }, body: { type: 'string' },
       role: { type: 'string' }, type: { type: 'string' }, reason: { type: 'string' }, status: { type: 'string' }, 'agent-id': { type: 'string' },
       'if-version': { type: 'string' }, turns: { type: 'string' }, tokens: { type: 'string' } } });
+  if (values.after !== undefined && (op !== 'agents' || id)) throw new Error(kanbanUsage);
   if (op === 'board' || op === 'ready' || op === 'replay') {
     if (id || values.next) throw new Error(kanbanUsage);
     return request('/api/kanban/' + op);
+  }
+  if (op === 'agents') {
+    if (stage || values.next) throw new Error(kanbanUsage);
+    const query = id ? new URLSearchParams({ id }) : new URLSearchParams(values.after ? { after: values.after } : {});
+    return request('/api/kanban/agents' + (query.size ? '?' + query : ''));
   }
   const actor = values['agent-id'] || process.env.FARMING_AGENT_ID;
   if (values.next) {

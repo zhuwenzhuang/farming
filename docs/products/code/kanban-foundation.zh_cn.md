@@ -12,6 +12,8 @@
 
 浏览器、`farming kanban board` 和 `farming kanban show <id>` 读取相同的总览和详情接口。用 `farming kanban create <id> --title <text>` 新建卡片，可通过 `--file <item.json>` 声明阶段和子阶段。Agent 可以认领、释放、推进阶段或子阶段、追加记录、评论、写文档、移动、关闭或重开卡片。用 `farming kanban ready` 查看可认领条目，用 `farming kanban claim --next` 原子地选取并认领第一张可用卡片。会话外通过 `--agent-id` 指定身份；需要匹配已读版本时使用 `--if-version`。并发冲突返回 409，由调用方重读后决定如何合并。后端按 Config 实例串行、原子地持久化，并从有序的阶段事实计算当前阶段、已完成和豁免的子阶段、缺口、轮数及 Token 汇总和默认展开项。
 
+Agent 目录从已保存的卡片认领记录展示当前和历史参与者。打开个人条目可查看参与的卡片和贡献记录。用 `farming kanban agents` 列出参与者，使用 `--after <cursor>` 翻页，用 `farming kanban agents <id>` 查看个人详情。
+
 浏览器与 `farming kanban replay` 读取同一份历史。原生回放随看板原子保存最近 512 次成功的卡片变更，更早的事件折入起始快照。已有看板从开始记录时的真实状态起步。回放显示当时的列、阶段、子阶段和参与 Agent，点击回放卡片可查看该卡片的当前详情。
 
 原生卡片详情与嵌入式看板共用文档编辑器、活动筛选和阶段投入表。浏览器保存原生文档时校验已读卡片版本和写入认领，以 `user` 记录人工编辑，浏览器与 CLI 均可读取新版本。

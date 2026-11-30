@@ -1,41 +1,229 @@
-import { timelineParts } from './timeline.mjs';
+import { directoryContents, copyCoordinate } from './agent-directory.mjs';
+import { buildClientTimeline, filterTimeline, renderActivityTabs, timelineParts } from './timeline.mjs';
 import { fmtReplayClock, REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
 import { createReplayView } from './replay-view.mjs';
-import { fmtShortTime, renderBeeRoleBadge } from './card-bees.mjs';
-import { agentModelShort, providerLabel, providerIconSvg, beeBadgeAvatar, beeStatusBadge, shortWorktree } from './agent-bee.mjs';
+import { fmtShortTime, renderBeeRoleBadge, cleanBeeFocusForCard } from './card-bees.mjs';
+import { agentModelShort, agentShortName, providerLabel, providerIconSvg, beeBadgeAvatar, beeStatusBadge, shortWorktree } from './agent-bee.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
+const REL_LABELS = {
+  subtask_of: '父问题',
+  discovered_from: '派生自',
+  blocked_by: '阻塞依赖',
+  supersedes: '替代',
+  duplicates: '重复于',
+  related: '相关',
+};
+
+const INCOMING_REL_LABELS = {
+  subtask_of: '子优化项',
+  discovered_from: '派生出',
+  blocked_by: '阻塞了',
+  supersedes: '被替代为',
+  duplicates: '重复项',
+  related: '相关',
+};
+
 const REPLAY_HOUR_OPTIONS = [[6, '6h'], [24, '24h'], [72, '3天'], [168, '7天']];
 
 /** Browser interactions for an embedded board, using its host transport and Markdown renderer. */
-export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], renderBeeResourceBadges = () => '', guide: guidePage, recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
+export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], renderBeeResourceBadges = () => '', guide: guidePage, itemExample = 'TASK-1', formatTitle = esc, cleanFocus = cleanBeeFocusForCard, recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
   return class KanbanBoardElement extends createReplayView(kbApi, replayWorkflow) {
+    renderParticipationHistory(it) {
+    const histAgents = (it.historical_agents && it.historical_agents.length)
+      ? it.historical_agents
+      : (it.participants || []).filter(p => !(it.active_agents || []).some(x => x.agent_id === p.agent_id));
+
+    return (histAgents.length || it.agent) ? `<div class="kb-prop-row">
+                <span class="kb-prop-key">历史推进</span>
+                <div class="kb-prop-val" style="font-size:12px;display:flex;flex-direction:column;gap:4px">
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">${histAgents.map(a => {
+                    const pIc = providerIconSvg(a.provider, 11);
+                    const mdl = formatModel(a);
+                    const tip = [providerLabel(a.provider), mdl, a.display_name || a.agent_id, a.worktree ? `wt: ${a.worktree}` : ''].filter(Boolean).join(' · ');
+                    return `<button type="button" class="kb-agent-link" data-agent-id="${esc(a.agent_id)}" title="${esc(tip)}" style="display:inline-flex;align-items:center;gap:3px">${pIc ? `<span class="kb-inline-provider-icon">${pIc}</span>` : ''}<span>${esc(a.display_name ? `${a.agent_id}(${agentShortName(a)})` : a.agent_id)}</span>${mdl ? `<span class="kb-bee-model">${esc(mdl)}</span>` : ''}</button>`;
+                  }).join(' · ')}${!histAgents.length && it.agent ? esc(it.agent) : ''}</div>
+                  ${(!(it.active_agents || []).length && histAgents.some(x => x.worktree || x.provider_session_id)) ? (() => {
+                    const lastWithCoord = [...histAgents].reverse().find(x => x.worktree) || histAgents[histAgents.length - 1];
+                    const wt = String(lastWithCoord?.worktree || '').trim();
+                    const sid = String(lastWithCoord?.provider_session_id || '').trim();
+                    return (wt || sid) ? `<div class="kb-coord-row">
+                      ${wt ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(wt)}" title="点击复制最近跟进 worktree：${esc(wt)}">wt: ${esc(shortWorktree(wt))}</button>` : ''}
+                      ${sid ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(sid)}" title="点击复制 ${esc(lastWithCoord.agent_id)} 原生 session_id：${esc(sid)}">sid(${esc(lastWithCoord.agent_id)}): ${esc(sid.slice(0, 10))}…</button>` : ''}
+                    </div>` : '';
+                  })() : ''}
+                </div>
+              </div>` : '';
+    }
+
+    renderCurrentParticipants(it) {
+      const reviewing = it.column === 'review';
+      return !reviewing || (it.active_agents || []).length ? `<div class="kb-prop-row">
+                <span class="kb-prop-key">当前跟进</span>
+                <div class="kb-prop-val" style="display:flex;flex-direction:column;gap:6px">
+                  ${(it.active_agents || []).length
+                    ? (it.active_agents || []).map(a => {
+                        const md = a.mode === 'resting' ? 'resting' : 'working';
+                        const foc = String(a.focus || '').trim();
+                        const hasRes = Array.isArray(a.resources) && a.resources.length > 0;
+                        const cleanFoc = cleanFocus(foc, a, it.id);
+                        const displayFoc = cleanFoc || (hasRes ? '' : (md === 'resting' ? '等待下一步结果' : '正在推进当前条目'));
+                        const mdl = formatModel(a);
+                        const roleTag = renderBeeRoleBadge(a.role);
+                        const resTags = renderBeeResourceBadges(a.resources);
+                        const wt = String(a.worktree || '').trim();
+                        const sid = String(a.provider_session_id || '').trim();
+                        return `<div class="kb-bee-chip is-${md}" style="margin:0;flex-direction:column;align-items:stretch;gap:4px">
+                          <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                            ${beeBadgeAvatar(a.bee_color, md, a.provider)}
+                            <div class="kb-bee-body">
+                              <div class="kb-bee-head">
+                                <span class="kb-bee-title-group">
+                                  <button type="button" class="kb-agent-link kb-bee-name" data-agent-id="${esc(a.agent_id)}">@${esc(agentShortName(a))}</button>
+                                  ${mdl ? `<span class="kb-bee-model">${esc(mdl)}</span>` : ''}
+                                  ${roleTag}
+                                </span>
+                                ${beeStatusBadge(md)}
+                              </div>
+                              ${displayFoc ? `<div class="kb-bee-subrow" title="${esc(foc)}"><span class="kb-bee-focus">${esc(displayFoc)}</span></div>` : ''}
+                              ${resTags ? `<div class="kb-bee-res-row">${resTags}</div>` : ''}
+                            </div>
+                          </div>
+                          ${(wt || sid) ? `<div class="kb-coord-row">
+                            ${wt ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(wt)}" title="点击复制完整 worktree 路径：${esc(wt)}">wt: ${esc(shortWorktree(wt))}</button>` : ''}
+                            ${sid ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(sid)}" title="点击复制原生 session_id：${esc(sid)}">sid: ${esc(sid.slice(0, 10))}…</button>` : ''}
+                          </div>` : ''}
+                        </div>`;
+                      }).join('')
+                    : '<span style="color:var(--kb-text-muted);font-size:12px">无在线跟进</span>'}
+                </div>
+              </div>` : '';
+    }
+
+    renderCardActivity(it, writable, kinds) {
+    const timeline = buildClientTimeline(it, kinds);
+    const { counts, visible: visibleTimeline } = filterTimeline(timeline, this.timelineFilter);
+    const sysCount = counts.system;
+
+      return `<section aria-label="活动与记录">
+            <div class="kb-tl-head">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <span class="kb-section-title">活动与记录</span>
+                ${renderActivityTabs(counts, this.timelineFilter, true)}
+              </div>
+              ${writable && !this.commentOpen ? `<button type="button" class="kb-btn sm" data-toggle-comment>+ 发表评论 / 评审</button>` : ''}
+            </div>
+
+            ${writable && this.commentOpen ? `
+              <form data-comment-form style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--kb-border);border-radius:8px;background:var(--kb-surface-muted)">
+                <div style="display:flex;gap:8px;margin-bottom:6px;align-items:center">
+                  <select class="kb-select" name="kind" style="width:160px">
+                    <option value="review_feedback">评审意见</option>
+                    <option value="human_constraint">补充约束（置顶）</option>
+                    <option value="comment">普通评论</option>
+                  </select>
+                  <span style="font-size:12px;color:var(--kb-text-muted)">支持 Markdown 与条目引用（如 ${esc(itemExample)}）</span>
+                </div>
+                <textarea class="kb-textarea" name="body_md" required placeholder="输入评审反馈或补充信息…"></textarea>
+                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
+                  <button type="button" class="kb-btn sm" data-cancel-comment>取消</button>
+                  <button type="submit" class="kb-btn primary sm" ${this.busy ? 'disabled' : ''}>发表</button>
+                </div>
+              </form>
+            ` : ''}
+
+            <div class="kb-tl-list">
+              ${visibleTimeline.length
+                ? visibleTimeline.map(e => this.renderTimelineEntry(e)).join('')
+                : `<p class="kb-contribution-meta">当前筛选下暂无记录${sysCount && this.timelineFilter !== 'system' ? `（共有 ${sysCount} 条系统变更已默认隐藏）` : ''}</p>`}
+            </div>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              ${it.has_earlier_records ? '<button type="button" class="kb-btn sm" data-more-records="">加载更早记录</button>' : ''}
+              ${it.next_after ? `<button type="button" class="kb-btn sm" data-more-records="${esc(it.next_after)}">继续加载记录</button>` : ''}
+            </div></section>`;
+    }
+
+    renderConstraints(it, writable) {
+      const constraints = it.human_constraints || [];
+      return (constraints.length || this.addingConstraint) ? `
+              <section class="kb-constraints-box" aria-label="补充约束">
+                <div class="kb-constraints-head">
+                  <span>补充说明与约束</span>
+                  ${writable && !this.addingConstraint ? `<button type="button" class="kb-btn sm" data-toggle-constraint>+ 添加</button>` : ''}
+                </div>
+                ${constraints.map(c => `
+                  <div class="kb-constraint-item">
+                    <div class="kb-md" style="font-size:13px">${renderMarkdown(c.body_md)}<div style="font-size:11.5px;opacity:.7">${esc(c.author)} · ${esc(fmtShortTime(c.created_at))}</div></div>
+                  </div>
+                `).join('')}
+                ${this.addingConstraint ? `
+                  <form data-constraint-form style="margin-top:8px">
+                    <textarea class="kb-textarea" name="body_md" required placeholder="填写需要遵守的设计边界或线上背景说明…"></textarea>
+                    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
+                      <button type="button" class="kb-btn sm" data-cancel-constraint>取消</button>
+                      <button type="submit" class="kb-btn primary sm">保存</button>
+                    </div>
+                  </form>
+                ` : ''}
+              </section>
+            ` : '';
+    }
+
+    renderItemRelations(it, writable) {
+    const outLinks = it.links?.outgoing || [];
+    const inLinks = it.links?.incoming || [];
+
+      return `<div class="kb-side-card">
+            <div class="kb-side-head">
+              <span>条目依赖与派生 (${outLinks.length + inLinks.length})</span>
+              ${writable ? `<button type="button" class="kb-btn ghost sm" data-toggle-link="item">+ 关联</button>` : ''}
+            </div>
+            ${this.addingLinkKind === 'item' ? `
+              <form data-item-link-form style="margin-bottom:10px">
+                <div class="kb-field">
+                  <select class="kb-select" name="rel">
+                    <option value="subtask_of">拆分子项自父问题 (subtask_of)</option>
+                    <option value="discovered_from">派生自 (discovered_from)</option>
+                    <option value="blocked_by">阻塞依赖 (blocked_by)</option>
+                    <option value="supersedes">替代 (supersedes)</option>
+                    <option value="duplicates">重复于 (duplicates)</option>
+                    <option value="related">相关 (related)</option>
+                  </select>
+                </div>
+                <div class="kb-field"><input class="kb-input" name="target_id" required placeholder="目标条目编号，如 ${esc(itemExample)}"></div>
+                <div style="display:flex;gap:6px;justify-content:flex-end">
+                  <button type="button" class="kb-btn sm" data-cancel-link>取消</button>
+                  <button type="submit" class="kb-btn primary sm">建立关系</button>
+                </div>
+              </form>
+            ` : ''}
+            <div class="kb-artifact-list">
+              ${[
+                ...outLinks.map(lk => ({dir: REL_LABELS[lk.rel] || lk.rel, peer: lk.peer})),
+                ...inLinks.map(lk => ({dir: INCOMING_REL_LABELS[lk.rel] || `被 ${REL_LABELS[lk.rel] || lk.rel}`, peer: lk.peer})),
+              ].map(({dir, peer}) => `
+                <div class="kb-artifact-item">
+                  <div class="kb-artifact-main">
+                    <span style="color:var(--kb-text-muted)">${esc(dir)}：</span>
+                    <a href="?id=${encodeURIComponent(peer.id)}" data-jump-item="${esc(peer.id)}" class="kb-link kb-mono">${esc(peer.id)}</a>
+                    <span> ${formatTitle(peer.title)}</span>
+                  </div>
+                  <span class="kb-badge kb-prio-medium">${esc(peer.column_label)}</span>
+                </div>
+              `).join('') || `<div style="font-size:12px;color:var(--kb-text-muted)">无阻塞或派生关系</div>`}
+            </div>
+          </div>`;
+    }
+
     renderAgentsModal() {
       if (!this.agentsModalOpen) return '';
-      const a = this.selectedAgent;
-      return `<div class="kb-modal-backdrop"><div class="kb-modal" role="dialog" aria-label="Agent 贡献" style="width:min(880px,100%)"><div class="kb-modal-head"><h2>${a ? esc(a.agent_id) : 'Agents'}</h2><div style="display:flex;gap:6px">${a ? '<button class="kb-btn sm" data-open-agents>返回列表</button>' : ''}<button class="kb-btn sm" data-close-agents>关闭</button></div></div>
-        ${a ? (() => {
-          const mdl = formatModel(a);
-          const effRole = a.alive !== false ? (a.role || (a.active_issues || [])[0]?.role || 'author') : 'author';
-          const roleTag = renderBeeRoleBadge(effRole);
-          const resTags = renderBeeResourceBadges(a.active_resources);
-          return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">${beeBadgeAvatar(a.bee_color, a.mode === 'working' ? 'working' : 'resting', a.provider)}<div><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><strong>${esc(a.display_name || a.agent_id)}</strong>${mdl ? `<span class="kb-bee-model">${esc(mdl)}</span>` : ''}${roleTag}${resTags}${a.alive ? beeStatusBadge(a.mode === 'resting' ? 'resting' : 'working') : '<span class="kb-badge kb-prio-low">历史推进</span>'}</div><div style="font-size:12.5px;color:var(--kb-text-secondary);margin-top:2px">${esc(providerLabel(a.provider))}${a.model ? ` (${esc(a.model)})` : ''} · ${esc(a.owner)}${a.alive && a.focus ? ` · ${esc(a.focus)}` : ''}</div></div></div>
-          <div class="kb-coord-row" style="margin-bottom:8px">
-            ${a.provider_session_id ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(a.provider_session_id)}" title="点击复制原生 session_id">session_id: ${esc(a.provider_session_id)}</button>` : ''}
-            ${a.worktree ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(a.worktree)}" title="点击复制 worktree 路径">worktree: ${esc(a.worktree)}</button>` : ''}
-          </div>
-          <p style="font-size:12.5px;color:var(--kb-text-secondary)">最近追加：${esc(fmtShortTime(a.last_contribution_at)) || '—'} · ${a.record_count} 条记录</p><p>${(a.issue_ids || []).map(id => `<a class="kb-link" href="?id=${encodeURIComponent(id)}" data-open-item="${esc(id)}">${esc(id)}</a>`).join(' · ')}</p>${(a.records || []).map(r => this.renderRecord(r)).join('')}`;
-        })() :
-        `<div class="kb-agent-directory">${(this.agents || []).map(v => {
-          const mdl = formatModel(v);
-          const effRole = v.alive !== false ? (v.role || (v.active_issues || [])[0]?.role || 'author') : 'author';
-          const roleTag = renderBeeRoleBadge(effRole);
-          const resTags = renderBeeResourceBadges(v.active_resources, {useButton: true});
-          return `<button class="kb-agent-row" data-agent-id="${esc(v.agent_id)}"><div style="display:flex;align-items:center;gap:10px">${beeBadgeAvatar(v.bee_color, v.mode === 'working' ? 'working' : 'resting', v.provider)}<div style="min-width:0;flex:1"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><strong>${esc(v.agent_id)}${v.display_name ? ' · ' + esc(v.display_name) : ''}</strong>${mdl ? `<span class="kb-bee-model">${esc(mdl)}</span>` : ''}${roleTag}${resTags}${v.alive ? beeStatusBadge(v.mode === 'resting' ? 'resting' : 'working') : '<span class="kb-badge kb-prio-low">历史推进</span>'}</div><div style="font-size:12px;color:var(--kb-text-secondary);margin-top:2px">${esc(providerLabel(v.provider))}${v.worktree ? ` · ${esc(shortWorktree(v.worktree))}` : ''}${v.alive && v.focus ? ' · ' + esc(v.focus) : ''}</div><div style="font-size:11.5px;color:var(--kb-text-muted);margin-top:1px">${v.record_count} 条记录 · 最近追加 ${esc(fmtShortTime(v.last_contribution_at)) || '—'}</div></div></div></button>`;
-        }).join('') || '<p>暂无登记的 Agent</p>'}</div>${this.agentsNext ? `<button class="kb-btn" data-more-agents="${esc(this.agentsNext)}">更多 Agents</button>` : ''}`}
-      </div></div>`;
+      const { heading, body } = directoryContents({ agents: this.agents, selected: this.selectedAgent,
+        next: this.agentsNext, formatModel, renderBeeResourceBadges });
+      const records = (this.selectedAgent?.records || []).map(record => this.renderRecord(record)).join('');
+      return `<div class="kb-modal-backdrop"><div class="kb-modal kb-agent-dialog" role="dialog" aria-label="Agent 贡献">
+        <div class="kb-modal-head">${heading}</div>${body}${records}</div></div>`;
     }
 
     get selectedGuideSlug() {
@@ -313,14 +501,7 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
         btn.onclick = async e => {
           e.preventDefault();
           e.stopPropagation();
-          const txt = btn.getAttribute('data-copy-text') || '';
-          if (!txt) return;
-          try {
-            await globalThis.navigator?.clipboard?.writeText(txt);
-            const prev = btn.textContent;
-            btn.textContent = '已复制';
-            setTimeout(() => { if (btn.isConnected) btn.textContent = prev; }, 1100);
-          } catch {}
+          await copyCoordinate(btn);
         };
       });
 

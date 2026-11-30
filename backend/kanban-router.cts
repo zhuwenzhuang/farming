@@ -1,3 +1,4 @@
+import { kanbanDirectory } from './kanban-directory.cjs';
 import { projectKanbanStages } from './kanban-projection.cjs';
 import { applyKanbanAction, claimAction, kanbanAction, KanbanConflict } from './kanban-actions.cjs';
 import express from 'express';
@@ -86,6 +87,13 @@ export function createKanbanRouter(configDir: string) {
     })) });
   });
   router.get('/replay', async (_req, res) => { res.json((await readStore()).replay); });
+  router.get('/agents', async (req, res) => {
+    const query = z.object({ id: z.string().min(1).optional(), after: z.string().optional() }).safeParse(req.query);
+    if (!query.success) { res.status(400).json({ error: 'Invalid agent directory query' }); return; }
+    const result = kanbanDirectory(await read(), query.data.id, query.data.after);
+    if (!result) res.status(404).json({ error: 'Kanban agent not found' });
+    else res.json(result);
+  });
   router.get('/ready', async (_req, res) => { res.json(ready(await read()).map(project)); });
   router.post('/claim', express.json({ limit: '16kb' }), async (req, res) => {
     const parsed = claimAction.safeParse(req.body);

@@ -34,6 +34,8 @@ serialized and atomically persisted per Config instance. The backend derives
 current stage, completed and exempt substeps, gaps, turn and token totals,
 and the initially expanded stage from the ordered workflow facts.
 
+The Agents directory shows current and former participants from persisted card claims. Open a profile to see its cards and contributions. Use `farming kanban agents` to list profiles, `--after <cursor>` to read the next page, or `farming kanban agents <id>` for a profile.
+
 The browser and `farming kanban replay` read the same history. The native replay stores the last 512 accepted card mutations atomically with the board. Earlier frames fold into the initial board snapshot. Existing boards start with their actual state when recording begins. Playback shows the recorded lanes, stages, substeps and participating Agents. Opening a replay card reads its current detail.
 
 Native card details and embedded boards share the document editor, activity filters and stage usage ledger. Saving a native document in the browser checks the observed card version and writer claim, records the human edit as `user`, and returns the new version to both the browser and CLI.

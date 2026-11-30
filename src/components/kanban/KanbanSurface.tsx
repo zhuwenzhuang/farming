@@ -1,3 +1,4 @@
+import { KanbanAgents } from './KanbanAgents'
 import { KanbanActivity } from './KanbanActivity'
 import { KanbanDocumentEditor } from './KanbanDocumentEditor'
 import { docTabs, type DocumentKind } from '@/lib/kanban/document-editor'
@@ -111,6 +112,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions }: {
   actions?: ReactNode
 }) {
   const [replay, setReplay] = useState(false)
+  const [agentsOpen, showAgents] = useState(false)
   const [creating, setCreating] = useState(false)
   const [revision, refresh] = useState(0)
   const [query, setQuery] = useState('')
@@ -138,11 +140,14 @@ export function KanbanSurface({ adapter, id, zh, open, actions }: {
             placeholder={zh ? '搜索编号、标题或标签…' : 'Search ID, title or tag…'} value={query}
             onChange={e => { boardTop.current = 0; setQuery(e.target.value) }} />
         </>}
+        {!id && !replay && adapter.agents && adapter.agent && <button className="kb-btn" onClick={() => showAgents(true)}>Agents</button>}
         {!id && adapter.replay && <button className={replay ? 'kb-btn is-active' : 'kb-btn'} aria-pressed={replay} onClick={() => setReplay(value => !value)}>
           {replay ? (zh ? '返回实时看板' : 'Live board') : (zh ? '▶ 回放' : '▶ Replay')}</button>}
         {!id && !replay && adapter.create && <button className="kb-btn primary" onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
         <button className="kb-btn" aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
       </>)}
+    {agentsOpen && adapter.agents && adapter.agent && <KanbanAgents list={adapter.agents} detail={adapter.agent}
+      open={select} close={() => showAgents(false)} markdown={value => <CardMarkdown body={value} />} zh={zh} />}
     {creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} close={() => setCreating(false)} open={select} />}
     {!id && replay && adapter.replay ? <KanbanReplay key={revision} read={adapter.replay} zh={zh} open={select} /> : <KanbanRead key={JSON.stringify([id, revision, zh])} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
       onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />}

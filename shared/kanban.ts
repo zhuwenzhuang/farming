@@ -82,3 +82,11 @@ export const kanbanReplay = z.object({
   })),
 })
 export type KanbanReplay = z.output<typeof kanbanReplay>
+
+export const directoryAgent = agent.extend({
+  alive: z.boolean(), issue_ids: z.array(z.string()), record_count: z.number().int().nonnegative(),
+  last_contribution_at: optionalText,
+  records: z.array(z.object({ record_id: z.string(), item_id: z.string(), body_md: z.string(), created_at: optionalText })).optional(),
+})
+export const agentDirectory = z.object({ agents: z.array(directoryAgent), next_after: optionalText })
+export type DirectoryAgent = z.output<typeof directoryAgent>

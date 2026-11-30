@@ -1,7 +1,7 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanColumn = exports.cardBadges = void 0;
+exports.agentDirectory = exports.directoryAgent = exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanColumn = exports.cardBadges = void 0;
 const zod_1 = require("zod");
 const optionalText = zod_1.z.string().nullish();
 const agent = zod_1.z.object({
@@ -75,3 +75,9 @@ exports.kanbanReplay = zod_1.z.object({
         card: exports.replayCard.optional(),
     })),
 });
+exports.directoryAgent = agent.extend({
+    alive: zod_1.z.boolean(), issue_ids: zod_1.z.array(zod_1.z.string()), record_count: zod_1.z.number().int().nonnegative(),
+    last_contribution_at: optionalText,
+    records: zod_1.z.array(zod_1.z.object({ record_id: zod_1.z.string(), item_id: zod_1.z.string(), body_md: zod_1.z.string(), created_at: optionalText })).optional(),
+});
+exports.agentDirectory = zod_1.z.object({ agents: zod_1.z.array(exports.directoryAgent), next_after: optionalText });

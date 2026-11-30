@@ -207,6 +207,22 @@ test('Farming Kanban CLI and browser read the same versioned stages', async ({ p
   expect(advanced.stage_budget).toMatchObject({ current_stage: 'implement', done_count: 1 })
 
   await page.getByRole('button', { name: /← Kanban/ }).click()
+  const directoryPage = JSON.parse((await run(['agents'])).stdout)
+  expect(directoryPage.agents).toEqual(expect.arrayContaining([expect.objectContaining({ agent_id: 'reviewer', role: 'reviewer' })]))
+  const profile = JSON.parse((await run(['agents', 'writer'])).stdout)
+  expect(profile).toMatchObject({ agent_id: 'writer', record_count: 2, issue_ids: [fromUI] })
+  await page.getByRole('button', { name: 'Agents', exact: true }).click()
+  const directory = page.getByRole('dialog', { name: 'Agent contributions' })
+  await directory.getByRole('button', { name: /writer/ }).click()
+  await expect(directory.getByRole('heading', { name: 'writer', exact: true })).toBeVisible()
+  await expect(directory).toContainText('2 records')
+  for (const theme of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
+    await directory.screenshot({ path: info.outputPath('kanban-agent-' + theme + '.png') })
+  }
+  await directory.getByRole('link', { name: fromUI, exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Created in the browser' })).toBeVisible()
+  await page.getByRole('button', { name: /← Kanban/ }).click()
   await page.getByRole('button', { name: /▶ Replay/ }).click()
   const recorded = JSON.parse((await run(['replay'])).stdout)
   expect(recorded.events.at(-1)).toMatchObject({ id: fromUI, action: 'stage', actor: 'writer' })
