@@ -728,6 +728,7 @@ function isReviewFile(value: unknown): value is ReviewFile {
     && isOptionalString(file.oldMode)
     && isOptionalString(file.oldSha)
     && (file.previousPath === undefined || isReviewPath(file.previousPath))
+    && (file.rebased === undefined || file.rebased === true)
     && (file.size === undefined || isNonNegativeInteger(file.size))
     && (file.sizeDelta === undefined || Number.isInteger(file.sizeDelta))
     && (file.status === undefined || isReviewFileStatus(file.status))

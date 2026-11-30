@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CheckGlyph, ChevronDownGlyph } from '@/components/IconGlyphs'
 import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import type { ReviewComparisonSources } from '@/lib/review/api'
 import type { ReviewDataAdapter, ReviewEndpointChoice } from '@/lib/review/adapter'
+import { useReviewLabels } from '@/lib/review/labels'
 import '@/components/CodeSelect.css'
 
 type Props = {
@@ -41,6 +42,7 @@ export function ReviewEndpointPicker({
   const boundaryRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const t = useReviewLabels()
   const name = nameLabel ?? (side === 'base' ? 'Base (left)' : 'Candidate (right)')
   const hasStaticOptions = Array.isArray(options)
   const canDiscoverSources = !hasStaticOptions && Boolean(loadComparisonSourcesFn)
@@ -68,6 +70,19 @@ export function ReviewEndpointPicker({
       first?.scrollIntoView({ block: 'nearest' })
     }
   }, [hasStaticOptions, open, sources])
+  // Keep the menu inside the viewport whichever side of the toolbar the trigger sits on.
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    if (!open || !menu) return
+    menu.style.transform = ''
+    const margin = 8
+    const rect = menu.getBoundingClientRect()
+    const viewport = document.documentElement.clientWidth
+    let shift = 0
+    if (rect.right > viewport - margin) shift = viewport - margin - rect.right
+    if (rect.left + shift < margin) shift = margin - rect.left
+    if (shift) menu.style.transform = `translateX(${Math.round(shift)}px)`
+  }, [open, sources, options])
   const toggle = () => { setSources(null); setError(''); setOpen(current => !current) }
   const select = (value: string, choice?: ReviewEndpointChoice) => {
     setOpen(false)
@@ -92,10 +107,11 @@ export function ReviewEndpointPicker({
         <span className="review-endpoint-option-main">
           <span className="review-endpoint-option-label">
             <span>{text}</span>
-            {badge ? <em className={`review-endpoint-option-badge${badge === 'Latest' ? ' latest' : ''}`}>{badge}</em> : null}
+            {badge ? <em className={`review-endpoint-option-badge${choice?.badgeTone === 'latest' || badge === 'Latest' ? ' latest' : ''}`}>{badge}</em> : null}
+            {choice?.stats ? <em className="review-endpoint-option-stats"><b>+{choice.stats.added}</b><i>−{choice.stats.removed}</i></em> : null}
             {meta ? <em className="review-endpoint-option-meta">{meta}</em> : null}
             {isOtherSide && !isChecked ? (
-              <em className="review-endpoint-option-other">{side === 'base' ? 'Right' : 'Left'}</em>
+              <em className="review-endpoint-option-other">{side === 'base' ? t.right : t.left}</em>
             ) : null}
           </span>
           {detail ? <span className="review-endpoint-option-detail">{detail}</span> : null}

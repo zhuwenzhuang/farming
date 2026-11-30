@@ -72,6 +72,7 @@ import {
 } from '@/lib/review/state'
 import { reviewRequestForSessionRevision, ReviewApiError, REVIEW_FIXTURE_ID, type ReviewComparisonSource, type ReviewComparisonSources, type ReviewContextRange, type ReviewSessionRevision } from '@/lib/review/api'
 import { DEFAULT_FARMING_REVIEW_ADAPTER, type ReviewComparisonPreset, type ReviewDataAdapter, type ReviewEndpointChoice } from '@/lib/review/adapter'
+import { ReviewLabelsContext, reviewLabelsFor, useReviewLabels, type ReviewLabels, type ReviewLocale } from '@/lib/review/labels'
 
 import type { ReviewFileRowModel } from '@/lib/review/file-list'
 
@@ -92,6 +93,7 @@ export type ReviewSurfaceProps = {
   initialComparisonId?: string
   initialComparisonLabel?: string
   initialRequest?: ReviewDiffSnapshotRequest | null
+  locale?: ReviewLocale
   onComparisonChange?: (range: { base: string; head: string; presetId?: string }) => void
   portalContainer?: HTMLElement | null
   readOnlyComments?: boolean
@@ -388,6 +390,14 @@ function ReviewPath({ path, previous = false, previousRowPath }: { path: string;
   )
 }
 
+function commentTargetLabel(t: ReviewLabels, side: CommentSide | string | undefined, line: number, range?: ReviewCommentRange) {
+  const name = side === 'right' ? t.targetPatchset : side === 'left' ? t.targetBase : t.targetFile
+  if (!range) return t.targetLine(name, line)
+  return range.start_line === range.end_line
+    ? t.targetColumns(name, range.start_line, range.start_character + 1, range.end_character)
+    : t.targetLines(name, range.start_line, range.end_line)
+}
+
 function comparisonLabel(id: string) {
   if (id === 'custom-range') return 'Custom comparison'
   if (id === 'unstaged') return 'Unstaged'
@@ -424,6 +434,7 @@ function ReviewStatus({
   reviewed: boolean | null
   onToggle: () => void
 }) {
+  const t = useReviewLabels()
   return (
     <div className={`review-review-status ${reviewed ? 'reviewed' : ''} ${pending ? 'pending' : ''}`}>
       {action ? (
@@ -437,7 +448,7 @@ function ReviewStatus({
           title={pending ? 'Saving review status' : action.ariaLabel}
           onClick={onToggle}
         >
-          <span className="review-review-status-label">{pending ? 'SAVING…' : action.label}</span>
+          <span className="review-review-status-label">{pending ? t.saving : reviewed ? t.reviewedState : t.markReviewed}</span>
           <span className="review-review-status-compact" aria-hidden="true">
             {pending ? '…' : <CheckGlyph />}
           </span>
@@ -842,11 +853,12 @@ function ContextGapControl({
   const showPartial = gap.hiddenLines > 10
   const disabled = Boolean(gap.expansion.pending)
   const sectionLabel = parseHunkSectionLabel(gap.header)
+  const t = useReviewLabels()
   return (
     <div className="review-diff-hunk interactive" role="group" aria-label={`${gap.hiddenLines} hidden common lines`}>
       <span className="review-context-controls">
         {showPartial && gap.location !== 'top' ? <button type="button" disabled={disabled} aria-label="Show 10 lines above" onClick={() => onExpand('above')}>+10↑</button> : null}
-        <button type="button" disabled={disabled} aria-label={`Show all ${gap.hiddenLines} common lines`} title={sectionLabel || undefined} onClick={() => onExpand('all')}>+{gap.hiddenLines} common {gap.hiddenLines === 1 ? 'line' : 'lines'}</button>
+        <button type="button" disabled={disabled} aria-label={`Show all ${gap.hiddenLines} common lines`} title={sectionLabel || undefined} onClick={() => onExpand('all')}>{t.commonLines(gap.hiddenLines)}</button>
         {showPartial && gap.location !== 'bottom' ? <button type="button" disabled={disabled} aria-label="Show 10 lines below" onClick={() => onExpand('below')}>+10↓</button> : null}
       </span>
       {gap.expansion.error ? <span className="review-context-error" role="alert">{gap.expansion.error}</span> : null}
@@ -873,6 +885,7 @@ function DiffRows({
   onExpandContext: (gap: ContextGapDescriptor, direction: ContextGapDirection, range: ReviewContextRange) => void
   onExpandSkippedContext: (gapKey: string, hunkIndex: number, context: number) => void
 }) {
+  const labels = useReviewLabels()
   const language = diffLanguageForPath(file.path)
   const missingNewline = file.diff.hunks.reduce((result, hunk) => {
     for (const row of [...(hunk.commonContext ?? []), ...hunk.rows]) {
@@ -882,11 +895,12 @@ function DiffRows({
     return result
   }, { left: false, right: false })
   const renderSkippedRow = (row: ReviewDiffRow, key: string, hunkIndex: number) => {
+    const t = labels
     const skipped = Math.max(row.leftLines ?? 0, row.rightLines ?? 0)
     const gapKey = contextGapKey(contextKeyPrefix, file.path, file.diff.hunks, hunkIndex)
     const currentContext = preferences.context
     const step = Math.min(10, skipped)
-    return <button type="button" key={key} className="review-skipped-row" onClick={() => onExpandSkippedContext(gapKey, hunkIndex, Math.min(10000, currentContext + step))}>Show {step} more common lines ({skipped} hidden)</button>
+    return <button type="button" key={key} className="review-skipped-row" onClick={() => onExpandSkippedContext(gapKey, hunkIndex, Math.min(10000, currentContext + step))}>{t.showMoreCommonLines(step, skipped)}</button>
   }
   const renderRows = (rows: ReviewDiffRow[], hunkIndex: number, section: 'change' | 'context') => {
     const visibleRows = preferences.ignoreWhitespace === 'NONE'
@@ -1017,15 +1031,11 @@ function CommentEditor({
   onDraftChange: (value: string) => void
   onSave: () => void
 }) {
-  const targetName = target.side === 'right' ? 'Patchset' : target.side === 'left' ? 'Base' : 'file'
-  const targetLabel = target.range
-    ? target.range.start_line === target.range.end_line
-      ? `${targetName} line ${target.range.start_line}, columns ${target.range.start_character + 1}–${target.range.end_character}`
-      : `${targetName} lines ${target.range.start_line}–${target.range.end_line}`
-    : `${targetName} line ${target.line}`
+  const t = useReviewLabels()
+  const targetLabel = commentTargetLabel(t, target.side, target.line, target.range)
   return (
     <form className="review-comment-editor" onSubmit={event => { event.preventDefault(); onSave() }}>
-      <header>Comment on {targetLabel}</header>
+      <header>{targetLabel}</header>
       <textarea
         aria-label="Review comment"
         name="farming-review-comment"
@@ -1042,7 +1052,7 @@ function CommentEditor({
         autoFocus
         maxLength={20000}
         disabled={disabled}
-        placeholder="Leave a review comment…"
+        placeholder={t.leaveComment}
         value={draft}
         onChange={event => onDraftChange(event.target.value)}
         onKeyDown={event => {
@@ -1053,8 +1063,8 @@ function CommentEditor({
         }}
       />
       <footer>
-        <button type="button" disabled={disabled} onClick={onCancel}>DISCARD</button>
-        <button type="submit" disabled={disabled || !draft.trim()}>{disabled ? 'SAVING…' : 'SAVE COMMENT'}</button>
+        <button type="button" disabled={disabled} onClick={onCancel}>{t.discard}</button>
+        <button type="submit" disabled={disabled || !draft.trim()}>{disabled ? t.saving : t.saveComment}</button>
       </footer>
     </form>
   )
@@ -1258,13 +1268,9 @@ function CommentThread({
   const [replyPending, setReplyPending] = useState(false)
   const [replyError, setReplyError] = useState('')
   const [aiPending, setAiPending] = useState(false)
-  const targetName = comment.side === 'right' ? 'Patchset' : comment.side === 'left' ? 'Base' : 'File'
+  const t = useReviewLabels()
   const status = comment.status || 'open'
-  const targetLabel = comment.range
-    ? comment.range.start_line === comment.range.end_line
-      ? `${targetName} line ${comment.range.start_line}, columns ${comment.range.start_character + 1}–${comment.range.end_character}`
-      : `${targetName} lines ${comment.range.start_line}–${comment.range.end_line}`
-    : `${targetName} line ${comment.line}`
+  const targetLabel = commentTargetLabel(t, comment.side, comment.line, comment.range)
   const timeText = formatCommentTime(comment.createdAt)
   const shouldShowDiffContext = (showDiffContext ?? Boolean(comment.outdated)) && Boolean(comment.diffContext)
   const canDeleteRoot = !readOnly && comment.canDelete !== false && Boolean(onDelete)
@@ -1304,7 +1310,11 @@ function CommentThread({
       .split('\n')
       .map(line => line.trim())
       .find(Boolean) ?? ''
-    const plainPreview = firstLine.replace(/[*`#]+/g, '').trim()
+    const plainPreview = firstLine
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/[*`#]+/g, '')
+      .trim()
     const preview = plainPreview.length > 96 ? `${plainPreview.slice(0, 96)}…` : plainPreview
     return (
       <article
@@ -1318,15 +1328,15 @@ function CommentThread({
           type="button"
           className="review-comment-collapsed-toggle"
           aria-expanded="false"
-          title="Click to expand comment"
+          title={t.expandComment}
           onClick={() => setIsCollapsed(false)}
         >
           <ChevronRightGlyph />
           {comment.author ? <span className="review-comment-author">{comment.author}</span> : null}
           {comment.isAi ? <span className="review-comment-badge ai">AI</span> : null}
           {comment.sourcePatchset ? <span className="review-comment-badge">{comment.sourcePatchset}</span> : null}
-          {comment.outdated ? <span className="review-comment-badge outdated">Outdated</span> : null}
-          {status === 'resolved' ? <span className="review-comment-badge resolved">Resolved</span> : null}
+          {comment.outdated ? <span className="review-comment-badge outdated">{t.outdated}</span> : null}
+          {status === 'resolved' ? <span className="review-comment-badge resolved">{t.resolved}</span> : null}
           <span className="review-comment-collapsed-preview">{preview || targetLabel}</span>
           {replies.length > 0 ? <span className="review-comment-collapsed-count">+{replies.length}</span> : null}
         </button>
@@ -1356,8 +1366,8 @@ function CommentThread({
             type="button"
             className="review-comment-collapse-btn"
             aria-expanded="true"
-            aria-label="Collapse comment"
-            title="Collapse comment"
+            aria-label={t.collapseComment}
+            title={t.collapseComment}
             onClick={() => setIsCollapsed(true)}
           >
             <ChevronDownGlyph />
@@ -1367,8 +1377,8 @@ function CommentThread({
               <span className="review-comment-author">{comment.author}</span>
               {comment.isAi ? <span className="review-comment-badge ai">AI</span> : null}
               {comment.sourcePatchset ? <span className="review-comment-badge">{comment.sourcePatchset}</span> : null}
-              {comment.outdated ? <span className="review-comment-badge outdated">Outdated</span> : null}
-              {status === 'resolved' ? <span className="review-comment-badge resolved">Resolved</span> : null}
+              {comment.outdated ? <span className="review-comment-badge outdated">{t.outdated}</span> : null}
+              {status === 'resolved' ? <span className="review-comment-badge resolved">{t.resolved}</span> : null}
               <span className="review-comment-location">{targetLabel}</span>
               {timeText ? <span className="review-comment-time">{timeText}</span> : null}
               {comment.outdated && comment.sourcePatchset && comment.sourcePatchsetSha && onJumpToSourcePatchset ? (
@@ -1378,28 +1388,28 @@ function CommentThread({
                   title={`Compare ${comment.sourcePatchset} against current Patchset to view this comment inline`}
                   onClick={() => onJumpToSourcePatchset(comment.sourcePatchsetSha!, { commentId: comment.id, filePath: comment.path })}
                 >
-                  View in {comment.sourcePatchset} →
+                  {t.viewIn(comment.sourcePatchset)}
                 </button>
               ) : null}
             </>
           ) : (
-            <span>{comment.outdated ? `Outdated · ${targetLabel}` : targetLabel}</span>
+            <span>{comment.outdated ? `${t.outdated} · ${targetLabel}` : targetLabel}</span>
           )}
         </span>
         {!readOnly ? (
           <span className="review-comment-actions">
             {comment.isAi && status !== 'resolved' && onAiAction ? (
               <>
-                <button type="button" disabled={busy} onClick={() => void triggerAiAction('adopt')}>ADOPT</button>
-                <button type="button" disabled={busy} onClick={() => void triggerAiAction('ignore')}>IGNORE</button>
-                <button type="button" disabled={busy} onClick={() => void triggerAiAction('reject')}>REJECT</button>
+                <button type="button" disabled={busy} onClick={() => void triggerAiAction('adopt')}>{t.adopt}</button>
+                <button type="button" disabled={busy} onClick={() => void triggerAiAction('ignore')}>{t.ignore}</button>
+                <button type="button" disabled={busy} onClick={() => void triggerAiAction('reject')}>{t.reject}</button>
               </>
             ) : null}
             {onReply ? (
-              <button type="button" disabled={busy} onClick={() => { setReplyError(''); setReplyOpen(current => !current) }}>REPLY</button>
+              <button type="button" disabled={busy} onClick={() => { setReplyError(''); setReplyOpen(current => !current) }}>{t.reply}</button>
             ) : null}
             {onStatusChange ? (
-              <button type="button" disabled={busy} onClick={() => onStatusChange(status === 'resolved' ? 'open' : 'resolved')}>{status === 'resolved' ? 'REOPEN' : 'RESOLVE'}</button>
+              <button type="button" disabled={busy} onClick={() => onStatusChange(status === 'resolved' ? 'open' : 'resolved')}>{status === 'resolved' ? t.reopen : t.resolve}</button>
             ) : null}
             {canDeleteRoot ? (
               <button type="button" className="review-comment-delete-btn" aria-label={`Delete comment on line ${comment.line}`} disabled={busy} onClick={onDelete}><CloseGlyph /></button>
@@ -1446,7 +1456,7 @@ function CommentThread({
             autoFocus
             disabled={replyPending}
             maxLength={20000}
-            placeholder="Write a reply… (Cmd/Ctrl + Enter to send)"
+            placeholder={t.replyPlaceholder}
             value={replyText}
             onChange={event => setReplyText(event.target.value)}
             onKeyDown={event => {
@@ -1461,8 +1471,8 @@ function CommentThread({
           <footer>
             {replyError ? <span className="review-reply-form-error" role="alert">{replyError}</span> : null}
             <span className="review-reply-form-actions">
-              <button type="button" disabled={replyPending} onClick={() => setReplyOpen(false)}>CANCEL</button>
-              <button type="submit" disabled={replyPending || !replyText.trim()}>{replyPending ? 'SENDING…' : 'REPLY'}</button>
+              <button type="button" disabled={replyPending} onClick={() => setReplyOpen(false)}>{t.cancel}</button>
+              <button type="submit" disabled={replyPending || !replyText.trim()}>{replyPending ? t.sending : t.reply}</button>
             </span>
           </footer>
         </form>
@@ -1639,6 +1649,7 @@ function reviewDraftKey(reviewId: string, patchset: string, basePatchset?: strin
 
 export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const adapter = props.adapter ?? DEFAULT_FARMING_REVIEW_ADAPTER
+  const t = reviewLabelsFor(props.locale)
   const adapterRef = useRef(adapter)
   const prevAdapterRef = useRef(adapter)
   const adapterGenerationRef = useRef(0)
@@ -3122,6 +3133,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     : undefined
 
   return (
+    <ReviewLabelsContext.Provider value={t}>
     <main
       ref={rootRef}
       className={embedded ? 'review-root embedded farming-theme-host' : 'review-root'}
@@ -3260,13 +3272,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             {hasEndpointOptions && hasComparisonPresets && endpointRequest ? (
               <div className="review-quick-presets" role="group" aria-label="Quick comparison shortcuts">
                 {props.comparisonPresets!
-                  .filter(preset => !(preset.base === endpointRequest.base && preset.head === endpointRequest.head))
-                  .slice(0, 2)
                   .map(preset => (
                     <button
                       type="button"
                       key={preset.id}
                       className="review-quick-preset-btn"
+                      aria-pressed={preset.base === endpointRequest.base && preset.head === endpointRequest.head}
                       title={preset.detail ? `${preset.label}\n${preset.detail}` : preset.label}
                       disabled={capturePending}
                       onClick={() => selectComparisonPreset(preset)}
@@ -3308,14 +3319,14 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               expanded: !allVisibleExpanded,
               paths: displayFiles.map(file => file.path),
               type: 'set-all-files-expanded',
-            })}>{allVisibleExpanded ? 'COLLAPSE ALL' : 'EXPAND ALL'}</button>
+            })}>{allVisibleExpanded ? t.collapseAll : t.expandAll}</button>
             <span className="review-toolbar-separator" />
             {reviewScope !== 'untracked' && !compact ? <>
-              <span>Diff view:</span>
-              <button type="button" className={`review-icon-action ${diffMode === 'split' ? 'active' : ''}`} aria-pressed={diffMode === 'split'} aria-label="Side-by-side diff" title="Side-by-side diff" onClick={() => applyReviewAction({ mode: 'split', type: 'set-diff-mode' })}><DiffSplitGlyph /></button>
-              <button type="button" className={`review-icon-action ${diffMode === 'unified' ? 'active' : ''}`} aria-pressed={diffMode === 'unified'} aria-label="Unified diff" title="Unified diff" onClick={() => applyReviewAction({ mode: 'unified', type: 'set-diff-mode' })}><DiffUnifiedGlyph /></button>
+              <span>{t.diffView}</span>
+              <button type="button" className={`review-icon-action ${diffMode === 'split' ? 'active' : ''}`} aria-pressed={diffMode === 'split'} aria-label={t.sideBySide} title={t.sideBySide} onClick={() => applyReviewAction({ mode: 'split', type: 'set-diff-mode' })}><DiffSplitGlyph /></button>
+              <button type="button" className={`review-icon-action ${diffMode === 'unified' ? 'active' : ''}`} aria-pressed={diffMode === 'unified'} aria-label={t.unified} title={t.unified} onClick={() => applyReviewAction({ mode: 'unified', type: 'set-diff-mode' })}><DiffUnifiedGlyph /></button>
             </> : null}
-            <button ref={preferencesTriggerRef} type="button" className="review-icon-action" aria-label="Diff preferences" title="Diff preferences" onClick={openPreferences}><SettingsGlyph /></button>
+            <button ref={preferencesTriggerRef} type="button" className="review-icon-action" aria-label={t.diffPreferences} title={t.diffPreferences} onClick={openPreferences}><SettingsGlyph /></button>
           </div>
         </header>
         {reviewStatusError || reviewCommentError ? <div className="review-review-error code-content-toolbar" role="status"><span>{reviewStatusError || reviewCommentError}</span><button type="button" className="code-content-toolbar-text" onClick={() => setStateRetry(value => value + 1)}>RELOAD REVIEW STATE</button></div> : null}
@@ -3350,32 +3361,32 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         ) : null}
         <div className="review-navigation code-content-toolbar" aria-label="Review navigation">
           <span>
-            {patchsetState.reviewedLoaded ? `${patchsetState.reviewedPaths.length}/${files.length} reviewed` : 'Reviewed status unavailable'}
+            {patchsetState.reviewedLoaded ? t.reviewedCount(patchsetState.reviewedPaths.length, files.length) : t.reviewedUnavailable}
             {' · '}
             {commentsLoadState === 'loaded'
               ? collapseInactiveComments
-                ? `${totalOpenThreadCount} open${openOutdatedThreadCount ? ` (${openOutdatedThreadCount} outdated)` : ''}${resolvedThreadCount ? ` · ${resolvedThreadCount} resolved` : ''}`
-                : `${reviewState.comments.filter(comment => !comment.status || comment.status === 'open').length} unresolved`
-              : commentsLoadState === 'loading' ? 'Comments loading…' : 'Comments unavailable'}
+                ? t.threadSummary(totalOpenThreadCount, openOutdatedThreadCount, resolvedThreadCount)
+                : t.unresolvedCount(reviewState.comments.filter(comment => !comment.status || comment.status === 'open').length)
+              : commentsLoadState === 'loading' ? t.commentsLoading : t.commentsUnavailable}
           </span>
           {collapseInactiveComments && inactiveThreadCount > 0 ? (
             <button type="button" className="code-content-toolbar-text" onClick={() => setShowInactiveComments(current => !current)}>
-              {showInactiveComments ? 'HIDE ARCHIVED' : `SHOW ALL (${inactiveThreadCount})`}
+              {showInactiveComments ? t.hideArchived : t.showAll(inactiveThreadCount)}
             </button>
           ) : null}
-          <button type="button" className="code-content-toolbar-text" disabled={!previousFile} onClick={() => navigateFile('previous')} title="Previous file ([)">PREVIOUS FILE</button>
-          <button type="button" className="code-content-toolbar-text" disabled={!nextFile} onClick={() => navigateFile('next')} title="Next file (])">NEXT FILE</button>
-          <button type="button" className="code-content-toolbar-text" disabled={!nextUnreviewedFile} onClick={() => navigateFile('next', true)} title={nextUnreviewedFile ? 'Next unreviewed file' : 'All files reviewed'}>NEXT UNREVIEWED</button>
-          <button type="button" className="code-content-toolbar-text" onClick={() => navigateContent('hunk', 'next')} title="Next change (n), previous (p)">NEXT CHANGE</button>
-          <button type="button" className="code-content-toolbar-text" disabled={!reviewState.comments.length} onClick={() => navigateContent('comment', 'next')} title={reviewState.comments.length ? 'Next comment' : 'No comments'}>NEXT COMMENT</button>
+          <button type="button" className="code-content-toolbar-text" disabled={!previousFile} onClick={() => navigateFile('previous')} title="Previous file ([)">{t.previousFile}</button>
+          <button type="button" className="code-content-toolbar-text" disabled={!nextFile} onClick={() => navigateFile('next')} title="Next file (])">{t.nextFile}</button>
+          <button type="button" className="code-content-toolbar-text" disabled={!nextUnreviewedFile} onClick={() => navigateFile('next', true)} title={nextUnreviewedFile ? 'Next unreviewed file' : 'All files reviewed'}>{t.nextUnreviewed}</button>
+          <button type="button" className="code-content-toolbar-text" onClick={() => navigateContent('hunk', 'next')} title="Next change (n), previous (p)">{t.nextChange}</button>
+          <button type="button" className="code-content-toolbar-text" disabled={!reviewState.comments.length} onClick={() => navigateContent('comment', 'next')} title={reviewState.comments.length ? 'Next comment' : 'No comments'}>{t.nextComment}</button>
           <CodeSelect className="review-navigation-select" density="toolbar" ariaLabel="Review navigation" value=""
             options={[
-              { value: '', label: 'Navigate…', disabled: true },
-              { value: 'previous', label: 'Previous file', disabled: !previousFile },
-              { value: 'next', label: 'Next file', disabled: !nextFile },
-              { value: 'unreviewed', label: 'Next unreviewed', disabled: !nextUnreviewedFile },
-              { value: 'hunk', label: 'Next change' },
-              { value: 'comment', label: 'Next comment', disabled: !reviewState.comments.length },
+              { value: '', label: t.navigate, disabled: true },
+              { value: 'previous', label: t.previousFile, disabled: !previousFile },
+              { value: 'next', label: t.nextFile, disabled: !nextFile },
+              { value: 'unreviewed', label: t.nextUnreviewed, disabled: !nextUnreviewedFile },
+              { value: 'hunk', label: t.nextChange },
+              { value: 'comment', label: t.nextComment, disabled: !reviewState.comments.length },
             ]}
             onChange={value => { if (value === 'previous' || value === 'next') navigateFile(value); else if (value === 'unreviewed') navigateFile('next', true); else if (value === 'hunk' || value === 'comment') navigateContent(value, 'next') }} />
         </div>
@@ -3385,11 +3396,11 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
           {displayFiles.length > 0 ? (
             <div className="review-file-list-header" aria-hidden="true">
               <span className="review-file-col-status" />
-              <span className="review-file-col-path">File</span>
-              <span className="review-file-col-comments">Comments</span>
-              <span className="review-file-col-size">Size</span>
-              <span className="review-file-col-stats">Delta</span>
-              <span className="review-file-col-reviewed">Reviewed</span>
+              <span className="review-file-col-path">{t.fileColumn}</span>
+              <span className="review-file-col-comments">{t.commentsColumn}</span>
+              <span className="review-file-col-size">{t.sizeColumn}</span>
+              <span className="review-file-col-stats">{t.deltaColumn}</span>
+              <span className="review-file-col-reviewed">{t.reviewedColumn}</span>
               <span className="review-file-col-expand" />
             </div>
           ) : null}
@@ -3517,7 +3528,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               <Fragment key={file.path}>
                 {isFirstUnmodified ? (
                   <div className="review-unmodified-separator" role="separator">
-                    <span>Files with existing comments (unmodified)</span>
+                    <span>{t.unmodifiedWithComments}</span>
                   </div>
                 ) : null}
                 <article className={`review-file-change ${rowModel.expanded ? 'expanded' : ''} ${reviewingPath === file.path ? 'reviewing' : ''} ${selectedPath === file.path ? 'selected' : ''}`} data-testid="review-file-row" data-change-kind={file.kind} data-file-path={file.path}>
@@ -3571,6 +3582,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                     >
                       <span className="review-file-path-line">
                         <ReviewPath path={file.path} previousRowPath={previousRowPath} />
+                        {file.rebased ? <span className="review-file-rebased" title={t.rebasedFileTitle}>Rebase</span> : null}
                         <button
                           type="button"
                           className={`review-copy-path-btn ${copiedPath === file.path ? 'copied' : ''}`}
@@ -3592,11 +3604,11 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                         <span className="review-file-metadata">
                           <span className="review-file-comments-full">
                             {collapseInactiveComments
-                              ? `${openCommentsCount ? `${openCommentsCount} open` : ''}${openCommentsCount && fileResolvedCount ? ' · ' : ''}${fileResolvedCount ? `${fileResolvedCount} resolved` : ''}`
-                              : `${openCommentsCount ? `${openCommentsCount} unresolved · ` : ''}${fileComments.length} ${fileComments.length === 1 ? 'comment' : 'comments'}`}
+                              ? t.fileOpenResolved(openCommentsCount, fileResolvedCount)
+                              : t.fileOpenTotal(openCommentsCount, fileComments.length)}
                           </span>
                           <span className="review-file-comments-compact" aria-hidden="true">
-                            {openCommentsCount ? `${openCommentsCount}u ` : ''}{collapseInactiveComments ? `${fileThreads.length}t` : `${fileComments.length}c`}
+                            {openCommentsCount ? t.fileOpenCount(openCommentsCount) : collapseInactiveComments ? t.fileThreadCount(fileThreads.length) : t.fileThreadCount(fileComments.length)}
                           </span>
                         </span>
                       ) : null}
@@ -3612,7 +3624,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                   {rowModel.expanded ? (
                     <section className={`review-inline-diff ${effectiveDiffMode} ${fitDiffToScreen ? 'fit-to-screen' : ''}`} aria-label={`Diff for ${file.path}`}>
                       {offHunkActiveThreads.length ? <div className="review-offhunk-comments">
-                        <span className="review-offhunk-label">Comments outside current diff hunks ({offHunkActiveThreads.length})</span>
+                        <span className="review-offhunk-label">{t.outsideHunks(offHunkActiveThreads.length)}</span>
                         {offHunkActiveThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
                       </div> : null}
                       {hasTopCollapsedSections ? <div className={`review-outdated-comments${collapseInactiveComments ? '' : ' expanded-legacy'}`}>
@@ -3624,12 +3636,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                                   <summary>
                                     <ChevronRightGlyph />
                                     <span>
-                                      {openOutdatedThreads.length} unresolved outdated {openOutdatedThreads.length === 1 ? 'thread' : 'threads'}
+                                      {t.unresolvedOutdatedThreads(openOutdatedThreads.length)}
                                       {commonOutdatedSource ? ` (${commonOutdatedSource.ps})` : ''}
                                     </span>
                                   </summary>
                                   <div className="review-outdated-disclosure-list">
-                                    {openOutdatedThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
+                                    {openOutdatedThreads.map(thread => renderThreadCard(thread, { collapsed: true, showDiffContext: true }))}
                                   </div>
                                 </details>
                                 {commonOutdatedSource && jumpToSourcePatchset ? (
@@ -3641,7 +3653,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                                       filePath: file.path,
                                     })}
                                   >
-                                    View inline in {commonOutdatedSource.ps} →
+                                    {t.viewIn(commonOutdatedSource.ps)}
                                   </button>
                                 ) : null}
                               </div>
@@ -3651,11 +3663,11 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                                 <summary>
                                   <ChevronRightGlyph />
                                   <span>
-                                    {resolvedTopThreads.length} resolved {resolvedTopThreads.length === 1 ? 'thread' : 'threads'}
+                                    {t.resolvedThreads(resolvedTopThreads.length)}
                                   </span>
                                 </summary>
                                 <div className="review-outdated-disclosure-list">
-                                  {resolvedTopThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
+                                  {resolvedTopThreads.map(thread => renderThreadCard(thread, { collapsed: true, showDiffContext: true }))}
                                 </div>
                               </details>
                             ) : null}
@@ -3815,6 +3827,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         </div>, props.portalContainer ?? (embedded ? rootRef.current : null) ?? document.body,
       ) : null}
     </main>
+    </ReviewLabelsContext.Provider>
   )
 }
 

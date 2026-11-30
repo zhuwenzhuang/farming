@@ -90,6 +90,8 @@ export type ReviewFile = {
   oldSha?: string
   path: string
   previousPath?: string
+  /** The base also changed this file between the compared versions (rebase). */
+  rebased?: true
   removed: number
   size?: number
   sizeDelta?: number

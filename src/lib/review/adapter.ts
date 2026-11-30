@@ -26,6 +26,7 @@ import type { ReviewComment, ReviewFile } from './state'
 
 export type ReviewEndpointChoice = {
   badge?: string
+  badgeTone?: 'latest' | 'rebase'
   baseRevision?: string
   detail?: string
   group?: string
@@ -35,6 +36,8 @@ export type ReviewEndpointChoice = {
   meta?: string
   revision: string
   shortLabel?: string
+  /** Change size of this version relative to the previous one, rebase noise excluded. */
+  stats?: { added: number; removed: number }
 }
 
 export type ReviewComparisonPreset = {

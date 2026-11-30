@@ -135,6 +135,7 @@ export function reviewFileFromGerritFileInfo(path: string, file: unknown = {}): 
     ...(normalized.old_sha ? { oldSha: normalized.old_sha } : {}),
     path,
     ...(normalized.old_path ? { previousPath: normalized.old_path } : {}),
+    ...((file as { rebased?: unknown } | null)?.rebased === true ? { rebased: true as const } : {}),
     removed: normalized.lines_deleted,
     ...(normalized.size ? { size: normalized.size } : {}),
     ...(normalized.size_delta ? { sizeDelta: normalized.size_delta } : {}),
