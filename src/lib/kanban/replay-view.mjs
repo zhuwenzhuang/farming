@@ -11,7 +11,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 export function createReplayView(kbApi, {
   stages: workflowStages = [], stageLabels = {}, refineSteps: refineFlow = [],
   columnLabels = {}, outcomeLabels = {}, stationIndex = {},
-  columns = [], stations = [], kindLabels = {}, formatTitleText = esc, humanAvatarHtml = () => humanIconSvg(14),
+  columns: boardColumns = [], stations = [], kindLabels = {}, formatTitleText = esc, humanAvatarHtml = () => humanIconSvg(14),
   formatResourcePillLabel = r => String(r.label || r.resource_id || ''), formatResourcePillTitle = formatResourcePillLabel,
   substepsFor = () => null, formatRibbonTitle = String, highPriority,
   formatAgentName = agentShortName, humanFields = () => ({}),
@@ -82,7 +82,7 @@ export function createReplayView(kbApi, {
       rp.focusedItemId = id;
       if (rp.activeOnly) {
         for (const st of stations) rp.expandedIdleCols.add(st.key);
-        for (const col of columns) rp.expandedIdleCols.add(col.key);
+        for (const col of boardColumns) rp.expandedIdleCols.add(col.key);
       }
       // If card hasn't been created yet at current replay frame, jump right-side reference to its latest event cleanly.
       const curSnap = this._replaySnapshot();
@@ -173,7 +173,7 @@ export function createReplayView(kbApi, {
           : '<div class="kb-empty kb-empty-compact">本窗口内暂无活跃变动</div>';
         return `${head}<button type="button" class="kb-replay-idle-fold" data-replay-expand-idle="${esc(colKey)}">+ ${idleList.length} 张未变动卡片（点击展开）</button>`;
       };
-      const colsHtml = columns.map(col => {
+      const colsHtml = boardColumns.map(col => {
         const list = columns[col.key] || [];
         const activeCnt = list.filter(it => it.id === focusedId || it._replayTouched || it._replayFloatRank <= 1).length;
         const cntHint = (rp.activeOnly && activeCnt < list.length && (list.length - activeCnt) > 4)
