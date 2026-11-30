@@ -1,12 +1,16 @@
 import { KanbanCreate } from './KanbanCreate'
 import { KanbanBee } from './KanbanBee'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createElement, useEffect, useRef, useState, type ReactNode } from 'react'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import { RefreshGlyph } from '../IconGlyphs'
 import { KanbanColumnView } from './KanbanColumnView'
 import { KanbanStages } from './KanbanStages'
 import { normalizeMarkdownPreviewSource } from '@/lib/markdown-preview-compatibility'
 import type { KanbanColumn, KanbanDataAdapter, KanbanDetail } from '@/lib/kanban/adapter'
+import { detailFrame } from '@/lib/kanban/detail-frame'
+import '@/lib/kanban/detail-frame.css'
+import { cardDocuments, documentTabs, renderDocumentTabs, type DocumentTab } from '@/lib/kanban/document-tabs'
+import '@/lib/kanban/documents.css'
 import '../../styles/kanban.css'
 
 type Result = { columns: KanbanColumn[] } | { item: KanbanDetail }
@@ -29,13 +33,9 @@ function CardMarkdown({ body }: { body: string }) {
 }
 
 function CardDetail({ item, zh }: { item: KanbanDetail; zh: boolean }) {
-  const sections = [
-    [zh ? '当前说明' : 'Summary', item.current_summary?.body_md || item.review_md || item.summary || item.context_md],
-    [zh ? '设计说明' : 'Design', item.docs?.design?.body_md || item.context_md],
-    [zh ? '代码导读' : 'Walkthrough', item.docs?.walkthrough?.body_md],
-    [zh ? '测试报告' : 'Test report', item.docs?.test_report?.body_md],
-  ].filter(([, body]) => body?.trim())
-  const [selected, select] = useState(0)
+  const documents = cardDocuments(item)
+  const [selected, select] = useState<DocumentTab>('human')
+  const body = documents[selected] || (selected === 'human' ? item.summary : '')
   const [activityLimit, setActivityLimit] = useState(5)
   const links = item.external_links || []
   const attributes = [
@@ -49,7 +49,10 @@ function CardDetail({ item, zh }: { item: KanbanDetail; zh: boolean }) {
     [zh ? '开关' : 'Flag', item.flag],
     [zh ? '标签' : 'Tags', item.tags?.join(' · ')],
   ].filter(([, value]) => value)
-  return <div className="kanban-detail-layout"><article className="kanban-detail">
+  return detailFrame<ReactNode>((tag, className, label, ...children) =>
+    createElement(tag, { className, 'aria-label': label || undefined }, ...children), {
+    reviewing: item.column === 'review', zh, navigation: null,
+    article: <div className="kanban-detail">
     <header>
       <small className="kanban-id">{item.id}</small>
       <h2>{item.title}</h2>
@@ -59,13 +62,12 @@ function CardDetail({ item, zh }: { item: KanbanDetail; zh: boolean }) {
       {item.human_constraints.map((c, i) => c.body_md && <CardMarkdown key={i} body={c.body_md} />)}
     </section>}
     {item.column !== 'review' && <KanbanStages budget={item.stage_budget} column={item.column || ''} zh={zh} />}
-    {sections.length > 0 && <>
-      <nav className="code-content-toolbar" aria-label={zh ? '卡片文档' : 'Card documents'}>
-        {sections.map(([title], i) => <button className="code-content-toolbar-text" key={title}
-          aria-pressed={selected === i} onClick={() => select(i)}>{title}</button>)}
-      </nav>
-      <CardMarkdown body={sections[selected]?.[1] || ''} />
-    </>}
+    <div onClick={event => {
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-detail-tab]')?.dataset.detailTab : null
+      const tab = documentTabs.find(key => key === target)
+      if (tab) select(tab)
+    }} dangerouslySetInnerHTML={{ __html: renderDocumentTabs(item, selected, zh) }} />
+    {body ? <CardMarkdown body={body} /> : selected !== 'human' && <p className="kb-empty">{zh ? '尚未提交该文档' : 'No document yet'}</p>}
     {item.column === 'review' && <KanbanStages budget={item.stage_budget} column={item.column} zh={zh} />}
     {!!item.timeline?.length && <section className="kanban-activity">
       <h3>{zh ? '活动与记录' : 'Activity'} <small>{item.timeline.length}</small></h3>
@@ -76,18 +78,20 @@ function CardDetail({ item, zh }: { item: KanbanDetail; zh: boolean }) {
       {activityLimit < item.timeline.length && <div className="code-content-toolbar"><button className="code-content-toolbar-text"
         onClick={() => setActivityLimit(n => n + 10)}>{zh ? '更多记录' : 'More activity'}</button></div>}
     </section>}
-  </article><aside className="kanban-properties">
-    {attributes.length > 0 && <section><h3>{zh ? '条目属性' : 'Properties'}</h3>
+  </div>,
+    properties: <>
+    {attributes.length > 0 && <section className="kb-side-card kanban-properties"><h3>{zh ? '条目属性' : 'Properties'}</h3>
       <dl>{attributes.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </section>}
-    {links.length > 0 && <section><h3>{zh ? '关联产物' : 'Artifacts'} ({links.length})</h3>
+    {links.length > 0 && <section className="kb-side-card kanban-properties"><h3>{zh ? '关联产物' : 'Artifacts'} ({links.length})</h3>
       <ul>{links.map((link, index) => {
         const href = httpLink(link.url)
         const label = [link.kind, link.label || link.ref || link.url].filter(Boolean).join(' · ')
         return <li key={index}>{href ? <a href={href} target="_blank" rel="noreferrer">{label}</a> : label}</li>
       })}</ul>
     </section>}
-  </aside></div>
+    </>,
+  })
 }
 
 /** The host owns routing and authentication, the surface owns the current read. */

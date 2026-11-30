@@ -1,0 +1,5 @@
+.kb-doc-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin:0 0 12px }
+.kb-doc-tabs{display:inline-flex;align-items:center;padding:3px;border-radius:8px;background:var(--kb-surface-muted);border:1px solid var(--kb-border);margin:0}
+.kb-doc-tab{border:0;background:transparent;color:var(--kb-text-secondary);font:inherit;font-size:12.5px;font-weight:550;padding:5px 12px;border-radius:6px;cursor:pointer}
+.kb-doc-tab:hover,.kb-doc-tab.active{background:var(--kb-surface);color:var(--kb-text)}
+.kb-doc-tab.active{box-shadow:var(--kb-shadow);font-weight:650}

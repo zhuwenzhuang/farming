@@ -82,7 +82,7 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
       break;
     }
     case 'doc':
-      item.docs = { ...item.docs, [action.type]: { body_md: action.body } };
+      item.docs = { ...item.docs, [action.type]: { body_md: action.body, version: (item.docs?.[action.type]?.version ?? 0) + 1 } };
       entry = action.type;
       break;
     case 'append':

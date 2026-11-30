@@ -46,7 +46,7 @@ const overviewCard = card.extend({
   badges: cardBadges,
 })
 export const kanbanColumn = z.object({ key: z.string(), label: z.string(), items: z.array(overviewCard) })
-const documentBody = z.object({ body_md: z.string() }).nullish()
+const documentBody = z.object({ body_md: z.string(), version: z.number().int().positive().optional() }).nullish()
 export const kanbanDetail = card.extend({
   column_label: optionalText, review_md: optionalText, context_md: optionalText, branch: optionalText, flag: optionalText,
   historical_agents: z.array(agent).optional(),

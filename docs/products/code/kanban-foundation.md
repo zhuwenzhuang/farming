@@ -55,8 +55,12 @@ versions, stage and substage transitions, assignments, dependencies, documents,
 artifact relationships, event history, review and replay. UI and CLI clients
 consume one backend decision and revision. The host supplies domain evidence,
 validators, identity mapping and links to its resources. Workload metrics, benchmark scales and resource-lease policy belong to each host.
-The target architecture applies the same split to features still awaiting
-migration, including transition guards and replay.
+For PostgreSQL-backed boards, Farming selects and locks the claimed card, writes
+close/reopen transitions, releases its leases on close, and appends the event in
+the same transaction. The host supplies eligibility and review checks. Replay
+folds any omitted event prefix into the initial card, agent and lease state.
+The shared detail layout presents summary, design, walkthrough and test-report
+tabs in a stable order. Published documents display their revision.
 
 The stage rail and bee artwork, six palettes, working/resting motion and
 provider badges are shared across hosts. An embedded host consumes Farming's

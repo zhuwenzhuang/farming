@@ -49,7 +49,7 @@ const overviewCard = card.extend({
     badges: exports.cardBadges,
 });
 exports.kanbanColumn = zod_1.z.object({ key: zod_1.z.string(), label: zod_1.z.string(), items: zod_1.z.array(overviewCard) });
-const documentBody = zod_1.z.object({ body_md: zod_1.z.string() }).nullish();
+const documentBody = zod_1.z.object({ body_md: zod_1.z.string(), version: zod_1.z.number().int().positive().optional() }).nullish();
 exports.kanbanDetail = card.extend({
     column_label: optionalText, review_md: optionalText, context_md: optionalText, branch: optionalText, flag: optionalText,
     historical_agents: zod_1.z.array(agent).optional(),

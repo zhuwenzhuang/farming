@@ -35,13 +35,8 @@
 .kanban-surface :is(.kanban-id, .kanban-readout) {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
-.kanban-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(205px, 27%); align-items: start; gap: 14px; }
-.kanban-detail, .kanban-properties section {
-  min-width: 0; border: 1px solid var(--kb-border); border-radius: 10px; background: var(--kb-surface); overflow-wrap: anywhere;
-}
-.kanban-detail { display: grid; gap: 16px; padding: clamp(14px, 2cqw, 26px); }
-.kanban-properties { display: grid; gap: 10px; }
-.kanban-properties section { padding: 12px; font-size: 13px; }
+.kanban-detail { display: grid; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
+.kanban-properties { font-size: 13px; overflow-wrap: anywhere; }
 .kanban-properties :is(dl, ul) { margin: 10px 0 0; padding: 0; }
 .kanban-properties dl div { display: grid; grid-template-columns: minmax(58px, 32%) 1fr; gap: 8px; margin-top: 7px; }
 .kanban-properties dt { color: var(--kb-text-secondary); }
@@ -55,16 +50,15 @@
 .kanban-detail header { display: grid; gap: 8px; }
 .kanban-detail header p { margin: 0; }
 .kanban-detail summary { cursor: pointer; }
-.kanban-detail-layout a { color: var(--kb-accent); }
-.kanban-detail nav { display: flex; width: fit-content; flex-wrap: wrap; background: var(--kb-surface-muted); border-radius: 6px; padding: 3px; }
-.kanban-detail nav button[aria-pressed='true'] { background: var(--kb-surface); }
+.kanban-surface .kb-detail-grid a { color: var(--kb-accent); }
 .kanban-detail .code-transcript-table-scroll :is(th, td) {
   word-break: normal;
   overflow-wrap: normal;
   font-variant-numeric: tabular-nums;
 }
-@container (max-width: 720px) {
-  .kanban-detail-layout { grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 980px) {
+  .kanban-surface .kb-detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .kanban-surface .kb-side-stack { position: static; max-height: none; }
 }
 @container (max-width: 640px) {
   .kanban-surface .kb-board { grid-template-columns: minmax(0, 1fr); }
