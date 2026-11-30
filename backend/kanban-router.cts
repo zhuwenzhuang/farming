@@ -1,5 +1,5 @@
 import { projectKanbanStages } from './kanban-projection.cjs';
-import { applyKanbanAction, kanbanAction, KanbanConflict } from './kanban-actions.cjs';
+import { applyKanbanAction, claimAction, kanbanAction, KanbanConflict } from './kanban-actions.cjs';
 import express from 'express';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -39,6 +39,8 @@ export function createKanbanRouter(configDir: string) {
     catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err; }
     return storedSchema.parse(JSON.parse(raw));
   }
+  const ready = (items: Item[]) => items.filter(item =>
+    item.column === 'backlog' && !item.is_blocked && !item.active_agents?.length);
   const setNoStoreHeader: express.RequestHandler = (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); };
   router.use(setNoStoreHeader);
   router.get('/board', async (_req, res) => {
@@ -48,6 +50,27 @@ export function createKanbanRouter(configDir: string) {
         .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (a.pinned && b.pinned ? (b.pinned_at || '').localeCompare(a.pinned_at || '') : 0))
         .map(({ docs, timeline, context_md, review_md, human_constraints, historical_agents, current_summary, external_links, ...card }) => card),
     })) });
+  });
+  router.get('/ready', async (_req, res) => { res.json(ready(await read()).map(project)); });
+  router.post('/claim', express.json({ limit: '16kb' }), async (req, res) => {
+    const parsed = claimAction.safeParse(req.body);
+    if (!parsed.success || parsed.data.role === 'reviewer') {
+      res.status(400).json({ error: 'Claiming the next ready item requires a writer identity.' });
+      return;
+    }
+    const persist = writes.then(async () => {
+      const items = await read();
+      const item = ready(items)[0];
+      if (!item) return null;
+      applyKanbanAction(item, parsed.data);
+      item.version = (item.version ?? 0) + 1;
+      await atomicWriteJsonAsync(file, items, { mode: 0o600 });
+      return project(item);
+    });
+    writes = persist.catch(() => undefined);
+    const item = await persist;
+    if (!item) res.status(409).json({ error: 'No ready items available.' });
+    else res.json(item);
   });
   router.get('/items/:id', async (req, res) => {
     const item = (await read()).find(i => i.id === req.params.id);

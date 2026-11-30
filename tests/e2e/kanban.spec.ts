@@ -167,7 +167,11 @@ test('Farming Kanban CLI and browser read the same versioned stages', async ({ p
   await dialog.getByRole('button', { name: 'Create card' }).click()
   await expect(page.getByRole('heading', { name: 'Created in the browser' })).toBeVisible()
   expect(JSON.parse((await run(['show', fromUI])).stdout).stage_budget.stages.map((s: { key: string }) => s.key)).toEqual(['design', 'implement', 'verify'])
-  await run(['claim', fromUI, '--agent-id', 'writer'])
+  // Move the reopened card out of the ready queue before asking for the next one.
+  await run(['claim', id, '--agent-id', 'builder'])
+  const next = JSON.parse((await run(['claim', '--next', '--agent-id', 'writer'])).stdout)
+  expect(next.id).toBe(fromUI)
+  expect(JSON.parse((await run(['ready'])).stdout)).toEqual([])
   await run(['claim', fromUI, '--agent-id', 'reviewer', '--role', 'reviewer'])
   await expect(run(['stage', fromUI, 'implement', '--agent-id', 'reviewer', '--reason', 'Start implementation'])).rejects.toThrow('claimed by another agent')
   const advanced = JSON.parse((await run(['stage', fromUI, 'implement', '--reason', 'Design approved', '--agent-id', 'writer'])).stdout)

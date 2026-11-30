@@ -4,8 +4,12 @@ import { type KanbanDetail } from '../shared/kanban.js';
 
 const text = z.string().trim().min(1);
 const usage = { turns: z.number().int().nonnegative().optional(), tokens: z.number().int().nonnegative().optional() };
+export const claimAction = z.object({
+  op: z.literal('claim'), actor: text, focus: text.optional(),
+  role: z.enum(['author', 'reviewer', 'refine']).default('author'),
+});
 export const kanbanAction = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('claim'), actor: text, focus: text.optional(), role: z.enum(['author', 'reviewer', 'refine']).default('author') }),
+  claimAction,
   z.object({ op: z.literal('release'), actor: text }),
   z.object({ op: z.literal('stage'), actor: text, stage: text, reason: text, ...usage }),
   z.object({ op: z.literal('substep'), actor: text, stage: text, step: text,

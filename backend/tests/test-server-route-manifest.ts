@@ -525,6 +525,8 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'GET /api/computers/:id/viewer',
   'MIDDLEWARE /api/kanban [setNoStoreHeader]',
   'GET /api/kanban/board',
+  'GET /api/kanban/ready',
+  'POST /api/kanban/claim',
   'GET /api/kanban/items/:id',
   'POST /api/kanban/items/:id/actions',
   'PUT /api/kanban/items/:id',

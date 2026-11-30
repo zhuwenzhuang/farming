@@ -26,7 +26,9 @@ same API. Create an item with `farming kanban create <id> --title <text>`.
 Supply ordered stages and substeps with `--file <item.json>`. An agent can
 claim, release, advance a stage or substep, append a work record, comment,
 publish a document, and move, close or reopen a card. Use `--agent-id` outside
-an agent session. Pass `--if-version` to match a previously observed version.
+an agent session. Use `farming kanban ready` to inspect available cards and
+`farming kanban claim --next` to select and claim the first available card in
+one write. Pass `--if-version` to match a previously observed version.
 A stale write returns 409 and requires reconciliation. Writes are
 serialized and atomically persisted per Config instance. The backend derives
 current stage, completed and exempt substeps, gaps, turn and token totals,
