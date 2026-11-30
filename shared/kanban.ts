@@ -39,7 +39,7 @@ const card = z.object({
   transition_reason: optionalText, close_reason: optionalText,
   tags: z.array(z.string()).optional(), active_agents: z.array(agent).optional(),
   is_blocked: z.boolean().optional(), link_mismatch_count: z.number().nullish(),
-  pinned: z.boolean().optional(), pinned_at: optionalText, muted: z.boolean().optional(),
+  archived: z.boolean().optional(), pinned: z.boolean().optional(), pinned_at: optionalText, muted: z.boolean().optional(),
 })
 export const cardBadges = z.array(z.object({ label: z.string(), measured: z.boolean().optional() })).optional()
 const overviewCard = card.extend({

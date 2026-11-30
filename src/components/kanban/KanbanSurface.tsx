@@ -120,6 +120,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions }: {
             <option value="stages">{zh ? '按阶段分组' : 'Group by stage'}</option>
             <option value="active">{zh ? '在线跟进' : 'Active agents'}</option>
             <option value="blocked">{zh ? '受阻或状态冲突' : 'Blocked or conflicting'}</option>
+            <option value="archived">{zh ? '已归档' : 'Archived'}</option>
             <option value="muted">{zh ? '已忽略' : 'Muted'}</option>
           </select>
           <input className="code-field kanban-search" type="search" aria-label={zh ? '搜索卡片' : 'Search cards'}
@@ -165,6 +166,7 @@ function KanbanRead({ adapter, id, zh, open, query, filter, onLoaded }: {
   if ('item' in result) return <CardDetail item={result.item} zh={zh} />
   const needle = query.trim().toLowerCase()
   const columns = result.columns.map(col => ({ ...col, items: col.items.filter(card => {
+    if (Boolean(card.archived) !== (filter === 'archived')) return false
     if (Boolean(card.muted) !== (filter === 'muted')) return false
     if (filter === 'active' && !card.active_agents?.length) return false
     if (filter === 'blocked' && !card.is_blocked && !card.link_mismatch_count) return false
