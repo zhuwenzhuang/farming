@@ -7,6 +7,7 @@ import time
 from typing import Any, Callable
 
 from .postgres import PostgresKanban
+from .timeline import build_timeline
 
 
 @dataclass(frozen=True)
@@ -166,6 +167,135 @@ class PostgresBoard:
     parse_time: Callable
     cache: dict = field(default_factory=dict, init=False)
     lock: Lock = field(default_factory=Lock, init=False)
+
+    def enrich_detail_in_tx(self, cur, item, *, viewer, contributions, kind_labels, include_events=True, include_revisions=True):
+        item_id = item['id']
+        # Comments: separated into pinned human_constraints vs discussion comments
+        cur.execute(
+            """
+            SELECT id, kind, author, body_md, pinned, resolved, created_at, updated_at
+            FROM kanban_comments
+            WHERE item_id = %s AND archived = false
+            ORDER BY pinned DESC, created_at ASC, id ASC
+            """,
+            (item_id,),
+        )
+        comments: list[dict[str, Any]] = []
+        constraints: list[dict[str, Any]] = []
+        for cid, kind, author, body_md, pinned, resolved, c_at, u_at in cur.fetchall():
+            c_obj = {
+                'id': int(cid),
+                'kind': kind,
+                'author': author,
+                'body_md': body_md,
+                'pinned': bool(pinned),
+                'resolved': bool(resolved),
+                'created_at': self.repository.format_time(c_at),
+                'updated_at': self.repository.format_time(u_at),
+            }
+            comments.append(c_obj)
+            if kind == 'human_constraint' and not resolved:
+                constraints.append(c_obj)
+        item['comments'] = comments
+        item['human_constraints'] = constraints
+
+        # Outgoing & incoming inter-item links
+        cur.execute(
+            """
+            SELECT l.src_id, l.rel, l.dst_id, l.note, l.created_by, l.created_at,
+                   other.id, other.title, other.column_key, other.outcome, other.priority, other.agent
+            FROM kanban_links l
+            JOIN kanban_items other
+              ON other.id = CASE WHEN l.src_id = %s THEN l.dst_id ELSE l.src_id END
+            WHERE (l.src_id = %s OR l.dst_id = %s) AND other.archived = false
+            ORDER BY l.created_at ASC
+            """,
+            (item_id, item_id, item_id),
+        )
+        outgoing: list[dict[str, Any]] = []
+        incoming: list[dict[str, Any]] = []
+        for src_id, rel, dst_id, note, c_by, c_at, oid, otitle, ocol, oout, oprio, oagent in cur.fetchall():
+            target = {
+                'id': oid,
+                'title': otitle,
+                'column': ocol,
+                'column_label': self.labels.columns.get(ocol, ocol),
+                'outcome': oout,
+                'outcome_label': self.labels.outcomes.get(oout, '') if oout else None,
+                'priority': oprio,
+                'agent': oagent or '',
+            }
+            entry = {
+                'src_id': src_id,
+                'rel': rel,
+                'dst_id': dst_id,
+                'note': note or '',
+                'created_by': c_by,
+                'created_at': self.repository.format_time(c_at),
+                'peer': target,
+            }
+            if src_id == item_id:
+                outgoing.append(entry)
+            else:
+                incoming.append(entry)
+        item['links'] = {'outgoing': outgoing, 'incoming': incoming}
+
+        if include_revisions:
+            cur.execute(
+                """
+                SELECT rev_no, author, change_note, title, summary, LENGTH(review_md)::int, LENGTH(context_md)::int, created_at
+                FROM kanban_revisions
+                WHERE item_id = %s
+                ORDER BY rev_no DESC
+                LIMIT 50
+                """,
+                (item_id,),
+            )
+            item['revisions'] = [
+                {
+                    'rev_no': int(r[0]),
+                    'author': r[1],
+                    'change_note': r[2] or '',
+                    'title': r[3],
+                    'summary': r[4] or '',
+                    'review_chars': int(r[5] or 0),
+                    'context_chars': int(r[6] or 0),
+                    'created_at': self.repository.format_time(r[7]),
+                }
+                for r in cur.fetchall()
+            ]
+
+        if include_events:
+            cur.execute(
+                """
+                SELECT id, event_type, actor, summary, diff, created_at
+                FROM kanban_events
+                WHERE item_id = %s
+                ORDER BY created_at DESC, id DESC
+                LIMIT 60
+                """,
+                (item_id,),
+            )
+            item['events'] = [
+                {
+                    'id': int(r[0]),
+                    'event_type': r[1],
+                    'actor': r[2],
+                    'summary': r[3],
+                    'diff': r[4] if isinstance(r[4], dict) else {},
+                    'created_at': self.repository.format_time(r[5]),
+                }
+                for r in cur.fetchall()
+            ]
+        item.update(contributions(cur, item_id))
+        prefs_map = self.repository._fetch_user_prefs_map(cur, self.repository.viewer_key(viewer), [item_id])
+        pref = prefs_map.get(item_id) or {}
+        item['muted'] = bool(pref.get('muted'))
+        item['mute_reason'] = str(pref.get('mute_reason') or '')
+        item['pinned'] = bool(pref.get('pinned'))
+        item['pinned_at'] = pref.get('pinned_at')
+        item['timeline'] = build_timeline(item, kind_labels)
+        return item
 
     def _bee_sort_rank(self, item: dict[str, Any]) -> int:
         active = item.get('active_agents') or []
