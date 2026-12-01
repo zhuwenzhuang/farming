@@ -43,6 +43,11 @@ backend accepts only Kanban reader parameters, never a caller-provided route,
 credential or arbitrary redirect. The shared link carries its newly authorized
 capability rather than copying the sender's URL credential.
 
+Each ticket request owns its normalized target and reading coordinates. A delayed
+view refresh for that same target cannot revoke its ready ticket; a different
+target invalidates pending completion and the obsolete ticket without replaying
+the request.
+
 The backend owns link creation and expiry; the share popover owns clipboard
 feedback independently. Once generated, the read-only URL and its exact expiry
 remain visible in a selectable, read-only field, with an explicit Copy action.

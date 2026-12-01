@@ -800,6 +800,59 @@ test('read-only Kanban shares can mute only their own view without modifying sha
   } finally { await recipient.close() }
 })
 
+test('read-only Kanban shares retain a ready replay link after delayed Agent inventory refresh', async ({ page, browser, workspaceRoot }) => {
+  test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires the authenticated Kanban acceptance lane')
+  await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
+  await expect(page.getByTestId('app-shell')).toBeVisible()
+  await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+  const id = 'SHARE-TARGET-' + crypto.randomUUID()
+  const created = await createNativeCard(page, { id, title: 'Retain the current replay share', column: 'backlog', tags: ['target-refresh'] })
+  await page.goto('/farming/kanban?id=' + id)
+  await page.getByTestId('code-share-button').click()
+  const share = await page.getByTestId('code-share-read-only-url').inputValue()
+  await page.keyboard.press('Escape')
+  const recipient = await browser.newContext()
+  let agentId: string | undefined
+  try {
+    const guest = await recipient.newPage()
+    await guest.goto(share)
+    await expect(guest.getByRole('heading', { name: created.title, exact: true })).toBeVisible()
+    await guest.getByRole('button', { name: /← Kanban/ }).click()
+    await guest.getByRole('button', { name: /▶ Replay/ }).click()
+    const playback = guest.getByRole('region', { name: 'Replay timeline', exact: true })
+    await playback.getByLabel('Playback speed').selectOption('2')
+    await guest.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await playback.getByRole('button', { name: 'Copy replay link', exact: true }).click()
+    await expect(playback.getByRole('status').filter({ hasText: 'Replay link copied' })).toBeVisible()
+    const ticketResponse = guest.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().endsWith('/api/share/qr-ticket'))
+    await guest.getByTestId('code-share-button').click()
+    const ticket = await (await ticketResponse).json() as { code: string; readOnlyUrl: string }
+    const url = guest.getByTestId('code-share-read-only-url')
+    await expect(url).toHaveValue(ticket.readOnlyUrl)
+    const revoked: string[] = []
+    guest.on('request', request => {
+      if (request.method() === 'DELETE' && request.url().endsWith('/api/share/qr-ticket/' + ticket.code)) revoked.push(ticket.code)
+    })
+    const response = await page.request.post('/farming/api/control/agents', { data: {
+      command: 'bash', workspace: workspaceRoot, agentRuntimeMode: 'terminal',
+    } })
+    expect(response.ok()).toBe(true)
+    const agent = await response.json() as { agentId: string }
+    agentId = agent.agentId
+    await expect(guest.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`)).toBeVisible()
+    await expect(url).toHaveValue(ticket.readOnlyUrl)
+    expect(revoked).toEqual([])
+    await expect(guest.getByTestId('code-read-only-share-banner')).toBeVisible()
+  } finally {
+    await recipient.close()
+    if (agentId) {
+      const removed = await page.request.delete('/farming/api/control/agents/' + agentId + '?recordHistory=0')
+      expect(removed.ok()).toBe(true)
+    }
+  }
+})
+
 test('native adjacent navigation stays inside retained search, facets and authenticated viewer scope', async ({ page }) => {
   await page.request.post('/farming/api/settings', { data: { language: 'en' } })
   await openFarming(page)

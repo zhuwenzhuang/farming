@@ -228,13 +228,14 @@ export function ShareQrButton({
   const tokenMeasureRef = useRef<HTMLSpanElement | null>(null)
   const closeTimerRef = useRef<number | null>(null)
   const requestSeqRef = useRef(0)
+  const requestTargetKeyRef = useRef('')
   const rotationSeqRef = useRef(0)
   const ticketRef = useRef<QrShareTicket | null>(null)
   const handledOpenRequestRef = useRef(0)
   const [singleLineTokenFits, setSingleLineTokenFits] = useState(true)
   const [qrCodeFactory, setQrCodeFactory] = useState<QrCodeFactory | null>(null)
   const badgeUrl = appPath('/farming-2/app-icon-v2-180.png')
-  const shareTargetSignature = workspaceShareTargetKey(shareTarget)
+  const shareTargetSignature = workspaceShareTargetKey(workspaceShareTargetWithCurrentReadingAnchor(shareTarget))
 
   useEffect(() => {
     ticketRef.current = ticket
@@ -270,19 +271,22 @@ export function ShareQrButton({
   }, [copy.shareLinkFailed, sidebarCollapsed])
 
   const createTicket = useCallback(async (force = false) => {
+    const target = workspaceShareTargetWithCurrentReadingAnchor(shareTarget)
+    const targetKey = workspaceShareTargetKey(target)
     const current = ticketRef.current
     const currentNow = Date.now()
-    if (!force && shareTicketIsFresh(current, currentNow)) {
+    if (!force && requestTargetKeyRef.current === targetKey && shareTicketIsFresh(current, currentNow)) {
       return current
     }
 
     const requestSeq = requestSeqRef.current + 1
     requestSeqRef.current = requestSeq
+    requestTargetKeyRef.current = targetKey
     setLoading(true)
     setError('')
     try {
       const body = await requestQrShareTicket(
-        workspaceShareTargetWithCurrentReadingAnchor(shareTarget),
+        target,
         copy.shareLinkFailed,
       )
       if (requestSeq !== requestSeqRef.current) {
@@ -422,8 +426,12 @@ export function ShareQrButton({
   }, [open])
 
   useEffect(() => {
+    if (requestTargetKeyRef.current === shareTargetSignature) return
+    requestSeqRef.current += 1
     rotationSeqRef.current += 1
     const current = ticketRef.current
+    requestTargetKeyRef.current = shareTargetSignature
+    setLoading(false)
     setRotatedCredential(null)
     if (!current) return
     ticketRef.current = null
