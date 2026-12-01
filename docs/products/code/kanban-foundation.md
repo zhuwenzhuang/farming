@@ -40,7 +40,7 @@ The browser and `farming kanban replay` read the same history. The native replay
 
 Native card details and embedded boards share the document editor, activity filters and stage usage ledger. Saving a native document in the browser checks the observed card version and writer claim, records the human edit as `user`, and returns the new version to both the browser and CLI.
 
-The bee opens four lanes. Doing preserves source order with optional grouping by stage. Done groups cards by
+The bee opens four lanes. The board fits its available panel width, arranging the lanes in four, two, or one column as space narrows. Doing preserves source order with optional grouping by stage. Done groups cards by
 outcome. Priority, stage progress and participating bees reflect source data.
 The overview and card detail share one ordered stage model. Each stage can
 declare its own substeps, sequence or parallel joins, owners, notes and

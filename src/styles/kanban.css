@@ -49,10 +49,6 @@
   .kanban-surface .kb-detail-grid { grid-template-columns: minmax(0, 1fr); }
   .kanban-surface .kb-side-stack { position: static; max-height: none; }
 }
-@container (max-width: 640px) {
-  .kanban-surface .kb-board { grid-template-columns: minmax(0, 1fr); }
-}
-
 
 .kanban-surface .kb-card .kb-node-dot { display: inline-block; padding: 0; }
 .kanban-surface .kb-card :is(button, .kb-mini-readout, .kb-refine-tray) { position: relative; }

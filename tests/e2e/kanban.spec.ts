@@ -61,6 +61,28 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(page).toHaveURL(/\/kanban$/)
   await building.getByRole('button', { name: 'Close substeps' }).click()
   await expect(building.locator('.kb-refine-tray')).toContainText('Specification')
+  const initialViewport = page.viewportSize()!
+  const board = page.getByRole('region', { name: 'Agent Kanban board' })
+  const columnCounts = []
+  for (const width of [1512, 1090, 620]) {
+    await page.setViewportSize({ width, height: initialViewport.height })
+    const layout = await board.evaluate(el => {
+      const container = el.parentElement!
+      const lanes = Array.from(el.children, lane => lane.getBoundingClientRect())
+      return {
+        available: container.clientWidth,
+        content: container.scrollWidth,
+        firstRow: lanes.filter(lane => lane.top === lanes[0].top).length,
+        rightEdge: Math.max(...lanes.map(lane => lane.right)),
+        visibleEdge: container.getBoundingClientRect().right,
+      }
+    })
+    expect(layout.content).toBe(layout.available)
+    expect(layout.rightEdge).toBeLessThanOrEqual(layout.visibleEdge + 1)
+    columnCounts.push(layout.firstRow)
+  }
+  expect(columnCounts).toEqual([4, 2, 1])
+  await page.setViewportSize(initialViewport)
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
