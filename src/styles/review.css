@@ -92,7 +92,7 @@
 }
 
 .review-endpoint-option-badge.latest {
-  background: var(--code-success-soft, rgba(22, 163, 74, 0.14));
+  background: var(--code-success-soft);
   color: var(--code-success);
 }
 
@@ -100,7 +100,7 @@
   flex: 0 0 auto;
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--code-accent-soft, rgba(37, 99, 235, 0.12));
+  background: var(--code-accent-soft);
   color: var(--code-accent);
   font-style: normal;
   font-size: 10px;
@@ -148,7 +148,7 @@
   padding: 3px 9px;
   border: 1px solid var(--code-border-strong, var(--code-border));
   border-radius: 6px !important;
-  background: var(--code-bg);
+  background: var(--code-bg-raised);
   color: var(--code-accent);
   font-size: 13.5px;
   font-weight: 600;
@@ -1450,8 +1450,10 @@
   padding: 0;
   color: var(--code-text-muted);
 }
-.review-comment-thread > header .review-comment-actions button.review-comment-delete-btn:hover {
-  color: var(--code-danger);
+@media (hover: hover) and (pointer: fine) {
+  .review-comment-thread > header .review-comment-actions button.review-comment-delete-btn:hover {
+    color: var(--code-danger);
+  }
 }
 .review-comment-thread:focus {
   outline: 2px solid var(--code-accent);
@@ -1514,8 +1516,10 @@
   color: var(--code-accent);
   text-decoration: none;
 }
-.review-comment-body a:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .review-comment-body a:hover {
+    text-decoration: underline;
+  }
 }
 .review-comment-shield {
   display: inline-flex;
@@ -1566,9 +1570,11 @@
   color: var(--code-text-muted);
   cursor: pointer;
 }
-.review-comment-reply-delete:hover {
-  background: var(--code-bg-hover);
-  color: var(--code-danger);
+@media (hover: hover) and (pointer: fine) {
+  .review-comment-reply-delete:hover {
+    background: var(--code-bg-hover);
+    color: var(--code-danger);
+  }
 }
 .review-comment-reply-delete svg {
   width: 10px;
@@ -1627,16 +1633,20 @@
   font-weight: 600;
   cursor: pointer;
 }
-.review-reply-form-actions button:hover:not(:disabled) {
-  background: var(--code-bg-hover);
-  color: var(--code-text);
+@media (hover: hover) and (pointer: fine) {
+  .review-reply-form-actions button:hover:not(:disabled) {
+    background: var(--code-bg-hover);
+    color: var(--code-text);
+  }
 }
 .review-reply-form-actions button[type="submit"] {
   background: var(--code-accent);
   color: var(--code-text-on-emphasis);
 }
-.review-reply-form-actions button[type="submit"]:hover:not(:disabled) {
-  background: var(--code-accent-hover);
+@media (hover: hover) and (pointer: fine) {
+  .review-reply-form-actions button[type="submit"]:hover:not(:disabled) {
+    background: var(--code-accent-hover);
+  }
 }
 .review-reply-form-actions button:disabled {
   opacity: 0.5;
@@ -1676,11 +1686,13 @@
   flex: 0 0 auto;
   cursor: pointer;
 }
-.review-comment-jump-ps:hover,
-.review-comment-thread > header button.review-comment-jump-ps:hover {
-  background: var(--code-accent-soft);
-  color: var(--code-accent);
-  filter: brightness(0.95);
+@media (hover: hover) and (pointer: fine) {
+  .review-comment-jump-ps:hover,
+  .review-comment-thread > header button.review-comment-jump-ps:hover {
+    background: var(--code-accent-soft);
+    color: var(--code-accent);
+    filter: brightness(0.95);
+  }
 }
 @media (hover: hover) and (pointer: fine) {
   .review-comment-thread > header button:hover {
@@ -1760,8 +1772,10 @@
   background: var(--code-bg-inset);
   opacity: 0.86;
 }
-.review-comment-thread.is-collapsed:hover {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .review-comment-thread.is-collapsed:hover {
+    opacity: 1;
+  }
 }
 .review-comment-collapsed-toggle {
   display: flex;
@@ -1777,9 +1791,11 @@
   text-align: left;
   cursor: pointer;
 }
-.review-comment-collapsed-toggle:hover {
-  background: var(--code-bg-hover);
-  color: var(--code-text);
+@media (hover: hover) and (pointer: fine) {
+  .review-comment-collapsed-toggle:hover {
+    background: var(--code-bg-hover);
+    color: var(--code-text);
+  }
 }
 .review-comment-collapsed-toggle > svg {
   width: 12px;
@@ -1824,9 +1840,11 @@
   color: var(--code-text-muted);
   flex: none;
 }
-.review-comment-thread > header button.review-comment-collapse-btn:hover {
-  background: var(--code-bg-hover);
-  color: var(--code-text);
+@media (hover: hover) and (pointer: fine) {
+  .review-comment-thread > header button.review-comment-collapse-btn:hover {
+    background: var(--code-bg-hover);
+    color: var(--code-text);
+  }
 }
 
 .review-outdated-comments {
@@ -1865,9 +1883,11 @@
 .review-outdated-disclosure > summary::-webkit-details-marker {
   display: none;
 }
-.review-outdated-disclosure > summary:hover {
-  background: var(--code-bg-hover);
-  color: var(--code-text);
+@media (hover: hover) and (pointer: fine) {
+  .review-outdated-disclosure > summary:hover {
+    background: var(--code-bg-hover);
+    color: var(--code-text);
+  }
 }
 .review-outdated-disclosure > summary svg {
   width: 14px;

@@ -205,8 +205,9 @@ for (const appearance of appearances) {
   const selector = appearance === 'light'
     ? 'body.code-mode'
     : `body.code-mode[data-appearance='${appearance}']`
-  const rule = tokenRoot.nodes.find(node => node.type === 'rule' && node.selector === selector)
+  const rule = tokenRoot.nodes.find(node => node.type === 'rule' && node.selectors.includes(selector))
   assert(rule && rule.type === 'rule', `generated CSS must contain one ${appearance} rule`)
+  assert(rule.selectors.includes(selector.replace('body.code-mode', '.farming-theme-host')), `${appearance} must also apply to embedded Farming surfaces`)
   const declarations: Record<string, string> = {}
   rule.walkDecls(/^--code-/, declaration => {
     declarations[declaration.prop] = declaration.value

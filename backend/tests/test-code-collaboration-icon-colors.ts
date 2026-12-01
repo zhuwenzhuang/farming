@@ -3,7 +3,7 @@ const { readCodeStyleSource } = require('./style-source-reader');
 const appearanceThemes = require('../../shared/appearance-themes.json');
 
 const { CollaborationAgentIcon } = require('../../src/components/code/CollaborationAgentIcon');
-const tokens = readCodeStyleSource('src/styles/tokens.css');
+const tokens = require('postcss').parse(readCodeStyleSource('src/styles/tokens.css'));
 const appearances = ['light', 'dark', 'paper'];
 const collaborationToneTokens = Object.keys(appearanceThemes.light.css)
   .filter(token => token.startsWith('--code-collaboration-tone-'))
@@ -13,15 +13,14 @@ function assertGeneratedPalette(source, appearance, toneTokens) {
   const selector = appearance === 'light'
     ? 'body.code-mode'
     : `body.code-mode[data-appearance='${appearance}']`;
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const rule = source.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, 'm'));
+  const rule = source.nodes.find(node => node.type === 'rule' && node.selectors.includes(selector));
   assert(rule, `Missing generated ${appearance} appearance rule`);
   for (const token of toneTokens) {
     const expectedValue = appearanceThemes[appearance].css[token];
     assert(expectedValue, `${appearance} is missing collaboration token ${token}`);
-    assert.match(
-      rule[1],
-      new RegExp(`${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*${expectedValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')};`),
+    assert.strictEqual(
+      rule.nodes.find(node => node.type === 'decl' && node.prop === token)?.value,
+      expectedValue,
       `Generated ${appearance} palette is missing ${token}`,
     );
   }
