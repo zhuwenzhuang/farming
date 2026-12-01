@@ -85,8 +85,10 @@ and permissions. The migration does not synchronize two writable boards.
   and backend routes live under `/api/kanban/*`). Do not split naming between
   `board` and `kanban`.
 - **Global primary view**: `Kanban` sits in the top navigation group of the
-  Farming Code sidebar alongside `Search`, `History`, and `Plugins`. It is a
-  global view rather than a repeated child node under each Project.
+  Farming Code sidebar immediately before Share and is a primary action on the
+  workspace home page in desktop and compact layouts. It is a
+  global view rather than a repeated child node under each Project. Its static
+  bee icon uses the toolbar color and a full 16px drawing area so its wings and stripes stay legible.
 - **Restrained attention badge**: The sidebar `Kanban` entry displays only the
   count of items explicitly waiting on human review or human decision/unblock.
   Backlog items and autonomous in-progress work never increment the badge.

@@ -745,6 +745,7 @@ test.describe('display-backed agent flows', () => {
       const guideIcons = Array.from(document.querySelectorAll<HTMLElement>('.code-empty-home-card-icon'))
       const iconPairs = [
         ['code-empty-home-new-agent', 'code-new-agent'],
+        ['code-empty-home-kanban', 'code-nav-kanban'],
         ['code-empty-home-share', 'code-share-button'],
         ['code-empty-home-focus', 'code-sidebar-focus-toggle'],
         ['code-empty-home-search', 'code-nav-search'],
@@ -914,7 +915,7 @@ test.describe('display-backed agent flows', () => {
     expect(guideGeometry.guideBorderWidths).toEqual(
       Array.from({ length: guideGeometry.guideBorderWidths.length }, () => '0px'),
     )
-    expect(guideGeometry.primaryCardCount).toBe(2)
+    expect(guideGeometry.primaryCardCount).toBe(3)
     expect(guideGeometry.utilityCardCount).toBe(4)
     expect(guideGeometry.pluginsIsUtility).toBe(true)
     expect(guideGeometry.iconsMatchToolbar).toBe(true)

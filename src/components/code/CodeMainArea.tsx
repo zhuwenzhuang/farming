@@ -50,6 +50,7 @@ import type { ShareNoticeAnchor } from './share-notice'
 import { SearchPanel } from './SearchPanel'
 import type { GlobalWorkspaceFileSearchMatch } from './useGlobalWorkspaceFileSearch'
 import {
+  BeeGlyph,
   ChevronDownGlyph,
   ChevronUpGlyph,
   FocusModeGlyph,
@@ -320,6 +321,7 @@ interface CodeMainAreaProps {
   onArchiveStoppedAgent: (agentId: string) => void
   onNewAgent: (workspace?: string, command?: string) => void
   onOpenHistory: () => void
+  onOpenKanban: () => void
   onOpenPlugins: () => void
   pluginsNavigationState: PluginsNavigationState
   onPluginsNavigationStateChange: Dispatch<SetStateAction<PluginsNavigationState>>
@@ -409,6 +411,7 @@ function EmptyWorkspaceGuide({
   agentCreationWorkspace,
   onNewAgent,
   onOpenHistory,
+  onOpenKanban,
   onOpenPlugins,
   onOpenSearch,
   onOpenShare,
@@ -418,6 +421,7 @@ function EmptyWorkspaceGuide({
   agentCreationWorkspace?: string
   onNewAgent: (workspace?: string, command?: string) => void
   onOpenHistory: () => void
+  onOpenKanban: () => void
   onOpenPlugins: () => void
   onOpenSearch: () => void
   onOpenShare: () => void
@@ -553,6 +557,16 @@ function EmptyWorkspaceGuide({
               <strong>{copy.newAgent}</strong>
               <span>{copy.emptyWorkspaceNewAgentDescription}</span>
             </button>
+            <button
+              type="button"
+              className="code-empty-home-card primary"
+              data-testid="code-empty-home-kanban"
+              onClick={onOpenKanban}
+            >
+              <span className="code-empty-home-card-icon"><BeeGlyph /></span>
+              <strong>{copy.kanban}</strong>
+              <span>{copy.emptyWorkspaceKanbanDescription}</span>
+            </button>
           </div>
           <div className="code-empty-home-utilities">
             {utilityActions.map(item => (
@@ -647,6 +661,7 @@ export function CodeMainArea({
   onNewAgent,
   onOpenHistory,
   onOpenPlugins,
+  onOpenKanban,
   pluginsNavigationState,
   onPluginsNavigationStateChange,
   onOpenAgentHomeConfiguration,
@@ -1384,6 +1399,7 @@ export function CodeMainArea({
               agentCreationWorkspace={agentCreationWorkspace}
               onNewAgent={onNewAgent}
               onOpenHistory={onOpenHistory}
+              onOpenKanban={onOpenKanban}
               onOpenPlugins={onOpenPlugins}
               onOpenSearch={onOpenSearch}
               onOpenShare={onOpenShare}
@@ -1416,6 +1432,18 @@ export function CodeMainArea({
                   <span className="code-empty-home-card-copy">
                     <strong>{copy.newAgent}</strong>
                     <span>{copy.emptyWorkspaceNewAgentDescription}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="code-empty-home-card compact-primary"
+                  data-testid="code-empty-compact-kanban"
+                  onClick={onOpenKanban}
+                >
+                  <span className="code-empty-home-card-icon"><BeeGlyph /></span>
+                  <span className="code-empty-home-card-copy">
+                    <strong>{copy.kanban}</strong>
+                    <span>{copy.emptyWorkspaceKanbanDescription}</span>
                   </span>
                 </button>
                 <button

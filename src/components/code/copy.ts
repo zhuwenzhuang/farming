@@ -437,6 +437,7 @@ export interface CodeCopy {
   emptyWorkspaceNewAgentDescription: string
   plugins: string
   emptyWorkspacePluginsDescription: string
+  emptyWorkspaceKanbanDescription: string
   emptyWorkspaceSearchDescription: string
   emptyWorkspaceShareDescription: string
   emptyWorkspaceFocus: string
@@ -1286,6 +1287,7 @@ const EN_COPY: CodeCopy = {
   emptyWorkspaceNewAgentDescription: 'Start a new coding task in the current project.',
   plugins: 'Plugins',
   emptyWorkspacePluginsDescription: 'Manage capabilities available to Farming and Agents.',
+  emptyWorkspaceKanbanDescription: 'Track Agent tasks and review progress.',
   emptyWorkspaceSearchDescription: 'Find projects, Agents, and history.',
   emptyWorkspaceShareDescription: 'Open Farming on your phone or another device.',
   emptyWorkspaceFocus: 'Focus mode',
@@ -2175,6 +2177,7 @@ const ZH_COPY: CodeCopy = {
   emptyWorkspaceNewAgentDescription: '在当前项目开始一个新的编码任务。',
   plugins: '插件',
   emptyWorkspacePluginsDescription: '管理 Farming 和 Agent 可以使用的能力。',
+  emptyWorkspaceKanbanDescription: '查看 Agent 任务进度和待评审事项。',
   emptyWorkspaceSearchDescription: '查找项目、Agent 和历史。',
   emptyWorkspaceShareDescription: '在手机或另一台设备打开。',
   emptyWorkspaceFocus: '专注模式',

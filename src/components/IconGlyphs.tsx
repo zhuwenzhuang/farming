@@ -493,6 +493,22 @@ export function NewAgentGlyph(props: IconGlyphProps) {
   )
 }
 
+export function BeeGlyph(props: IconGlyphProps) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" {...props}>
+      <g transform="rotate(-10 8 9)">
+        <g fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M6.4 5.3C3.2 5.2 2.6 2.9 3.8 2.2c1.1-.7 2.5.8 3.1 2.6M6.9 5C5.9 2.3 6.7.6 8.1.8c1.6.2 2 2.4.5 4" />
+          <path d="M11.2 5.4q.1-2 1.4-2.9M13 6.4q.8-1.6 2.2-1.7" />
+          <ellipse cx="8.6" cy="9.8" rx="6.1" ry="4.9" />
+        </g>
+        <path fill="currentColor" d="m2.9 8.8-2.4 1 2.4 1.1zM5.6 5.5C4.4 8.7 4.9 12 6.8 14.5l1.3.1C6.5 11.8 6 8.3 7.1 5Zm3.3-.6c-1 3.1-.3 7.2 1.6 9.5l1.3-.5c-1.7-2.6-2.2-6.2-1.4-8.8Z" />
+        <circle cx="12.5" cy="8.8" r=".8" fill="currentColor" />
+      </g>
+    </svg>
+  )
+}
+
 export function HistoryGlyph(props: IconGlyphProps) {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false" {...props}>

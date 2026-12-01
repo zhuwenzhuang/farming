@@ -1,4 +1,3 @@
-import { KanbanBee } from '../kanban/KanbanBee'
 import { useAgentSidebarDisclosure } from './AgentSidebarDisclosure'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import { CollaborationAgentIcon } from './CollaborationAgentIcon'
@@ -15,6 +14,7 @@ import { createPortal } from 'react-dom'
 import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RelatedRowsVisibility } from './useWorkspaceContextMenu'
 import {
+  BeeGlyph,
   BellGlyph,
   BrowserGlyph,
   ChatBubblesGlyph,
@@ -775,6 +775,19 @@ export const CodeSidebar = memo(function CodeSidebar({
             <span className="code-nav-label">{copy.newAgent}</span>
             {keyboardShortcutsEnabled && <kbd>N</kbd>}
           </button>
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              className={`code-sidebar-plugins-toggle ${activeView === 'kanban' ? 'active' : ''}`}
+              data-testid="code-nav-kanban"
+              aria-label={copy.kanban}
+              title={copy.kanban}
+              aria-pressed={activeView === 'kanban'}
+              onClick={() => onOpenWorkspaceView('kanban')}
+            >
+              <BeeGlyph />
+            </button>
+          )}
           <ShareQrButton
             copy={copy}
             sidebarCollapsed={sidebarCollapsed}
@@ -811,17 +824,6 @@ export const CodeSidebar = memo(function CodeSidebar({
                 <span className="code-sidebar-search-icon" aria-hidden="true">
                   <SearchGlyph />
                 </span>
-              </button>
-              <button
-                type="button"
-                className={`code-sidebar-plugins-toggle ${activeView === 'kanban' ? 'active' : ''}`}
-                data-testid="code-nav-kanban"
-                aria-label={copy.kanban}
-                title={copy.kanban}
-                aria-pressed={activeView === 'kanban'}
-                onClick={() => onOpenWorkspaceView('kanban')}
-              >
-                <KanbanBee />
               </button>
               <button
                 type="button"

@@ -1,5 +1,21 @@
 import { expect, openFarming, test } from './fixtures'
 
+for (const layout of ['desktop', 'compact'] as const) {
+  test(`opens Kanban from the ${layout} workspace home`, async ({ page }, info) => {
+    const compact = layout === 'compact'
+    await page.setViewportSize(compact ? { width: 393, height: 852 } : { width: 1440, height: 900 })
+    await openFarming(page)
+    const button = page.getByTestId(compact ? 'code-empty-compact-kanban' : 'code-empty-home-kanban')
+    await expect(button).toBeVisible()
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+      await page.getByTestId('code-empty-workspace').screenshot({ path: info.outputPath(`home-${layout}-${theme}.png`) })
+    }
+    await button.click()
+    await expect(page.getByRole('heading', { name: 'Agent Kanban', exact: true })).toBeVisible()
+  })
+}
+
 test('Kanban opens sourced cards, keeps the filter on return and recovers from a failed read', async ({ page }, info) => {
   const stages = [
     { key: 'design', label: 'Design', status: 'done', substeps: [{ key: 'spec', label: 'Specification', status: 'done' }] },
@@ -43,7 +59,24 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     } })
   })
   await openFarming(page)
-  await page.getByTestId('code-nav-kanban').click()
+  const kanbanButton = page.getByTestId('code-nav-kanban')
+  const bee = kanbanButton.locator('svg')
+  const history = page.getByTestId('code-nav-history').locator('svg')
+  for (const theme of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+    await expect(bee).toHaveCSS('width', '16px')
+    await expect(bee).toHaveCSS('height', '16px')
+    await expect(bee).toHaveCSS('color', await history.evaluate(svg => getComputedStyle(svg).color))
+    await expect(bee.locator('[stroke="currentColor"]')).toHaveCount(1)
+    expect(await bee.evaluate(svg => svg.getAnimations({ subtree: true }).length)).toBe(0)
+    await page.locator('.code-nav-top-row').screenshot({ path: info.outputPath(`kanban-toolbar-${theme}.png`) })
+  }
+  await page.getByTestId('code-new-agent').press('Tab')
+  await expect(kanbanButton).toBeFocused()
+  await kanbanButton.press('Tab')
+  await expect(page.getByTestId('code-share-button')).toBeFocused()
+  await kanbanButton.click()
+  await expect(kanbanButton).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Source', exact: true }).click()
   await page.getByLabel('Same-origin Kanban API path').fill('/service/api/v1/kanban')
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
@@ -63,25 +96,18 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(building.locator('.kb-refine-tray')).toContainText('Specification')
   const initialViewport = page.viewportSize()!
   const board = page.getByRole('region', { name: 'Agent Kanban board' })
-  const columnCounts = []
-  for (const width of [1512, 1090, 620]) {
+  for (const [width, columns] of [[1512, 4], [1090, 2], [620, 1]]) {
     await page.setViewportSize({ width, height: initialViewport.height })
-    const layout = await board.evaluate(el => {
+    await expect.poll(() => board.evaluate(el => {
       const container = el.parentElement!
       const lanes = Array.from(el.children, lane => lane.getBoundingClientRect())
       return {
-        available: container.clientWidth,
-        content: container.scrollWidth,
+        fitsWidth: container.clientWidth > 0 && container.scrollWidth === container.clientWidth,
         firstRow: lanes.filter(lane => lane.top === lanes[0].top).length,
-        rightEdge: Math.max(...lanes.map(lane => lane.right)),
-        visibleEdge: container.getBoundingClientRect().right,
+        fitsRightEdge: lanes.every(lane => lane.right <= container.getBoundingClientRect().right + 1),
       }
-    })
-    expect(layout.content).toBe(layout.available)
-    expect(layout.rightEdge).toBeLessThanOrEqual(layout.visibleEdge + 1)
-    columnCounts.push(layout.firstRow)
+    })).toEqual({ firstRow: columns, fitsWidth: true, fitsRightEdge: true })
   }
-  expect(columnCounts).toEqual([4, 2, 1])
   await page.setViewportSize(initialViewport)
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)

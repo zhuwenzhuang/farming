@@ -6486,6 +6486,7 @@ export function CodeWorkspace({
         onArchiveStoppedAgent={archiveStoppedAgent}
         onNewAgent={onNewAgent}
         onOpenHistory={() => openWorkspaceViewFromSidebar('history')}
+        onOpenKanban={() => openWorkspaceViewFromSidebar('kanban')}
         onOpenPlugins={() => openWorkspaceViewFromSidebar('plugins')}
         pluginsNavigationState={pluginsNavigationState}
         onPluginsNavigationStateChange={setPluginsNavigationState}
