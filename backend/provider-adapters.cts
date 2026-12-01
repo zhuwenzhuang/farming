@@ -122,7 +122,21 @@ interface ProviderAcpPromptSuggestion {
   promptId: string;
 }
 
-type ProviderAcpExtensionEvent = ProviderAcpPromptSuggestion;
+interface ProviderAcpChildSessionOrigin {
+  sessionId: string;
+  parentSessionId: string;
+  depth: number;
+  title?: string;
+}
+
+type ProviderAcpChildSessionEvent = {
+  sessionId: string;
+} & (
+  { kind: 'child-session-update'; update: Record<string, unknown> }
+  | { kind: 'child-session-state'; child: ProviderAcpChildSessionOrigin; state: { state: string; stopReason?: string } }
+);
+
+type ProviderAcpExtensionEvent = ProviderAcpPromptSuggestion | ProviderAcpChildSessionEvent;
 
 interface ProviderAcpConfigPolicy {
   legacyConfigIds?: Readonly<Record<string, string>>;
@@ -154,7 +168,10 @@ interface ProviderAcpContract {
   // Native transports that do not advertise the common steering extension.
   // Pull support is enabled only after a request from the owning live session.
   steering?: { kind: 'pull'; method: string } | { kind: 'concurrent-prompt'; agentName: string };
-  childSessionOrigin?: (update: Record<string, unknown>) => { sessionId: string; parentSessionId: string; depth: number; title?: string } | null;
+  childSessionOrigin?: (update: Record<string, unknown>) => ProviderAcpChildSessionOrigin | null;
+  childSessionFromToolId?: (toolCallId: string) => string;
+  childSessionFromToolResult?: (toolName: unknown, output: unknown) => string | undefined;
+  clientCapabilityMetadata?: Readonly<Record<string, unknown>>;
   acceptsMcpServers?: boolean;
   executablePolicy: 'managed' | 'system';
   packageName?: string;
@@ -523,6 +540,50 @@ function openCodeSessionPlan(rawArgs: string[], launchArgs: string[]): ProviderS
     identityWorkspace: positional[0]?.value || '',
     resumeInsertIndex: launchArgs.length,
   };
+}
+
+function openCodeChildSession(id: unknown, parentID: unknown, depth: unknown, title: unknown): ProviderAcpChildSessionOrigin {
+  if (typeof id !== 'string' || !id.trim() || id.length > 512
+    || typeof parentID !== 'string' || !parentID.trim() || parentID.length > 512
+    || id === parentID || !Number.isSafeInteger(depth) || Number(depth) < 1 || Number(depth) > 128
+    || (title != null && typeof title !== 'string')) throw new Error('Invalid OpenCode child session');
+  const name = typeof title === 'string' ? title.trim().slice(0, 512) : '';
+  return { sessionId: id, parentSessionId: parentID, depth: Number(depth), ...(name ? { title: name } : {}) };
+}
+
+function normalizeOpenCodeChildNotification(method: string, params: Record<string, unknown>): ProviderAcpExtensionEvent | null {
+  if (method !== 'opencode/session/child_update' || typeof params.rootSessionId !== 'string' || !params.rootSessionId.trim()) return null;
+  let child: ProviderAcpChildSessionOrigin;
+  try {
+    child = openCodeChildSession(params.childSessionId, params.parentSessionId, params.depth, params.title);
+  } catch {
+    return null;
+  }
+  const sessionId = params.rootSessionId;
+  if (params.type === 'update' && params.update && typeof params.update === 'object' && !Array.isArray(params.update)) {
+    const update = params.update as Record<string, unknown>;
+    if (typeof update.sessionUpdate !== 'string' || update.sessionUpdate === 'subagent_update') return null;
+    return {
+      kind: 'child-session-update',
+      sessionId,
+      update: { ...update, _meta: {
+        ...update._meta as Record<string, unknown> | undefined,
+        'opencode/child-session': { id: child.sessionId, parentID: child.parentSessionId, depth: child.depth, title: child.title },
+      } },
+    };
+  }
+  if (params.type !== 'status') return null;
+  const state = (() => {
+    switch (params.status) {
+      case 'created': return { state: 'unknown' };
+      case 'running': return { state: 'running' };
+      case 'completed': return { state: 'idle', stopReason: 'end_turn' };
+      case 'interrupted': return { state: 'idle', stopReason: 'cancelled' };
+      case 'failed': return { state: 'error', stopReason: 'error' };
+      default: return null;
+    }
+  })();
+  return state ? { kind: 'child-session-state', sessionId, child, state } : null;
 }
 
 function piSessionPlan(rawArgs: string[], launchArgs: string[]): ProviderSessionPlan | null {
@@ -960,6 +1021,8 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
       executablePolicy: 'system',
       version: 'native',
       sharedRuntime: true,
+      clientCapabilityMetadata: { 'opencode/child-session-updates': true },
+      normalizeExtensionNotification: normalizeOpenCodeChildNotification,
       normalizeModes: (modes, agentInfo) => {
         if (String(agentInfo.version || '') !== '1.0.43' || !modes || typeof modes !== 'object') return modes;
         const record = modes as Record<string, unknown>;
@@ -976,12 +1039,16 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
         if (value === undefined) return null;
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid OpenCode child session');
         const child = value as Record<string, unknown>;
-        if (typeof child.id !== 'string' || !child.id.trim() || child.id.length > 512
-          || typeof child.parentID !== 'string' || !child.parentID.trim() || child.parentID.length > 512
-          || child.id === child.parentID || !Number.isSafeInteger(child.depth) || Number(child.depth) < 1 || Number(child.depth) > 128
-          || (child.title != null && typeof child.title !== 'string')) throw new Error('Invalid OpenCode child session');
-        const title = typeof child.title === 'string' ? child.title.trim().slice(0, 512) : '';
-        return { sessionId: child.id, parentSessionId: child.parentID, depth: Number(child.depth), ...(title ? { title } : {}) };
+        return openCodeChildSession(child.id, child.parentID, child.depth, child.title);
+      },
+      childSessionFromToolId: toolCallId => {
+        const delimiter = toolCallId.indexOf(':');
+        return delimiter > 0 ? toolCallId.slice(0, delimiter) : '';
+      },
+      childSessionFromToolResult: (toolName, output) => {
+        if (toolName !== 'subagent' && toolName !== 'task') return undefined;
+        const metadata = (output as { metadata?: { sessionID?: unknown } } | undefined)?.metadata;
+        return typeof metadata?.sessionID === 'string' ? metadata.sessionID : undefined;
       },
       launch: options => ({
         command: options.executable || 'opencode',
@@ -1563,3 +1630,4 @@ export {
   type ProviderUsageCollection,
   type ProviderUsageLiveCollector,
 };
+export type { ProviderAcpChildSessionOrigin, ProviderAcpExtensionEvent };

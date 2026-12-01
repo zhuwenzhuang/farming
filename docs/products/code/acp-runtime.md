@@ -264,6 +264,16 @@ including the displayed choice labels. If an adapter delivers an answer through
 a user message, its exact message identity links that receipt to the answered
 card. Independent messages remain visible even when their text is identical.
 
+When the provider delivers native child updates, Farming tracks each child's
+parent and lifecycle independently of the root Turn. A child interaction can
+remain answerable from the owning Agent after its root Turn completes. Farming
+uses the live ACP request for the reply and attributes it to a child when the
+provider supplies verified lineage or an exact child tool reference. A form that
+only identifies the root is displayed there. A tool result can link to a child
+transcript when its reported child belongs to the tool's session. Child observations
+grant no control or history capabilities. OpenCode's legacy ACP peers can ignore
+the client extension and continue using the existing protocol.
+
 Goal metadata is provider-owned and read-only. Omission preserves it; explicit
 null clears it; invalid data cannot erase valid state. Completion retains one
 durable record with reported usage. Goal state is distinct from Turn activity,

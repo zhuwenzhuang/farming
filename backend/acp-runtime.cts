@@ -39,6 +39,8 @@ import {
   providerConversationForkCapability,
   providerSessionIdentityRollbackArgs,
   providerSupportsSharedAcpRuntime,
+  type ProviderAcpChildSessionOrigin,
+  type ProviderAcpExtensionEvent,
 } from './provider-adapters.cjs';
 import { isSafeProviderSessionId } from './provider-session-id.cjs';
 import { configInstanceFingerprint as fingerprintConfigInstance } from './config-instance.cjs';
@@ -70,7 +72,7 @@ type AcpSdk = typeof import('@agentclientprotocol/sdk/unstable');
 type PermissionResponse = import('@agentclientprotocol/sdk/unstable').RequestPermissionResponse;
 type ElicitationResponse = import('@agentclientprotocol/sdk/unstable').CreateElicitationResponse;
 type AcpSingleRequestHandler<T = unknown> = (request: UnknownRecord, signal?: AbortSignal) => T | Promise<T>;
-type AcpExtensionNotificationHandler = (method: string, params: UnknownRecord) => unknown;
+type AcpExtensionNotificationHandler = (method: string, params: UnknownRecord, event?: ProviderAcpExtensionEvent | null) => unknown;
 interface AcpClientHandlers {
   sessionUpdate: AcpSingleRequestHandler;
   extNotification: AcpExtensionNotificationHandler;
@@ -1500,7 +1502,8 @@ class AcpRuntime extends EventEmitter {
           elicitation: { form: {}, url: {} },
           // SDK peers that predate the typed capability negotiate the same
           // native session events through their existing AIR extension.
-          _meta: { terminal_output: true, jetbrains: { air: { version: 1, capabilities: ['nativeSubagentSessions', ...(acpSessionProviderPolicy(binding.provider).asyncTaskEvents ? ['asyncTasks', 'backgroundSubagents'] : [])] } } },
+          _meta: { terminal_output: true, jetbrains: { air: { version: 1, capabilities: ['nativeSubagentSessions', ...(acpSessionProviderPolicy(binding.provider).asyncTaskEvents ? ['asyncTasks', 'backgroundSubagents'] : [])] } },
+            ...getProviderAdapter(binding.provider)?.acp.clientCapabilityMetadata },
         },
         clientInfo: { name: 'farming', title: 'Farming', version: packageJson.version || '0.0.0' },
       }), this.initializeTimeoutMs, 'ACP initialize');
@@ -2859,7 +2862,7 @@ class AcpRuntime extends EventEmitter {
   activeSubagentSessionIds(binding: AcpBinding) {
     return [...binding.subagentStates.keys()].filter((sessionId: string) => {
       const association = binding.subagentStates.get(sessionId)?.nativeSubagent;
-      if (association && association.state?.state !== 'idle') return true;
+      if (association && !['idle', 'error'].includes(association.state?.state || '')) return true;
       const control = this.ensureSubagentControl(binding, sessionId);
       if (control?.cancelPromise || ['active', 'cancelling'].includes(control?.phase)) return true;
       const hasInteraction = [...binding.pendingPermissions.values(), ...binding.pendingElicitations.values()]
@@ -3239,8 +3242,9 @@ class AcpRuntime extends EventEmitter {
     return {
       sessionUpdate: (notification: UnknownRecord) => handler('sessionUpdate', notification)?.(notification),
       extNotification: (method: string, params: UnknownRecord) => {
-        const binding = this.bindingForRuntimeSession(runtime, String(params?.sessionId || ''));
-        return binding ? runtime.handlers.get(binding.agentId)?.extNotification(method, params) : undefined;
+        const event = normalizeProviderAcpExtensionNotification(runtime.provider, method, params);
+        const binding = this.bindingForRuntimeSession(runtime, event?.sessionId ?? String(params?.sessionId || ''));
+        return binding ? runtime.handlers.get(binding.agentId)?.extNotification(method, params, event) : undefined;
       },
       extRequest: async (method: string, params: UnknownRecord) => {
         const binding = typeof params.sessionId === 'string' && this.bindingForRuntimeSession(runtime, params.sessionId);
@@ -3281,7 +3285,7 @@ class AcpRuntime extends EventEmitter {
       if (binding.state === 'closed') throw new Error('ACP session is closed');
       return response;
     };
-    return {
+    const handlers: AcpClientHandlers = {
       sessionUpdate: (notification: UnknownRecord) => {
         notification = this.routeProviderChildUpdate(binding, notification);
         const applyNotification = (normalizedNotification: UnknownRecord) => {
@@ -3382,6 +3386,12 @@ class AcpRuntime extends EventEmitter {
         const toolId = String(native?.toolCallId || '');
         const previousTool = toolId ? targetState?.toolEntries.get(toolId) : undefined;
         const previousStatus = previousTool?.status;
+        if (previousTool && native?.sessionUpdate === 'tool_call_update' && native.status === 'completed') {
+          const childId = getProviderAdapter(binding.provider)?.acp.childSessionFromToolResult?.(previousTool.name, native.rawOutput);
+          if (childId && binding.subagentStates.get(childId)?.nativeSubagent?.parentSessionId === notificationSessionId) {
+            native._meta = { ...recordValue(native._meta), subagent_session_info: { session_id: childId } };
+          }
+        }
         if (previousTool && toolId.startsWith('air-task:') && native?.sessionUpdate === 'tool_call_update' && native.rawInput) {
           // Claude may publish the originating tool ID after the task itself.
           native.rawInput = { ...recordValue(previousTool.rawInput), ...recordValue(native.rawInput) };
@@ -3434,6 +3444,7 @@ class AcpRuntime extends EventEmitter {
               && String(entry?._meta?.subagent_session_info?.session_id || '') === notificationSessionId
             ));
             if (parentTool) binding.sessionState.touchEntry(parentTool);
+            else if (targetState.nativeSubagent && update?.sessionUpdate !== 'notice') binding.sessionState.revision += 1;
           }
           binding.updatedAt = new Date().toISOString();
           if (isPrimarySession && update?.sessionUpdate !== 'notice' && !binding.historyReplayActive && !binding.activeTurn) {
@@ -3456,7 +3467,7 @@ class AcpRuntime extends EventEmitter {
           for (const item of normalized) applyNotification(item);
         });
       },
-      extNotification: (method: string, params: UnknownRecord) => {
+      extNotification: (method: string, params: UnknownRecord, event = normalizeProviderAcpExtensionNotification(binding.provider, method, params)) => {
         if (!this.isOpenBinding(binding) || binding.state === 'closed') return;
         if (acpSessionProviderPolicy(binding.provider).backgroundTurnRequest && method === '_qwencode/end_turn'
           && params.sessionId === binding.sessionId && params.source === 'background_notification') {
@@ -3470,7 +3481,18 @@ class AcpRuntime extends EventEmitter {
             reason === 'end_turn' || reason === 'completed' ? 'completed' : reason === 'cancelled' ? 'cancelled' : 'failed');
           return;
         }
-        const event = normalizeProviderAcpExtensionNotification(binding.provider, method, params);
+        if (event?.kind === 'child-session-update' || event?.kind === 'child-session-state') {
+          if (event.sessionId !== binding.sessionId || binding.historyReplayActive) return;
+          try {
+            if (event.kind === 'child-session-update') {
+              return handlers.sessionUpdate({ sessionId: event.sessionId, update: event.update });
+            }
+            return this.routeProviderChildOrigin(binding, event.sessionId, event.child, event.state);
+          } catch {
+            // Invalid lineage cannot affect the root or terminate the ACP stream.
+            return;
+          }
+        }
         if (
           !event
           || event.kind !== 'prompt-suggestion'
@@ -3509,16 +3531,38 @@ class AcpRuntime extends EventEmitter {
       waitForTerminalExit: openClientRequest((request: UnknownRecord) => this.clientTerminals.waitForExit(binding, request)),
       killTerminal: openClientRequest((request: UnknownRecord) => this.clientTerminals.kill(binding, request)),
       releaseTerminal: openClientRequest((request: UnknownRecord) => this.clientTerminals.release(binding, request)),
-      createElicitation: (request: UnknownRecord, signal?: AbortSignal) => this.requestElicitation(binding, request, signal),
+      createElicitation: (request: UnknownRecord, signal?: AbortSignal) => {
+        if (signal?.aborted || !this.isOpenBinding(binding) || binding.state === 'closed') return { action: 'cancel' };
+        const adapter = getProviderAdapter(binding.provider)?.acp;
+        const origin = adapter?.childSessionOrigin?.(request);
+        if (origin) {
+          const sessionId = this.routeProviderChildOrigin(binding, request.sessionId, origin);
+          return this.requestElicitation(binding, { ...request, sessionId }, signal);
+        }
+        if (request.sessionId === binding.sessionId && typeof request.toolCallId === 'string'
+          && !binding.sessionState.toolEntries.has(request.toolCallId)) {
+          const childId = adapter?.childSessionFromToolId?.(request.toolCallId);
+          const child = childId ? binding.subagentStates.get(childId) : undefined;
+          if (child?.nativeSubagent && child.toolEntries.has(request.toolCallId)) {
+            return this.requestElicitation(binding, { ...request, sessionId: childId }, signal);
+          }
+        }
+        return this.requestElicitation(binding, request, signal);
+      },
       completeElicitation: (notification: UnknownRecord) => this.completeElicitation(binding, notification),
     };
+    return handlers;
   }
 
   routeProviderChildUpdate(binding: AcpBinding, notification: UnknownRecord): UnknownRecord {
     if (!this.isOpenBinding(binding) || binding.state === 'closed') return notification;
     const origin = getProviderAdapter(binding.provider)?.acp.childSessionOrigin?.(recordValue(notification.update));
     if (!origin) return notification;
-    if (notification.sessionId !== binding.sessionId) throw new Error('Child event does not belong to the owning Session');
+    return { ...notification, sessionId: this.routeProviderChildOrigin(binding, notification.sessionId, origin) };
+  }
+
+  private routeProviderChildOrigin(binding: AcpBinding, rootId: unknown, origin: ProviderAcpChildSessionOrigin, state?: { state: string; stopReason?: string }) {
+    if (rootId !== binding.sessionId) throw new Error('Child event does not belong to the owning Session');
     const previous = binding.subagentStates.get(origin.sessionId)?.nativeSubagent;
     if (previous && previous.parentSessionId !== origin.parentSessionId) throw new Error('Native subagent parent cannot change');
     let ancestor = origin.parentSessionId;
@@ -3528,16 +3572,17 @@ class AcpRuntime extends EventEmitter {
       ancestor = parent;
     }
     if (ancestor !== binding.sessionId) throw new Error('Native subagent depth does not match its owning Session');
-    if (!previous || (origin.title !== undefined && previous.title !== origin.title)) {
+    if (state || !previous || (origin.title !== undefined && previous.title !== origin.title)) {
       this.applyNativeSubagentAssociation(binding, {
         sessionId: origin.parentSessionId,
         update: { sessionUpdate: 'subagent_update', sessionId: origin.sessionId,
+          ...(state ? { state } : {}),
           ...(origin.title !== undefined ? { title: origin.title } : {}) },
       });
     }
     // A parent-session envelope does not make child output a parent answer.
     // The extension grants observation only, never child cancel/history rights.
-    return { ...notification, sessionId: origin.sessionId };
+    return origin.sessionId;
   }
 
   async requestPermission(binding: AcpBinding, request: UnknownRecord, signal?: AbortSignal): Promise<PermissionResponse> {
@@ -5982,6 +6027,7 @@ class AcpRuntime extends EventEmitter {
       : pendingElicitation ? 'waiting-for-input'
       : control.phase === 'cancelling' ? 'interrupting'
       : control.phase === 'error' ? 'error'
+      : association.state?.state === 'error' ? 'error'
       : association.state?.state === 'running' ? 'working'
       : association.state?.state === 'requires_action' ? 'waiting-for-input'
       : association.state?.state === 'idle' ? 'idle' : 'unknown'

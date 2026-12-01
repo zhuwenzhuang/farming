@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { AcpRuntime } from '../acp-runtime.cts';
+
+async function until<T>(read: () => T | undefined | null | false, label: string): Promise<T> {
+  const deadline = Date.now() + 5000;
+  do {
+    const result = read();
+    if (result) return result;
+    await delay(10);
+  } while (Date.now() < deadline);
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+async function run(projected: boolean) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-opencode-acp-child-'));
+  const runtime = new AcpRuntime({
+    requestTimeoutMs: 5000,
+    resolveLaunch: () => ({
+      command: process.execPath,
+      args: ['--import', path.resolve('node_modules/tsx/dist/loader.mjs'), path.join(__dirname, 'fixtures/opencode-child-acp.mts')],
+      version: 'opencode-acp-child-fixture',
+    }),
+  });
+  try {
+    const prepare = (agentId: string) => runtime.prepareAgent({ agentId, provider: 'opencode', cwd: root,
+      providerHomePath: root, env: { ...process.env, FARMING_TEST_OPENCODE_PROJECT_CHILD: projected ? '1' : '0' } });
+    const parent = await prepare('parent');
+    const other = await prepare('other');
+    assert.notEqual(parent.sessionId, other.sessionId);
+    const read = () => runtime.getSession('parent');
+    const childId = `${parent.sessionId}-child`;
+    const grandchildId = `${parent.sessionId}-grandchild`;
+    const child = () => runtime.getSubagentTranscriptSession('parent', childId);
+    const grandchild = () => runtime.getSubagentTranscriptSession('parent', grandchildId);
+    const prompt = (agentId: string, text: string) => runtime.submitMessage(agentId, [{ type: 'text', text }], { delivery: 'prompt' });
+
+    const running = prompt('parent', 'Start nested background work');
+    void running.catch(() => {});
+    const question = await until(() => read().pendingElicitation, 'parent question');
+    await until(() => read().chatTurn?.status === 'completed', 'foreground completion before answer');
+    assert.equal((await running).stopReason, 'end_turn');
+    assert.equal(read().pendingElicitation?.requestId, question.requestId);
+    assert.equal(question.sessionId, projected ? grandchildId : parent.sessionId);
+    assert.equal(question.origin, projected ? 'subagent' : 'agent');
+    assert.equal(runtime.getSubagentTranscriptSession('other', grandchildId), null);
+    assert.deepEqual((await runtime.listSubagents('parent')).children.map(item => item.sessionId), [childId]);
+    assert.equal(grandchild()?.canCancel, false);
+    assert.equal(grandchild()?.state, projected ? 'waiting-for-input' : 'working');
+    assert(!JSON.stringify(read().entries).includes('Deeper: Question'), 'child tool stays in its own transcript');
+    if (!projected) {
+      assert.equal(read().entries.find(entry => entry.id === 'call_subagent')?._meta?.subagent_session_info?.session_id, childId);
+      assert.equal(child()?.entries.find(entry => entry.id === `${childId}:call_subagent`)?._meta?.subagent_session_info?.session_id, grandchildId);
+      assert.equal(read().entries.find(entry => entry.id === 'unrelated_call')?._meta?.subagent_session_info, undefined,
+        'a tool cannot claim a descendant it did not launch');
+    }
+
+    const otherTurn = prompt('other', 'Ask an identically titled question');
+    void otherTurn.catch(() => {});
+    const otherQuestion = await until(() => runtime.getSession('other').pendingElicitation, 'other root question');
+    assert.equal(otherQuestion.message, question.message);
+    assert.notEqual(otherQuestion.requestId, question.requestId);
+    assert.throws(() => runtime.respondElicitation('other', question.requestId, 'accept', { q0: 'Red' }), /no longer pending/);
+    runtime.respondElicitation('parent', question.requestId, 'accept', { q0: 'Red' });
+    assert.throws(() => runtime.respondElicitation('parent', question.requestId, 'accept', { q0: 'Red' }), /no longer pending/);
+    assert.equal(runtime.getSession('other').pendingElicitation?.requestId, otherQuestion.requestId);
+    runtime.respondElicitation('other', otherQuestion.requestId, 'accept', { q0: 'Blue' });
+    assert.equal((await otherTurn).stopReason, 'end_turn');
+
+    const permission = await until(() => read().pendingPermission, 'nested child permission after the foreground');
+    assert.equal(permission.origin, 'subagent');
+    assert.equal(permission.sessionId, grandchildId);
+    assert.equal(grandchild()?.state, 'waiting-for-permission');
+    runtime.respondPermission('parent', permission.requestId, 'once');
+    const late = await until(() => read().pendingElicitation, 'question after the foreground');
+    assert.equal(late.sessionId, parent.sessionId, 'without structured evidence the question retains its wire Session');
+    runtime.respondElicitation('parent', late.requestId, 'decline', undefined);
+    assert.equal(read().chatTurn?.status, 'completed');
+    assert.equal(read().entries.find(entry => entry.id === question.requestId)?.status, 'answered');
+    assert.equal(read().entries.find(entry => entry.id === late.requestId)?.status, 'skipped');
+    if (!projected) {
+      await until(() => grandchild()?.state === 'idle' && child()?.state === 'idle', 'background children completion');
+      assert.equal(grandchild()?.stopReason, 'cancelled');
+      assert(JSON.stringify(grandchild()).includes('The grandchild received Red'));
+      assert(!JSON.stringify(read().entries).includes('The grandchild received Red'));
+    }
+  } finally {
+    await runtime.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  await run(false);
+  await run(true);
+  console.log('OpenCode ACP child lifecycle and request routing tests passed');
+}
+
+void main().catch(error => { console.error(error); process.exitCode = 1; });
