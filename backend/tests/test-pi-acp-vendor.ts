@@ -161,6 +161,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const splitAt = update.indexOf(Buffer.from('中')) + 1;
     writeSplit(update, splitAt);
     write(JSON.stringify({ type: 'agent_settled' }) + '\\n');
+    if (request.message === 'usage smoke') setTimeout(() => {
+      write(JSON.stringify({ type: 'agent_start' }) + '\\n');
+      write(JSON.stringify({ type: 'agent_settled' }) + '\\n');
+    }, 100);
   }
 });
 `);
@@ -300,6 +304,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       prompt: [{ type: 'text', text: 'usage smoke' }],
     });
     assert.strictEqual(prompted.error, undefined);
+    const wakeEvents = () => updates.map(update => (update._meta as { farmingTurn?: { status: string; turnId: string } })?.farmingTurn)
+      .filter(event => event !== undefined);
+    const wakeDeadline = Date.now() + 5000;
+    while (!wakeEvents().some(event => event.status === 'completed')) {
+      assert(Date.now() < wakeDeadline, 'Pi autonomous execution must close the native turn');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(wakeEvents().map(event => event.status), ['started', 'completed']);
+    assert.equal(wakeEvents()[0].turnId, wakeEvents()[1].turnId);
     const expectedPiText = '分割中文\u2028仍是同一条\u2029结束';
     assert.deepStrictEqual(
       updates.find(update => (

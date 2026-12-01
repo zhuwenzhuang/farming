@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { mock } from 'node:test';
+import { AcpBackgroundCommands } from '../acp-background-commands.cjs';
+import { AcpRuntime } from '../acp-runtime.cjs';
+import { projectAcpTranscript } from '../../src/components/code/acp/acp-entry-projection';
+
+async function until(condition: () => boolean, message: string) {
+  const deadline = Date.now() + 8000;
+  while (!condition()) {
+    assert(Date.now() < deadline, message);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
+async function verify(provider: string, cancel = false, legacy = false) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farming-background-'));
+  const runtime = new AcpRuntime({ resolveLaunch: () => ({
+    command: process.execPath, args: ['--import', path.resolve('node_modules/tsx/dist/loader.mjs'),
+      path.resolve('backend/tests/fixtures/fake-acp-agent.mts')], version: 'background-fixture',
+  }) });
+  try {
+    await runtime.prepareAgent({ agentId: provider, provider, capabilityRuntimeEpoch: 'test-session-1', providerHomePath: root, cwd: root,
+      env: { ...process.env, FARMING_TEST_QWEN_BACKGROUND: provider === 'qwen' ? (legacy ? 'metadata' : 'request') : '',
+        FARMING_TEST_CODEX_BACKGROUND: provider === 'codex' ? '1' : '',
+        FARMING_TEST_NATIVE_STEERING: provider === 'agy' ? 'concurrent-prompt' : '' } });
+    const events: string[] = [];
+    const prompt = runtime.prompt(provider, [{ type: 'text', text: 'Verify background command lifecycle' }], {
+      onTurnSettled: value => { events.push(value.stopReason); },
+    });
+    void prompt.catch(() => {});
+    await until(() => projectAcpTranscript(runtime.getSession(provider)).backgroundCommands === 2,
+      provider + ' did not retain its background commands');
+    assert.equal(runtime.getSession(provider).state, 'working');
+    assert.deepEqual(events, []);
+    assert.equal(projectAcpTranscript(runtime.getSession(provider)).backgroundCommands, 2);
+    if (cancel) {
+      await runtime.cancel(provider);
+      const end = await prompt;
+      assert.equal(end.stopReason, 'cancelled');
+      assert.deepEqual(events, ['cancelled']);
+      assert.equal(runtime.getSession(provider).detachedCommands, 0);
+      return;
+    }
+    if (provider === 'agy') {
+      assert(runtime.canSteer(provider));
+      const result = await runtime.submitMessage(provider, [{ type: 'text', text: 'Keep the existing build running' }], { delivery: 'steer' });
+      assert.equal(result.steered, true);
+      assert.equal(projectAcpTranscript(runtime.getSession(provider)).backgroundCommands, 2);
+    }
+    await fs.writeFile(path.join(root, '.finish-background-checks'), '');
+    await prompt;
+    assert.deepEqual(events, ['end_turn']);
+    const snapshot = runtime.getSession(provider);
+    assert.equal(snapshot.state, 'idle');
+    assert.equal(snapshot.detachedCommands, 1, 'the development server still runs');
+    assert.equal(projectAcpTranscript(snapshot).detachedCommands, 1);
+    if (['qwen', 'claude', 'codex'].includes(provider)) {
+      await runtime.prompt(provider, [{ type: 'text', text: 'Verify native background wake' }]);
+      assert.equal(runtime.getSession(provider).detachedCommands, provider === 'qwen' ? 1 : 3);
+      if (provider !== 'qwen') {
+        const tasks = projectAcpTranscript(runtime.getSession(provider)).detachedTasks;
+        assert.equal(tasks?.find(task => task.id === 'air-task:job-1')?.command, 'make verify');
+        await assert.rejects(runtime.cancelBackgroundTask(provider, 'air-task:watcher', 'stale'), /earlier runtime/);
+        const stopWatcher = () => runtime.cancelBackgroundTask(provider, 'air-task:watcher', runtime.bindingEpoch(provider));
+        assert.deepEqual(await Promise.all([stopWatcher(), stopWatcher()]), [{ stopped: true }, { stopped: true }]);
+        assert.equal(runtime.getSession(provider).detachedCommands, 2);
+      }
+      await fs.writeFile(path.join(root, '.start-native-wake'), '');
+      await until(() => runtime.getSession(provider).state === 'working', provider + ' missed autonomous activity');
+      const id = runtime.getSession(provider).providerTurnId;
+      assert(id, 'independent activity has its own turn identity');
+      await fs.writeFile(path.join(root, '.end-native-wake'), '');
+      await until(() => runtime.getSession(provider).state === 'idle', provider + ' did not settle the wake');
+      assert.equal(runtime.getSession(provider).detachedCommands, 1, 'the unrelated server remains running');
+    }
+  } finally {
+    await runtime.dispose();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+async function verifyWaitBoundaries() {
+  const job = { id: 'build', status: 'in_progress' };
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let permissionPending = true;
+  const silent = new AcpBackgroundCommands([job], true, () => permissionPending);
+  try {
+    mock.timers.tick(30 * 60_000);
+    permissionPending = false;
+    const unknown = assert.rejects(silent.completion, /outcome is unknown/);
+    mock.timers.tick(30 * 60_000);
+    await unknown;
+  } finally { silent.close(); mock.timers.reset(); }
+
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let wakes = 1;
+  const followup = new AcpBackgroundCommands([job], true, () => false, async () => wakes-- > 0);
+  const reply = () => {
+    followup.observe('agent_message_chunk', undefined, false, false);
+    followup.observe('usage_update', undefined, false, false);
+  };
+  try {
+    let settled = false;
+    void followup.completion.then(() => { settled = true; });
+    followup.observe('tool_call_update', { ...job, status: 'completed' }, true, false);
+    reply();
+    mock.timers.tick(3_000);
+    await Promise.resolve();
+    assert.equal(settled, false, 'another wake still needs its own response');
+    followup.observe('tool_call', { id: 'read-report', status: 'in_progress' }, false, false, true);
+    reply();
+    mock.timers.tick(6_000);
+    await Promise.resolve();
+    assert.equal(settled, false, 'the agent is still reading the report');
+    followup.observe('tool_call_update', { id: 'read-report', status: 'completed' }, false, false);
+    reply();
+    mock.timers.tick(3_000);
+    assert.equal(await followup.completion, 'end_turn');
+  } finally { followup.close(); mock.timers.reset(); }
+
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const missingReply = new AcpBackgroundCommands([], true, () => false);
+  try {
+    const unknown = assert.rejects(missingReply.completion, /without a confirmed follow-up/);
+    mock.timers.tick(120_000);
+    await unknown;
+  } finally { missingReply.close(); mock.timers.reset(); }
+}
+
+async function main() {
+  const results = await Promise.allSettled(['agy', 'claude', 'codex', 'pi', 'opencode', 'qwen', 'qoder'].map(provider => verify(provider)));
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+  await Promise.all([verify('agy', true), verify('qwen', false, true)]);
+  await verifyWaitBoundaries();
+  console.log('All seven ACP providers passed the background-command lifecycle');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

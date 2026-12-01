@@ -1,3 +1,4 @@
+import { isChatTurnState } from '../../../../shared/chat-turn-state.js'
 import { composerDocumentFromContent, type ComposerDocument } from '../../../../shared/composer-document.js'
 import { acpNativeTerminalDisplay, acpNativeTerminalToolFields } from '../../../../shared/acp-native-terminal'
 import { isUnavailableAcpPeerReceipt, normalizeAcpPeerMessage, type AcpPeerMessage } from '../../../../shared/acp-peer-message'
@@ -150,6 +151,9 @@ export interface NativeAgentReference {
 }
 
 export interface AgentTranscript {
+  backgroundCommands?: number
+  detachedTasks?: { id: string; title: string; command: string; canStop: boolean }[]
+  detachedCommands?: number
   nativeAgentReferences?: NativeAgentReference[]
   parentRuntimeEpoch?: string
   entrySnapshot?: { session: Record<string, unknown>; entries: Record<string, unknown>[]; order: string[] }
@@ -1118,6 +1122,11 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
     revision: Number(session.revision || 0), delta: session.delta === true,
     replaceFromTurnId: session.delta === true ? stringValue(visibleTurns[0]?.id) : '',
     stopReason: stringValue(session.stopReason),
+    detachedTasks: list(session.detachedTasks).map(record).filter(task => typeof task.id === 'string' && typeof task.title === 'string')
+      .map(task => ({ id: stringValue(task.id), title: stringValue(task.title), command: stringValue(task.command), canStop: task.canStop === true })),
+    detachedCommands: Number.isSafeInteger(session.detachedCommands) ? Number(session.detachedCommands) : undefined,
+    backgroundCommands: isChatTurnState(session.chatTurn) && session.chatTurn.status === 'active'
+      ? session.chatTurn.backgroundCommands : undefined,
     goal: normalizeAgentGoal(session.goal),
     plan,
     ...(codexSubagents ? { codexSubagents } : {}),

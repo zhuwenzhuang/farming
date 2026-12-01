@@ -11,6 +11,7 @@ export interface TerminalRuntimeBinding {
 }
 
 export interface AcpRuntimeBinding {
+  detachedCommands?: number;
   activeElicitations: unknown[];
   error: string;
   kind: 'acp';

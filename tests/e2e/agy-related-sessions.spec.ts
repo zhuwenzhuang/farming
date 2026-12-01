@@ -146,3 +146,60 @@ test('native children hide unavailable state and recover only from authoritative
   await expect(children.filter({ hasText: 'Analyzer 0' })).toBeVisible()
   await expect(panel).toBeVisible()
 })
+
+test('supervises awaited and independent background commands in the same chat', async ({ page, workspaceRoot }, info) => {
+  const response = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'agy', workspace: workspaceRoot, agentRuntimeMode: 'chat' },
+  })
+  expect(response.ok()).toBeTruthy()
+  const { agentId } = await response.json() as { agentId: string }
+  const gate = path.join(workspaceRoot, '.finish-background-checks')
+  try {
+    await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+    await openFarming(page)
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"] .code-agent-name`).click()
+    await page.getByTestId('code-acp-composer-input').fill('Verify background command lifecycle')
+    await page.getByTestId('code-acp-composer-send').click()
+    const row = page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`)
+    await expect(row.getByTestId('code-agent-row-detail')).toContainText('2 background commands')
+    const status = page.getByTestId('code-agent-transcript-live-activity')
+    await expect(status).toContainText('2 background commands')
+    const details = page.getByTestId('code-background-task-details')
+    await details.locator('summary').click()
+    await expect(details.locator('code')).toHaveText('dev-server')
+    await expect(details.getByRole('button')).toHaveCount(0)
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, name) => { body.dataset.appearance = name }, theme)
+      await status.locator('..').screenshot({ path: info.outputPath('background-work-' + theme + '.png') })
+    }
+    await fs.writeFile(gate, '')
+    await expect(page.getByTestId('code-agent-chat-view')).toContainText('Build and tests passed.')
+    await expect(status).toContainText('1 independent background task running')
+    await expect(row.getByTestId('code-agent-row-detail')).toContainText('1 independent background task running')
+  } finally {
+    await page.request.delete(`/farming/api/control/agents/${agentId}`)
+    await fs.rm(gate, { force: true })
+  }
+})
+
+test('stops one native background task without interrupting its sibling', async ({ page, workspaceRoot }) => {
+  const response = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'claude', workspace: workspaceRoot, agentRuntimeMode: 'chat' },
+  })
+  expect(response.ok()).toBeTruthy()
+  const { agentId } = await response.json() as { agentId: string }
+  try {
+    await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+    await openFarming(page)
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"] .code-agent-name`).click()
+    await page.getByTestId('code-acp-composer-input').fill('Verify native background wake')
+    await page.getByTestId('code-acp-composer-send').click()
+    const details = page.getByTestId('code-background-task-details')
+    await details.locator('summary').click()
+    await details.getByRole('button', { name: 'Stop File watcher' }).click()
+    await expect(details.getByRole('button', { name: 'Stop File watcher' })).toHaveCount(0)
+    await expect(details.getByRole('button', { name: 'Stop Compile' })).toBeVisible()
+  } finally {
+    await page.request.delete(`/farming/api/control/agents/${agentId}`)
+  }
+})

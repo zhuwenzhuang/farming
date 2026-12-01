@@ -3087,6 +3087,11 @@ function AgentRow({
   })
   const pendingQuestions = pendingAgentQuestions(liveAgent)
   const requiresResume = rowState.requiresResume
+  const runtime = liveAgent?.runtimeBinding
+  const waitingCommands = liveAgent?.chatTurn?.status === 'active' ? liveAgent.chatTurn.backgroundCommands : undefined
+  const detailLabel = waitingCommands !== undefined ? copy.backgroundCommandActivity(waitingCommands)
+    : runtime?.kind === 'acp' && runtime.detachedCommands ? copy.detachedCommandActivity(runtime.detachedCommands)
+      : rowState.detailLabel
   const liveAgentId = liveAgent?.id ?? ''
   const sessionProvider = session?.provider ?? ''
   const sessionId = session?.id ?? ''
@@ -3230,15 +3235,15 @@ function AgentRow({
           <AgentLaunchIcon name={providerIcon} variant="color" />
         </span>
       )}
-      <span className={`code-agent-row-copy ${rowState.detailLabel ? 'has-details' : ''}`}>
+      <span className={`code-agent-row-copy ${detailLabel ? 'has-details' : ''}`}>
         <span className="code-agent-name">{liveAgent?.subagentParentSessionKey ? copy.subagent : rowState.title}</span>
-        {rowState.detailLabel && (
+        {detailLabel && (
           <span
             className="code-agent-meta"
             data-testid="code-agent-row-detail"
-            title={rowState.detailLabel}
+            title={detailLabel}
           >
-            {rowState.detailLabel}
+            {detailLabel}
           </span>
         )}
       </span>

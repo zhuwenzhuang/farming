@@ -1999,7 +1999,7 @@ class AgentManager extends EventEmitter {
     this.acpRuntime.on('submission-phase', (event: { agentId: string; clientPromptId: string; phase: ComposerSubmissionPhase }) => {
       this.composerAdmissionCoordinator.phase(event.agentId, event.clientPromptId, event.phase);
     });
-    this.acpRuntime.on('agent-runtime', ({ agentId, state, error, sessionId, stopReason, supportsSteer, canSteer, supportsFork, pendingPermission, pendingPermissions, pendingElicitation, pendingElicitations, activeElicitations, updatedAt, lastSettledTurnHandle, lastSettledTurnSummary, lastSettledTurnStopReason, chatTurn }: AcpRuntimeEvent) => {
+    this.acpRuntime.on('agent-runtime', ({ agentId, state, error, sessionId, stopReason, supportsSteer, canSteer, supportsFork, pendingPermission, pendingPermissions, pendingElicitation, pendingElicitations, activeElicitations, updatedAt, lastSettledTurnHandle, lastSettledTurnSummary, lastSettledTurnStopReason, chatTurn, detachedCommands }: AcpRuntimeEvent) => {
       const agent = this.agents.get(agentId);
       if (!agent) return;
       const runtime = runtimeBindingOf(agent, 'acp');
@@ -2023,6 +2023,8 @@ class AgentManager extends EventEmitter {
       runtime.stopReason = stopReason || '';
       runtime.supportsSteer = supportsSteer === true;
       runtime.canSteer = canSteer === true;
+      if (typeof detachedCommands === 'number' && Number.isSafeInteger(detachedCommands) && detachedCommands > 0) runtime.detachedCommands = detachedCommands;
+      else delete runtime.detachedCommands;
       runtime.supportsFork = supportsFork === true;
       runtime.pendingPermission = pendingPermission || null;
       runtime.pendingPermissions = Array.isArray(pendingPermissions) ? pendingPermissions : [];
@@ -7452,6 +7454,12 @@ class AgentManager extends EventEmitter {
     this.assertAgentOperationAdmission();
     this.getAcpSession(agentId);
     return this.acpRuntime.dismissNotice(agentId, sessionId, noticeId);
+  }
+
+  cancelAcpBackgroundTask(agentId: AgentId, taskId: string, expectedEpoch: string) {
+    this.assertAgentOperationAdmission();
+    this.requireLiveAcpAgent(agentId);
+    return this.acpRuntime.cancelBackgroundTask(agentId, taskId, expectedEpoch);
   }
 
   cancelAcpSubagent(agentId: AgentId, sessionId: string, expectedEpoch = '') {

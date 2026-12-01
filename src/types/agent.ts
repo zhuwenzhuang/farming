@@ -194,6 +194,7 @@ export interface TerminalRuntimeBinding {
 }
 
 export interface AcpRuntimeBinding {
+  detachedCommands?: number
   kind: 'acp'
   state: string
   error: string

@@ -9,7 +9,7 @@ const expectedVersion = '0.0.35';
 const expectedSdkVersion = '0.26.0';
 const expectedZodVersion = '4.6.7';
 const expectedUpstreamSha256 = '4d5d0c8e992c3e7b86eede71acc004fe5838153598f44c946153a7db9d94ba2e';
-const expectedBundleSha256 = 'f622041803bb47d8e0e3b2779639faf1a63433eae7b86c318ba30ee43784bdd6';
+const expectedBundleSha256 = '8f15b29d068b520ca70c040a8202bb7c4db7444eb22bfd495c258d3506813a89';
 const packageRoot = path.dirname(require.resolve('pi-acp/package.json'));
 const packageJsonPath = path.join(packageRoot, 'package.json');
 const sourceEntry = path.join(packageRoot, 'dist', 'index.js');
@@ -311,7 +311,7 @@ function farmingPiPlugin(): esbuild.Plugin {
           ].join('\n'),
           [
             '  async steer(message, images = [], idleBehavior = "") {',
-            '    if (!this.pendingTurn || !this.turnSteerable || this.cancelRequested) {',
+            '    if ((!this.pendingTurn && !this.farmingBackgroundTurnId) || !this.turnSteerable || this.cancelRequested) {',
             '      if (idleBehavior === "promptRequired") {',
             '        return { outcome: "promptRequired", reason: "noRunningTurn" };',
             '      }',
@@ -338,9 +338,19 @@ function farmingPiPlugin(): esbuild.Plugin {
             '    this.inAgentLoop = false;',
           ].join('\n'),
           [
+            '  emitFarmingTurn(turnId, status, error) {',
+            '    this.farmingTurnSequence = (this.farmingTurnSequence || 0) + 1;',
+            '    this.emit({sessionUpdate: "session_info_update", _meta: { farmingTurn: {',
+            '      version: 1, sequence: this.farmingTurnSequence, turnId, status, error',
+            '    } }});',
+            '  }',
             '  async settleTurn() {',
             '    await this.publishContextUsage();',
             '    const turnError = !this.cancelRequested ? this.lastTurnError : null;',
+            '    if (this.farmingBackgroundTurnId) {',
+            '      this.emitFarmingTurn(this.farmingBackgroundTurnId, this.cancelRequested ? "cancelled" : turnError ? "failed" : "completed", turnError);',
+            '      this.farmingBackgroundTurnId = null;',
+            '    }',
             '    this.lastTurnError = null;',
             '    this.turnSteerable = false;',
             '    if (turnError) {',
@@ -450,6 +460,10 @@ function farmingPiPlugin(): esbuild.Plugin {
           [
             '      case "agent_start": {',
             '        this.inAgentLoop = true;',
+            '        if (!this.pendingTurn && !this.farmingBackgroundTurnId) {',
+            '          this.farmingBackgroundTurnId = crypto.randomUUID();',
+            '          this.emitFarmingTurn(this.farmingBackgroundTurnId, "started");',
+            '        }',
             '        this.turnSteerable = true;',
             '        break;',
             '      }',

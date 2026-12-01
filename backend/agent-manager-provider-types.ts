@@ -577,6 +577,7 @@ export interface AcpRuntimeContract {
   killTerminal(agentId: string, terminalId: string): unknown;
   inputTerminal(agentId: string, terminalId: string, input: string, operationId?: string): unknown;
   resizeTerminal(agentId: string, terminalId: string, cols: number, rows: number): unknown;
+  cancelBackgroundTask(agentId: string, taskId: string, expectedEpoch: string): Promise<unknown>;
   cancelSubagent(agentId: string, sessionId: string): Promise<unknown>;
   dismissNotice(agentId: string, sessionId: string, noticeId: string): unknown;
   decidePatch(agentId: string, toolCallId: string, requestedPath: string, decision: 'keep' | 'revert'): Promise<unknown>;

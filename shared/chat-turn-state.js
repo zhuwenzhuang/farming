@@ -8,6 +8,7 @@ function isChatTurnState(value) {
         return false;
     const turn = value;
     return typeof turn.turnId === 'string' && turn.turnId.length > 0
+        && (turn.backgroundCommands === undefined || (Number.isSafeInteger(turn.backgroundCommands) && Number(turn.backgroundCommands) >= 0))
         && typeof turn.status === 'string'
         && ['active', 'cancelling', 'completed', 'cancelled', 'failed', 'interrupted'].includes(turn.status)
         && typeof turn.message === 'string'

@@ -2580,6 +2580,10 @@ function AgentTranscriptTurnView({
   checkpoint,
   onOpenCheckpoint,
   showLiveActivity,
+  backgroundCommands,
+  detachedCommands,
+  detachedTasks,
+  onStopBackgroundTask,
 }: {
   turn: AgentTranscriptTurn
   peerContinued?: boolean
@@ -2611,10 +2615,16 @@ function AgentTranscriptTurnView({
   checkpoint?: TurnCheckpointItem
   onOpenCheckpoint?: (checkpointId: string) => void
   showLiveActivity: boolean
+  backgroundCommands?: number
+  detachedCommands?: number
+  detachedTasks?: AgentTranscript['detachedTasks']
+  onStopBackgroundTask?: (id: string) => Promise<void>
 }) {
   recordPerformanceTestRender(turn.status === 'inProgress'
     ? 'liveTranscriptTurn'
     : 'completedTranscriptTurn')
+  const [stoppingBackgroundTask, setStoppingBackgroundTask] = useState('')
+  const [backgroundStopError, setBackgroundStopError] = useState('')
   const { agentId } = useContext(TranscriptFileOpenContext)
   const turnRef = useRef<HTMLElement | null>(null)
   const liveActivityTextRef = useRef<HTMLSpanElement | null>(null)
@@ -2760,9 +2770,10 @@ function AgentTranscriptTurnView({
   const liveActivityRecency = turn.status === 'inProgress'
     ? activityRecencyLabel(liveToolActivity?.lastActivityAt || recentActivity?.lastActivityAt, copy, progressClock)
     : ''
-  const liveActivityText = liveActivityRecency
-    ? `${liveActivityLabel} · ${liveActivityRecency}`
-    : liveActivityLabel
+  const foregroundActivity = backgroundCommands !== undefined ? copy.backgroundCommandActivity(backgroundCommands)
+    : liveActivityRecency ? `${liveActivityLabel} · ${liveActivityRecency}` : liveActivityLabel
+  const independentActivity = detachedCommands ? copy.detachedCommandActivity(detachedCommands) : ''
+  const liveActivityText = [showLiveActivity && foregroundActivity, independentActivity].filter(Boolean).join(' · ')
   const liveActivityKind = liveToolActivity?.kind
     || (planLabel ? 'plan' : thoughtLabel ? 'thinking' : acpActivityKind(activityTurn.processItems))
   useLayoutEffect(() => {
@@ -3386,7 +3397,7 @@ function AgentTranscriptTurnView({
         </div>
       ) : null}
 
-      {showLiveActivity ? (
+      {showLiveActivity || detachedCommands ? (
         <div
           className={`code-agent-transcript-live-activity kind-${liveActivityKind}`}
           data-testid="code-agent-transcript-live-activity"
@@ -3396,6 +3407,31 @@ function AgentTranscriptTurnView({
           <AgentTranscriptLiveActivityIcon kind={liveActivityKind} />
           <span ref={liveActivityTextRef}>{liveActivityText}</span>
         </div>
+      ) : null}
+      {detachedTasks?.length ? (
+        <details className="code-agent-transcript-subagent-action" data-testid="code-background-task-details">
+          <summary>{copy.backgroundTaskDetails}<ChevronRightGlyph /></summary>
+          {detachedTasks.map(task => (
+            <div key={task.id} className="code-agent-transcript-terminal">
+              <header>
+                <code>{task.command || task.title}</code>
+                {task.canStop && onStopBackgroundTask && (
+                  <button type="button" className="code-agent-transcript-terminal-stop" disabled={Boolean(stoppingBackgroundTask)}
+                    aria-label={copy.stopBackgroundTask(task.title)} title={copy.stopBackgroundTask(task.title)}
+                    onClick={() => {
+                      setStoppingBackgroundTask(task.id)
+                      setBackgroundStopError('')
+                      void onStopBackgroundTask(task.id).catch((error: unknown) => setBackgroundStopError(String(error)))
+                        .finally(() => setStoppingBackgroundTask(''))
+                    }}>
+                    {stoppingBackgroundTask === task.id ? <span className="code-permission-switching-spinner" /> : <CloseGlyph />}
+                  </button>
+                )}
+              </header>
+            </div>
+          ))}
+          {backgroundStopError && <div role="alert">{backgroundStopError}</div>}
+        </details>
       ) : null}
     </article>
   )
@@ -4788,6 +4824,12 @@ export function AgentTranscriptPane({
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Failed to resize terminal')
   }, [agentId])
+  const stopBackgroundTask = useCallback(async (id: string) => {
+    const response = await fetch(appPath(
+      `/api/agents/${encodeURIComponent(agentId)}/acp-background-tasks/${encodeURIComponent(id)}/cancel?runtimeEpoch=${encodeURIComponent(transcript?.runtimeEpoch || '')}`,
+    ), { method: 'POST' })
+    if (!response.ok) throw new Error((await response.json()).error || response.statusText)
+  }, [agentId, transcript?.runtimeEpoch])
   const handleStopSubagent = useCallback(async (sessionId: string) => {
     const response = await fetch(appPath(
       `/api/agents/${encodeURIComponent(agentId)}/acp-subagents/${encodeURIComponent(sessionId)}/cancel`,
@@ -5185,6 +5227,10 @@ export function AgentTranscriptPane({
                       subagentStates={transcript?.codexSubagents?.agents ?? EMPTY_SUBAGENT_STATES}
                       openCollaborationActivityIds={openCollaborationActivityIds}
                       setOpenCollaborationActivityIds={setOpenCollaborationActivityIds}
+                      detachedTasks={index === turns.length - 1 ? transcript?.detachedTasks : undefined}
+                      onStopBackgroundTask={source === 'acp' && transcript?.runtimeEpoch ? stopBackgroundTask : undefined}
+                      detachedCommands={index === turns.length - 1 ? transcript?.detachedCommands : undefined}
+                      backgroundCommands={index === turns.length - 1 ? transcript?.backgroundCommands : undefined}
                       showLiveActivity={
                         source === 'acp'
                         && index === turns.length - 1

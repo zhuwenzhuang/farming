@@ -22,6 +22,7 @@ interface TerminalRuntimeBinding extends RuntimeBindingFields {
 }
 
 interface AcpRuntimeBinding extends RuntimeBindingFields {
+  detachedCommands?: number;
   kind: 'acp';
   state: string;
   error: string;

@@ -1642,6 +1642,15 @@ app.delete(routePath(BASE_PATH, '/api/agents/:agentId/acp-notices/:sessionId/:no
   }
 });
 
+app.post(routePath(BASE_PATH, '/api/agents/:agentId/acp-background-tasks/:taskId/cancel'), async (req, res) => {
+  try {
+    res.json(await agentManager.cancelAcpBackgroundTask(req.params.agentId, req.params.taskId,
+      typeof req.query.runtimeEpoch === 'string' ? req.query.runtimeEpoch : ''));
+  } catch (error) {
+    res.status(409).json({ error: caughtError(error).message });
+  }
+});
+
 app.post(routePath(BASE_PATH, '/api/agents/:agentId/acp-subagents/:sessionId/cancel'), async (req, res) => {
   try {
     res.json(await agentManager.cancelAcpSubagent(req.params.agentId, req.params.sessionId, typeof req.query.runtimeEpoch === 'string' ? req.query.runtimeEpoch : ''));

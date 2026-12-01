@@ -533,7 +533,7 @@ class AcpRuntimeHostClient extends EventEmitter {
     if (!this.socket || this.socket.destroyed) {
       return Promise.reject(new Error('ACP runtime host is not connected'));
     }
-    const control = ['cancelTurn', 'cancelSubagent', 'respondPermission', 'respondElicitation', 'resolveControllerCallback', 'recover', 'ping', 'registerController'].includes(method);
+    const control = ['cancelTurn', 'cancelSubagent', 'cancelBackgroundTask', 'respondPermission', 'respondElicitation', 'resolveControllerCallback', 'recover', 'ping', 'registerController'].includes(method);
     const pendingLimit = control ? ACP_HOST_PENDING_MAX : ACP_HOST_PENDING_MAX - ACP_HOST_CONTROL_RESERVE;
     if (this.pending.size >= pendingLimit) {
       return Promise.reject(Object.assign(new Error('ACP runtime host request capacity exceeded'), { code: 'ACP_RUNTIME_HOST_BUSY', retryable: true }));

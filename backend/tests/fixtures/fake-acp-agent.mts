@@ -249,6 +249,7 @@ function validateRequestedSessionScope(params) {
 
 class FakeAgent {
   authenticated = false;
+  stoppableTasks = new Map<string, string>();
   async initialize(params): Promise<InitializeResponse> {
     if (
       params.clientCapabilities?.fs?.readTextFile !== true
@@ -581,6 +582,73 @@ class FakeAgent {
   }
 
   async prompt(params: PromptRequest): Promise<PromptResponse> {
+    if (params.prompt.some(block => block.type === 'text' && block.text === 'Verify native background wake')) {
+      const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });
+      const task = { sessionId: params.sessionId, turnId: 'wake-1', taskId: 'job-1', kind: 'shell', startedAt: Date.now(), source: 'background_notification' };
+      const qwen = process.env.FARMING_TEST_QWEN_BACKGROUND;
+      const legacy = qwen === 'metadata';
+      const codex = process.env.FARMING_TEST_CODEX_BACKGROUND === '1';
+      const nativeTurn = (status: string, sequence: number) => update({ sessionUpdate: 'session_info_update',
+        _meta: { farmingTurn: { version: 1, turnId: task.turnId, status, sequence } } });
+      if (!qwen) {
+        this.stoppableTasks.set(params.sessionId, 'watcher');
+        await update({ sessionUpdate: 'tool_call', kind: 'execute', toolCallId: 'native-compile', title: 'Compile', status: 'in_progress', rawInput: { command: 'make verify' } });
+        await update({ sessionUpdate: 'async_task_spawned', asyncTaskId: task.taskId, name: 'Compile', taskType: 'shell', canStop: true,
+          showInTranscript: false, ...(codex ? { toolCallId: 'native-compile' } : {}) });
+        if (!codex) await update({ sessionUpdate: 'async_task_progress', asyncTaskId: task.taskId, toolCallId: 'native-compile' });
+        await update({ sessionUpdate: 'async_task_spawned', asyncTaskId: 'watcher', name: 'File watcher', taskType: 'shell', canStop: true });
+      }
+      const watcher = fs.watch(process.cwd(), async (_event, filename) => {
+        if (filename === '.start-native-wake' && fs.existsSync('.start-native-wake')) {
+          if (legacy) {
+            await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Build result' },
+              _meta: { source: 'background_notification', qwenDiscreteMessage: true, backgroundTask: { taskId: task.taskId, kind: 'shell', status: 'completed' } } });
+          } else if (qwen) {
+            const accepted = await client.request<{ accepted: boolean }>('_qwencode/start_turn', task);
+            if (!accepted.accepted) throw new Error('Background wake rejected');
+          } else {
+            await update({ sessionUpdate: 'async_task_state_update', asyncTaskId: task.taskId, state: 'completed' });
+            if (codex) await nativeTurn('started', 1);
+            else await update({ sessionUpdate: 'async_task_spawned', asyncTaskId: task.turnId, name: 'Follow-up', taskType: 'turn' });
+          }
+        } else if (filename === '.end-native-wake' && fs.existsSync('.end-native-wake')) {
+          watcher.close();
+          await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Native result delivered.' } });
+          if (legacy) await client.notify('_qwencode/end_turn', { sessionId: task.sessionId, source: task.source, reason: 'end_turn' });
+          else if (qwen) await client.notify('_qwencode/end_turn', { ...task, reason: 'end_turn' });
+          else if (codex) await nativeTurn('completed', 2);
+          else await update({ sessionUpdate: 'async_task_state_update', asyncTaskId: task.turnId, state: 'completed' });
+        }
+      });
+      return { stopReason: 'end_turn' };
+    }
+    if (params.prompt.some(block => block.type === 'text' && block.text === 'Keep the existing build running')) {
+      await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'user_message_chunk', content: params.prompt[0] } });
+      return { stopReason: 'end_turn' };
+    }
+    if (params.prompt.some(block => block.type === 'text' && block.text === 'Verify background command lifecycle')) {
+      const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });
+      await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Build and tests started.' } });
+      for (const name of ['build', 'tests', 'dev-server']) {
+        await update({ sessionUpdate: 'tool_call', kind: 'execute', title: name, toolCallId: name, status: 'in_progress',
+          rawInput: { command: name, background: name === 'dev-server', IsDaemon: name === 'dev-server' } });
+      }
+      const watcher = fs.watch(process.cwd(), async (_event, filename) => {
+        if (filename !== '.finish-background-checks' || !fs.existsSync('.finish-background-checks')) return;
+        watcher.close();
+        for (const toolCallId of ['build', 'tests']) {
+          await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
+        }
+        await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Build and tests passed.' } });
+        await update({ sessionUpdate: 'usage_update', used: 42, size: 1000 });
+      });
+      cancelledSessions.set(params.sessionId, () => {
+        watcher.close();
+        for (const toolCallId of ['build', 'tests', 'dev-server']) void update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' });
+        cancelledSessions.delete(params.sessionId);
+      });
+      return { stopReason: 'end_turn' };
+    }
     if (params.prompt.length === 1 && params.prompt[0].type === 'text'
       && params.prompt[0].text === 'Inspect delayed prompt echo') {
       const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });
@@ -3215,6 +3283,15 @@ class FakeAgent {
 const fake = new FakeAgent();
 agent()
   .onConnect(connection => { client = connection.client; })
+  .onRequest('_session/async_task/stop', value => value as {sessionId: string; asyncTaskId: string}, async ({ params }) => {
+    if (fake.stoppableTasks.get(params.sessionId) !== params.asyncTaskId) throw RequestError.invalidParams('Unknown task');
+    fake.stoppableTasks.delete(params.sessionId);
+    await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'async_task_state_update',
+      asyncTaskId: params.asyncTaskId, state: 'stopped' } });
+    await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'async_task_state_update',
+      asyncTaskId: params.asyncTaskId, state: 'running' } });
+    return {};
+  })
   .onRequest('initialize', ({ params }) => fake.initialize(params))
   .onRequest('authenticate', () => fake.authenticate())
   .onRequest('logout', () => fake.logout())

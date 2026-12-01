@@ -1,3 +1,4 @@
+import { hasAgyPendingWake } from './agy-conversation-store.cjs';
 import { isUnavailableAcpPeerReceipt } from '../shared/acp-peer-message';
 import { composerDocumentFromContent } from '../shared/composer-document.js';
 import { visibleUserMessageText } from './codex-transcript.cjs';
@@ -13,6 +14,13 @@ import type { AcpEntry, AcpUpdate } from './acp-session-state.cjs';
 type InternalUserScope = 'entry' | 'turn' | null;
 
 interface AcpSessionProviderPolicy {
+  commandOwnership: (entry: AcpEntry) => 'awaited' | 'detached' | null;
+  backgroundReplyEndsWithUsage?: boolean;
+  cancelStopsDetachedCommands?: boolean;
+  hasPendingWake?: (home: string, sessionId: string) => Promise<boolean>;
+  asyncTaskEvents?: boolean;
+  backgroundTurnRequest?: string;
+  backgroundNotificationId?: (update: AcpEntry) => string | null;
   terminalOutputReplaces: boolean;
   contextCompactionText(content: unknown): boolean;
   isInternalEntry(entries: AcpEntry[], targetEntry: AcpEntry | null | undefined): boolean;
@@ -78,6 +86,32 @@ function readAirMetadata(entryOrUpdate: AcpEntry | AcpUpdate | null | undefined)
   const jetbrains = dataRecord(entryOrUpdate?._meta?.jetbrains);
   const air = dataRecord(jetbrains?.air);
   return air?.version === 1 ? air : null;
+}
+
+// AIR task updates are an extension to the ACP update union. Convert them at
+// the transport boundary, before SDK validation, preserving the native id.
+export function airBackgroundTool(update: AcpUpdate): AcpUpdate | null {
+  const id = update.asyncTaskId;
+  if (typeof id !== 'string' || !id || id.length > 256) return null;
+  const toolCallId = 'air-task:' + id;
+  const text = update.summary || update.description;
+  const detail = typeof text === 'string' && text ? { rawOutput: text } : {};
+  const sourcePatch = typeof update.toolCallId === 'string' ? { rawInput: { sourceToolCallId: update.toolCallId } } : {};
+  switch (update.sessionUpdate) {
+    case 'async_task_spawned':
+      return { sessionUpdate: 'tool_call', toolCallId, status: 'in_progress', kind: 'other',
+        title: typeof update.name === 'string' ? update.name : id,
+        rawInput: { asyncTaskId: id, taskType: update.taskType, canStop: update.canStop === true,
+          sourceToolCallId: update.toolCallId, showInTranscript: update.showInTranscript !== false }, ...detail };
+    case 'async_task_progress':
+      return { sessionUpdate: 'tool_call_update', toolCallId, ...sourcePatch, ...detail };
+    case 'async_task_state_update': {
+      const status = { completed: 'completed', failed: 'failed', stopped: 'cancelled',
+        paused: 'pending', running: 'in_progress' }[String(update.state)];
+      return status ? { sessionUpdate: 'tool_call_update', toolCallId, status, ...sourcePatch, ...detail } : null;
+    }
+    default: return null;
+  }
 }
 
 function normalizeAirUpdate(update: AcpUpdate): AcpUpdate {
@@ -390,7 +424,17 @@ function isCodexInternalEntry(
   return false;
 }
 
+// Only a structured, executing ACP tool can retain the foreground turn. Native
+// child sessions have independent lifetimes and are accounted for separately.
+function commandOwnership(entry: AcpEntry): 'awaited' | 'detached' | null {
+  if (entry.kind !== 'execute' || entry._meta?.subagent_session_info || entry._meta?.farming?.nativeSubagent) return null;
+  const input = dataRecord(entry.rawInput);
+  if (input?.run_in_background === true || input?.background === true || input?.is_background === true) return 'detached';
+  return 'awaited';
+}
+
 const DEFAULT_ACP_SESSION_PROVIDER_POLICY: AcpSessionProviderPolicy = {
+  commandOwnership,
   terminalOutputReplaces: false,
   contextCompactionText: () => false,
   isInternalEntry: () => false,
@@ -435,9 +479,31 @@ function normalizeOpenCodeUpdate(update: AcpUpdate): AcpUpdate {
 
 const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderPolicy>> = {
   opencode: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, normalizeUpdate: normalizeOpenCodeUpdate },
-  agy: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, isTransformedPromptEcho: isAgyTransformedPromptEcho },
-  claude: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, normalizeUpdate: normalizeAirUpdate, terminalOutputReplaces: true },
+  agy: {
+    ...DEFAULT_ACP_SESSION_PROVIDER_POLICY,
+    isTransformedPromptEcho: isAgyTransformedPromptEcho,
+    backgroundReplyEndsWithUsage: true,
+    cancelStopsDetachedCommands: true,
+    hasPendingWake: hasAgyPendingWake,
+    commandOwnership: entry => entry._meta?.is_mcp_tool_call === true ? null
+      : entry.kind === 'execute' && dataRecord(entry.rawInput)?.IsDaemon === true ? 'detached' : commandOwnership(entry),
+  },
+  qwen: {
+    ...DEFAULT_ACP_SESSION_PROVIDER_POLICY,
+    backgroundTurnRequest: '_qwencode/start_turn',
+    backgroundNotificationId: update => {
+      const meta = update._meta;
+      if (update.sessionUpdate !== 'agent_message_chunk' || meta?.source !== 'background_notification'
+        || meta.qwenDiscreteMessage !== true) return null;
+      const task = dataRecord(meta.backgroundTask);
+      return typeof task?.taskId === 'string' && task.taskId.length > 0 && task.taskId.length <= 256
+        && ['agent', 'monitor', 'shell'].includes(String(task.kind)) ? task.taskId : null;
+    },
+  },
+  claude: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, asyncTaskEvents: true, normalizeUpdate: normalizeAirUpdate, terminalOutputReplaces: true },
   codex: {
+    asyncTaskEvents: true,
+    commandOwnership,
     terminalOutputReplaces: false,
     contextCompactionText: content => isCodexContextCompactionMessage(contentText(content)),
     isInternalEntry: isCodexInternalEntry,

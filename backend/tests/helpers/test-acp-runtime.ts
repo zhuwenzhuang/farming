@@ -42,6 +42,7 @@ function createTestAcpRuntime(overrides: Record<string, unknown> = {}) {
     killTerminal: async () => unavailable('killTerminal'),
     inputTerminal: async () => unavailable('inputTerminal'),
     resizeTerminal: async () => unavailable('resizeTerminal'),
+    cancelBackgroundTask: async () => unavailable('cancelBackgroundTask'),
     cancelSubagent: async () => unavailable('cancelSubagent'),
     decidePatch: async () => unavailable('decidePatch'),
     transcriptSettled: () => true,

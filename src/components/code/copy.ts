@@ -98,6 +98,10 @@ export interface CodeCopy {
   agentTranscriptUsageLimit: string
   agentTranscriptUsageLimitHelp: string
   agentTranscriptProcess: string
+  backgroundTaskDetails: string
+  stopBackgroundTask: (name: string) => string
+  detachedCommandActivity: (count: number) => string
+  backgroundCommandActivity: (count: number) => string
   agentTranscriptWorking: string
   agentTranscriptLastActivity: (title: string) => string
   agentTranscriptThinking: string
@@ -908,6 +912,10 @@ const EN_COPY: CodeCopy = {
   agentTranscriptUsageLimit: 'Usage limit reached',
   agentTranscriptUsageLimitHelp: 'Check the account used by this Agent and its available usage or credits. Other Agents using the same account may also be affected. Follow the provider’s reset time or account instructions below before continuing.',
   agentTranscriptProcess: 'Process',
+  backgroundTaskDetails: 'Background task details',
+  stopBackgroundTask: name => `Stop ${name}`,
+  detachedCommandActivity: count => `${count} independent background task${count === 1 ? '' : 's'} running`,
+  backgroundCommandActivity: count => count ? `Waiting for ${count} background command${count === 1 ? '' : 's'}` : 'Waiting for the agent’s follow-up',
   agentTranscriptWorking: 'Processing',
   agentTranscriptLastActivity: title => `Last activity: ${title}`,
   agentTranscriptThinking: 'Thinking',
@@ -1757,6 +1765,10 @@ const ZH_COPY: CodeCopy = {
   agentTranscriptUsageLimit: '使用额度已用尽',
   agentTranscriptUsageLimitHelp: '请检查此 Agent 实际使用的账号及其额度或余额。同一账号下的其他 Agent 也可能受影响。请按下方服务商提供的重置时间或账号说明处理后，再继续任务。',
   agentTranscriptProcess: '执行过程',
+  backgroundTaskDetails: '后台任务详情',
+  stopBackgroundTask: name => `停止 ${name}`,
+  detachedCommandActivity: count => `${count} 个独立后台任务运行中`,
+  backgroundCommandActivity: count => count ? `等待 ${count} 个后台命令` : '等待 Agent 继续回复',
   agentTranscriptWorking: '处理中',
   agentTranscriptLastActivity: title => `最近活动：${title}`,
   agentTranscriptThinking: '思考中',

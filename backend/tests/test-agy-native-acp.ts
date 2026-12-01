@@ -1,3 +1,4 @@
+import { isChatTurnState } from '../../shared/chat-turn-state.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -61,9 +62,49 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
    const id='permission-'+req.id; permissions.set(id,{promptId:req.id,sessionId:p.sessionId});
    send({id,method:'session/request_permission',params:{sessionId:p.sessionId,toolCall:{toolCallId:id,title:'Write isolated proof',kind:'execute',status:'pending'},options:[{optionId:'always',name:'Always',kind:'allow_always'},{optionId:'once',name:'Once',kind:'allow_once'},{optionId:'deny',name:'Deny',kind:'reject_once'}]}});return;
   }
+  if(p.prompt[0].text==='fast background') {
+   const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
+   const inbox=path.join(home,'brain',p.sessionId,'.system_generated','messages');
+   fs.mkdirSync(inbox,{recursive:true});
+   fs.writeFileSync(path.join(inbox,'result.json'),JSON.stringify({id:'result',priority:'MESSAGE_PRIORITY_HIGH'}));
+   update({sessionUpdate:'tool_call',toolCallId:'fast',kind:'execute',title:'Build',status:'in_progress'});
+   update({sessionUpdate:'tool_call_update',toolCallId:'fast',status:'completed'});
+   send({id:req.id,result:{stopReason:'end_turn'}});
+   const timer=setInterval(()=>{
+    if(!fs.existsSync(path.join(home,'read-result'))) return;
+    clearInterval(timer);
+    fs.writeFileSync(path.join(inbox,'read.json'),JSON.stringify({result:true}));
+    update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Read build result'}});
+    update({sessionUpdate:'usage_update',used:120,size:1000});
+   },10);
+   return;
+  }
+  if(p.prompt[0].text==='background') {
+   const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
+   const command = (id, daemon) => update({sessionUpdate:'tool_call',toolCallId:id,title:'Run command',kind:'execute',
+     status:'in_progress',rawInput:{CommandLine:'make test',WaitMsBeforeAsync:10,IsDaemon:daemon}});
+   command('build',false); command('tests',false); command('server',true);
+   send({id:req.id,result:{stopReason:'end_turn'}});
+   const flags=['build','tests','reply'];
+   const tick=setInterval(()=>{
+    const flag=flags[0]; if(!fs.existsSync(path.join(home,flag))) return;
+    flags.shift();
+    if(flag==='reply') {
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Tests finished'}});
+     update({sessionUpdate:'usage_update',used:120,size:1000});
+     clearInterval(tick);
+    } else {
+     update({sessionUpdate:'tool_call_update',toolCallId:flag,status:'completed'});
+     update({sessionUpdate:'usage_update',used:100,size:1000});
+    }
+   },10);
+   return;
+  }
   if(p.prompt[0].text==='wait') {pending.set(p.sessionId,req.id);send({method:'session/update',params:{sessionId:p.sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'waiting'}}}});return;}
   send({method:'session/update',params:{sessionId:p.sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'native '+sessions.get(p.sessionId).model}}}});result={stopReason:'end_turn'};
- } else if(req.method==='session/cancel') {const id=pending.get(p.sessionId);if(id)send({id,result:{stopReason:'cancelled'}});pending.delete(p.sessionId);}
+ } else if(req.method==='session/cancel') {
+  if (fs.existsSync(path.join(home,'reply'))) send({method:'session/update',params:{sessionId:p.sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'server',status:'failed'}}});
+  const id=pending.get(p.sessionId);if(id)send({id,result:{stopReason:'cancelled'}});pending.delete(p.sessionId);}
  else if(req.method==='session/close') sessions.delete(p.sessionId);
  if(req.id!==undefined)send({id:req.id,result});
 });
@@ -99,6 +140,30 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
         await new Promise(resolve => setTimeout(resolve, 10));
       }
     };
+    const settlements: string[] = [];
+    const background = runtime.prompt('agy-0', [{ type: 'text', text: 'background' }], {
+      onTurnSettled: result => { settlements.push(result.stopReason); },
+    });
+    for (const [count, flag] of [[2, 'build'], [1, 'tests'], [0, 'reply']] as const) {
+      await waitFor(() => {
+        const turn = runtime.getSession('agy-0').chatTurn;
+        return isChatTurnState(turn) && turn.backgroundCommands === count;
+      });
+      assert.equal(runtime.getSession('agy-0').state, 'working');
+      assert.equal(runtime.getSession('agy-1').state, 'idle');
+      assert.deepEqual(settlements, [], 'an intermediate reply must not notify completion');
+      fs.writeFileSync(path.join(homes[0], flag), '');
+    }
+    await background;
+    assert.deepEqual(settlements, ['end_turn']);
+    assert.equal(runtime.getSession('agy-0').state, 'idle');
+    const fast = runtime.prompt('agy-0', [{type: 'text', text: 'fast background'}]);
+    await waitFor(() => {
+      const turn = runtime.getSession('agy-0').chatTurn;
+      return isChatTurnState(turn) && turn.status === 'active' && turn.backgroundCommands === 0;
+    });
+    fs.writeFileSync(path.join(homes[0], 'read-result'), '');
+    await fast;
     const permissionResult = () => JSON.parse(fs.readFileSync(path.join(homes[0], sessions[0].sessionId + '.permission'), 'utf8'));
     await runtime.prompt('agy-0', [{ type: 'text', text: 'permission' }]);
     assert.equal(permissionResult().outcome.optionId, 'once', 'full access must never persist allow_always rules');

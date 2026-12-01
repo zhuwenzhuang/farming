@@ -37,6 +37,62 @@ export function isSafeAgyConversationId(value: unknown): value is string {
   return typeof value === 'string' && SAFE_CONVERSATION_ID_RE.test(value.trim());
 }
 
+// An ACP command may finish before end_turn, with its result still queued
+// for the planner. Only the owning profile's native inbox records prove this.
+export async function hasAgyPendingWake(home: string, sessionId: string): Promise<boolean> {
+  if (!home || !isSafeAgyConversationId(sessionId)) return false;
+  try {
+    const root = await fs.promises.realpath(home);
+    const directory = path.join(root, 'brain', sessionId, '.system_generated');
+    const read = async (file: string, tail = false) => {
+      if (await fs.promises.realpath(file) !== file) return '';
+      const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile() || !tail && stat.size > 64 * 1024) return '';
+        const size = Math.min(64 * 1024, stat.size);
+        const buffer = Buffer.alloc(size);
+        const { bytesRead } = await handle.read(buffer, 0, size, stat.size - size);
+        return buffer.toString('utf8', 0, bytesRead);
+      } finally { await handle.close(); }
+    };
+    const log = path.join(directory, 'logs', 'transcript.jsonl');
+    const nativeLog = await read(log, true).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    const last = nativeLog.trimEnd().split('\n').at(-1);
+    if (last) {
+      const step = JSON.parse(last);
+      if (step.type === 'SYSTEM_MESSAGE' && typeof step.content === 'string'
+        && step.content.includes('MESSAGE_PRIORITY_HIGH')) return true;
+    }
+    const inbox = path.join(directory, 'messages');
+    if (await fs.promises.realpath(inbox) !== inbox) return false;
+    const receiptFile = path.join(inbox, 'read.json');
+    const receipts = JSON.parse(await read(receiptFile).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return '{}';
+      throw error;
+    }));
+    const entries = await fs.promises.opendir(inbox);
+    let examined = 0;
+    let unread = 0;
+    for await (const entry of entries) {
+      if (++examined > 8192) throw new Error('Inbox is too large to verify');
+      if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name === 'read.json') continue;
+      const id = entry.name.slice(0, -5);
+      if (receipts[id] === true) continue;
+      if (++unread > 256) throw new Error('Unread inbox is too large to verify');
+      const message = JSON.parse(await read(path.join(inbox, entry.name)));
+      if (message.priority === 'MESSAGE_PRIORITY_HIGH' && receipts[message.id || id] !== true) return true;
+    }
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw new Error('Could not confirm the Antigravity background notification state', { cause: error });
+  }
+}
+
 function encodeVarint(value: number): Buffer {
   const bytes: number[] = [];
   let n = value >>> 0;

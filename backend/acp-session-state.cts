@@ -774,7 +774,7 @@ class AcpSessionState {
     return true;
   }
 
-  completePrompt(stopReason = 'end_turn'): void {
+  completePrompt(stopReason = 'end_turn', independent?: ReadonlyMap<string, AcpEntry>): void {
     const interrupted = ['cancelled', 'canceled', 'stopped', 'error', 'failed', 'cancel_error'].includes(stopReason);
     const policy = acpSessionProviderPolicy(this.provider);
     const start = this.entries.findLastIndex(entry => policy.transcriptTurnStart(entry));
@@ -787,7 +787,7 @@ class AcpSessionState {
     if (interrupted) {
       for (const entry of this.entries.slice(Math.max(0, start))) {
         if ((entry.type === 'tool' || entry.type === 'compaction')
-          && entry._meta?.farming?.nativeSubagent !== true
+          && entry._meta?.farming?.nativeSubagent !== true && !independent?.has(String(entry.id))
           && ['pending', 'in_progress'].includes(String(entry.status))) {
           entry.status = ['error', 'failed', 'cancel_error'].includes(stopReason) ? 'failed' : 'cancelled';
           if (entry._meta?.contextCompaction) entry.title = 'Context compaction interrupted';

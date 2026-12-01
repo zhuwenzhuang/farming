@@ -6,6 +6,10 @@ ACP is Farming's structured Chat boundary. The backend owns execution, session
 identity, ordered conversation state and recovery. Browsers display that state;
 terminal text, assistant prose and cached UI state cannot establish runtime truth.
 
+Background tasks and the foreground turn have independent lifetimes. When a live ACP execute tool outlasts its prompt, the Runtime Host waits for commands owned by that turn. Explicitly independent commands and native child sessions retain their own state. Chat, the Agent row and completion notifications use the same backend turn boundary. History replay supplies presentation data. Only the current session can establish live work.
+
+Antigravity can return `end_turn` while it still awaits a command or processes the result. The Host checks for pending wakes in that session after the last command and reply, and reports an unconfirmed outcome after prolonged silence. Chat lists independent tasks and offers an individual Stop when the provider supports it. The Host confirms the exact task has exited before acknowledging Stop. Native Claude and Codex asynchronous tasks update by task ID. Autonomous turns reported by Pi and Qwen belong to their originating session. Qwen versions that omit the turn ID can close only a reply opened by a structured background notification in that session. Mid-turn input follows the native steering capability. Explicit Stop, process exit and a silent timeout have separate outcomes.
+
 ## Upstream Integration References
 
 Use these primary sources when adding or reviewing a provider integration. Check

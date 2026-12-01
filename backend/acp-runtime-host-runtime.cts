@@ -141,6 +141,8 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
       interruptedAgentIds.push(agentId);
       const interrupted: UnknownRecord = {
         ...previous,
+        detachedCommands: 0,
+        detachedTasks: [],
         chatTurn: interruptChatTurn(previous.chatTurn, 'Chat runtime was lost; the turn outcome could not be confirmed'),
         state: 'error',
         error: hostReplaced
@@ -655,6 +657,10 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
 
   resizeTerminal(agentId: string, terminalId: string, cols: number, rows: number): unknown {
     return this.client.request('resizeTerminal', { agentId, terminalId, cols, rows });
+  }
+
+  cancelBackgroundTask(agentId: string, taskId: string, expectedEpoch: string): Promise<unknown> {
+    return this.client.request('cancelBackgroundTask', { agentId, taskId, expectedEpoch });
   }
 
   cancelSubagent(agentId: string, sessionId: string): Promise<unknown> {

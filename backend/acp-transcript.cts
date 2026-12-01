@@ -759,6 +759,8 @@ function acpTranscriptToolEntry(entry: DataRecord, options: TranscriptOptions = 
     explicitOutputMedia: explicitOutputMediaTool(entry),
     internal: entry.internal === true,
     ...(entry.internalScope === 'turn' ? { internalScope: 'turn' } : {}),
+    ...(entry.id === 'air-task:' + dataRecord(entry.rawInput).asyncTaskId && dataRecord(entry.rawInput).showInTranscript === false
+      ? { internalScope: 'entry' } : {}),
   };
 }
 
