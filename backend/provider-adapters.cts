@@ -113,6 +113,7 @@ interface ProviderAcpLaunchOptions {
 interface ProviderAcpLaunch {
   command: string;
   args: string[];
+  cwd?: string;
 }
 
 interface ProviderAcpPromptSuggestion {
@@ -1052,7 +1053,8 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
       },
       launch: options => ({
         command: options.executable || 'opencode',
-        args: ['acp', '--cwd', path.resolve(options.projectWorkspace || options.cwd || process.cwd())],
+        args: ['acp'],
+        cwd: path.resolve(options.projectWorkspace || options.cwd || process.cwd()),
       }),
     },
     usage: {

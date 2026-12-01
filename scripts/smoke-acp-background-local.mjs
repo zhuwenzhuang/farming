@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Run after preparing the ACP vendor. Requires the Pi, Qwen and OpenCode CLIs
 // on PATH. Pass provider names to exercise a subset. Model traffic is loopback.
+// Pass opencode-child to test OpenCode 2 child interactions. FARMING_OPENCODE_BIN
+// can select an existing OpenCode binary for either OpenCode scenario.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -14,9 +16,10 @@ const require = createRequire(import.meta.url);
 const { AcpRuntime } = require('../backend/acp-runtime.cjs');
 const { getProviderAdapter } = require('../backend/provider-adapters.cjs');
 const supported = ['pi', 'qwen', 'opencode'];
+const selectable = [...supported, 'opencode-child'];
 const requested = process.argv.slice(2);
 const providers = requested.length ? [...new Set(requested)] : supported;
-assert(providers.every(provider => supported.includes(provider)), `Choose from ${supported.join(', ')}`);
+assert(providers.every(provider => selectable.includes(provider)), `Choose from ${selectable.join(', ')}`);
 const model = 'farming-smoke-local';
 const dummyKey = 'local-fixture';
 const filename = 'background-proof.txt';
@@ -43,11 +46,47 @@ function configure(provider, providerHome, baseURL, env) {
     env.FARMING_SMOKE_DUMMY_KEY = dummyKey;
     write('settings.json', { $version: 4, security: { auth: { selectedType: 'openai' } }, model: { name: model },
       modelProviders: { openai: [{ id: model, baseUrl: baseURL, envKey: 'FARMING_SMOKE_DUMMY_KEY', generationConfig: { maxRetries: 0 } }] } });
+  } else if (provider === 'opencode-child') {
+    write('opencode.json', { update: 'disable', model: `farming/${model}`, permission: { '*': 'allow' },
+      experimental: { subagent_depth: 3 },
+      providers: { farming: { name: 'Farming fixture', package: 'aisdk:@ai-sdk/openai-compatible',
+        settings: { baseURL, apiKey: dummyKey }, models: { [model]: { name: model,
+          capabilities: { tools: true, input: ['text'], output: ['text'] },
+          limit: { context: 32000, output: 128 } } } } } });
   } else {
     write('opencode.json', { model: `farming/${model}`, enabled_providers: ['farming'], permission: 'allow',
       provider: { farming: { npm: '@ai-sdk/openai-compatible', options: { baseURL, apiKey: dummyKey },
         models: { [model]: { name: model, tool_call: true, limit: { context: 32000, output: 128 } } } } } });
   }
+}
+
+const rootPrompt = 'FARMING_OPENCODE_ROOT';
+const middlePrompt = 'FARMING_OPENCODE_MIDDLE';
+const leafPrompt = 'FARMING_OPENCODE_LEAF';
+
+async function childCompletion(prompt, tools, scenario) {
+  const users = JSON.stringify(prompt.messages.filter(message => message.role === 'user'));
+  const group = [leafPrompt, middlePrompt, rootPrompt].find(marker => users.includes(marker));
+  if (!group || !tools.length) return { text: 'Nested smoke' };
+  const step = scenario.calls.get(group) || 0;
+  scenario.calls.set(group, step + 1);
+  if (group === rootPrompt) {
+    if (step === 0) return { tool: 'subagent', args: { agent: 'general', description: 'Middle smoke work', prompt: middlePrompt } };
+    await scenario.finishRoot.promise;
+    return { text: 'ROOT_OK' };
+  }
+  if (group === middlePrompt) {
+    if (step === 0) return { tool: 'subagent', args: { agent: 'general', description: 'Leaf smoke work', prompt: leafPrompt, background: true } };
+    return { text: 'MIDDLE_OK' };
+  }
+  if (step === 0) {
+    await scenario.askLeaf.promise;
+    return { tool: 'question', args: { questions: [{ question: 'Which color?', header: 'Color', custom: false,
+      options: [{ label: 'Red', description: 'Use red' }, { label: 'Blue', description: 'Use blue' }] }] } };
+  }
+  assert(JSON.stringify(prompt.messages.filter(message => message.role === 'tool')).includes('Red'),
+    'OpenCode did not deliver the answer to the leaf model');
+  return { text: 'LEAF_RECEIVED_RED' };
 }
 
 const server = http.createServer(async (request, response) => {
@@ -79,7 +118,14 @@ const server = http.createServer(async (request, response) => {
     const lastUser = prompt.messages.findLast(message => message.role === 'user');
     const qwenChild = provider === 'qwen' && JSON.stringify(lastUser).includes('FARMING_CHILD_PROOF');
     let functionCall;
-    if (provider === 'qwen' && !fixture.startedChild) {
+    let text = 'DONE';
+    if (fixture.child) {
+      const next = await childCompletion(prompt, tools, fixture.child);
+      if (next.tool) {
+        assert(tools.includes(next.tool), `OpenCode did not offer ${next.tool}`);
+        functionCall = { name: next.tool, arguments: JSON.stringify(next.args) };
+      } else text = next.text;
+    } else if (provider === 'qwen' && !fixture.startedChild) {
       assert(tools.includes('agent'), 'Qwen did not offer its background agent tool');
       fixture.startedChild = true;
       functionCall = { name: 'agent', arguments: JSON.stringify({ description: 'Write isolated proof',
@@ -96,7 +142,7 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const send = value => response.write(`data: ${JSON.stringify({ ...completion, object: 'chat.completion.chunk', ...value })}\n\n`);
     const delta = functionCall ? { tool_calls: [{ index: 0, type: 'function', id: `call_${fixture.requests}`, function: functionCall }] }
-      : { content: 'DONE' };
+      : { content: text };
     send({ choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] });
     send({ choices: [{ index: 0, delta: {}, finish_reason: functionCall ? 'tool_calls' : 'stop' }] });
     send({ choices: [], usage });
@@ -107,16 +153,86 @@ const server = http.createServer(async (request, response) => {
   }
 });
 
-async function verify(provider, port) {
-  const adapter = getProviderAdapter(provider);
-  const home = path.join(root, provider, 'home');
+async function waitFor(read, label) {
+  const deadline = Date.now() + 15000;
+  do {
+    const value = read();
+    if (value) return value;
+    await delay(25);
+  } while (Date.now() < deadline);
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+async function verifyChild(runtime, agentId, fixture, earlyQuestion) {
+  const read = () => runtime.getSession(agentId);
+  assert.match(read().agentInfo.version, /^2\./, 'The child smoke requires OpenCode 2');
+  const result = runtime.prompt(agentId, [{ type: 'text', text: rootPrompt }]);
+  void result.catch(() => {});
+  if (!earlyQuestion) {
+    await waitFor(() => read().chatTurn?.status === 'completed', 'root completion');
+    fixture.child.askLeaf.resolve();
+  }
+  const question = await waitFor(() => read().pendingElicitation, 'nested OpenCode question');
+  assert.match(question.message, /^Leaf smoke work:/);
+  assert.equal(question.sessionId, read().sessionId);
+  if (earlyQuestion) {
+    fixture.child.finishRoot.resolve();
+    await waitFor(() => JSON.stringify(read().entries).includes('ROOT_OK'), 'root final message');
+    await delay(200);
+    assert.equal(read().chatTurn.status, 'active', 'OpenCode ACP holds its root request for a question already queued');
+  } else assert.equal(read().chatTurn.status, 'completed');
+  runtime.respondElicitation(agentId, question.requestId, 'accept', { q0: 'Red' });
+  await waitFor(() => read().chatTurn?.status === 'completed', 'root turn after the answer');
+  assert.equal((await result).stopReason, 'end_turn');
+  const [middle] = (await runtime.listSubagents(agentId)).children;
+  assert(middle, 'OpenCode did not announce the middle session');
+  const leafId = await waitFor(() => runtime.getSubagentTranscriptSession(agentId, middle.sessionId)?.entries
+    .find(entry => entry._meta?.subagent_session_info?.session_id)?._meta.subagent_session_info.session_id,
+  'the middle session linking to the leaf');
+  await waitFor(() => JSON.stringify(runtime.getSubagentTranscriptSession(agentId, leafId)).includes('LEAF_RECEIVED_RED'),
+    'the leaf model receiving the answer');
+  assert(!JSON.stringify(read().entries).includes('LEAF_RECEIVED_RED'));
+  assert.equal(read().entries.find(entry => entry.id === question.requestId)?.status, 'answered');
+  console.log(JSON.stringify({ provider: 'opencode', version: read().agentInfo.version,
+    questionTiming: earlyQuestion ? 'before-root-completion' : 'after-root-completion', nestedAnswer: true }));
+}
+
+async function verifyOpenCodeWorkspaces(runtime, options, fixtureDir) {
+  const sibling = path.join(options.projectWorkspace, 'sibling-checkout');
+  const otherProject = path.join(fixtureDir, 'other-project');
+  const otherCheckout = path.join(otherProject, 'checkout');
+  fs.mkdirSync(sibling);
+  fs.mkdirSync(otherCheckout, { recursive: true });
+  const siblingId = `${options.agentId}-sibling`;
+  const otherId = `${options.agentId}-other`;
+  await runtime.prepareAgent({ ...options, agentId: siblingId, cwd: sibling });
+  await runtime.prepareAgent({ ...options, agentId: otherId, cwd: otherCheckout, projectWorkspace: otherProject });
+  const pid = agentId => runtime.bindings.get(agentId).child.pid;
+  assert.equal(pid(siblingId), pid(options.agentId), 'OpenCode shares one ACP process for checkouts of the same Project');
+  assert.notEqual(pid(otherId), pid(options.agentId), 'another Project must use its own ACP process');
+  for (const [agentId, cwd] of [[options.agentId, options.cwd], [siblingId, sibling], [otherId, otherCheckout]]) {
+    assert.equal(runtime.getSessionRequestOptions(agentId).cwd, cwd);
+  }
+}
+
+async function verify(provider, port, earlyQuestion = false) {
+  const childSmoke = provider === 'opencode-child';
+  const adapter = getProviderAdapter(childSmoke ? 'opencode' : provider);
+  const fixtureDir = path.join(root, earlyQuestion ? `${provider}-early` : provider);
+  const home = path.join(fixtureDir, 'home');
   const providerHome = path.join(home, adapter.usage.defaultHomeDirectory);
-  const configDir = path.join(root, provider, 'config');
-  const cwd = path.join(root, provider, 'workspace');
+  const configDir = path.join(fixtureDir, 'config');
+  const projectWorkspace = path.join(fixtureDir, 'workspace');
+  const cwd = adapter.id === 'opencode' ? path.join(projectWorkspace, 'checkout') : projectWorkspace;
   for (const dir of [providerHome, configDir, cwd]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const proof = path.join(cwd, filename);
   const marker = randomUUID();
   const fixture = { requests: 0, command: `sleep 2; printf '%s' '${marker}' > ${filename}` };
+  if (childSmoke) {
+    fixture.child = { calls: new Map(), finishRoot: Promise.withResolvers(), askLeaf: Promise.withResolvers() };
+    if (earlyQuestion) fixture.child.askLeaf.resolve();
+    else fixture.child.finishRoot.resolve();
+  }
   fixtures.set(provider, fixture);
   const env = { PATH: process.env.PATH, HOME: home, TMPDIR: path.dirname(home), NO_COLOR: '1',
     XDG_DATA_HOME: path.join(home, 'xdg-data'), XDG_CONFIG_HOME: path.join(home, 'xdg-config'),
@@ -127,9 +243,16 @@ async function verify(provider, port) {
   const runtime = new AcpRuntime({ initializeTimeoutMs: 15000, sessionSetupTimeoutMs: 15000, requestTimeoutMs: 15000 });
   let timeout;
   try {
-    const prepared = await runtime.prepareAgent({ agentId: provider, provider, executable: adapter.executable, configDir,
-      projectWorkspace: cwd, cwd, providerHomePath: providerHome, approvalMode: 'full', env });
+    const executable = adapter.id === 'opencode' ? process.env.FARMING_OPENCODE_BIN || adapter.executable : adapter.executable;
+    const options = { agentId: provider, provider: adapter.id, executable, configDir,
+      projectWorkspace, cwd, providerHomePath: providerHome, approvalMode: 'full', env };
+    const prepared = await runtime.prepareAgent(options);
     assert(prepared.sessionId, `${provider} did not open the isolated session`);
+    if (adapter.id === 'opencode') await verifyOpenCodeWorkspaces(runtime, options, fixtureDir);
+    if (childSmoke) {
+      await verifyChild(runtime, provider, fixture, earlyQuestion);
+      return;
+    }
     let activeBeforeProof = false;
     let autonomousTurn = false;
     let idleBeforeProof = false;
@@ -155,6 +278,8 @@ async function verify(provider, port) {
     else assert(autonomousTurn, `${provider} did not report its autonomous turn after foreground idle`);
     console.log(JSON.stringify({ provider, upstream: 'loopback model fixture', autonomousTurn, fileProof: true }));
   } finally {
+    fixture.child?.askLeaf.resolve();
+    fixture.child?.finishRoot.resolve();
     clearTimeout(timeout);
     await runtime.dispose();
   }
@@ -162,7 +287,10 @@ async function verify(provider, port) {
 
 try {
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-  const results = await Promise.allSettled(providers.map(provider => verify(provider, server.address().port)));
+  const results = await Promise.allSettled(providers.map(async provider => {
+    await verify(provider, server.address().port);
+    if (provider === 'opencode-child') await verify(provider, server.address().port, true);
+  }));
   const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
   if (failures.length) throw new AggregateError(failures, 'ACP background smoke failed');
 } finally {

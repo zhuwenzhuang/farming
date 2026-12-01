@@ -272,7 +272,9 @@ provider supplies verified lineage or an exact child tool reference. A form that
 only identifies the root is displayed there. A tool result can link to a child
 transcript when its reported child belongs to the tool's session. Child observations
 grant no control or history capabilities. OpenCode's legacy ACP peers can ignore
-the client extension and continue using the existing protocol.
+the client extension and continue using the existing protocol. OpenCode starts
+its ACP process in the Project directory and receives each Session's working
+directory through ACP.
 
 Goal metadata is provider-owned and read-only. Omission preserves it; explicit
 null clears it; invalid data cannot erase valid state. Completion retains one

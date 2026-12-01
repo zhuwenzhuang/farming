@@ -429,7 +429,7 @@ function run() {
       cwd: '/tmp/worktree',
       projectWorkspace: '/tmp/project',
     }),
-    { command: '/bin/opencode', args: ['acp', '--cwd', '/tmp/project'] },
+    { command: '/bin/opencode', args: ['acp'], cwd: '/tmp/project' },
   );
   const codexFresh = getProviderAdapter('codex').planSession([], ['--model', 'gpt-5.5']);
   assert.strictEqual(codexFresh.precreate, undefined);

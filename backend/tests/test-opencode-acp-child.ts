@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { AcpRuntime } from '../acp-runtime.cts';
+import { AcpRuntime, resolveAcpLaunch } from '../acp-runtime.cts';
 
 async function until<T>(read: () => T | undefined | null | false, label: string): Promise<T> {
   const deadline = Date.now() + 5000;
@@ -26,21 +26,30 @@ function pendingInteraction(value: unknown) {
 }
 
 async function run(projected: boolean) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-opencode-acp-child-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'farming-opencode-acp-child-')));
+  const workspace = path.join(root, 'worktree');
+  const otherWorkspace = path.join(root, 'other-worktree');
+  const otherProject = path.join(root, 'other-project');
+  for (const directory of [workspace, otherWorkspace, path.join(otherProject, 'worktree')]) fs.mkdirSync(directory, { recursive: true });
   const runtime = new AcpRuntime({
     requestTimeoutMs: 5000,
-    resolveLaunch: () => ({
-      command: process.execPath,
-      args: ['--import', path.resolve('node_modules/tsx/dist/loader.mjs'), path.join(__dirname, 'fixtures/opencode-child-acp.mts')],
-      version: 'opencode-acp-child-fixture',
-    }),
+    resolveLaunch: (provider, options) => {
+      const launch = resolveAcpLaunch(provider, options);
+      return { ...launch, command: process.execPath,
+        args: ['--import', path.resolve('node_modules/tsx/dist/loader.mjs'), path.join(__dirname, 'fixtures/opencode-child-acp.mts'), ...launch.args],
+        version: 'opencode-acp-child-fixture' };
+    },
   });
   try {
-    const prepare = (agentId: string) => runtime.prepareAgent({ agentId, provider: 'opencode', cwd: root,
-      providerHomePath: root, env: { ...process.env, FARMING_TEST_OPENCODE_PROJECT_CHILD: projected ? '1' : '0' } });
-    const parent = await prepare('parent');
-    const other = await prepare('other');
+    const prepare = (agentId: string, cwd: string, projectWorkspace: string) => runtime.prepareAgent({ agentId, provider: 'opencode', cwd,
+      projectWorkspace, providerHomePath: root, env: { ...process.env,
+        FARMING_TEST_PROJECT_CWD: projectWorkspace,
+        FARMING_TEST_OPENCODE_PROJECT_CHILD: projected ? '1' : '0' } });
+    const parent = await prepare('parent', workspace, root);
+    const other = await prepare('other', otherWorkspace, root);
+    const inOtherProject = await prepare('other-project', path.join(otherProject, 'worktree'), otherProject);
     assert.notEqual(parent.sessionId, other.sessionId);
+    assert(inOtherProject.sessionId.startsWith('other-project-root-1'), 'another Project has its own OpenCode process');
     const read = () => runtime.getSession('parent');
     const turnStatus = () => {
       const turn = read().chatTurn;

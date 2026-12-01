@@ -251,7 +251,7 @@ interface AcpConfigOverrideWarning {
   configId: string;
   message: string;
 }
-interface AcpLaunch { command: string; args: string[]; version?: string }
+interface AcpLaunch { command: string; args: string[]; cwd?: string; version?: string }
 interface AcpSessionRequestOptions extends UnknownRecord {
   cwd: string; additionalDirectories: string[]; mcpServers: UnknownRecord[];
 }
@@ -1366,6 +1366,7 @@ class AcpRuntime extends EventEmitter {
               binding.projectPath,
               binding.launch.command,
               binding.launch.args,
+              ...(binding.launch.cwd ? [binding.launch.cwd] : []),
               binding.launch.version || '',
             ]
           : [`agent:${binding.agentId}`]),
@@ -1441,7 +1442,7 @@ class AcpRuntime extends EventEmitter {
           }
         : runtime.launch;
       const child = this.spawn(gatedLaunch.command, gatedLaunch.args, {
-        cwd: binding.cwd,
+        cwd: runtime.launch.cwd || binding.cwd,
         env: runtime.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: runtime.ownsProcessGroup,

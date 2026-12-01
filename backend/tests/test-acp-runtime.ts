@@ -1056,7 +1056,8 @@ async function run() {
   }
   assert.deepStrictEqual(resolveAcpLaunch('opencode', { cwd: '/tmp/demo', executable: '/bin/opencode' }), {
     command: '/bin/opencode',
-    args: ['acp', '--cwd', '/tmp/demo'],
+    args: ['acp'],
+    cwd: '/tmp/demo',
     version: 'native',
   });
   assert.deepStrictEqual(resolveAcpLaunch('qoder', { executable: '/bin/qodercli' }), {

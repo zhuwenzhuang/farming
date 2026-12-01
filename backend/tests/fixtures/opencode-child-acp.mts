@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 
+assert.deepEqual(process.argv.slice(2), ['acp']);
+assert.equal(process.cwd(), process.env.FARMING_TEST_PROJECT_CWD);
 const projected = process.env.FARMING_TEST_OPENCODE_PROJECT_CHILD === '1';
 const input = createInterface({ input: process.stdin });
 const send = (value: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...value })}\n`);
@@ -83,7 +86,8 @@ for await (const line of input) {
       answer(id, { protocolVersion: 1, agentInfo: { name: 'OpenCode', version: 'fixture' }, agentCapabilities: {}, authMethods: [] });
       break;
     case 'session/new':
-      answer(id, { sessionId: `root-${++sessionCount}` });
+      assert.equal(params.cwd, path.join(process.env.FARMING_TEST_PROJECT_CWD || '', sessionCount === 0 ? 'worktree' : 'other-worktree'));
+      answer(id, { sessionId: `${path.basename(process.cwd())}-root-${++sessionCount}` });
       break;
     case 'session/prompt':
       if (params.prompt[0].text === 'Start nested background work') {
