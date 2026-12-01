@@ -530,6 +530,12 @@ class AcpClientTerminalManager {
     return {};
   }
 
+  isLiveOwnedTerminal(binding: AcpClientBinding, terminalId: string): boolean {
+    const record = this.terminals.get(terminalId);
+    return Boolean(record && record.agentId === binding.agentId && record.sessionId === binding.sessionId
+      && !record.released && !record.exitStatus);
+  }
+
   display(terminalId: unknown): TerminalDisplay | null {
     const record = this.terminals.get(String(terminalId || ''));
     if (!record) return null;

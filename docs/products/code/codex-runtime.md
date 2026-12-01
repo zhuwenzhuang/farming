@@ -39,6 +39,8 @@ The shared ACP contract owns saved configuration restoration and failure rollbac
 When switching from live Chat to Terminal, the target Codex CLI receives the
 active Session's confirmed model, reasoning effort and speed as launch overrides.
 
+On Chat recovery the adapter includes the saved model in the native thread resume request when it is still in the provider catalog. Unavailable saved choices follow the usual configuration recovery path.
+
 Releasing a shared Codex Session requires exact `thread/closed` acknowledgement
 or explicit `notLoaded`; unsubscribe acceptance alone does not release its writer.
 Failure, disconnect or timeout blocks replacement while unrelated Sessions remain live.

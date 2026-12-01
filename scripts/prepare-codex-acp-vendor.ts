@@ -14,7 +14,7 @@ import { integrateCodexQuestions } from './vendor/codex-question-integration';
 const projectRoot = path.join(__dirname, '..');
 const expectedVersion = '2.12.1';
 const expectedUpstreamSha256 = 'df41d2b8fc9d1247c035adcaf73d639c610b579ed84dbe5e6e98f51cc2940827';
-const expectedBundleSha256 = 'acd8e8e81e3fbbfd9883073a0eb5f7cfe03734a4e2e498a3307b6d5b3f8957cf';
+const expectedBundleSha256 = '26e7552373769b9af34fed8a0cdd528ee6c60da336bbd505ea16d675782ac5c9';
 const expectedPatchedSha256 = 'b80e7ee676ecbfe2614ffe6da3f6dfbbb689de5c31e4392bbe6c45336682a705';
 const packageRoot = path.dirname(require.resolve('@agentclientprotocol/codex-acp/package.json'));
 const packageJsonPath = path.join(packageRoot, 'package.json');

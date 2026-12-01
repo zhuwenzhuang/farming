@@ -147,6 +147,7 @@ interface ProviderAcpConfigPolicy {
   clientFullAccess?: { nativeMode: string };
   coupleModelAndReasoning?: boolean;
   launchModelAndReasoning?: boolean;
+  resumeWithSavedModel?: boolean;
   matchModelByName?: boolean;
   reasoningProfileKey?: string;
   serviceTier?: {
@@ -797,6 +798,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
           approve: 'agent',
           full: 'agent-full-access',
         },
+        resumeWithSavedModel: true,
         coupleModelAndReasoning: true,
         launchModelAndReasoning: true,
         matchModelByName: true,

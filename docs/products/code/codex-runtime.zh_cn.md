@@ -34,6 +34,8 @@ Chat/Terminal 通过真实 Runtime 替换保留已确认对话。身份未确认
 Managed app-server 不保留已退订的空闲 thread。未携带 `threadId` 的 app-server
 警告与废弃提示只路由给触发请求的 Session，不从分叉、清单读取或辅助线程广播给其他会话。
 
+恢复 Chat 时，Adapter 在原生线程恢复请求中传入仍在提供方目录中的已保存模型。已下架的模型沿用会话配置恢复流程。
+
 活动 Turn 的 Fork 使用 Provider `beforeTurnId` 边界，排除未完成输出且保持来源继续运行。
 Provider 分配 Turn 身份前不可用；子环境与所有权隔离遵循共享 Fork 契约。
 创建分叉时只请求会话元数据。打开分叉后，按 Provider 的历史模式从新会话读取继承的消息。

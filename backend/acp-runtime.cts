@@ -272,6 +272,7 @@ interface AcpRuntimeOptions extends PrepareAgentOptions {
   clientTerminals?: Pick<
     AcpClientTerminalManager,
     | 'cleanupAgent'
+    | 'isLiveOwnedTerminal'
     | 'create'
     | 'display'
     | 'input'
@@ -1310,6 +1311,7 @@ class AcpRuntime extends EventEmitter {
   declare clientTerminals: Pick<
     AcpClientTerminalManager,
     | 'cleanupAgent'
+    | 'isLiveOwnedTerminal'
     | 'create'
     | 'display'
     | 'input'
@@ -1927,7 +1929,7 @@ class AcpRuntime extends EventEmitter {
       const connection = binding.connection;
 
       const completeSessionSetup = async () => {
-        const sessionRequest = { sessionId: requestedSessionId, ...binding.sessionRequestOptions };
+        const sessionRequest: AcpSessionRequestOptions = { ...binding.sessionRequestOptions, sessionId: requestedSessionId };
         let sessionResponse!: SessionResponse;
         let historyMode = 'new';
         if (forkSourceSessionId) {
@@ -2021,6 +2023,11 @@ class AcpRuntime extends EventEmitter {
           };
           historyMode = 'fork';
         } else if (requestedSessionId) {
+          const model = configOverrides.find(change => change.configId === 'model')?.value;
+          if (providerAcpConfigPolicy(provider)?.resumeWithSavedModel && typeof model === 'string') {
+            const meta = recordValue(sessionRequest._meta);
+            sessionRequest._meta = { ...meta, farming: { ...recordValue(meta.farming), resumeModel: model } };
+          }
           const capabilities = binding.initializeResponse.agentCapabilities || {};
           this.claimRuntimeSession(binding, requestedSessionId);
           let opened = false;
@@ -2560,8 +2567,41 @@ class AcpRuntime extends EventEmitter {
     return true;
   }
 
+  awaitedWork(binding: AcpBinding) {
+    const turn = binding.activeTurn;
+    const tasks: { id: string; title: string; command: string; terminalId: string; canStop: boolean }[] = [];
+    if (!turn?.background) return tasks;
+    const terminalReferences = new Map<string, number>();
+    const recordTerminalReferences = (entry: TranscriptEntry) => {
+      const ids = (entry.content || []).flatMap(block => block.type === 'terminal' && typeof block.terminalId === 'string' ? [block.terminalId] : []);
+      for (const id of ids) terminalReferences.set(id, (terminalReferences.get(id) || 0) + 1);
+      return ids;
+    };
+    for (const entry of binding.detachedCommands.values()) recordTerminalReferences(entry);
+    for (const id of turn.background.commandIds) {
+      const entry = binding.sessionState.toolEntries.get(id);
+      if (!entry) continue;
+      const input = recordValue(entry.rawInput);
+      const command = input.command || input.CommandLine;
+      const terminals = recordTerminalReferences(entry);
+      tasks.push({
+        id: `awaited:${turn.id}:${id}`,
+        title: String(entry.title || id).slice(0, 256),
+        command: typeof command === 'string' ? command.slice(0, 4096) : '',
+        terminalId: terminals.length === 1 ? terminals[0] : '',
+        canStop: false,
+      });
+    }
+    for (const task of tasks) {
+      task.canStop = terminalReferences.get(task.terminalId) === 1 && !binding.detachedCommands.has(task.id)
+        && this.clientTerminals.isLiveOwnedTerminal(binding, task.terminalId);
+    }
+    return tasks;
+  }
+
   detachedWorkSnapshot(binding: AcpBinding) {
     return {
+      awaitedTasks: this.awaitedWork(binding).map(({ id, title, command, canStop }) => ({ id, title, command, canStop })),
       detachedCommands: binding.detachedCommands.size,
       detachedTasks: [...binding.detachedCommands.entries()].slice(0, 128).map(([id, entry]) => {
         const input = recordValue(entry.rawInput);
@@ -4308,6 +4348,17 @@ class AcpRuntime extends EventEmitter {
     const binding = this.requireBinding(agentId);
     this.requireOpenBinding(binding);
     if (!expectedEpoch || this.bindingEpoch(agentId) !== expectedEpoch) throw new Error('Background task belongs to an earlier runtime');
+    if (taskId.startsWith('awaited:') && !binding.detachedCommands.has(taskId)) {
+      const task = this.awaitedWork(binding).find(item => item.id === taskId);
+      if (!task?.canStop) throw new Error('This command has no live, individually stoppable terminal');
+      const params = { sessionId: binding.sessionId, terminalId: task.terminalId };
+      this.clientTerminals.kill(binding, params);
+      await withTimeout(Promise.resolve(this.clientTerminals.waitForExit(binding, params)), this.cancelTimeoutMs, 'ACP terminal exit');
+      if (!this.isOpenBinding(binding) || this.bindingEpoch(agentId) !== expectedEpoch) {
+        throw new Error('Session closed before background task stop was confirmed');
+      }
+      return { stopped: true };
+    }
     const entry = binding.detachedCommands.get(taskId);
     const input = recordValue(entry?.rawInput);
     if (!entry || !acpSessionProviderPolicy(binding.provider).asyncTaskEvents || input.canStop !== true

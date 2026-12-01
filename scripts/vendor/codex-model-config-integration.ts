@@ -70,5 +70,19 @@ function modelSupportsFast(model) {`);
         sessionState.fastModeEnabled,
         sessionState.currentModelSupportsFast
       )`, 'sessionState.serviceTier === "default" ? null : sessionState.serviceTier');
+  for (const method of ['loadSession', 'resumeSession']) {
+    const begin = source.indexOf(`  async ${method}(request, onSubscribed, previousInstructions, live) {`);
+    const end = source.indexOf('\n  }', begin);
+    const body = source.slice(begin, end);
+    const resume = '    const response = await this.resumeThreadWithInstructions({';
+    const catalog = '    const codexModels = await this.fetchAvailableModels();';
+    if (begin < 0 || !body.includes(resume) || !body.includes(catalog)) throw new Error(`Unexpected Codex ${method} boundary`);
+    source = source.slice(0, begin) + body.replace(catalog, '')
+      .replace(resume, `${catalog}
+    const savedModel = request._meta?.farming?.resumeModel;
+${resume}
+      ...(typeof savedModel === "string" && codexModels.some(item => item.id === savedModel) ? { model: savedModel } : {}),`)
+      + source.slice(end);
+  }
   return source;
 }

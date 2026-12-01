@@ -150,9 +150,17 @@ export interface NativeAgentReference {
   state: string
 }
 
+interface AgentBackgroundTask {
+  id: string
+  title: string
+  command: string
+  canStop: boolean
+}
+
 export interface AgentTranscript {
   backgroundCommands?: number
-  detachedTasks?: { id: string; title: string; command: string; canStop: boolean }[]
+  awaitedTasks?: AgentBackgroundTask[]
+  detachedTasks?: AgentBackgroundTask[]
   detachedCommands?: number
   nativeAgentReferences?: NativeAgentReference[]
   parentRuntimeEpoch?: string
@@ -919,6 +927,11 @@ function finishTurn(turn: MutableTurn | null, keepTailAsProgress: boolean, parti
     : null
 }
 
+function projectBackgroundTasks(value: unknown) {
+  return list(value).map(record).filter(task => typeof task.id === 'string' && typeof task.title === 'string')
+    .map(task => ({ id: stringValue(task.id), title: stringValue(task.title), command: stringValue(task.command), canStop: task.canStop === true }))
+}
+
 export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?: number } = {}): AgentTranscript {
   const session = record(sessionValue)
   const sessionEntries = list(session.entries)
@@ -1122,8 +1135,8 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
     revision: Number(session.revision || 0), delta: session.delta === true,
     replaceFromTurnId: session.delta === true ? stringValue(visibleTurns[0]?.id) : '',
     stopReason: stringValue(session.stopReason),
-    detachedTasks: list(session.detachedTasks).map(record).filter(task => typeof task.id === 'string' && typeof task.title === 'string')
-      .map(task => ({ id: stringValue(task.id), title: stringValue(task.title), command: stringValue(task.command), canStop: task.canStop === true })),
+    awaitedTasks: projectBackgroundTasks(session.awaitedTasks),
+    detachedTasks: projectBackgroundTasks(session.detachedTasks),
     detachedCommands: Number.isSafeInteger(session.detachedCommands) ? Number(session.detachedCommands) : undefined,
     backgroundCommands: isChatTurnState(session.chatTurn) && session.chatTurn.status === 'active'
       ? session.chatTurn.backgroundCommands : undefined,

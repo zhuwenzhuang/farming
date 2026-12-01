@@ -648,6 +648,23 @@ class FakeAgent {
       } });
       return { stopReason: 'end_turn' };
     }
+    if (params.prompt.some(block => block.type === 'text' && block.text === 'Run checkout watchers')) {
+      for (const name of ['compiler', 'formatter']) {
+        const terminal = await client.createTerminal({ sessionId: params.sessionId, command: process.execPath,
+          args: ['-e', 'setInterval(() => {}, 60000)'], cwd: process.cwd() });
+        await client.notify('session/update', { sessionId: params.sessionId, update: {
+          sessionUpdate: 'tool_call', toolCallId: name, kind: 'execute', title: name, status: 'in_progress',
+          content: [{ type: 'terminal', terminalId: terminal.id }],
+        } });
+        void terminal.waitForExit().then(async () => {
+          await client.notify('session/update', { sessionId: params.sessionId, update: {
+            sessionUpdate: 'tool_call_update', toolCallId: name, status: 'failed',
+          } });
+          await terminal.release();
+        }).catch(() => {});
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (params.prompt.some(block => block.type === 'text' && block.text === 'Verify background command lifecycle')) {
       const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });
       await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Build and tests started.' } });

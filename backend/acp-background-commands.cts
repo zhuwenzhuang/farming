@@ -33,6 +33,8 @@ export class AcpBackgroundCommands {
     this.arm();
   }
 
+  get commandIds(): Iterable<string> { return this.running.values(); }
+
   get count() { return this.running.size; }
 
   get hasOpenWork() { return this.count > 0 || this.followupTools.size > 0; }

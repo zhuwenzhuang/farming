@@ -143,6 +143,7 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
         ...previous,
         detachedCommands: 0,
         detachedTasks: [],
+        awaitedTasks: [],
         chatTurn: interruptChatTurn(previous.chatTurn, 'Chat runtime was lost; the turn outcome could not be confirmed'),
         state: 'error',
         error: hostReplaced

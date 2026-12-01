@@ -39,6 +39,9 @@ async function verify(provider: string, scenario: Scenario) {
     assert.equal(runtime.getSession(provider).state, 'working');
     assert.deepEqual(events, []);
     assert.equal(projectAcpTranscript(runtime.getSession(provider)).backgroundCommands, 2);
+    const awaited = projectAcpTranscript(runtime.getSession(provider)).awaitedTasks!;
+    assert.deepEqual(awaited.map(task => [task.command, task.canStop]), [['build', false], ['tests', false]]);
+    await assert.rejects(runtime.cancelBackgroundTask(provider, awaited[0].id, runtime.bindingEpoch(provider)), /no live/);
     if (scenario === 'provider-exit') {
       const child = runtime.bindings.get(provider)?.child;
       assert(child?.kill('SIGKILL'), 'the isolated fixture must be running');
@@ -102,6 +105,23 @@ async function verify(provider: string, scenario: Scenario) {
     assert.equal(nextTurn.stopReason, 'end_turn');
     assert.deepEqual(events, ['end_turn', 'end_turn']);
     assert.equal(runtime.getSession(provider).detachedCommands, 0, 'late progress must not revive the preceding daemon');
+    if (provider === 'opencode') {
+      const pending = runtime.prompt(provider, [{ type: 'text', text: 'Run checkout watchers' }]);
+      void pending.catch(() => {});
+      const tasks = () => projectAcpTranscript(runtime.getSession(provider)).awaitedTasks || [];
+      await until(() => tasks().length === 2, 'both owned watchers must be listed');
+      const [compiler, formatter] = tasks();
+      assert(compiler.canStop && formatter.canStop);
+      const epoch = runtime.bindingEpoch(provider);
+      await assert.rejects(runtime.cancelBackgroundTask(provider, compiler.id, 'stale'), /earlier runtime/);
+      await runtime.cancelBackgroundTask(provider, compiler.id, epoch);
+      await until(() => tasks().length === 1, 'only the compiler should exit');
+      assert.equal(tasks()[0].id, formatter.id);
+      assert.equal(runtime.getSession(provider).state, 'working');
+      await assert.rejects(runtime.cancelBackgroundTask(provider, compiler.id, epoch), /no live/);
+      await runtime.cancelBackgroundTask(provider, formatter.id, epoch);
+      await pending;
+    }
   } finally {
     await runtime.dispose();
     await fs.rm(root, { recursive: true, force: true });

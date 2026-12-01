@@ -271,6 +271,8 @@ const EMPTY_SUBAGENT_STATES: AgentTranscriptSubagentState[] = []
 
 export interface AgentTranscriptPaneProps {
   agentId: string
+  onInterruptTurn?: () => void
+  readOnly?: boolean
   workspaceRootId?: string
   readingIdentity?: string
   workspaceRoot?: string
@@ -2581,6 +2583,8 @@ function AgentTranscriptTurnView({
   onOpenCheckpoint,
   showLiveActivity,
   backgroundCommands,
+  awaitedTasks,
+  onInterruptTurn,
   detachedCommands,
   detachedTasks,
   onStopBackgroundTask,
@@ -2616,6 +2620,8 @@ function AgentTranscriptTurnView({
   onOpenCheckpoint?: (checkpointId: string) => void
   showLiveActivity: boolean
   backgroundCommands?: number
+  awaitedTasks?: AgentTranscript['awaitedTasks']
+  onInterruptTurn?: () => void
   detachedCommands?: number
   detachedTasks?: AgentTranscript['detachedTasks']
   onStopBackgroundTask?: (id: string) => Promise<void>
@@ -3397,24 +3403,19 @@ function AgentTranscriptTurnView({
         </div>
       ) : null}
 
-      {showLiveActivity || detachedCommands ? (
-        <div
-          className={`code-agent-transcript-live-activity kind-${liveActivityKind}`}
-          data-testid="code-agent-transcript-live-activity"
-          role="status"
-          aria-live="polite"
-        >
-          <AgentTranscriptLiveActivityIcon kind={liveActivityKind} />
-          <span ref={liveActivityTextRef}>{liveActivityText}</span>
-        </div>
-      ) : null}
-      {detachedTasks?.length ? (
-        <details className="code-agent-transcript-subagent-action" data-testid="code-background-task-details">
-          <summary>{copy.backgroundTaskDetails}<ChevronRightGlyph /></summary>
-          {detachedTasks.map(task => (
+      {awaitedTasks?.length || detachedTasks?.length ? (
+        <details className="code-agent-transcript-subagent-action code-background-work" data-testid="code-background-task-details">
+          <summary data-testid="code-agent-transcript-live-activity">
+            <AgentTranscriptLiveActivityIcon kind={liveActivityKind} />
+            <span aria-live="polite">{liveActivityText || copy.backgroundTaskDetails}</span><ChevronRightGlyph />
+          </summary>
+          {[...(awaitedTasks || []), ...(detachedTasks || [])].map(task => (
             <div key={task.id} className="code-agent-transcript-terminal">
               <header>
                 <code>{task.command || task.title}</code>
+                {Boolean(awaitedTasks?.length && detachedTasks?.length) && (
+                  <span>{detachedTasks?.includes(task) ? copy.independentTask : copy.awaitedCommand}</span>
+                )}
                 {task.canStop && onStopBackgroundTask && (
                   <button type="button" className="code-agent-transcript-terminal-stop" disabled={Boolean(stoppingBackgroundTask)}
                     aria-label={copy.stopBackgroundTask(task.title)} title={copy.stopBackgroundTask(task.title)}
@@ -3430,8 +3431,19 @@ function AgentTranscriptTurnView({
               </header>
             </div>
           ))}
+          {Boolean(awaitedTasks?.some(task => !task.canStop)) && (
+            <p className="code-background-stop-scope">{copy.backgroundTurnStopScope}
+              {onInterruptTurn && <button type="button" onClick={onInterruptTurn}>{copy.stopCurrentTurn}</button>}
+            </p>
+          )}
           {backgroundStopError && <div role="alert">{backgroundStopError}</div>}
         </details>
+      ) : showLiveActivity || detachedCommands ? (
+        <div className={`code-agent-transcript-live-activity kind-${liveActivityKind}`}
+          data-testid="code-agent-transcript-live-activity" role="status" aria-live="polite">
+          <AgentTranscriptLiveActivityIcon kind={liveActivityKind} />
+          <span ref={liveActivityTextRef}>{liveActivityText}</span>
+        </div>
       ) : null}
     </article>
   )
@@ -3478,6 +3490,8 @@ function transcriptTurnResetKey(turn: AgentTranscriptTurn) {
 
 export function AgentTranscriptPane({
   agentId,
+  onInterruptTurn,
+  readOnly,
   workspaceRootId,
   readingIdentity,
   workspaceRoot,
@@ -5227,8 +5241,10 @@ export function AgentTranscriptPane({
                       subagentStates={transcript?.codexSubagents?.agents ?? EMPTY_SUBAGENT_STATES}
                       openCollaborationActivityIds={openCollaborationActivityIds}
                       setOpenCollaborationActivityIds={setOpenCollaborationActivityIds}
+                      awaitedTasks={index === turns.length - 1 ? transcript?.awaitedTasks : undefined}
+                      onInterruptTurn={active && transcript?.state === 'working' && transcript.canCancel ? onInterruptTurn : undefined}
                       detachedTasks={index === turns.length - 1 ? transcript?.detachedTasks : undefined}
-                      onStopBackgroundTask={source === 'acp' && transcript?.runtimeEpoch ? stopBackgroundTask : undefined}
+                      onStopBackgroundTask={!readOnly && source === 'acp' && transcript?.runtimeEpoch ? stopBackgroundTask : undefined}
                       detachedCommands={index === turns.length - 1 ? transcript?.detachedCommands : undefined}
                       backgroundCommands={index === turns.length - 1 ? transcript?.backgroundCommands : undefined}
                       showLiveActivity={

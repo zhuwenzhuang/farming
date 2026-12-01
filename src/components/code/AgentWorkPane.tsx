@@ -23,6 +23,8 @@ type TerminalFollowState = {
 }
 
 interface AgentWorkPaneProps {
+  readOnly: boolean
+  onInterruptTurn?: () => void
   agent: Agent
   mounted: boolean
   active: boolean
@@ -65,6 +67,8 @@ export function agentWorkPaneModeStorageIdentity(agent: Agent) {
 }
 
 export const AgentWorkPane = memo(function AgentWorkPane({
+  readOnly,
+  onInterruptTurn,
   agent,
   mounted,
   active,
@@ -206,7 +210,7 @@ export const AgentWorkPane = memo(function AgentWorkPane({
           aria-hidden={!active}
           onPointerDown={activateChatView}
         >
-          <AcpTranscriptPane pendingElicitations={acpRuntime?.pendingElicitations} followLatestSignal={followLatestSignal} stickyTurnPromptEnabled={stickyTurnPromptEnabled} agentId={agent.id} workspaceRootId={agent.workspaceRootId} readingIdentity={agentWorkPaneModeStorageIdentity(agent)} workspaceRoot={agent.projectWorkspace || agent.cwd} active={active} viewportLayoutKey={viewportLayoutKey} runtimeState={acpRuntime?.state || ''} expectHistory={Boolean(resumedAgentSessionSourceIdentity(agent.source)) || Number(acpRuntime?.sessionRevision || 0) > 0} forkedFromAgent={Boolean(agent.parentAgentId && agent.forkedFromProviderSessionId)} refreshSignal={acpRuntime?.sessionRevision || (acpRuntime?.sessionUpdatedAt ? Date.parse(acpRuntime.sessionUpdatedAt) : 0)} onOpenWorkspaceFilePath={onOpenWorkspaceFilePath} onCopyReadOnlyShareLink={onCopyReadOnlyShareLink} onOpenUrlInFarming={onOpenUrlInFarming ? openChatUrlInFarming : undefined} onReadLatest={readLatestChat} onForkLatest={canForkConversation ? forkLatestChat : undefined} onReviewAndCommit={onReviewAndCommit && !isAgentTurnActive(agent) ? reviewAndCommitChat : undefined} onGoalChange={publishGoal} onActivePlanChange={publishActivePlan} onQuoteSelection={onQuoteSelection ? quoteSelection : undefined} onQuoteSelectionInSubagent={onQuoteSelectionInSubagent && canForkConversation && !agent.subagentParentSessionKey ? quoteSelectionInSubagent : undefined} copy={copy} />
+          <AcpTranscriptPane readOnly={readOnly} onInterruptTurn={onInterruptTurn} pendingElicitations={acpRuntime?.pendingElicitations} followLatestSignal={followLatestSignal} stickyTurnPromptEnabled={stickyTurnPromptEnabled} agentId={agent.id} workspaceRootId={agent.workspaceRootId} readingIdentity={agentWorkPaneModeStorageIdentity(agent)} workspaceRoot={agent.projectWorkspace || agent.cwd} active={active} viewportLayoutKey={viewportLayoutKey} runtimeState={acpRuntime?.state || ''} expectHistory={Boolean(resumedAgentSessionSourceIdentity(agent.source)) || Number(acpRuntime?.sessionRevision || 0) > 0} forkedFromAgent={Boolean(agent.parentAgentId && agent.forkedFromProviderSessionId)} refreshSignal={acpRuntime?.sessionRevision || (acpRuntime?.sessionUpdatedAt ? Date.parse(acpRuntime.sessionUpdatedAt) : 0)} onOpenWorkspaceFilePath={onOpenWorkspaceFilePath} onCopyReadOnlyShareLink={onCopyReadOnlyShareLink} onOpenUrlInFarming={onOpenUrlInFarming ? openChatUrlInFarming : undefined} onReadLatest={readLatestChat} onForkLatest={canForkConversation ? forkLatestChat : undefined} onReviewAndCommit={onReviewAndCommit && !isAgentTurnActive(agent) ? reviewAndCommitChat : undefined} onGoalChange={publishGoal} onActivePlanChange={publishActivePlan} onQuoteSelection={onQuoteSelection ? quoteSelection : undefined} onQuoteSelectionInSubagent={onQuoteSelectionInSubagent && canForkConversation && !agent.subagentParentSessionKey ? quoteSelectionInSubagent : undefined} copy={copy} />
         </div>
       ) : null}
       {switching ? (

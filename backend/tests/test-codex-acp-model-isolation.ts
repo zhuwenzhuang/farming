@@ -84,10 +84,16 @@ async function run() {
     const speed = () => runtime.requireBinding('model-side').configOptions.find(option => option.id === 'fast-mode');
     assert.equal(speed()?.currentValue, 'ultrafast');
     await runtime.submitMessage('model-side', [{ type: 'text', text: 'Check selected speed' }], { delivery: 'prompt' });
-    const starts = fs.readFileSync(path.join(root, 'requests.jsonl'), 'utf8').trim().split('\n')
-      .map(line => JSON.parse(line)).filter(entry => entry.method === 'turn/start' && !entry.params.outputSchema);
+    const requests = fs.readFileSync(path.join(root, 'requests.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const starts = requests.filter(entry => entry.method === 'turn/start' && !entry.params.outputSchema);
     assert.equal(starts.at(-1)?.params.serviceTier, 'ultrafast');
     assert.equal(starts.at(-1)?.params.model, 'gpt-6.2-sol');
+    const resumes = requests.filter(request => request.method === 'thread/resume');
+    const lastResume = (thread: string) => resumes.filter(request => request.params.threadId === thread).at(-1)?.params;
+    assert.equal(lastResume(fork.sessionId)?.model, 'gpt-6.2-sol', 'the saved model must already apply when Codex opens the thread');
+    assert.equal(lastResume(second.sessionId)?.model, 'gpt-6-astra');
+    assert.ok(lastResume(historical.sessionId));
+    assert.equal(lastResume(historical.sessionId).model, undefined, 'a historical session without an override keeps the native model');
     await runtime.setSessionConfigOption('model-side', 'model', 'gpt-6-astra');
     assert.equal(speed(), undefined);
   } finally {

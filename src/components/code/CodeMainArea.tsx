@@ -1464,6 +1464,8 @@ export function CodeMainArea({
         ) : null}
         {openAgents.map(agent => (
           <AgentWorkPane
+            readOnly={readOnly}
+            onInterruptTurn={!readOnly && agent.id === activeTerminalId ? acpComposerProps.onInterrupt : undefined}
             key={agent.id}
             agent={agent}
             mounted={(agentSurfaceVisible || resourceWorkspaceVisible) && agent.id === activeTerminalId}
@@ -1581,7 +1583,7 @@ export function CodeMainArea({
           <strong>{language === 'zh' ? '子 Agent' : 'Subagent'}</strong>
           <button type="button" className="code-agent-transcript-subagent-control" onClick={closeRelatedSession} aria-label="Collapse related session"><CloseGlyph /></button>
         </header>
-        {relatedSession.preparation ? renderSubagentPreparation(relatedSession) : subagentAgent ? <SubagentBody key={subagentAgent.id} agent={subagentAgent} active={relatedSessionFits || compactRelatedActive}
+        {relatedSession.preparation ? renderSubagentPreparation(relatedSession) : subagentAgent ? <SubagentBody readOnly={readOnly} key={subagentAgent.id} agent={subagentAgent} active={relatedSessionFits || compactRelatedActive}
           stickyTurnPromptEnabled={stickyTurnPromptEnabled}
           renderComposer={renderSubagentComposer} onReadLatest={onAgentReadLatest} onOpenFile={onOpenWorkspaceFilePath}
           onQuoteSelection={onQuoteSelection} onQuoteInParent={readOnly ? undefined : quoteRelatedSelectionInParent} copy={copy} /> : subagentLoadingExpired ? <div role="alert">{language === 'zh' ? '子 Agent 状态尚未同步。' : 'Subagent state has not synchronized.'} <button type="button" onClick={() => window.location.reload()}>{language === 'zh' ? '刷新页面' : 'Reload page'}</button></div> : <div role="status">{language === 'zh' ? '正在加载子 Agent…' : 'Loading subagent…'}</div>}

@@ -165,15 +165,21 @@ test('supervises awaited and independent background commands in the same chat', 
     const status = page.getByTestId('code-agent-transcript-live-activity')
     await expect(status).toContainText('2 background commands')
     const details = page.getByTestId('code-background-task-details')
-    await details.locator('summary').click()
-    await expect(details.locator('code')).toHaveText('dev-server')
-    await expect(details.getByRole('button')).toHaveCount(0)
+    await status.focus()
+    await page.keyboard.press('Enter')
+    await expect(details.locator('code')).toHaveText(['build', 'tests', 'dev-server'])
+    await expect(details.getByRole('button', { name: 'Stop current turn' })).toBeVisible()
+    await expect(details.getByRole('button', { name: 'Stop build', exact: true })).toHaveCount(0)
     for (const theme of ['light', 'dark', 'paper']) {
-      await page.locator('body').evaluate((body, name) => { body.dataset.appearance = name }, theme)
-      await status.locator('..').screenshot({ path: info.outputPath('background-work-' + theme + '.png') })
+      await page.evaluate(name => {
+        document.body.dataset.appearance = name
+        document.documentElement.dataset.appearance = name
+      }, theme)
+      await details.screenshot({ path: info.outputPath('background-work-' + theme + '.png'), animations: 'disabled' })
     }
     await fs.writeFile(gate, '')
     await expect(page.getByTestId('code-agent-chat-view')).toContainText('Build and tests passed.')
+    await expect(details.locator('code')).toHaveText(['dev-server'])
     await expect(status).toContainText('1 independent background task running')
     await expect(row.getByTestId('code-agent-row-detail')).toContainText('1 independent background task running')
   } finally {
@@ -199,6 +205,58 @@ test('stops one native background task without interrupting its sibling', async 
     await details.getByRole('button', { name: 'Stop File watcher' }).click()
     await expect(details.getByRole('button', { name: 'Stop File watcher' })).toHaveCount(0)
     await expect(details.getByRole('button', { name: 'Stop Compile' })).toBeVisible()
+  } finally {
+    await page.request.delete(`/farming/api/control/agents/${agentId}`)
+  }
+})
+
+test('stops a selected checkout watcher from the waiting indicator', async ({ page, workspaceRoot }) => {
+  const response = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'opencode', workspace: workspaceRoot, agentRuntimeMode: 'chat' },
+  })
+  expect(response.ok()).toBeTruthy()
+  const { agentId } = await response.json() as { agentId: string }
+  try {
+    await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+    await openFarming(page)
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"] .code-agent-name`).click()
+    await page.getByTestId('code-acp-composer-input').fill('Run checkout watchers')
+    await page.getByTestId('code-acp-composer-send').click()
+    const details = page.getByTestId('code-background-task-details')
+    await expect(details.locator('summary')).toContainText('2 background commands')
+    await details.locator('summary').click()
+    await details.getByRole('button', { name: 'Stop compiler', exact: true }).click()
+    await expect(details.locator('code')).toHaveText(['formatter'])
+    await expect(details.locator('summary')).toContainText('1 background command')
+    await details.getByRole('button', { name: 'Stop formatter', exact: true }).click()
+    await expect(details).toHaveCount(0)
+  } finally {
+    await page.request.delete(`/farming/api/control/agents/${agentId}`)
+  }
+})
+
+test('interrupts the agy turn from the list of background commands', async ({ page, workspaceRoot }) => {
+  const response = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'agy', workspace: workspaceRoot, agentRuntimeMode: 'chat' },
+  })
+  expect(response.ok()).toBeTruthy()
+  const { agentId } = await response.json() as { agentId: string }
+  try {
+    await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+    await openFarming(page)
+    const row = page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`)
+    await row.locator('.code-agent-name').click()
+    await page.getByTestId('code-acp-composer-input').fill('Verify background command lifecycle')
+    await page.getByTestId('code-acp-composer-send').click()
+    const details = page.getByTestId('code-background-task-details')
+    await expect(details.locator('summary')).toContainText('2 background commands')
+    await details.locator('summary').click()
+    await details.getByRole('button', { name: 'Stop current turn' }).click()
+    await expect(details).toHaveCount(0)
+    await expect.poll(async () => {
+      const session = await page.request.get(`/farming/api/agents/${agentId}/acp-session`)
+      return (await session.json()).session?.chatTurn?.status
+    }).toBe('cancelled')
   } finally {
     await page.request.delete(`/farming/api/control/agents/${agentId}`)
   }

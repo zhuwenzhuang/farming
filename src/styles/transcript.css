@@ -1517,6 +1517,24 @@ button.code-agent-transcript-message-source {
   gap: 2px;
 }
 
+.code-background-stop-scope {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--code-text-subtle);
+}
+
+.code-background-stop-scope button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: var(--code-text);
+  text-decoration: underline;
+}
+
 .code-agent-transcript-terminal-copy,
 .code-agent-transcript-terminal-stop {
   display: grid;
@@ -1760,7 +1778,7 @@ button.code-agent-transcript-message-source {
   transition: transform 140ms ease;
 }
 
-:is(.code-agent-transcript-subagent-action, .code-agent-transcript-context)[open] > summary svg {
+:is(.code-agent-transcript-subagent-action, .code-agent-transcript-context)[open] > summary > svg {
   transform: rotate(90deg);
 }
 
@@ -3692,4 +3710,13 @@ body.code-mode:not(.code-compact-layout) .code-agent-work-pane.has-chat-width-to
     border-right: 0;
     border-bottom: 1px solid var(--code-border);
   }
+}
+
+.code-background-work > summary > .code-agent-transcript-live-activity-icon {
+  flex: none;
+}
+
+.code-background-work > .code-agent-transcript-terminal > header code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
