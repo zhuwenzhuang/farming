@@ -6,6 +6,7 @@ import type { Agent } from '@/types/agent'
 import { useAgentWithLiveRuntimeState } from '@/lib/agent-live-state'
 import { isAcpRuntime } from '@/lib/agent-runtime'
 import { AcpTranscriptPane } from './acp/AcpTranscriptPane'
+import type { TranscriptOutboxProps } from './acp/TranscriptOutbox'
 import type { CodeCopy } from './copy'
 
 export function SubagentBody({ agent: structuralAgent, active, readOnly, stickyTurnPromptEnabled = true, renderComposer, onOpenFile, onReadLatest, onQuoteSelection, onQuoteInParent, copy }: {
@@ -13,7 +14,7 @@ export function SubagentBody({ agent: structuralAgent, active, readOnly, stickyT
   active: boolean
   readOnly: boolean
   stickyTurnPromptEnabled?: boolean
-  renderComposer: (agent: Agent, active: boolean) => ReactNode
+  renderComposer: (agent: Agent, active: boolean, renderTranscript: (outbox: TranscriptOutboxProps, followLatestSignal: number) => ReactNode) => ReactNode
   onOpenFile: ComponentProps<typeof AcpTranscriptPane>['onOpenWorkspaceFilePath']
   onReadLatest: (agentId: string) => void
   onQuoteSelection: (agentId: string, text: string) => void
@@ -28,8 +29,8 @@ export function SubagentBody({ agent: structuralAgent, active, readOnly, stickyT
   const visibleGoal = goal && goal.status !== 'complete' ? goal : null
   const readLatest = useCallback(() => onReadLatest(agent.id), [agent.id, onReadLatest])
   const quoteSelection = useCallback((text: string) => onQuoteSelection(agent.id, text), [agent.id, onQuoteSelection])
-  return <>
-    <AcpTranscriptPane readOnly={readOnly} pendingElicitations={runtime?.pendingElicitations} stickyTurnPromptEnabled={stickyTurnPromptEnabled} agentId={agent.id} readingIdentity={agent.providerSessionKey}
+  return renderComposer(agent, active, (outbox, followLatestSignal) => <>
+    <AcpTranscriptPane outbox={outbox} followLatestSignal={followLatestSignal} readOnly={readOnly} pendingElicitations={runtime?.pendingElicitations} stickyTurnPromptEnabled={stickyTurnPromptEnabled} agentId={agent.id} readingIdentity={agent.providerSessionKey}
       workspaceRootId={agent.workspaceRootId} workspaceRoot={agent.projectWorkspace || agent.cwd}
       active={active} expectHistory forkedFromAgent copy={copy}
       refreshSignal={runtime?.sessionRevision || 0} runtimeState={runtime?.state || ''}
@@ -40,6 +41,5 @@ export function SubagentBody({ agent: structuralAgent, active, readOnly, stickyT
       {visibleGoal ? <AgentGoalActivityPreview goal={visibleGoal} expanded={expanded === 'goal'} onToggle={() => setExpanded(value => value === 'goal' ? null : 'goal')} /> : null}
       {plan ? <AgentPlanActivityPreview plan={plan} expanded={expanded === 'plan'} onToggle={() => setExpanded(value => value === 'plan' ? null : 'plan')} /> : null}
     </section> : null}
-    {renderComposer(agent, active)}
-  </>
+  </>)
 }

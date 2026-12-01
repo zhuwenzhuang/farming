@@ -17,7 +17,10 @@ keyboard.
 Chat and Terminal toolbar labels share a line box that preserves complete glyphs, including descenders. Horizontal truncation must not clip text vertically or change the surrounding button height; this applies to model, reasoning and approval labels in regular and compact layouts.
 
 Chat submission immediately moves the exact text, media and context snapshot into
-an Agent-owned outbox and releases the editor for the next draft. Local staging
+an Agent-owned outbox and releases the editor for the next draft. The timeline
+immediately shows the message with its delivery status. Main and side conversations
+match it to the server's transcript by request ID, including when two messages
+have the same text or the receipt arrives before the transcript. Local staging
 is not an acceptance acknowledgement. Main and side conversations use the same
 owner and pending-row feedback family, with a maximum of 32 outbox messages per
 composer. At capacity, the queue announces its inline status and keeps the draft

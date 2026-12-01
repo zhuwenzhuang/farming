@@ -1,4 +1,5 @@
 import { ComposerDocumentContent } from './ComposerDocumentContent'
+import { TranscriptOutbox, type TranscriptOutboxProps } from './acp/TranscriptOutbox'
 import { AgentTurnCheckpointModal } from './AgentTurnCheckpointModal'
 import { fetchAgentTurnCheckpoints, type TurnCheckpointItem } from '@/lib/turn-checkpoints'
 import type { ComposerDocument } from '../../../shared/composer-document.js'
@@ -271,6 +272,7 @@ const TRANSCRIPT_REMARK_PLUGINS = [remarkGfm, remarkChineseStrong, remarkMath, r
 const EMPTY_SUBAGENT_STATES: AgentTranscriptSubagentState[] = []
 
 export interface AgentTranscriptPaneProps {
+  outbox?: TranscriptOutboxProps
   agentId: string
   onInterruptTurn?: () => void
   readOnly?: boolean
@@ -3511,6 +3513,7 @@ function transcriptTurnResetKey(turn: AgentTranscriptTurn) {
 }
 
 export function AgentTranscriptPane({
+  outbox,
   agentId,
   onInterruptTurn,
   readOnly,
@@ -5136,6 +5139,8 @@ export function AgentTranscriptPane({
     </TranscriptBoundary>
   ))
   const hasModelChanges = modelChanges.length > 0
+  const hasOutbox = !readOnly && outbox && (outbox.submissions.length > 0 || Boolean(outbox.pendingFollowUp?.messages.length || outbox.awaitingTranscript?.length))
+  const pendingMessages = hasOutbox ? <TranscriptOutbox outbox={outbox} turns={turns} copy={copy} /> : null
   const hasModelBoundaryAfter = (turnId: string) => modelChanges.some(change => (
     change.status === 'ready' && change.afterTurnId === turnId
   ))
@@ -5174,18 +5179,19 @@ export function AgentTranscriptPane({
         >
           <span>{error}</span>
           <button type="button" onClick={handleTranscriptRetry}>{copy.retry}</button>
+          {pendingMessages}
         </div>
-      ) : showFreshAcpEmpty && !transcript?.forkOrigin && !hasModelChanges ? (
+      ) : showFreshAcpEmpty && !transcript?.forkOrigin && !hasModelChanges && !hasOutbox ? (
         <div className="code-agent-transcript-blank" role="status">{copy.agentTranscriptEmpty}</div>
-      ) : loading || awaitingAcpHistory || awaitingInitialReveal ? (
+      ) : (loading || awaitingAcpHistory || awaitingInitialReveal) && !hasOutbox ? (
         <div className="code-agent-transcript-state subtle">
           {runtimeState === 'connecting' && !expectHistory
             ? copy.agentChatStarting
             : copy.agentTranscriptSyncing}
         </div>
-      ) : !transcript?.available && !transcript?.forkOrigin && !hasModelChanges ? (
+      ) : !transcript?.available && !transcript?.forkOrigin && !hasModelChanges && !hasOutbox ? (
         <div className="code-agent-transcript-blank" role="status">{copy.agentTranscriptEmpty}</div>
-      ) : turns.length === 0 && !transcript?.forkOrigin && !hasModelChanges ? (
+      ) : turns.length === 0 && !transcript?.forkOrigin && !hasModelChanges && !hasOutbox ? (
         <div className="code-agent-transcript-blank" role="status">{copy.agentTranscriptEmpty}</div>
       ) : (
         <div
@@ -5291,6 +5297,7 @@ export function AgentTranscriptPane({
               </Fragment>
             )
           })}
+          {pendingMessages}
         </div>
       )}
       {readingAnchorRestorePending && !loading && !awaitingInitialReveal && turns.length > 0 && !error ? (

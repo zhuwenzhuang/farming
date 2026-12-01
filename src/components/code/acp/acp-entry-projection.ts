@@ -63,6 +63,7 @@ export interface AgentTranscriptLocation {
 }
 
 export interface AgentTranscriptProcessItem {
+  composerRequestId?: string
   document?: ComposerDocument
   id: string
   type: string
@@ -121,6 +122,7 @@ export interface AgentTranscriptSubagentState {
 }
 
 export interface AgentTranscriptTurn {
+  composerRequestId?: string
   id: string
   userDocument?: ComposerDocument
   userMessage: string
@@ -983,6 +985,7 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
         current.processItems.push({
           id: `acp-steer-${entryId}`,
           type: peer ? 'peer-message' : 'user-steer',
+          composerRequestId: stringValue(record(entry._meta).composerRequestId) || undefined,
           title: peer ? 'Agent message received' : 'Steering update',
           ...(peer ? { peerMessage: peer } : {}),
           ...(Number.isFinite(Number(entry.createdAt)) ? { createdAt: Number(entry.createdAt) } : {}),
@@ -1008,6 +1011,7 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
       if (!entry.internal) {
         current.userSource = normalizeAcpPeerMessage(record(entry._meta).peerMessage) || undefined
         current.handoffContext = normalizeAgentHandoffContext(record(entry._meta).farmingHandoff) || undefined
+        current.composerRequestId = stringValue(record(entry._meta).composerRequestId) || undefined
         current.userMessage = contentText(entry.content)
         current.userDocument = composerDocumentFromContent(entry.content)
         current.userImages = contentImages(entry.content, entryId)

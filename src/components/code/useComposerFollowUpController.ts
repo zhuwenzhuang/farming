@@ -186,6 +186,7 @@ export function settleComposerSubmissionState(
   accepted: boolean,
   historyText?: string,
   outcome: ComposerDeliveryOutcome = accepted ? 'accepted' : 'unknown',
+  awaitTranscript = false,
 ) {
   const submitted = state.submissions?.find(item => item.id === messageId)
   if (!submitted) return state
@@ -208,6 +209,9 @@ export function settleComposerSubmissionState(
     ...(accepted && historyText !== undefined
       ? { history: addComposerHistoryEntry(state.history, historyText, undefined, { attachments: (submitted?.attachments || []).map((item, index) => ({ ...item, id: `history-${messageId}-${index}`, status: 'ready' as const })), draftDocument: submitted?.draftDocument, contextReferences: submitted?.contextReferences || [] }) }
       : {}),
+    ...(accepted && awaitTranscript ? {
+      awaitingTranscript: [...(state.awaitingTranscript || []), submitted].slice(-MAX_COMPOSER_SUBMISSIONS),
+    } : {}),
     submissions: accepted
       ? removeComposerSubmission(state.submissions, messageId)
       : state.submissions?.map(candidate => (
@@ -261,6 +265,7 @@ export function useComposerFollowUpController({
         state, submission.id, accepted,
         submission.historyRecorded ? undefined : (submission.editableText ?? submission.text),
         accepted ? 'accepted' : outcome,
+        !reconcile,
       ))
       admissionsRef.current.finishPending(composerKey, submission.id)
     }
@@ -279,6 +284,13 @@ export function useComposerFollowUpController({
       settle(false)
     }
   }, [sendMessage, updateComposerState, updateExistingComposerState])
+
+  const onTranscriptMessages = useCallback((ids: ReadonlySet<string>) => {
+    updateExistingComposerState(activeComposerKey, state => {
+      const remaining = state.awaitingTranscript?.filter(message => !ids.has(message.id))
+      return remaining?.length === state.awaitingTranscript?.length ? state : { ...state, awaitingTranscript: remaining }
+    })
+  }, [activeComposerKey, updateExistingComposerState])
 
   const retryAcpSubmission = useCallback((messageId: string) => {
     if (!activeAgent || !activeComposerKey) return
@@ -470,6 +482,7 @@ export function useComposerFollowUpController({
     activeAgentCanInterrupt,
     activeAgentTurnActive,
     activePromptStartFenced,
+    onTranscriptMessages,
     retryAcpSubmission,
     steerPendingFollowUp,
     discardAcpSubmission,
@@ -481,6 +494,7 @@ export function useComposerFollowUpController({
     activeAgentCanInterrupt,
     activeAgentTurnActive,
     activePromptStartFenced,
+    onTranscriptMessages,
     discardAcpSubmission,
     discardPendingFollowUp,
     editPendingFollowUp,

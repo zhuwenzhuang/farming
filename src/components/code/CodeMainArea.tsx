@@ -37,6 +37,7 @@ import { AgentPlanActivityPreview, AgentGoalActivityPreview } from './AgentActiv
 import type { AgentTranscriptProcessItem } from './acp/acp-entry-projection'
 import { CodeComposer } from './CodeComposer'
 import { AcpComposer } from './acp/AcpComposer'
+import type { TranscriptOutboxProps } from './acp/TranscriptOutbox'
 import type { AcpAvailableCommand } from './acp/types'
 import { clipboardAttachmentFiles, isImageFile, type ComposerContextReference } from './composer-message'
 import { normalizeAttachmentMime } from './composer-intake'
@@ -257,7 +258,7 @@ interface CodeMainAreaProps {
   onQuoteSelection: (agentId: string, text: string, context?: Omit<ComposerContextReference, 'id'>) => void
   onQuoteSelectionInSubagent: (agentId: string, text: string) => void
   relatedAgents: Agent[]
-  renderSubagentComposer: (agent: Agent, active: boolean) => ReactNode
+  renderSubagentComposer: (agent: Agent, active: boolean, renderTranscript: (outbox: TranscriptOutboxProps, followLatestSignal: number) => ReactNode) => ReactNode
   agentOpening: AgentOpeningState | null
   onBackFromAgentOpening: () => void
   onRetryAgentOpening: () => void
@@ -1464,6 +1465,9 @@ export function CodeMainArea({
         ) : null}
         {openAgents.map(agent => (
           <AgentWorkPane
+            outbox={!readOnly && agent.id === acpComposerProps.agentId
+              && (acpComposerProps.submissions.length || acpComposerProps.pendingFollowUp || acpComposerProps.awaitingTranscript?.length)
+              ? acpComposerProps : undefined}
             readOnly={readOnly}
             onInterruptTurn={!readOnly && agent.id === activeTerminalId ? acpComposerProps.onInterrupt : undefined}
             key={agent.id}

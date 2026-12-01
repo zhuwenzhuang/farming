@@ -241,6 +241,7 @@ test('side chat owns file uploads and mixed clipboard text independently', async
   await expect(card).toHaveCount(0)
   await expect(pane.locator('.code-agent-transcript-user').last()).toContainText('Child document body')
   await expect(parent).toHaveText('Keep parent draft')
+  await expect(pane.getByTestId('code-acp-submission')).toHaveCount(0)
   await child.press('ArrowUp')
   await expect(child).toHaveText('Child: review this')
   await expect(card).toHaveCount(1)

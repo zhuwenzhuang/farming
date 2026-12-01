@@ -344,14 +344,14 @@ test('queues a follow-up and explicitly sends negotiated Codex ACP steer', async
       }
       const style = getComputedStyle(element)
       const stopIcon = element.querySelector<HTMLElement>('.code-composer-stop-icon')
-      const expectedBackgroundRole = bodyStyle.colorScheme === 'dark'
-        ? '--code-danger'
-        : '--code-emphasis'
+      const dark = bodyStyle.colorScheme === 'dark'
+      const expectedBackgroundRole = dark ? '--code-text-muted' : '--code-emphasis'
+      const expectedInkRole = dark ? '--code-bg-canvas' : '--code-text-on-emphasis'
       return {
         backgroundMatches: style.backgroundColor === resolveColor(bodyStyle.getPropertyValue(expectedBackgroundRole)),
-        colorMatches: style.color === resolveColor(bodyStyle.getPropertyValue('--code-text-on-emphasis')),
+        colorMatches: style.color === resolveColor(bodyStyle.getPropertyValue(expectedInkRole)),
         stopIconMatches: stopIcon
-          ? getComputedStyle(stopIcon).backgroundColor === resolveColor(bodyStyle.getPropertyValue('--code-text-on-emphasis'))
+          ? getComputedStyle(stopIcon).backgroundColor === resolveColor(bodyStyle.getPropertyValue(expectedInkRole))
           : false,
       }
     })).toEqual({ backgroundMatches: true, colorMatches: true, stopIconMatches: true })
@@ -391,6 +391,7 @@ test('queues a follow-up and explicitly sends negotiated Codex ACP steer', async
   await expect(steer.getByTestId('code-agent-transcript-user-images').locator('img')).toHaveCount(1)
   const steerTime = steer.getByTestId('code-agent-transcript-steer-time')
   await expect(steerTime).toHaveCount(1)
+  await input.hover()
   await expect(steerTime).toHaveCSS('opacity', '0')
   await steer.locator('.code-agent-transcript-steer-bubble').hover()
   await expect(steerTime).toHaveCSS('opacity', '1')
@@ -609,47 +610,10 @@ test('keeps queued follow-ups separate and steers each selected message', async 
   expect(queuedGlyphPath).not.toBe(steerGlyphPath)
   await expect(page.getByTestId('code-acp-pending-followup-steer').locator('svg')).toBeHidden()
   await expect(page.getByTestId('code-acp-pending-followup-edit')).toBeVisible()
-  expect(await page.getByTestId('code-acp-composer-stack').evaluate(stack => {
-    const composer = stack.querySelector<HTMLElement>('[data-testid="code-acp-composer"]')
-    const pending = stack.querySelector<HTMLElement>(':scope > [data-testid="code-acp-pending-followup"]')
-    if (!composer || !pending) return null
-    const composerRect = composer.getBoundingClientRect()
-    const pendingRect = pending.getBoundingClientRect()
-    const rowRect = pending.querySelector('[data-testid="code-acp-pending-followup-row"]')?.getBoundingClientRect()
-    const actionsRect = pending.querySelector('.code-pending-followup-actions')?.getBoundingClientRect()
-    const inputRect = composer.querySelector('[data-testid="code-acp-composer-input"]')?.getBoundingClientRect()
-    const toolbarRect = composer.querySelector('[data-testid="code-acp-composer-toolbar"]')?.getBoundingClientRect()
-    return {
-      composerOverflow: composer.scrollHeight > composer.clientHeight + 1,
-      // Compact input reserves separate 44px expand and send rows, plus chrome.
-      composerKeepsRestingHeight: composerRect.height >= 88 && composerRect.height <= 100,
-      pendingOutsideComposer: !composer.contains(pending),
-      pendingOverlapsComposer: pendingRect.bottom - composerRect.top >= 13
-        && pendingRect.bottom - composerRect.top <= 15,
-      surfacesMatch: getComputedStyle(pending).backgroundColor === getComputedStyle(composer).backgroundColor,
-      pendingOverflow: pending.scrollWidth > pending.clientWidth + 1
-        || pending.scrollHeight > pending.clientHeight + 1,
-      rowInsidePending: Boolean(rowRect
-        && rowRect.left >= pendingRect.left - 1
-        && rowRect.right <= pendingRect.right + 1),
-      actionsInsidePending: Boolean(actionsRect
-        && actionsRect.left >= pendingRect.left - 1
-        && actionsRect.right <= pendingRect.right + 1),
-      composerRowsDoNotOverlap: Boolean(inputRect && toolbarRect && inputRect.bottom <= toolbarRect.top + 1),
-      toolbarInsideComposer: Boolean(toolbarRect && toolbarRect.bottom <= composerRect.bottom + 1),
-    }
-  })).toEqual({
-    composerOverflow: false,
-    composerKeepsRestingHeight: true,
-    pendingOutsideComposer: true,
-    pendingOverlapsComposer: true,
-    surfacesMatch: true,
-    pendingOverflow: false,
-    rowInsidePending: true,
-    actionsInsidePending: true,
-    composerRowsDoNotOverlap: true,
-    toolbarInsideComposer: true,
-  })
+  const timelineQueue = page.getByTestId('code-agent-transcript-scroll').getByTestId('code-acp-pending-followup')
+  await expect(timelineQueue.getByTestId('code-acp-pending-followup-row')).toHaveCount(1)
+  await expect(timelineQueue.getByTestId('code-acp-pending-followup-edit')).toBeInViewport()
+  await expect(page.getByTestId('code-acp-composer-stack').getByTestId('code-acp-pending-followup')).toHaveCount(0)
   await input.fill('自己看看')
   await page.getByTestId('code-acp-composer-send').click()
   await expect(input).toHaveText('')
@@ -667,25 +631,8 @@ test('keeps queued follow-ups separate and steers each selected message', async 
   await expect(page.getByTestId('code-acp-pending-followup-row').nth(1)).toContainText('自己再看看')
   await page.setViewportSize({ width: 1280, height: 720 })
   await expect(page.getByTestId('code-agent-transcript-steer')).toHaveCount(0)
-  expect(await page.getByTestId('code-acp-composer-stack').evaluate(stack => {
-    const composer = stack.querySelector<HTMLElement>('[data-testid="code-acp-composer"]')
-    const pending = stack.querySelector<HTMLElement>(':scope > [data-testid="code-acp-pending-followup"]')
-    if (!composer || !pending) return null
-    const composerRect = composer.getBoundingClientRect()
-    const pendingRect = pending.getBoundingClientRect()
-    const pendingStyle = getComputedStyle(pending)
-    return {
-      pendingOverlapsComposer: pendingRect.bottom - composerRect.top >= 7
-        && pendingRect.bottom - composerRect.top <= 9,
-      surfacesMatch: pendingStyle.backgroundColor === getComputedStyle(composer).backgroundColor,
-      bottomCornersJoinComposer: pendingStyle.borderBottomLeftRadius === '0px'
-        && pendingStyle.borderBottomRightRadius === '0px',
-    }
-  })).toEqual({
-    pendingOverlapsComposer: true,
-    surfacesMatch: true,
-    bottomCornersJoinComposer: true,
-  })
+  await expect(timelineQueue.getByTestId('code-acp-pending-followup-row')).toHaveCount(2)
+  await expect(timelineQueue.getByTestId('code-acp-pending-followup-steer').last()).toBeInViewport()
 
   await page.getByTestId('code-acp-pending-followup-steer').nth(0).click()
   await page.getByTestId('code-acp-pending-followup-steer').nth(0).click()

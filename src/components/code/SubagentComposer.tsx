@@ -1,7 +1,8 @@
 import { type ComposerInputElement, isComposerInputElement } from './composer-input-element'
 import { cancelComposerIntake } from './composer-intake'
 import { attachSubagent } from '@/lib/subagent-supervision'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
+import type { TranscriptOutboxProps } from './acp/TranscriptOutbox'
 import type { Agent } from '@/types/agent'
 import { useAgentWithLiveRuntimeState } from '@/lib/agent-live-state'
 import { isAcpRuntime } from '@/lib/agent-runtime'
@@ -36,7 +37,8 @@ export interface SubagentComposerController {
 
 /** Both panes share the durable draft store and admission owner, but every
  * action closes over this exact child identity, never the selected parent. */
-export function SubagentComposer({ agent: structuralAgent, active, controller, copy }: {
+export function SubagentComposer({ agent: structuralAgent, active, controller, renderTranscript, copy }: {
+  renderTranscript: (outbox: TranscriptOutboxProps, followLatestSignal: number) => ReactNode
   agent: Agent; active: boolean; controller: SubagentComposerController; copy: CodeCopy
 }) {
   const agent = useAgentWithLiveRuntimeState(structuralAgent)!
@@ -46,6 +48,7 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, c
   const textareaRef = useRef<ComposerInputElement>(null)
   const attachmentInputRef = useRef<HTMLInputElement>(null)
   const [error, setError] = useState('')
+  const [followLatestSignal, setFollowLatestSignal] = useState(0)
   const { discoveredSlashCommands, slashCatalogStatus } = useComposerProviderCatalog({
     providerKind: providerIdForAgent(agent, capabilitiesForAgent(agent).kind),
     homeId: agent.providerHomeId || 'default', workspace: agent.cwd,
@@ -121,9 +124,19 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, c
         options?.oppositeFollowUpBehavior === true, runtime?.canSteer === true),
       updateComposerState: controller.update,
     })
+    if (result) setFollowLatestSignal(value => value + 1)
     return result
   }
+  const outbox: TranscriptOutboxProps = {
+    pendingFollowUp: state.pendingFollowUp ?? null, submissions: state.submissions ?? [],
+    awaitingTranscript: state.awaitingTranscript, onTranscriptMessages: followUps.onTranscriptMessages,
+    canSteerPendingFollowUp: followUps.activeAgentTurnActive && runtime?.canSteer === true,
+    onRetrySubmission: followUps.retryAcpSubmission, onDiscardSubmission: followUps.discardAcpSubmission,
+    onDiscardPendingFollowUp: followUps.discardPendingFollowUp, onEditPendingFollowUp: followUps.editPendingFollowUp,
+    onSteerPendingFollowUp: followUps.steerPendingFollowUp,
+  }
   return <>
+    {renderTranscript(outbox, followLatestSignal)}
     {error ? <div role="alert" className="code-related-session-error">{error}</div> : null}
     <AcpComposer active={active} agentId={agent.id} runtimeState={runtime?.state || ''}
       sessionRevision={runtime?.sessionRevision} sessionUpdatedAt={runtime?.sessionUpdatedAt}
@@ -139,8 +152,7 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, c
       }}
       onRemoveContextReference={id => { cancelComposerIntake(id); update(current => ({ ...current, contextReferences: (current.contextReferences || []).filter(item => item.id !== id) })) }}
       onRestorePastedText={id => { update(current => restorePastedText(current, id)); focus() }}
-      pendingFollowUp={state.pendingFollowUp ?? null} submissions={state.submissions ?? []}
-      canSteerPendingFollowUp={followUps.activeAgentTurnActive && runtime?.canSteer === true}
+      {...outbox}
       submitAction={!isAcpComposerAvailable(agent) ? 'disabled'
         : unavailableReferenceIds.length === 0 && composerAttachmentsCanSubmit(state.attachments) && (state.draft.trim() || state.attachments.length || references.length) ? 'send'
           : followUps.activeAgentCanInterrupt ? 'interrupt' : 'disabled'}
@@ -158,9 +170,7 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, c
       }}
       onSubmit={submit} onInterrupt={followUps.interruptActiveAgent}
       onReconnect={() => { void perform(fetch(appPath(`/api/agents/${encodeURIComponent(agent.id)}/acp-session/reconnect`), { method: 'POST', signal: AbortSignal.timeout(15000) })) }}
-      onDiscardPendingFollowUp={followUps.discardPendingFollowUp} onEditPendingFollowUp={followUps.editPendingFollowUp}
-      onSteerPendingFollowUp={followUps.steerPendingFollowUp} onRetrySubmission={followUps.retryAcpSubmission}
-      onDiscardSubmission={followUps.discardAcpSubmission} onToggleSpeechInput={() => {}}
+      onToggleSpeechInput={() => {}}
       onRemoveAttachment={id => { cancelComposerIntake(id); update(current => {
         const attachment = current.attachments.find(item => item.id === id)
         if (attachment) revokeComposerAttachmentPreview(attachment)

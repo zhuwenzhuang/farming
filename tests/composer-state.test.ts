@@ -186,3 +186,18 @@ test('same-millisecond bursts retain send order across composer identity migrati
   assert.deepEqual(merged.submissions?.map(item => item.id), ['z-first', 'a-second', 'm-third'])
   assert.deepEqual(merged.pendingFollowUp?.messages.map(item => item.id), ['z-first', 'a-second', 'm-third'])
 })
+
+test('keeps acknowledged messages visible across composer identity migration without resubmitting them', () => {
+  const incoming = createDefaultAgentComposerState()
+  const primary = createDefaultAgentComposerState()
+  const first = { id: 'first', text: 'same text', createdAt: 10 }
+  const second = { ...first, id: 'second' }
+  incoming.awaitingTranscript = [first, second]
+  primary.awaitingTranscript = [second]
+  primary.draft = 'next message'
+
+  const merged = mergeAgentComposerStates(primary, incoming)
+  assert.deepEqual(merged.awaitingTranscript, [first, second])
+  assert.equal(merged.submissions, undefined)
+  assert.equal(merged.draft, 'next message')
+})

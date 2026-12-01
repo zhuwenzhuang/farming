@@ -289,6 +289,7 @@ interface AcpRuntimeOptions extends PrepareAgentOptions {
   terminalSpawn?: typeof spawn;
 }
 interface PrepareAgentOptions extends UnknownRecord {
+  clientPromptId?: string;
   peerMessage?: AcpPeerMessage;
   retained?: boolean;
   nativeTurnSequence?: number;
@@ -3967,7 +3968,7 @@ class AcpRuntime extends EventEmitter {
       else delete content[0]._meta;
     }
     const inputState = this.requireSessionState(binding);
-    const inputEntry = inputState.beginPrompt(content, handoffContext, options.peerMessage);
+    const inputEntry = inputState.beginPrompt(content, handoffContext, options.peerMessage, options.clientPromptId);
     turn.phase = 'running';
     binding.chatTurn = {
       turnId: `${binding.capabilityRuntimeEpoch}:${turn.id}`,
@@ -4211,7 +4212,7 @@ class AcpRuntime extends EventEmitter {
             this.submissionPhase(binding, options, 'dispatching');
             const state = this.requireSessionState(binding);
             const turnId = String(turn.id);
-            state.recordAcceptedSteer(content, { messageId: clientMessageId, turnId, peerMessage: options.peerMessage, noticeIds });
+            state.recordAcceptedSteer(content, { composerRequestId: options.clientPromptId, messageId: clientMessageId, turnId, peerMessage: options.peerMessage, noticeIds });
             this.emitSession(binding);
             clearTimeout(timer);
             accept({ sessionId: binding.sessionId, clientMessageId, turnId });
@@ -4283,7 +4284,7 @@ class AcpRuntime extends EventEmitter {
           if (pending.accepted || !this.isCurrentTurn(binding, turn)) return;
           pending.accepted = true;
           const turnId = String(turn.id);
-          state.recordAcceptedSteer(content, { messageId: clientMessageId, turnId, insertionIndex, peerMessage: options.peerMessage, noticeIds });
+          state.recordAcceptedSteer(content, { composerRequestId: options.clientPromptId, messageId: clientMessageId, turnId, insertionIndex, peerMessage: options.peerMessage, noticeIds });
           this.emitSession(binding);
           resolveReceipt({ sessionId: binding.sessionId, clientMessageId, turnId });
         },
@@ -4369,6 +4370,7 @@ class AcpRuntime extends EventEmitter {
       this.requireCurrentTurn(binding, turn, ['running']);
       const turnId = String((response as UnknownRecord | null)?.turnId || '');
       if (sessionState.recordAcceptedSteer(content, {
+        composerRequestId: options.clientPromptId,
         noticeIds,
         messageId: clientMessageId,
         peerMessage: options.peerMessage,

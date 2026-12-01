@@ -6232,7 +6232,7 @@ export function CodeWorkspace({
         onQuoteSelection={quoteSelectionForAgent}
         onQuoteSelectionInSubagent={quoteSelectionInSubagent}
         relatedAgents={activeAgents}
-        renderSubagentComposer={(agent, active) => <SubagentComposer agent={agent} active={active} copy={copy} controller={{
+        renderSubagentComposer={(agent, active, renderTranscript) => <SubagentComposer agent={agent} active={active} renderTranscript={renderTranscript} copy={copy} controller={{
           states: composerByAgentKey, update: updateComposerStateForKey, updateExisting: updateExistingComposerStateForKey,
           send: sendComposerMessageToAgent, interrupt: onInterruptAgent, addMedia: addMediaAttachment,
           ownership: composerFollowUpOwnership, followUpBehavior: uiPreferences.composerFollowUpBehavior,
@@ -6315,6 +6315,8 @@ export function CodeWorkspace({
           contextWindow: activeAgentContextWindow,
           pendingFollowUp: activePendingFollowUp ?? null,
           submissions: activeComposerSubmissions ?? [],
+          awaitingTranscript: activeComposerState.awaitingTranscript,
+          onTranscriptMessages: composerFollowUps.onTranscriptMessages,
           canSteerPendingFollowUp: activeAgentTurnActive
             && activeAcpRuntime?.canSteer === true,
           submitAction: acpComposerSubmitAction,

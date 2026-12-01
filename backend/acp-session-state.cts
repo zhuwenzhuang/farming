@@ -121,6 +121,7 @@ interface AcpSessionStateOptions {
 }
 
 interface AcceptedSteerOptions {
+  composerRequestId?: string;
   noticeIds?: string[];
   peerMessage?: AcpPeerMessage;
   messageId?: unknown;
@@ -701,7 +702,7 @@ class AcpSessionState {
     return true;
   }
 
-  beginPrompt(prompt: unknown, handoffContext: AgentHandoffContext | null = null, peerMessage?: AcpPeerMessage): AcpEntry {
+  beginPrompt(prompt: unknown, handoffContext: AgentHandoffContext | null = null, peerMessage?: AcpPeerMessage, composerRequestId?: string): AcpEntry {
     const content = Array.isArray(prompt)
       ? clone(prompt)
       : [{ type: 'text', text: String(prompt || '') }];
@@ -716,7 +717,8 @@ class AcpSessionState {
       messageId: '',
       optimistic: true,
       content,
-      ...((handoffContext || peerMessage) ? { _meta: {
+      ...((handoffContext || peerMessage || composerRequestId) ? { _meta: {
+        ...(composerRequestId ? { composerRequestId } : {}),
         ...(handoffContext ? { farmingHandoff: clone(handoffContext) } : {}),
         ...(peerMessage ? { peerMessage: clone(peerMessage) } : {}),
       } } : {}),
@@ -752,6 +754,7 @@ class AcpSessionState {
       createdAt: Date.now(),
       _meta: {
         ...(options.peerMessage ? { peerMessage: clone(options.peerMessage) } : {}),
+        ...(options.composerRequestId ? { composerRequestId: options.composerRequestId } : {}),
         farming: {
           steer: true,
           turnId: String(options.turnId || ''),

@@ -165,6 +165,8 @@
   height: 15px;
 }
 
+.code-agent-work-pane.runtime-switchable .code-agent-transcript-outbox .code-pending-followup-actions,
+.code-agent-work-pane.runtime-switchable .code-agent-transcript-outbox .code-agent-transcript-queue-status,
 .code-agent-work-pane.runtime-switchable .code-agent-transcript-user,
 .code-agent-work-pane.runtime-switchable .code-agent-transcript-peer-message {
   margin-right: var(--code-transcript-controls-space, 68px);
@@ -264,6 +266,34 @@
   font-size: 14px;
   line-height: 20px;
 }
+
+.code-agent-transcript-outbox {
+  width: 100%;
+  max-width: var(--code-transcript-column-width, 980px);
+  margin-inline: auto;
+}
+
+.code-agent-transcript-outbox-message {
+  margin-bottom: var(--code-transcript-turn-gap, 26px);
+  text-align: end;
+}
+
+.code-agent-transcript-outbox-message .code-agent-transcript-user {
+  margin-bottom: 4px;
+  text-align: start;
+}
+
+.code-agent-transcript-outbox .code-agent-transcript-queue-status:not(:empty) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 0;
+  color: var(--code-warning);
+  background: var(--code-bg-canvas);
+  text-align: end;
+}
+
+.code-agent-transcript-queue-status p { margin: 0; }
 
 .code-agent-transcript-turn {
   width: 100%;
@@ -2851,6 +2881,8 @@ button.code-agent-transcript-result-summary:is(:focus-visible) .code-agent-trans
       max-width: 100%;
     }
 
+  body.code-mode.code-compact-layout .code-agent-transcript-outbox .code-pending-followup-actions,
+  body.code-mode.code-compact-layout .code-agent-transcript-outbox .code-agent-transcript-queue-status,
   body.code-mode.code-compact-layout .code-agent-transcript-peer-message,
   body.code-mode.code-compact-layout .code-agent-transcript-user {
       max-width: calc(100% - 20px);

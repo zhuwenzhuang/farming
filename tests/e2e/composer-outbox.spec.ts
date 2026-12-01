@@ -29,7 +29,7 @@ for (const appearance of ['light', 'dark', 'paper']) {
       await openFarming(page)
       await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
       const input = page.getByTestId('code-acp-composer-input')
-      const rows = page.getByTestId('code-acp-submission')
+      const rows = page.getByTestId('code-agent-transcript-scroll').getByTestId('code-acp-submission')
       for (let i = 1; i <= 3; i++) {
         await input.fill(`image attachment outbox message ${i}`)
         await page.getByTestId('code-acp-composer-send').click()
@@ -39,6 +39,10 @@ for (const appearance of ['light', 'dark', 'paper']) {
       await expect(rows.nth(0)).toHaveAttribute('data-status', 'submitting')
       await expect(rows.nth(1)).toHaveAttribute('data-status', 'queued')
       expect(sends.map(item => item.message)).toEqual(['image attachment outbox message 1'])
+      const firstRow = rows.first()
+      const bubble = await firstRow.locator('.code-agent-transcript-user').boundingBox()
+      const actions = await firstRow.locator('.code-pending-followup-actions').boundingBox()
+      expect(Math.abs(bubble!.x + bubble!.width - actions!.x - actions!.width)).toBeLessThanOrEqual(1)
       await input.fill('newer draft must survive all acknowledgements')
       await page.screenshot({ path: testInfo.outputPath(`outbox-${appearance}.png`), animations: 'disabled' })
       for (let i = 0; i < 3; i++) {
@@ -97,6 +101,8 @@ test(`uncertain delivery pauses later messages and recovers through ${reload ? '
     await page.getByTestId('code-acp-composer-send').click()
     await expect(input).toHaveText('')
     await expect.poll(async () => (await (await page.request.get(`/farming/api/agents/${agentId}/acp-session`)).json()).session?.chatTurn?.status).toBe('completed')
+    // The authoritative input can arrive before its acknowledgement.
+    await expect(page.getByTestId('code-agent-transcript-scroll').getByText('image attachment uncertain original message', { exact: true })).toHaveCount(1)
     sendUnknown!()
     await expect(page.getByTestId('code-acp-submission').first()).toHaveAttribute('data-status', 'unknown')
     await input.fill('image attachment later queued message')
@@ -136,6 +142,41 @@ test(`uncertain delivery pauses later messages and recovers through ${reload ? '
 })
 
 }
+
+test('keeps an acknowledged message visible until its transcript arrives', async ({ page, workspaceRoot }) => {
+  const workspace = path.join(workspaceRoot, 'composer-before-history')
+  fs.mkdirSync(workspace, { recursive: true })
+  const created = await page.request.post('/farming/api/control/agents', { data: { command: 'codex', workspace, agentRuntimeMode: 'chat' } })
+  const { agentId } = await created.json() as { agentId: string }
+  const pattern = `**/api/agents/${agentId}/acp-transcript?*`
+  let resume!: () => void
+  const gate = new Promise<void>(resolve => { resume = resolve })
+  try {
+    await openFarming(page)
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+    const input = page.getByTestId('code-acp-composer-input')
+    await expect(input).toBeEditable()
+    await page.route(pattern, async route => { await gate; await route.continue() })
+    const message = 'image attachment while history is delayed'
+    await input.fill(message)
+    await input.press('Enter')
+    const timeline = page.getByTestId('code-agent-transcript-scroll')
+    const preview = timeline.getByTestId('code-acp-pending-followup')
+    await expect(preview.getByText(message, { exact: true })).toBeVisible()
+    await expect(timeline.getByTestId('code-acp-submission')).toHaveCount(0)
+    await expect(preview.getByText(message, { exact: true })).toBeVisible()
+    await input.fill('next draft')
+    resume()
+    await expect(timeline.locator('.code-agent-transcript-turn').getByText(message, { exact: true })).toBeVisible()
+    await expect(preview).toHaveCount(0)
+    await expect(timeline.getByText(message, { exact: true })).toHaveCount(1)
+    await expect(input).toHaveText('next draft')
+  } finally {
+    resume()
+    await page.unroute(pattern)
+    await page.request.delete(`/farming/api/control/agents/${agentId}?recordHistory=0`)
+  }
+})
 
 test('only definite failure returns the submitted snapshot to an empty editor', async ({ page, workspaceRoot }) => {
   const workspace = path.join(workspaceRoot, 'composer-bounce')
@@ -212,7 +253,8 @@ for (const appearance of ['light', 'dark', 'paper']) {
       await openFarming(page)
       await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
       const input = page.getByTestId('code-acp-composer-input')
-      const queue = page.getByTestId('code-acp-pending-followup')
+      const timeline = page.getByTestId('code-agent-transcript-scroll')
+      const queue = timeline.getByTestId('code-acp-pending-followup')
       const rows = queue.getByTestId('code-acp-submission')
       const status = queue.getByRole('status')
       const send = page.getByTestId('code-acp-composer-send')
@@ -224,13 +266,10 @@ for (const appearance of ['light', 'dark', 'paper']) {
       await expect(rows).toHaveCount(32)
       await expect(status).toHaveText('Message queue is full. Resolve pending messages before sending more.')
       await expect(status).toBeVisible()
-      await expect(rows.first().locator('p')).toBeVisible()
-      const statusText = await status.locator('p').boundingBox()
-      const firstMessage = await rows.first().locator('p').boundingBox()
-      expect(statusText!.x).toBe(firstMessage!.x)
-      await queue.evaluate(element => { element.scrollTop = element.scrollHeight })
+      await expect(rows.first().locator('.code-agent-transcript-user')).toContainText('burst 0')
+      await timeline.evaluate(element => { element.scrollTop = element.scrollHeight })
       await expect(status).toBeInViewport()
-      await queue.evaluate(element => { element.scrollTop = 0 })
+      await timeline.evaluate(element => { element.scrollTop = 0 })
       await input.fill('overflow stays editable')
       await expect(send).toBeDisabled()
       await input.press('Enter')

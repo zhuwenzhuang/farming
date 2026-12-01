@@ -220,7 +220,7 @@ test.describe('PR visual regression capture', () => {
     await expect(page.locator(`[data-testid="code-agent-row"][data-agent-id="${betaAgentId}"]`)).toBeVisible()
   })
 
-  test('captures queued follow-ups above wide and narrow composers', async ({ page }) => {
+  test('captures queued follow-ups in wide and narrow timelines', async ({ page }) => {
     const workspace = path.join(visualRoot, 'composer-queue')
     const agentId = await createAgent(page, 'codex', workspace, 'chat')
     await setAgentTitle(page, agentId, 'Visual review queue')
@@ -237,19 +237,22 @@ test.describe('PR visual regression capture', () => {
     await page.getByTestId('code-acp-composer-send').click()
     await input.fill('Then verify the narrow layout before reporting.')
     await page.getByTestId('code-acp-composer-send').click()
-    await expect(page.getByTestId('code-acp-pending-followup-row')).toHaveCount(2)
     const transcript = page.getByTestId('code-agent-transcript-scroll')
+    const rows = transcript.getByTestId('code-acp-pending-followup-row')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.last()).toBeInViewport()
+    const runningTurn = transcript.locator('.code-agent-transcript-turn')
     for (const appearance of ['light', 'dark', 'paper'] as const) {
       await setVisualAppearance(page, appearance)
-      await captureScenario(page, themedScenario('queued-followups-wide', appearance), { mask: [transcript] })
+      await captureScenario(page, themedScenario('queued-followups-wide', appearance), { mask: [runningTurn] })
     }
 
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(page.locator('body')).toHaveClass(/code-compact-layout/)
-    await expect(page.getByTestId('code-acp-pending-followup-row')).toHaveCount(2)
+    await expect(rows.last()).toBeInViewport()
     for (const appearance of ['light', 'dark', 'paper'] as const) {
       await setVisualAppearance(page, appearance)
-      await captureScenario(page, themedScenario('queued-followups-narrow', appearance), { mask: [transcript] })
+      await captureScenario(page, themedScenario('queued-followups-narrow', appearance), { mask: [runningTurn] })
     }
   })
 

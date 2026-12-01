@@ -1,12 +1,12 @@
 import { ComposerRichInput } from '../ComposerRichInput'
 import type { ComposerDocument } from '../../../../shared/composer-document.js'
 import { type ComposerInputElement } from '../composer-input-element'
-import { MAX_COMPOSER_SUBMISSIONS, type AgentComposerSubmission } from '../composer-state'
+import { MAX_COMPOSER_SUBMISSIONS } from '../composer-state'
 import { useComposerTransfer } from '../useComposerTransfer'
 import { useTouchPrimaryInput } from '@/hooks/useTouchPrimaryInput'
 import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
-import { ArrowUpGlyph, LoadingGlyph, CloseGlyph, PencilGlyph, PlusGlyph, ReplyGlyph } from '@/components/IconGlyphs'
+import { ArrowUpGlyph, LoadingGlyph, CloseGlyph, PlusGlyph } from '@/components/IconGlyphs'
 import { COMPACT_VIEWPORT_QUERY, isCompactViewport } from '@/lib/responsive-mode'
 import { projectFilesWorkspaceId } from '@/lib/project-workspaces'
 import type { AcpPendingElicitation, AcpPendingPermission, AgentContextWindowUsage } from '@/types/agent'
@@ -16,7 +16,7 @@ import { ComposerContextMenu } from '../ComposerContextMenu'
 import { useComposerContextCompletion, type ComposerContextCandidate } from '../useComposerContextCompletion'
 import type { ComposerContextReference } from '../composer-message'
 import { ComposerCommandIcon } from '../ComposerCommandIcon'
-import type { AgentComposerPendingFollowUp } from '../composer-state'
+import type { TranscriptOutboxProps } from './TranscriptOutbox'
 import type { ComposerHistoryDirection, ComposerHistoryNavigationInput } from '../composer-history'
 import {
   composerDraftForSubmit,
@@ -67,23 +67,8 @@ function isReconnectableAcpFailure(runtimeState: string, retryableReconnect: boo
   return runtimeState === 'error' && retryableReconnect
 }
 
-function QueuedFollowUpGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M2.5 2h1v7.5c0 .55.45 1 1 1H6v1H4.5a2 2 0 0 1-2-2V2Zm3 1h6v1h-6V3Zm0 3h4v1h-4V6Zm3 4h3.3l-1.4-1.4.7-.7 2.6 2.6-2.6 2.6-.7-.7 1.4-1.4H8.5v-1Z" />
-    </svg>
-  )
-}
 
-function TrashGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path fillRule="evenodd" clipRule="evenodd" d="M6 2h4l.5.5V4H13v1h-1l-.6 8.5-.5.5H5.1l-.5-.5L4 5H3V4h2.5V2.5L6 2Zm.5 2h3V3h-3v1ZM5 5l.57 8h4.86L11 5H5Zm1.5 1h1v5h-1V6Zm2 0h1v5h-1V6Z" />
-    </svg>
-  )
-}
-
-export interface AcpComposerProps {
+export interface AcpComposerProps extends TranscriptOutboxProps {
   active: boolean
   agentId: string
   runtimeState: string
@@ -97,9 +82,6 @@ export interface AcpComposerProps {
   workspace?: string
   composerMode: ComposerMode
   contextWindow: AgentContextWindowUsage | null
-  pendingFollowUp: AgentComposerPendingFollowUp | null
-  submissions: AgentComposerSubmission[]
-  canSteerPendingFollowUp: boolean
   submitAction: 'send' | 'interrupt' | 'disabled'
   textareaRef: RefObject<ComposerInputElement | null>
   attachmentInputRef: RefObject<HTMLInputElement | null>
@@ -121,11 +103,6 @@ export interface AcpComposerProps {
   onSubmit: (draft?: string, options?: { oppositeFollowUpBehavior?: boolean }) => boolean | Promise<boolean>
   onInterrupt: () => void
   onReconnect: () => void
-  onDiscardPendingFollowUp: (messageId: string) => void
-  onEditPendingFollowUp: (messageId: string) => boolean
-  onSteerPendingFollowUp: (messageId: string) => void
-  onRetrySubmission: (messageId: string) => void
-  onDiscardSubmission: (messageId: string) => void
   onToggleSpeechInput: () => void
   onPasteAttachment: (event: ClipboardEvent<HTMLElement>) => void
   onPasteShortcutFallback: (textarea: ComposerInputElement) => void
@@ -154,7 +131,6 @@ export function AcpComposer({
   contextWindow,
   pendingFollowUp,
   submissions,
-  canSteerPendingFollowUp,
   submitAction,
   textareaRef,
   attachmentInputRef,
@@ -175,11 +151,7 @@ export function AcpComposer({
   onSubmit,
   onInterrupt,
   onReconnect,
-  onDiscardPendingFollowUp,
   onEditPendingFollowUp,
-  onSteerPendingFollowUp,
-  onRetrySubmission,
-  onDiscardSubmission,
   onToggleSpeechInput,
   onPasteAttachment,
   onPasteShortcutFallback,
@@ -542,7 +514,6 @@ export function AcpComposer({
     editor.expanded ? 'editor-expanded' : '',
     openMenu || showCommands || contextCompletion.open ? 'menu-open' : '',
     attachments.length > 0 || contextReferences.length > 0 ? 'has-attachments' : '',
-    (pendingFollowUp || submissions.length > 0) && active ? 'has-pending-followup' : '',
     hasAcpRequest ? 'has-acp-request' : '',
   ].filter(Boolean).join(' ')
 
@@ -554,59 +525,6 @@ export function AcpComposer({
       aria-busy={active && !sessionAuthoritative}
     >
       {transferError ? <div role="alert" className="code-related-session-error">{transferError}</div> : null}
-      {(submissions.length > 0 || pendingFollowUp) && active ? (
-        <div className="code-pending-followup code-acp-pending-items" data-testid="code-acp-pending-followup">
-          <div className={queueFull ? 'code-pending-followup-row code-acp-queue-status' : 'code-acp-queue-status'} role="status">
-            {queueFull ? <p>{copy.submissionQueueFull}</p> : null}
-          </div>
-          {submissions.map((message, index) => (
-            <div
-              className={`code-pending-followup-row code-acp-submission ${message.status}`}
-              data-testid="code-acp-submission"
-              data-status={message.status}
-              key={message.id}
-            >
-              <span className="code-pending-followup-icon" aria-hidden="true"><ReplyGlyph /></span>
-              <p>{message.text || message.attachments?.map(attachment => attachment.name).join(', ')}</p>
-              <div className="code-pending-followup-actions">
-                <span className="code-acp-submission-status">
-                  {message.status === 'queued' ? copy.messageQueuedForDelivery : message.status === 'unknown' ? copy.messageOutcomeUnknown : message.status === 'submitting' ? copy.messageAwaitingAcceptance : copy.messageNotAccepted}
-                </span>
-                {message.status === 'failed' || message.status === 'unknown' ? (
-                  <>
-                    <button type="button" data-testid="code-acp-submission-retry" disabled={index !== 0} onClick={() => onRetrySubmission(message.id)}>
-                      {message.status === 'unknown' ? copy.checkSubmission : copy.retry}
-                    </button>
-                    {message.status === 'failed' ? <button type="button" className="icon" data-testid="code-acp-submission-discard" aria-label={copy.discardQueuedMessage} onClick={() => onDiscardSubmission(message.id)}>
-                      <CloseGlyph />
-                    </button> : null}
-                  </>
-                ) : null}
-              </div>
-            </div>
-          ))}
-          {pendingFollowUp?.messages.map(message => (
-            <div className="code-pending-followup-row queued" data-testid="code-acp-pending-followup-row" key={message.id}>
-              <span className="code-pending-followup-icon" data-testid="code-acp-pending-followup-queue-icon" aria-hidden="true"><QueuedFollowUpGlyph /></span>
-              <p>{message.text || message.attachments?.map(attachment => attachment.name).join(', ')}</p>
-              <div className="code-pending-followup-actions">
-                {canSteerPendingFollowUp ? (
-                  <button type="button" data-testid="code-acp-pending-followup-steer" onClick={() => onSteerPendingFollowUp(message.id)}>
-                    <ReplyGlyph className="code-pending-followup-steer-icon" />
-                    <span>{copy.steerQueuedMessage}</span>
-                  </button>
-                ) : null}
-                <button type="button" className="icon" data-testid="code-acp-pending-followup-discard" aria-label={copy.discardQueuedMessage} onClick={() => onDiscardPendingFollowUp(message.id)}>
-                  <TrashGlyph />
-                </button>
-                <button type="button" className="icon" data-testid="code-acp-pending-followup-edit" aria-label={copy.editQueuedMessage} onClick={() => onEditPendingFollowUp(message.id)}>
-                  <PencilGlyph />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : null}
       {active && sessionAuthoritative && session ? <AcpSessionNotices
         notices={session.notices} agentId={agentId} sessionId={session.sessionId} copy={copy}
         onKeyboardDismiss={() => textareaRef.current?.focus({ preventScroll: true })} /> : null}

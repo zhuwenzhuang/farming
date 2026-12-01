@@ -59,6 +59,8 @@ export interface AgentComposerState {
   history: ComposerHistoryState
   pendingFollowUp?: AgentComposerPendingFollowUp
   submissions?: AgentComposerSubmission[]
+  /** Accepted in this page, awaiting the matching transcript entry. Never persisted or dispatched. */
+  awaitingTranscript?: AgentComposerPendingFollowUpMessage[]
   ui: AgentComposerUiState
 }
 
@@ -182,26 +184,22 @@ function isDefaultAgentComposerUiState(ui: AgentComposerUiState) {
   )
 }
 
-export function mergeAgentComposerStates(primary: AgentComposerState, incoming: AgentComposerState): AgentComposerState {
+function mergeComposerMessages<T extends AgentComposerPendingFollowUpMessage>(incoming: T[] = [], primary: T[] = []): T[] {
   // Stable sorting preserves insertion order when a burst shares a millisecond.
   // Random request IDs identify effects; they must never determine FIFO order.
-  const pendingMessagesById = new Map<string, AgentComposerPendingFollowUpMessage>()
-  for (const message of incoming.pendingFollowUp?.messages || []) pendingMessagesById.set(message.id, message)
-  for (const message of primary.pendingFollowUp?.messages || []) pendingMessagesById.set(message.id, message)
-  const pendingMessages = Array.from(pendingMessagesById.values()).sort((left, right) => (
-    left.createdAt - right.createdAt
-  ))
+  const byId = new Map<string, T>()
+  for (const message of [...incoming, ...primary]) byId.set(message.id, message)
+  return Array.from(byId.values()).sort((left, right) => left.createdAt - right.createdAt)
+}
+
+export function mergeAgentComposerStates(primary: AgentComposerState, incoming: AgentComposerState): AgentComposerState {
+  const pendingMessages = mergeComposerMessages(incoming.pendingFollowUp?.messages, primary.pendingFollowUp?.messages)
   const pendingCreatedAt = Math.min(
     primary.pendingFollowUp?.createdAt ?? Number.POSITIVE_INFINITY,
     incoming.pendingFollowUp?.createdAt ?? Number.POSITIVE_INFINITY
   )
-  const submissionsById = new Map<string, AgentComposerSubmission>()
-  for (const submission of [...(incoming.submissions || []), ...(primary.submissions || [])]) {
-    submissionsById.set(submission.id, submission)
-  }
-  const submissions = Array.from(submissionsById.values()).sort((left, right) => (
-    left.createdAt - right.createdAt
-  ))
+  const submissions = mergeComposerMessages(incoming.submissions, primary.submissions)
+  const awaitingTranscript = mergeComposerMessages(incoming.awaitingTranscript, primary.awaitingTranscript).slice(-MAX_COMPOSER_SUBMISSIONS)
   return {
     ...primary,
     draft: primary.draft || incoming.draft,
@@ -221,6 +219,7 @@ export function mergeAgentComposerStates(primary: AgentComposerState, incoming: 
       }
       : undefined,
     submissions: submissions.length > 0 ? submissions : undefined,
+    awaitingTranscript: awaitingTranscript.length > 0 ? awaitingTranscript : undefined,
     ui: isDefaultAgentComposerUiState(primary.ui) ? incoming.ui : primary.ui,
   }
 }

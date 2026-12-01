@@ -227,12 +227,17 @@ test('keeps active children visible and pages past 200 historical turns', { tag:
 
 test('streams a side-chat reply while the parent stays selected', async ({ page, workspaceRoot }, testInfo) => {
   let watchedAgentIds: string[] = []
+  let releaseChildSend: (() => void) | undefined
   let watchMessages = 0
   let disconnect: (() => Promise<void>) | null = null
   await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
     const server = socket.connectToServer()
     socket.onMessage(payload => {
-      const message = JSON.parse(String(payload)) as { type?: string; agentIds?: string[] }
+      const message = JSON.parse(String(payload)) as { type?: string; agentIds?: string[]; message?: string }
+      if (message.type === 'composer-input' && message.message === 'progressive answer stream') {
+        releaseChildSend = () => server.send(payload)
+        return
+      }
       if (message.type === 'watch-acp-transcripts') {
         watchedAgentIds = message.agentIds || []
         watchMessages++
@@ -277,6 +282,12 @@ test('streams a side-chat reply while the parent stays selected', async ({ page,
   await expect.poll(() => watchedAgentIds).toContain(child!.id)
   await childInput.fill('progressive answer stream')
   await pane.getByTestId('code-acp-composer-send').click()
+  const childTimeline = pane.getByTestId('code-agent-transcript-scroll')
+  await expect(childTimeline.getByTestId('code-acp-submission')).toContainText('progressive answer stream')
+  await expect(page.getByTestId('code-agent-chat-view').getByTestId('code-acp-submission')).toHaveCount(0)
+  await expect(childInput).toHaveText('')
+  await expect.poll(() => Boolean(releaseChildSend)).toBe(true)
+  releaseChildSend!()
   await expect(pane).toContainText('Visible segment 10 stays continuous')
   await expect(pane.getByTestId('code-acp-composer-send')).toBeDisabled()
   await parentInput.fill('Retain the parent draft')
