@@ -3206,6 +3206,9 @@ class AcpRuntime extends EventEmitter {
   async officialConnection(handlers: AcpClientHandlers, child: import('child_process').ChildProcessWithoutNullStreams, provider: string): Promise<AcpConnection> {
     const sdk = await loadAcpSdk();
     const stream = sdk.ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
+    // The v1 SDK drops unknown tool statuses. Preserve the legacy cancellation
+    // across validation while all other fields follow the normal SDK decoder.
+    const cancelledToolMarker = 'farming/wireCancelledTool';
     const readable = stream.readable.pipeThrough(new TransformStream({
       async transform(message, controller) {
         if ('method' in message && message.method === 'session/update' && message.params) {
@@ -3215,7 +3218,20 @@ class AcpRuntime extends EventEmitter {
             if (update) await handlers.sessionUpdate({ ...params, update });
             return;
           }
-          message = { ...message, params: normalizeNativeSubagentNotification(params) };
+          const normalized = normalizeNativeSubagentNotification(params);
+          const update = recordValue(normalized.update);
+          const toolUpdate = update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update';
+          const cancelled = toolUpdate && (update.status === 'cancelled' || update.status === 'canceled');
+          if (cancelled) {
+            message = { ...message, params: { ...normalized,
+              _meta: { ...recordValue(normalized._meta), [cancelledToolMarker]: true },
+              update: { ...update, status: 'failed' },
+            } };
+          } else {
+            const metadata = recordValue(normalized._meta);
+            if (Object.hasOwn(metadata, cancelledToolMarker)) delete metadata[cancelledToolMarker];
+            message = { ...message, params: normalized };
+          }
         }
         if ('method' in message && !('id' in message)
           && !Object.values(sdk.CLIENT_METHODS).some(method => method === message.method)
@@ -3227,7 +3243,12 @@ class AcpRuntime extends EventEmitter {
       },
     }));
     const app = sdk.client()
-      .onNotification('session/update', async ({ params }) => { await handlers.sessionUpdate(params); })
+      .onNotification('session/update', async ({ params }) => {
+        if (params._meta?.[cancelledToolMarker]) {
+          const { [cancelledToolMarker]: _cancelled, ...metadata } = params._meta;
+          await handlers.sessionUpdate({ ...params, _meta: metadata, update: { ...params.update, status: 'cancelled' } });
+        } else await handlers.sessionUpdate(params);
+      })
       .onNotification('elicitation/complete', async ({ params }) => { await handlers.completeElicitation(params); })
       .onRequest('session/request_permission', ({ params, signal }) => handlers.requestPermission(params, signal))
       .onRequest('elicitation/create', ({ params, signal }) => handlers.createElicitation(params, signal))

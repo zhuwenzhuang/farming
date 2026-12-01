@@ -1552,7 +1552,7 @@ button.code-agent-transcript-message-source {
 
 @media (hover: hover) and (pointer: fine) {
   .code-agent-transcript-terminal-copy:hover,
-  .code-agent-transcript-terminal-stop:hover {
+  .code-agent-transcript-terminal-stop:not(:disabled):hover {
     background: var(--code-bg-hover);
   }
 }
@@ -1852,10 +1852,6 @@ button.code-agent-transcript-message-source {
 
 .code-compact-layout .code-agent-transcript-subagent-control.text {
   min-height: 44px;
-}
-
-.code-agent-transcript-subagent-control.stop {
-  color: var(--code-danger);
 }
 
 .code-agent-transcript-subagent-control:disabled {
@@ -3065,13 +3061,6 @@ button.code-agent-transcript-result-summary:is(:focus-visible) .code-agent-trans
 }
 
 .code-agent-transcript-related { min-width: 0; color: var(--code-text); }
-.code-agent-transcript-related > header {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
-  padding-inline: 12px;
-}
 .code-subagent-panel > .code-agent-transcript { flex: 1; min-height: 0; }
 
 .code-agent-transcript-turn:has(.code-agent-transcript-inline-visualization.wide) { max-width: 1104px; }

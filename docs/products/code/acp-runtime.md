@@ -8,7 +8,7 @@ terminal text, assistant prose and cached UI state cannot establish runtime trut
 
 Background tasks and the foreground turn have independent lifetimes. When a live ACP execute tool outlasts its prompt, the Runtime Host waits for commands owned by that turn. Explicitly independent commands and native child sessions retain their own state. Chat, the Agent row and completion notifications use the same backend turn boundary. History replay supplies presentation data. Only the current session can establish live work.
 
-Antigravity can return `end_turn` while it still awaits a command or processes the result. When an independent Antigravity command reports its exit to an idle session, its follow-up turn can request permission before producing text. The Host checks for pending wakes in that session after the last command and reply, and reports an unconfirmed outcome after prolonged silence. The waiting indicator opens the commands this turn awaits alongside independent tasks. A command with an owned live ACP terminal or a provider-supported task handle offers an individual Stop. When single-command control is unavailable, the panel identifies the scope of the existing Stop current turn action. The Host confirms the exact task has exited before acknowledging Stop. Native Claude and Codex asynchronous tasks update by task ID. Autonomous turns reported by Pi and Qwen belong to their originating session. Qwen versions that omit the turn ID can close only a reply opened by a structured background notification in that session. Mid-turn input follows the native steering capability. Explicit Stop, process exit and a silent timeout have separate outcomes.
+Antigravity can return `end_turn` while it still awaits a command or processes the result. When an independent Antigravity command reports its exit to an idle session, its follow-up turn can request permission before producing text. The Host checks for pending wakes in that session after the last command and reply, and reports an unconfirmed outcome after prolonged silence. The waiting indicator opens the commands this turn awaits alongside independent tasks. A command with an owned live ACP terminal or a provider-supported task handle offers an individual Stop. When single-command control is unavailable, the panel identifies the scope of the existing Stop current turn action. A tool cancellation settles that command and keeps its cancelled status in history. The Host confirms the exact task has exited before acknowledging Stop. Native Claude and Codex asynchronous tasks update by task ID. Autonomous turns reported by Pi and Qwen belong to their originating session. Qwen versions that omit the turn ID can close only a reply opened by a structured background notification in that session. Mid-turn input follows the native steering capability. Explicit Stop, process exit and a silent timeout have separate outcomes.
 
 Antigravity's **Stop** button sends the native `manage_task` request through the owning conversation. Farming resolves the ACP tool call to a live native task ID and verifies the association again on click. Identical command lines can therefore be stopped separately. Success requires both a completed kill for the selected ID and the original command's terminal update. If confirmation times out, the outcome remains unknown and Farming does not resend the request.
 
@@ -405,6 +405,11 @@ or session ID in assistant text. Names must resolve uniquely within the parent
 runtime. The link shows the child's confirmed work state when available.
 Unknown activity keeps the history link usable and clears its activity indicator.
 Sidebar activity rows require a recognized status and readable history.
+Paused, cancelled and interrupted children use a neutral status in navigation
+and in the detail header. The docked view shows the child's status beside its
+name. A failure uses the shared error appearance and displays available
+specific error details once. When the child supports stopping, the stop
+action uses the same control style and icon as command stops.
 
 Related history is bounded by turns, items and bytes, with identity-bound cursors.
 Presentation segments must not trim an already bounded provider page again.
@@ -658,7 +663,7 @@ horizontally within the table when necessary instead of widening the page.
 Chat shares [Composer](composer-input.md), [UI design](../../development/ui-design-protocol.md)
 and [interaction](../../development/ui-interaction-protocol.md) contracts. Keep
 conversation progress readable, detailed evidence reversible and live activity
-compact. User disclosure and history-reading intent survive updates and settlement.
+compact. Elapsed time and grouped tool summaries follow the workspace language, including in restored history. User disclosure and history-reading intent survive updates and settlement.
 While a Turn is active or its history is partial, progress stays visible in the
 compact flow. Once it settles with a final answer, collapsed activity hides
 commentary, tool evidence, accepted steering, settled questions and Agent messages

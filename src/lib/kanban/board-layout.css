@@ -5,6 +5,10 @@
 }
 @container kanban-lanes (max-width:640px){
   .kb-board-scroll > .kb-board{grid-template-columns:minmax(0,1fr)}
+  .kb-board-scroll > .kb-board > .kb-col{min-height:0}
+  .kb-board-scroll > .kb-board > .kb-col:has(> .kb-empty, > .kb-cards > .kb-empty:only-child){padding-bottom:0}
+  .kb-board-scroll > .kb-board > .kb-col > .kb-empty,
+  .kb-board-scroll > .kb-board > .kb-col > .kb-cards > .kb-empty:only-child{display:none}
 }
 .kb-col{background:var(--kb-surface-muted);border:1px solid var(--kb-border);border-radius:10px;padding:0 10px 10px;min-height:240px;min-width:0}
 .kb-col-head{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:10px 4px 9px;background:var(--kb-surface-muted);border-radius:10px 10px 0 0}
@@ -26,8 +30,8 @@
 .kb-card{display:block;text-decoration:none;color:inherit;background:var(--kb-surface);border:1px solid var(--kb-border);border-radius:8px;padding:10px 11px;box-shadow:var(--kb-shadow);cursor:pointer}
 .kb-card:hover{background:var(--kb-hover);border-color:var(--kb-border-strong)}
 .kb-card-top{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
-.kb-card-id-row{display:flex;align-items:center;gap:6px;min-width:0}
-.kb-id{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;font-weight:650;color:var(--kb-text-secondary);white-space:nowrap}
+.kb-card-id-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0}
+.kb-id{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;font-weight:650;color:var(--kb-text-secondary);min-width:0;overflow-wrap:anywhere}
 .kb-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:5px;font-size:11px;font-weight:600;white-space:nowrap}
 .kb-prio-high{background:var(--kb-high-bg);color:var(--kb-high-fg);border:1px solid var(--kb-high-bd)}
 .kb-prio-medium{background:var(--kb-med-bg);color:var(--kb-med-fg)}
@@ -40,11 +44,12 @@
 .kb-card-metric{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:11.4px;font-weight:600;line-height:1.35;padding:2px 7px;margin:5px 0 0;border-radius:5px;background:var(--kb-metric-bg);color:var(--kb-metric-fg);border:1px solid var(--kb-metric-bd);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}
 .kb-card-metric.high{background:var(--kb-metric-hi-bg);color:var(--kb-metric-hi-fg);border:1px solid var(--kb-metric-hi-bd)}
 .kb-card-title{font-size:13.5px;font-weight:560;line-height:1.44;color:var(--kb-text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:4px}
-.kb-subtask-pill{display:inline-flex;align-items:center;padding:1px 5px;border-radius:4px;background:var(--kb-surface-muted);border:1px solid var(--kb-border);color:var(--kb-text-secondary);font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:10.8px;white-space:nowrap}
+.kb-subtask-pill{display:inline-flex;align-items:center;padding:1px 5px;border-radius:4px;background:var(--kb-surface-muted);border:1px solid var(--kb-border);color:var(--kb-text-secondary);font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:10.8px;min-width:0;white-space:normal;overflow-wrap:anywhere}
 .kb-card.is-pinned-card{border-color:color-mix(in srgb,var(--kb-accent) 34%,var(--kb-border));background:color-mix(in srgb,var(--kb-accent) 3%,var(--kb-surface))}
 .kb-card.is-muted-card{opacity:.76;border-style:dashed}
 .kb-card.is-archived-card{opacity:.72;background:var(--kb-surface-muted)}
 .kb-card-top-right{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+.kb-card-top-right:empty{display:none}
 .kb-card-pin-btn,.kb-card-mute-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border-radius:5px;border:1px solid transparent;background:transparent;color:var(--kb-text-muted);cursor:pointer;opacity:0;transition:opacity .12s ease,background .12s ease,color .12s ease,border-color .12s ease}
 .kb-card:hover .kb-card-pin-btn,.kb-card:focus-within .kb-card-pin-btn,.kb-card-pin-btn.is-always-visible,.kb-card:hover .kb-card-mute-btn,.kb-card:focus-within .kb-card-mute-btn,.kb-card-mute-btn.is-always-visible{opacity:1}
 .kb-card-pin-btn:hover,.kb-card-mute-btn:hover{background:var(--kb-surface);border-color:var(--kb-border-strong);color:var(--kb-text)}

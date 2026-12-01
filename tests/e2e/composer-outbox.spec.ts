@@ -186,41 +186,65 @@ test('only definite failure returns the submitted snapshot to an empty editor', 
   }
 })
 
-
-test('bounds a burst of unconfirmed messages without dispatching or losing the overflow draft', async ({ page, workspaceRoot }, testInfo) => {
-  const workspace = path.join(workspaceRoot, 'composer-burst')
-  fs.mkdirSync(workspace, { recursive: true })
-  const created = await page.request.post('/farming/api/control/agents', { data: { command: 'codex', workspace, agentRuntimeMode: 'chat' } })
-  const { agentId } = await created.json() as { agentId: string }
-  const sends: Input[] = []
-  await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
-    const server = socket.connectToServer()
-    socket.onMessage(raw => {
-      const message = JSON.parse(String(raw)) as Input
-      if (message.type === 'composer-input' && message.agentId === agentId) sends.push(message)
-      else if (message.type === 'composer-input-status-request' && message.agentId === agentId) {
-        socket.send(JSON.stringify({ type: 'composer-input-status', agentId, requestId: message.requestId, phase: 'received', updatedAt: Date.now() }))
-      } else server.send(raw)
+for (const appearance of ['light', 'dark', 'paper']) {
+  test(`shows the outbox capacity at the message gutter and keeps the overflow draft in ${appearance}`, async ({ page, workspaceRoot }, testInfo) => {
+    const workspace = path.join(workspaceRoot, `composer-burst-${appearance}`)
+    fs.mkdirSync(workspace, { recursive: true })
+    await page.request.post('/farming/api/settings', { data: { appearance, language: 'en' } })
+    const created = await page.request.post('/farming/api/control/agents', { data: { command: 'codex', workspace, agentRuntimeMode: 'chat' } })
+    const { agentId } = await created.json() as { agentId: string }
+    const sends: Input[] = []
+    let forwardHead: (() => void) | undefined
+    await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
+      const server = socket.connectToServer()
+      socket.onMessage(raw => {
+        const message = JSON.parse(String(raw)) as Input
+        if (message.type === 'composer-input' && message.agentId === agentId) {
+          sends.push(message)
+          forwardHead ??= () => server.send(raw)
+        } else if (message.type === 'composer-input-status-request' && message.agentId === agentId) {
+          socket.send(JSON.stringify({ type: 'composer-input-status', agentId, requestId: message.requestId, phase: 'received', updatedAt: Date.now() }))
+        } else server.send(raw)
+      })
+      server.onMessage(raw => socket.send(raw))
     })
-    server.onMessage(raw => socket.send(raw))
-  })
-  try {
-    await openFarming(page)
-    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
-    const input = page.getByTestId('code-acp-composer-input')
-    for (let i = 0; i < 32; i++) {
-      await input.fill(`burst ${i}`)
+    try {
+      await openFarming(page)
+      await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+      const input = page.getByTestId('code-acp-composer-input')
+      const queue = page.getByTestId('code-acp-pending-followup')
+      const rows = queue.getByTestId('code-acp-submission')
+      const status = queue.getByRole('status')
+      const send = page.getByTestId('code-acp-composer-send')
+      for (let i = 0; i < 32; i++) {
+        await input.fill(`burst ${i}`)
+        await input.press('Enter')
+        await expect(input).toHaveText('', { timeout: 1000 })
+      }
+      await expect(rows).toHaveCount(32)
+      await expect(status).toHaveText('Message queue is full. Resolve pending messages before sending more.')
+      await expect(status).toBeVisible()
+      await expect(rows.first().locator('p')).toBeVisible()
+      const statusText = await status.locator('p').boundingBox()
+      const firstMessage = await rows.first().locator('p').boundingBox()
+      expect(statusText!.x).toBe(firstMessage!.x)
+      await queue.evaluate(element => { element.scrollTop = element.scrollHeight })
+      await expect(status).toBeInViewport()
+      await queue.evaluate(element => { element.scrollTop = 0 })
+      await input.fill('overflow stays editable')
+      await expect(send).toBeDisabled()
       await input.press('Enter')
-      await expect(input).toHaveText('', { timeout: 1000 })
+      await expect(input).toHaveText('overflow stays editable')
+      expect(sends).toHaveLength(1)
+      await page.screenshot({ path: testInfo.outputPath(`bounded-outbox-${appearance}.png`), animations: 'disabled' })
+      await expect.poll(() => Boolean(forwardHead)).toBe(true)
+      forwardHead!()
+      await expect(rows).toHaveCount(31)
+      await expect(status).toBeEmpty()
+      await expect(send).toBeEnabled()
+      await expect(input).toHaveText('overflow stays editable')
+    } finally {
+      await page.request.delete(`/farming/api/control/agents/${agentId}?recordHistory=0`)
     }
-    await expect(page.getByTestId('code-acp-submission')).toHaveCount(32)
-    await input.fill('overflow stays editable')
-    await expect(page.getByTestId('code-acp-composer-send')).toBeDisabled()
-    await input.press('Enter')
-    await expect(input).toHaveText('overflow stays editable')
-    expect(sends).toHaveLength(1)
-    await page.screenshot({ path: testInfo.outputPath('bounded-outbox.png'), animations: 'disabled' })
-  } finally {
-    await page.request.delete(`/farming/api/control/agents/${agentId}?recordHistory=0`)
-  }
-})
+  })
+}

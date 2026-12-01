@@ -20,8 +20,9 @@ Chat submission immediately moves the exact text, media and context snapshot int
 an Agent-owned outbox and releases the editor for the next draft. Local staging
 is not an acceptance acknowledgement. Main and side conversations use the same
 owner and pending-row feedback family, with a maximum of 32 outbox messages per
-composer; saturation keeps the draft intact. Terminal retains its existing
-acknowledgement and draft handling.
+composer. At capacity, the queue announces its inline status and keeps the draft
+intact. The status stays visible while the queue scrolls and clears when space
+becomes available. Terminal retains its existing acknowledgement and draft handling.
 
 The outbox transitions from queued to submitting, then to accepted, definite
 failure or unknown. Only the FIFO head may be dispatched; an unknown or failed

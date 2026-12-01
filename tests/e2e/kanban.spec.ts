@@ -9,7 +9,7 @@ for (const layout of ['desktop', 'compact'] as const) {
     await expect(button).toBeVisible()
     for (const theme of ['light', 'dark', 'paper']) {
       await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
-      await page.getByTestId('code-empty-workspace').screenshot({ path: info.outputPath(`home-${layout}-${theme}.png`) })
+      await page.getByTestId('code-empty-workspace').screenshot({ path: info.outputPath(`home-${layout}-${theme}.png`), animations: 'disabled' })
     }
     await button.click()
     await expect(page.getByRole('heading', { name: 'Agent Kanban', exact: true })).toBeVisible()
@@ -29,12 +29,18 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     { key: 'approval', label: 'Approval', status: 'pending' },
     { key: 'handoff', label: 'Handoff', status: 'pending' },
   ]
+  const longId = 'PERFORMANCE-INVESTIGATION-' + 'manifest'.repeat(10)
+  const buildName = 'Workspace manifest build coordinator'
   const item = { id: 'PERF-14', title: 'Reduce startup latency', assignee: 'Alex', impact_metric: 'Goal: 200 ms',
     priority: 'high', priority_label: 'High', stage_budget: { stages: stages.map(s => ({ ...s, status: 'done' })) } }
   const items = [
     [{ id: 'PERF-19', title: 'Measure the cost of workspace indexing', priority_label: 'Medium', summary: 'Compare cold and warm checkouts.' }],
-    [{ id: 'PERF-16', title: 'Reuse parsed manifests across builds', stage_label: 'Implementation',
-      stage_budget: { stages, current_stage: 'build', active_substage_stage: 'design', total_turns: 14 }, priority: 'high', priority_label: 'High', active_agents: [{ agent_id: 'a1', display_name: 'Build agent', mode: 'working', provider: 'codex', bee_color: 4 }, { agent_id: 'a2', display_name: 'Review agent', mode: 'resting', bee_color: 2 }] }],
+    [{ id: longId, title: 'Reuse parsed manifests across builds', stage_label: 'Implementation',
+      stage_budget: { stages, current_stage: 'build', active_substage_stage: 'design', total_turns: 14 }, priority: 'high', priority_label: 'High',
+      active_agents: [
+        { agent_id: 'a1', display_name: buildName, mode: 'working', provider: 'codex', model: 'gpt-6.2-sol', bee_color: 4, focus: 'Checking cache invalidation' },
+        { agent_id: 'a2', display_name: 'Review agent', role: 'reviewer', mode: 'resting', bee_color: 2 },
+      ] }],
     [item],
     [{ id: 'PERF-11', title: 'Batch writes to the build cache', outcome_label: 'Resolved', impact_metric: 'Elapsed time −18%' }],
   ]
@@ -82,7 +88,8 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   const card = page.getByRole('link', { name: /PERF-14/ })
   await expect(card).toBeVisible()
-  const building = page.getByRole('link', { name: /PERF-16/ })
+  const building = page.getByRole('link', { name: longId + ' · Reuse parsed manifests across builds', exact: true })
+  await expect(building.locator('.kb-id')).toHaveAttribute('title', longId)
   await expect(building.locator('.kb-node-dot')).toHaveCount(6)
   await expect(building.locator('.kb-node-dot.is-revisit')).toHaveCount(1)
   await expect(building.locator('.kb-refine-tray')).toContainText('Specification')
@@ -109,6 +116,7 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     })).toEqual({ firstRow: columns, fitsWidth: true, fitsRightEdge: true })
   }
   await page.setViewportSize(initialViewport)
+  await expect(building.locator('.kb-bee-head').first()).toHaveCSS('flex-direction', 'column')
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -118,7 +126,7 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     await building.locator('.kb-bee-list').screenshot({ path: info.outputPath('bees-' + theme + '.png') })
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await expect(building.locator('.kb-wing-front')).toHaveCSS('animation-name', 'none')
-    await page.screenshot({ path: info.outputPath('kanban-' + theme + '.png') })
+    await page.screenshot({ path: info.outputPath('kanban-' + theme + '.png'), animations: 'disabled' })
     await card.click()
     await page.locator('.kanban-stage-fold > summary').click()
     await page.getByRole('button', { name: /Implementation · done/ }).click()
@@ -136,8 +144,44 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   }
   await page.getByRole('combobox', { name: 'Filter cards' }).selectOption('active')
   await expect(page.locator('.kb-card')).toHaveCount(1)
-  await expect(page.locator('.kb-bee-name')).toHaveText(['@Build agent', '@Review agent'])
+  await expect(page.locator('.kb-bee-name')).toHaveText(['@' + buildName, '@Review agent'])
   await expect(page.locator('.kb-bee-status')).toHaveText(['Working', 'Resting'])
+  await expect(board.getByText('No cards', { exact: true }).first()).toBeVisible()
+  await page.setViewportSize({ width: 360, height: 920 })
+  await expect(page.getByTestId('code-workspace')).toHaveClass(/sidebar-collapsed/)
+  const emptyLanes = board.locator('.kb-col').filter({ hasText: 'No cards' })
+  await expect(emptyLanes).toHaveCount(3)
+  for (const lane of await emptyLanes.all()) {
+    await expect(lane.getByText('No cards', { exact: true })).toBeHidden()
+    await expect(lane.locator('.kb-col-count')).toHaveText('0')
+    expect((await lane.boundingBox())!.height).toBeLessThan(52)
+  }
+  await expect(building.locator('.kb-bee-subrow.is-default-focus')).toBeHidden()
+  await expect(building.getByText('Checking cache invalidation')).toBeVisible()
+  await expect(building.getByText('Reviewer', { exact: true })).toBeVisible()
+  await expect(building.locator('.kb-node-dot')).toHaveCount(6)
+  for (const theme of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
+    for (const label of await building.locator('.kb-id, .kb-bee-name').all()) {
+      expect(await label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
+    await page.screenshot({ path: info.outputPath('kanban-narrow-' + theme + '.png'), animations: 'disabled' })
+    await page.getByRole('searchbox').fill('no-such-card')
+    await expect(page.getByText('No matching cards', { exact: true })).toBeVisible()
+    await expect(page.locator('.kb-col')).toHaveCount(0)
+    await page.screenshot({ path: info.outputPath('kanban-no-match-narrow-' + theme + '.png') })
+    await page.getByRole('searchbox').fill(longId)
+    await expect(building).toBeVisible()
+    await page.getByRole('searchbox').fill('')
+    await page.getByRole('searchbox').blur()
+  }
+  await page.setViewportSize(initialViewport)
+  await page.getByRole('searchbox').fill('no-such-card')
+  for (const theme of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
+    await expect(page.getByText('No matching cards', { exact: true })).toBeVisible()
+    await page.screenshot({ path: info.outputPath('kanban-no-match-' + theme + '.png') })
+  }
   await page.getByRole('combobox', { name: 'Filter cards' }).selectOption('all')
   await page.getByRole('searchbox').fill('Alex')
   await card.click()
@@ -152,6 +196,10 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   fail = false
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(page.getByRole('heading', { name: item.title })).toBeVisible()
+  expect((await page.request.post('/farming/api/settings', { data: { language: 'zh' } })).ok()).toBe(true)
+  await page.goto('/farming/kanban')
+  await page.getByRole('searchbox', { name: '搜索卡片' }).fill('no-such-card')
+  await expect(page.getByRole('status').filter({ hasText: /^未找到匹配的卡片$/ })).toHaveCount(1)
 })
 
 test('Farming Kanban CLI and browser read the same versioned stages', async ({ page }, info) => {
@@ -286,21 +334,50 @@ test('Farming Kanban CLI and browser read the same versioned stages', async ({ p
   await playback.getByTitle('Play / Pause (Space)').click()
   await slider.focus()
   await slider.press('End')
+  await slider.blur()
   const flow = playback.getByRole('region', { name: 'Stage flow' })
   await expect(flow.locator('.kb-st-name')).toHaveText(['Backlog', 'Design', 'Implementation', 'Verify', 'Review', 'Done'])
   const station = flow.locator('[data-station="stage:implement"]')
   await expect(station).toContainText('Implementation')
-  await expect(station.getByRole('link', { name: new RegExp(fromUI) })).toContainText('writer')
+  const flowCard = station.getByRole('link', { name: fromUI + ' · Created in the browser', exact: true })
+  await expect(flowCard).toContainText('writer')
+  await expect(flowCard.locator('.kb-pc-id')).toHaveAttribute('title', fromUI)
+  await expect(flowCard.locator('.kb-pc-id')).toHaveCSS('text-overflow', 'ellipsis')
+  const desktop = page.viewportSize()!
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
-    await playback.screenshot({ path: info.outputPath('kanban-flow-' + theme + '.png') })
+    await playback.screenshot({ path: info.outputPath('kanban-flow-' + theme + '.png'), animations: 'disabled' })
+    await page.setViewportSize({ width: 360, height: 860 })
+    await expect(page.getByTestId('code-workspace')).toHaveClass(/sidebar-collapsed/)
+    await expect.poll(() => flowCard.locator('.kb-pc-id').evaluate(el =>
+      el.scrollWidth > el.clientWidth && el.getBoundingClientRect().right <= el.closest('.kb-card')!.getBoundingClientRect().right)).toBe(true)
+    await flowCard.evaluate(card => {
+      const scroll = card.closest('.kb-board-scroll')!
+      scroll.scrollLeft += card.getBoundingClientRect().left - scroll.getBoundingClientRect().left
+    })
+    await expect(flowCard).toBeInViewport({ ratio: 0.95 })
+    await expect(playback.getByRole('button', { name: 'Card detail', exact: true })).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath('kanban-flow-narrow-' + theme + '.png'), animations: 'disabled' })
+    await page.setViewportSize(desktop)
   }
   await playback.getByRole('button', { name: 'Card detail', exact: true }).click()
   const latest = playback.getByRole('link', { name: new RegExp(fromUI) })
   await expect(latest).toContainText('Implementation')
+  await expect(latest.locator('.kb-id')).toHaveAttribute('title', fromUI)
+  const replayBacklog = playback.locator('[data-column="backlog"]')
+  await expect(replayBacklog.getByText('No cards', { exact: true })).toBeVisible()
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
-    await page.screenshot({ path: info.outputPath('kanban-replay-' + theme + '.png') })
+    await page.screenshot({ path: info.outputPath('kanban-replay-' + theme + '.png'), animations: 'disabled' })
+    await page.setViewportSize({ width: 360, height: 860 })
+    await expect(page.getByTestId('code-workspace')).toHaveClass(/sidebar-collapsed/)
+    await expect(replayBacklog.getByText('No cards', { exact: true })).toBeHidden()
+    await expect(replayBacklog.locator('.kb-col-count')).toHaveText('0')
+    expect((await replayBacklog.boundingBox())!.height).toBeLessThan(52)
+    await latest.scrollIntoViewIfNeeded()
+    expect(await latest.locator('.kb-id').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('kanban-replay-narrow-' + theme + '.png'), animations: 'disabled' })
+    await page.setViewportSize(desktop)
   }
   await playback.getByTitle('First frame').click()
   await expect(latest).toHaveCount(0)

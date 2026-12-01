@@ -247,6 +247,23 @@
   white-space: nowrap;
 }
 
+.code-acp-queue-status:empty {
+  position: absolute;
+}
+
+.code-acp-queue-status:not(:empty) {
+  flex: none;
+  position: sticky;
+  top: 0;
+  background: var(--code-acp-composer-surface);
+}
+
+.code-acp-queue-status p {
+  grid-column: 2 / -1;
+  color: var(--code-warning);
+  white-space: normal;
+}
+
 .code-pending-followup-actions {
   display: inline-flex;
   align-items: center;

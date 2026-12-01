@@ -554,9 +554,11 @@ export function AcpComposer({
       aria-busy={active && !sessionAuthoritative}
     >
       {transferError ? <div role="alert" className="code-related-session-error">{transferError}</div> : null}
-      {queueFull ? <div role="status">{copy.submissionQueueFull}</div> : null}
       {(submissions.length > 0 || pendingFollowUp) && active ? (
         <div className="code-pending-followup code-acp-pending-items" data-testid="code-acp-pending-followup">
+          <div className={queueFull ? 'code-pending-followup-row code-acp-queue-status' : 'code-acp-queue-status'} role="status">
+            {queueFull ? <p>{copy.submissionQueueFull}</p> : null}
+          </div>
           {submissions.map((message, index) => (
             <div
               className={`code-pending-followup-row code-acp-submission ${message.status}`}

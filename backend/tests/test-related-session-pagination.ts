@@ -41,6 +41,17 @@ assert.equal(relatedSessionIndicator('child', 'running', copy).lifecycleStatus, 
 assert.equal(relatedSessionIndicator('child', 'completed', copy).statusIndicatorVisible, false);
 assert.equal(relatedSessionIndicator('child', 'waiting-for-input', copy).lifecycleStatus, 'pending');
 assert.equal(relatedSessionIndicator('child', 'failed', copy).failureMessage, 'Failed');
+for (const [state, stopReason] of [
+  ['paused', ''], ['interrupted', ''], ['cancelled', ''], ['canceled', ''],
+  ['idle', 'cancelled'], ['idle', 'canceled'], ['idle', 'stopped'], ['interrupting', ''],
+]) {
+  const indicator = relatedSessionIndicator('child', state, copy, stopReason);
+  assert.equal(indicator.commandTitle, 'Paused');
+  assert.equal(indicator.lifecycleStatus, 'stopped');
+  assert.equal(indicator.failureMessage, '');
+  assert.equal(indicator.statusIndicatorVisible, true);
+}
+assert.equal(relatedSessionIndicator('child', 'idle', copy, 'failed').failureMessage, 'Failed');
 for (const unavailable of ['unknown', '', 'ALIVE', 'future-provider-state']) {
   assert.equal(relatedSessionHasStatus(unavailable), false);
   assert.equal(relatedSessionIndicator('child', unavailable, copy).statusIndicatorVisible, false);

@@ -1,3 +1,5 @@
+import type { CodeCopy, TranscriptActionKind } from '../copy'
+
 export interface AcpProgressTimelineItem {
   id?: string
   type?: string
@@ -9,9 +11,7 @@ export type AcpProgressFlowEntry<T extends AcpProgressTimelineItem> =
   | { kind: 'item'; item: T }
   | { kind: 'group'; id: string; items: T[] }
 
-type ActionKind = 'edit' | 'read' | 'search' | 'execute' | 'fetch' | 'tool'
-
-function actionKind(item: AcpProgressTimelineItem): ActionKind | null {
+function actionKind(item: AcpProgressTimelineItem): TranscriptActionKind | null {
   const type = String(item.type || '').trim().toLowerCase()
   const kind = String(item.kind || '').trim().toLowerCase()
   if (type === 'thought' || type === 'progress' || type === 'answer' || type === 'plan' || type === 'question') return null
@@ -23,30 +23,14 @@ function actionKind(item: AcpProgressTimelineItem): ActionKind | null {
   return 'tool'
 }
 
-function actionLabel(kind: ActionKind, count: number) {
-  if (kind === 'edit') return count === 1 ? 'Edited a file' : 'Edited files'
-  if (kind === 'read') return count === 1 ? 'Read a file' : 'Read files'
-  if (kind === 'search') return count === 1 ? 'Searched code' : `Searched code ${count} times`
-  if (kind === 'execute') return count === 1 ? 'Ran a command' : 'Ran commands'
-  if (kind === 'fetch') return count === 1 ? 'Fetched a resource' : 'Fetched resources'
-  return count === 1 ? 'Used a tool' : 'Used tools'
-}
-
-export function acpActionGroupLabel(items: AcpProgressTimelineItem[]) {
-  const counts = new Map<ActionKind, number>()
+export function acpActionGroupLabel(items: AcpProgressTimelineItem[], copy: CodeCopy) {
+  const counts = new Map<TranscriptActionKind, number>()
   for (const item of items) {
     const kind = actionKind(item)
     if (!kind) continue
     counts.set(kind, (counts.get(kind) || 0) + 1)
   }
-  if (counts.size === 0) return 'Reasoning'
-
-  return [...counts.entries()]
-    .map(([kind, count], index) => {
-      const label = actionLabel(kind, count)
-      return index === 0 ? label : `${label.charAt(0).toLowerCase()}${label.slice(1)}`
-    })
-    .join(', ')
+  return counts.size ? copy.agentTranscriptActionGroup(counts) : copy.reasoning
 }
 
 export function isAcpProgressUpdate(item: AcpProgressTimelineItem) {

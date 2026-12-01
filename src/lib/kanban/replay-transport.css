@@ -55,11 +55,12 @@
   gap: 6px;
 }
 .kb-rp-deck.is-loading { opacity: .65; pointer-events: none; }
+.kb-rp-deck > span { overflow-wrap: anywhere; }
 .kb-deck-main {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .kb-deck-transport {
   display: inline-flex;

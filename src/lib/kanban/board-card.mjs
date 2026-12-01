@@ -26,7 +26,7 @@ export function renderBoardCard(it, options) {
   return `<a class="${cardCls}${options.effectClass || ''}${ribbonHtml ? ' has-live-toast' : ''}" href="${esc(options.path || location.pathname)}?id=${encodeURIComponent(it.id)}" aria-label="${esc(it.id + ' · ' + it.title)}" data-open-item="${esc(it.id)}">
     <div class="kb-card-top">
       <div class="kb-card-id-row">
-        <span class="kb-id">${esc(it.id)}</span>
+        <span class="kb-id" title="${esc(it.id)}">${esc(it.id)}</span>
         ${badges}
       </div>
       <div class="kb-card-top-right">${options.actions || ''}</div>

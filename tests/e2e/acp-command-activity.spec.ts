@@ -81,6 +81,11 @@ test('shows truthful command activity through output, silence, reload, completio
   await longItem.getByTestId('code-acp-terminal-stop').click()
   await expect(page.getByText('Long command stopped.', { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(recoveredActivity).toHaveCount(0)
+  const session = await page.request.get(`/farming/api/agents/${codexAgentId}/acp-session?includeEntries=1`)
+  expect(session.ok()).toBeTruthy()
+  expect((await session.json()).session.entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'long-terminal-tool', status: 'cancelled' }),
+  ]))
 
   await sendMessage(page, 'failing terminal')
   const failingTurn = page.locator('.code-agent-transcript-turn').filter({ hasText: 'failing terminal' }).last()
@@ -90,4 +95,23 @@ test('shows truthful command activity through output, silence, reload, completio
   )
   await expect(page.getByText('Failing terminal finished.', { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(failingTurn.getByTestId('code-agent-transcript-live-activity')).toHaveCount(0)
+})
+
+test('renders elapsed time and command history in the selected chat language', async ({ page, workspaceRoot }, info) => {
+  const settings = await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
+  expect(settings.ok()).toBeTruthy()
+  const id = await createChatAgent(page, 'codex', workspaceRoot)
+  await openFarming(page)
+  await agentRow(page, id).click()
+  await sendMessage(page, 'long terminal')
+  const turn = page.locator('.code-agent-transcript-turn').filter({ hasText: 'long terminal' }).last()
+  const summary = turn.getByTestId('code-agent-transcript-process-summary')
+  await expect(summary).toContainText(/已运行 \d+ 秒/)
+  const command = turn.getByTestId('code-agent-transcript-process-group-toggle')
+  if (!await command.isVisible()) await summary.click()
+  await expect(command).toContainText('执行 1 条命令')
+  for (const theme of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((body, appearance) => { body.dataset.appearance = appearance }, theme)
+    await turn.screenshot({ path: info.outputPath(`zh-progress-${theme}.png`), animations: 'disabled' })
+  }
 })

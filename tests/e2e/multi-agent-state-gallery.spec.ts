@@ -45,8 +45,26 @@ test('captures multiple native Agents with independent states', async ({ page, w
     await row.click()
     const panel = page.getByTestId('code-related-session-panel')
     await expect(panel).toBeVisible()
-    await expect(panel.locator('.code-related-session-header')).toContainText(scenario.name)
-    await expect(panel.locator('.code-agent-transcript-subagent-status')).toHaveText(scenario.status)
+    const heading = panel.locator('.code-related-session-heading')
+    await expect(heading.locator('strong')).toHaveText(scenario.name)
+    const status = heading.getByRole('status')
+    await expect(status).toHaveText(scenario.status)
+    await expect(panel.getByTestId('code-agent-transcript-subagent').locator(':scope > header')).toHaveCount(0)
+    const failedRow = rows.filter({ hasText: '集成测试' })
+    const pausedRow = rows.filter({ hasText: '迁移检查' })
+    await expect(failedRow.getByTestId('code-agent-chat-failure')).toBeVisible()
+    await expect(pausedRow.getByTestId('code-agent-chat-failure')).toHaveCount(0)
+    await expect(pausedRow.locator('.code-agent-dot.stopped')).toBeVisible()
+    if (scenario.status === '失败') {
+      await expect(status).toHaveClass(/\berror\b/)
+      await expect(panel).toContainText('测试依赖服务不可用')
+      await expect(panel.getByText('Subagent failed', { exact: true })).toHaveCount(0)
+    }
+    if (scenario.status === '已暂停') {
+      await expect(status).not.toHaveClass(/\b(error|active)\b/)
+      await expect(panel).toContainText('检查已中断')
+      await expect(panel.locator('.code-agent-transcript-subagent-error')).toHaveCount(0)
+    }
     await expect(rows).toHaveCount(6)
     await expect(panel.locator('.code-collaboration-agent-icon').first()).toBeVisible()
     await page.mouse.move(1500, 970)
@@ -119,4 +137,26 @@ test('captures multiple native Agents with independent states', async ({ page, w
       if (await finished.getAttribute('open') === null) await finished.locator('summary').click()
     }
   }
+
+  const panel = page.getByTestId('code-related-session-panel')
+  const close = panel.getByRole('button', { name: '收起关联会话' })
+  await close.click()
+  const failure = '连接测试服务超时，请检查服务状态。'
+  let includeTranscriptError = false
+  await page.route(/\/acp-subagents\/[^/]+\/transcript\?/, async route => {
+    const response = await route.fetch()
+    const payload = await response.json()
+    if (includeTranscriptError) {
+      payload.entries.push({ type: 'error', id: 'integration-error', kind: 'network', message: failure })
+    }
+    await route.fulfill({ response, json: { ...payload, error: failure } })
+  })
+  const failedRow = rows.filter({ hasText: '集成测试' })
+  await failedRow.click()
+  await expect(panel.locator('.code-agent-transcript-subagent-error')).toHaveText(failure)
+  await close.click()
+  includeTranscriptError = true
+  await failedRow.click()
+  await expect(panel.getByTestId('code-agent-transcript-error').getByText(failure)).toBeVisible()
+  await expect(panel.getByText(failure, { exact: true })).toHaveCount(1)
 })

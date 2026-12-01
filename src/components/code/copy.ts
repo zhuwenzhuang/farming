@@ -1,6 +1,8 @@
 import type { ComposerSubmissionPhase } from '../../../shared/composer-submission'
 import type { UiLanguage } from '@/lib/ui-preferences'
 
+export type TranscriptActionKind = 'edit' | 'read' | 'search' | 'execute' | 'fetch' | 'tool'
+
 export interface CodeCopy {
   userInitiatedMessage: string
   newAgent: string
@@ -101,6 +103,8 @@ export interface CodeCopy {
   independentTask: string
   awaitedCommand: string
   stopCurrentTurn: string
+  stopSubagent: string
+  stopSubagentFailed: string
   backgroundTurnStopScope: string
   backgroundTaskDetails: string
   backgroundStopRequested: string
@@ -127,6 +131,8 @@ export interface CodeCopy {
   agentTranscriptActivityAgo: (duration: string) => string
   agentTranscriptTerminalStatusUnavailable: string
   agentTranscriptRetryTerminalStatus: string
+  agentTranscriptActionGroup: (counts: ReadonlyMap<TranscriptActionKind, number>) => string
+  agentTranscriptDuration: (minutes: number, seconds: number) => string
   agentTranscriptWorkingFor: (duration: string) => string
   agentTranscriptWorkedFor: (duration: string) => string
   agentTranscriptCompactingContext: string
@@ -922,6 +928,8 @@ const EN_COPY: CodeCopy = {
   independentTask: 'Independent',
   awaitedCommand: 'Awaited by this turn',
   stopCurrentTurn: 'Stop current turn',
+  stopSubagent: 'Stop subagent',
+  stopSubagentFailed: 'Failed to stop subagent',
   backgroundTurnStopScope: 'Some commands can only be interrupted with the current turn.',
   backgroundTaskDetails: 'Background task details',
   backgroundStopRequested: 'Stop requested',
@@ -948,6 +956,18 @@ const EN_COPY: CodeCopy = {
   agentTranscriptActivityAgo: duration => `Activity ${duration} ago`,
   agentTranscriptTerminalStatusUnavailable: 'Terminal status could not be synchronized.',
   agentTranscriptRetryTerminalStatus: 'Retry',
+  agentTranscriptActionGroup: counts => Array.from(counts, ([kind, count], index) => {
+    const label = {
+      edit: count === 1 ? 'Edited a file' : 'Edited files',
+      read: count === 1 ? 'Read a file' : 'Read files',
+      search: count === 1 ? 'Searched code' : `Searched code ${count} times`,
+      execute: count === 1 ? 'Ran a command' : 'Ran commands',
+      fetch: count === 1 ? 'Fetched a resource' : 'Fetched resources',
+      tool: count === 1 ? 'Used a tool' : 'Used tools',
+    }[kind]
+    return index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)
+  }).join(', '),
+  agentTranscriptDuration: (minutes, seconds) => [minutes && `${minutes}m`, seconds && `${seconds}s`].filter(Boolean).join(' '),
   agentTranscriptWorkingFor: duration => `Working for ${duration}`,
   agentTranscriptWorkedFor: duration => `Worked for ${duration}`,
   agentTranscriptCompactingContext: 'Compacting context',
@@ -1782,6 +1802,8 @@ const ZH_COPY: CodeCopy = {
   independentTask: '独立任务',
   awaitedCommand: '本轮等待',
   stopCurrentTurn: '停止当前轮次',
+  stopSubagent: '终止子 Agent',
+  stopSubagentFailed: '无法终止子 Agent',
   backgroundTurnStopScope: '本轮等待的部分命令只能随整个轮次一起中断。',
   backgroundTaskDetails: '后台任务详情',
   backgroundStopRequested: '已请求终止',
@@ -1808,8 +1830,17 @@ const ZH_COPY: CodeCopy = {
   agentTranscriptActivityAgo: duration => `最近活动：${duration}前`,
   agentTranscriptTerminalStatusUnavailable: '终端状态未能同步。',
   agentTranscriptRetryTerminalStatus: '重试',
-  agentTranscriptWorkingFor: duration => `Working for ${duration}`,
-  agentTranscriptWorkedFor: duration => `Worked for ${duration}`,
+  agentTranscriptActionGroup: counts => Array.from(counts, ([kind, count]) => ({
+    edit: `编辑文件 ${count} 次`,
+    read: `读取文件 ${count} 次`,
+    search: `搜索代码 ${count} 次`,
+    execute: `执行 ${count} 条命令`,
+    fetch: `获取资源 ${count} 次`,
+    tool: `调用工具 ${count} 次`,
+  })[kind]).join('，'),
+  agentTranscriptDuration: (minutes, seconds) => [minutes && `${minutes} 分`, seconds && `${seconds} 秒`].filter(Boolean).join(' '),
+  agentTranscriptWorkingFor: duration => `已运行 ${duration}`,
+  agentTranscriptWorkedFor: duration => `用时 ${duration}`,
   agentTranscriptCompactingContext: '正在压缩上下文',
   agentTranscriptSteerCount: count => `${count} 条用户补充`,
   agentTranscriptProcessCount: count => `${count} 个事件`,

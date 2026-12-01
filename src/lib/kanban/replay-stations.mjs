@@ -59,9 +59,9 @@ export function replayPipeCard(it, {minimal = false, focusedId, hit, effort, for
       ? `<span class="kb-min-honey" title="${zh ? '已解决交付' : 'Delivered'}">${honeyPotSvg(13)}</span>`
       : '';
     const cls = `kb-card kb-pipe-card is-minimal${hasWorking ? ' is-working-quiet' : ''}${isResolved ? ' is-honey-done' : ''}${isFocused ? ' kb-replay-focus' : ''}`;
-    return `<a class="${cls}" href="${esc(location.pathname)}?id=${encodeURIComponent(it.id)}" data-open-item="${esc(it.id)}" title="${esc(`${zh ? '点击暂停并查看' : 'Pause and open'} ${it.id}\n${it.title}`)}">
+    return `<a class="${cls}" href="${esc(location.pathname)}?id=${encodeURIComponent(it.id)}" data-open-item="${esc(it.id)}" aria-label="${esc(it.id + ' · ' + it.title)}" title="${esc(`${zh ? '点击暂停并查看' : 'Pause and open'} ${it.id}\n${it.title}`)}">
       <div class="kb-pc-head">
-        <span class="kb-pc-id">${esc(it.id)}</span>
+        <span class="kb-pc-id" title="${esc(it.id)}">${esc(it.id)}</span>
         ${minBeeHtml}${minHumanHtml}${minHoneyHtml}
         ${turnsTxt ? `<span class="kb-pc-dwell">${esc(turnsTxt)}</span>` : ''}
       </div>
@@ -100,9 +100,9 @@ export function replayPipeCard(it, {minimal = false, focusedId, hit, effort, for
     : '';
 
   const cls = `kb-card kb-pipe-card kb-val-${esc(prio)}${it.archived ? ' is-archived-card' : ''}${bees.some(b => b.mode === 'working') ? ' has-working-bee' : ''}${primaryHuman ? ' has-human-actor' : ''}${hitCls}${isFocused ? ' kb-replay-focus' : ''}`;
-  return `<a class="${cls}" href="${esc(location.pathname)}?id=${encodeURIComponent(it.id)}" data-open-item="${esc(it.id)}" title="${esc(`${zh ? '点击暂停回放并查看' : 'Pause and open'} ${it.id}\n${it.id} (${score ?? '-'}${zh ? '分' : ' points'}) · ${it.title}${it.impact_metric ? '\n' + it.impact_metric : ''}`)}">
+  return `<a class="${cls}" href="${esc(location.pathname)}?id=${encodeURIComponent(it.id)}" data-open-item="${esc(it.id)}" aria-label="${esc(it.id + ' · ' + it.title)}" title="${esc(`${zh ? '点击暂停回放并查看' : 'Pause and open'} ${it.id}\n${it.id} (${score ?? '-'}${zh ? '分' : ' points'}) · ${it.title}${it.impact_metric ? '\n' + it.impact_metric : ''}`)}">
     <div class="kb-pc-head">
-      <span class="kb-pc-id">${esc(it.id)}</span>
+      <span class="kb-pc-id" title="${esc(it.id)}">${esc(it.id)}</span>
       ${score != null ? `<span class="kb-pc-score kb-prio-${esc(prio)}">${score}</span>` : ''}
       ${outPill}
       ${(!outPill && it._replayRewinds) ? `<span class="kb-ft-rewind" title="${zh ? '回退返工' : 'Rewinds'} ${Number(it._replayRewinds)}">↺${it._replayRewinds}</span>` : ''}

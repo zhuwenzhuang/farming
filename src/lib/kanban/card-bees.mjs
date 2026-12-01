@@ -1,4 +1,4 @@
-import { agentShortName, agentModelShort, providerLabel, beeBadgeAvatar, beeStatusBadge } from './agent-bee.mjs';
+import { agentDisplayName, agentModelShort, providerLabel, beeBadgeAvatar, beeStatusBadge } from './agent-bee.mjs';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -75,7 +75,7 @@ function resourcePills(resources, zh) {
   }).join('');
 }
 
-export function renderCardBees(activeAgents, { id, zh = true, cleanFocus = cleanBeeFocusForCard, renderResources = resources => resourcePills(resources, zh), formatName = agentShortName, formatModel = agentModelShort }) {
+export function renderCardBees(activeAgents, { id, zh = true, cleanFocus = cleanBeeFocusForCard, renderResources = resources => resourcePills(resources, zh), formatName = agentDisplayName, formatModel = agentModelShort }) {
   const shownBees = activeAgents.slice(0, 2);
   const extraBeeCount = Math.max(0, activeAgents.length - shownBees.length);
   return shownBees.length
@@ -111,7 +111,7 @@ export function renderCardBees(activeAgents, { id, zh = true, cleanFocus = clean
               </span>
               ${beeStatusBadge(md, zh)}
             </div>
-            ${displayFoc ? `<div class="kb-bee-subrow"><span class="kb-bee-focus">${esc(displayFoc)}</span></div>` : ''}
+            ${displayFoc ? `<div class="kb-bee-subrow${cleanFoc ? '' : ' is-default-focus'}"><span class="kb-bee-focus">${esc(displayFoc)}</span></div>` : ''}
             ${resTags ? `<div class="kb-bee-res-row">${resTags}</div>` : ''}
           </div>
         </div>`;

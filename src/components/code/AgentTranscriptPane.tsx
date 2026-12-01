@@ -15,7 +15,7 @@ import { useQuestionPresentation } from './acp/acp-elicitation-presentation'
 import { AcpQuestionContext, AcpTranscriptQuestion } from './acp/AcpTranscriptQuestion'
 import type { AcpPendingElicitation } from '@/types/agent'
 import type { AgentGoal } from '../../../shared/agent-goal'
-import { relatedSessionStatusLabel, relatedSessionHasStatus } from './related-session-status'
+import { relatedSessionStatusLabel, relatedSessionHasStatus, relatedSessionStatusTone } from './related-session-status'
 import { TranscriptAgentLink, TranscriptAgentLinks, remarkAgentLinks, useAgentLinkIndex } from './TranscriptAgentLinks'
 import {
   createContext,
@@ -321,24 +321,20 @@ function initialTranscriptTurnLimit(source: AgentTranscriptPaneProps['source']) 
 }
 const TRANSCRIPT_LOAD_MORE_THRESHOLD = 72
 
-function durationLabel(durationMs: number | null | undefined) {
+function durationLabel(durationMs: number | null | undefined, copy: CodeCopy) {
   // ACP does not carry historical turn timestamps. Farming only measures a
   // turn while it is connected, so sub-second work should stay visually quiet
   // instead of being rounded into the misleading "Worked for 0s" label.
   if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1_000) return ''
   const seconds = Math.round(durationMs / 1000)
-  if (seconds <= 0) return ''
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  const rest = seconds % 60
-  return rest ? `${minutes}m ${rest}s` : `${minutes}m`
+  return copy.agentTranscriptDuration(Math.floor(seconds / 60), seconds % 60)
 }
 
-function elapsedDurationLabel(startedAt: number | null | undefined, now = Date.now()) {
+function elapsedDurationLabel(startedAt: number | null | undefined, now: number, copy: CodeCopy) {
   const numeric = Number(startedAt)
   if (!Number.isFinite(numeric) || numeric <= 0) return ''
   const timestamp = numeric < 1_000_000_000_000 ? numeric * 1000 : numeric
-  return durationLabel(Math.max(0, now - timestamp))
+  return durationLabel(Math.max(0, now - timestamp), copy)
 }
 
 function activityRecencyLabel(activityAt: number | null | undefined, copy: CodeCopy, now = Date.now()) {
@@ -347,7 +343,7 @@ function activityRecencyLabel(activityAt: number | null | undefined, copy: CodeC
   const timestamp = numeric < 1_000_000_000_000 ? numeric * 1000 : numeric
   const ageMs = Math.max(0, now - timestamp)
   if (ageMs < 10_000) return copy.agentTranscriptActivityJustNow
-  const duration = durationLabel(ageMs)
+  const duration = durationLabel(ageMs, copy)
   return duration ? copy.agentTranscriptActivityAgo(duration) : copy.agentTranscriptActivityJustNow
 }
 
@@ -424,7 +420,7 @@ function turnProcessLabel(
   planLabel = '',
 ) {
   if (turn.status === 'partial') return copy.agentTranscriptProcess
-  const duration = durationLabel(turn.durationMs)
+  const duration = durationLabel(turn.durationMs, copy)
   const errorItem = turn.processItems.find(item => item.type === 'error')
   if (errorItem?.kind === 'usage-limit') return copy.agentTranscriptUsageLimit
   if (errorItem?.title) return errorItem.title
@@ -1138,30 +1134,64 @@ function AgentTranscriptSubagentAction({ item, copy }: { item: AgentTranscriptPr
   )
 }
 
-export function AgentTranscriptSubagentPreview({
+export function SubagentSessionStatus({ transcript, copy }: { transcript: AgentTranscript; copy: CodeCopy }) {
+  const state = transcript.state || ''
+  const tone = relatedSessionStatusTone(state, transcript.stopReason, transcript.error)
+  return <span className={`code-agent-transcript-subagent-status ${tone}`} role="status">
+    {relatedSessionStatusLabel(state, copy, transcript.stopReason, transcript.error)}
+  </span>
+}
+
+export function SubagentStopButton({ transcript, copy, onStop, onError, stopping, setStopping }: {
+  transcript: AgentTranscript | null
+  copy: CodeCopy
+  onStop?: () => Promise<void>
+  onError: (error: string) => void
+  stopping: boolean
+  setStopping: (value: boolean) => void
+}) {
+  const active = ['working', 'waiting-for-permission', 'waiting-for-input', 'interrupting'].includes(transcript?.state || '')
+  if (!active || !onStop || transcript?.canCancel === false) return null
+  return <button
+    type="button"
+    className="code-agent-transcript-terminal-stop"
+    data-testid="code-acp-subagent-stop"
+    aria-label={copy.stopSubagent}
+    title={copy.stopSubagent}
+    disabled={stopping}
+    onClick={() => {
+      setStopping(true)
+      onError('')
+      void onStop()
+        .catch(error => {
+          const detail = error instanceof Error && !(error instanceof TypeError || error instanceof DOMException) ? error.message : ''
+          onError(detail ? `${copy.stopSubagentFailed} · ${detail}` : copy.stopSubagentFailed)
+        })
+        .finally(() => setStopping(false))
+    }}
+  >
+    {stopping ? <span className="code-permission-switching-spinner" /> : <CircleStopGlyph />}
+  </button>
+}
+
+function AgentTranscriptSubagentPreview({
   transcript,
   onStop,
-  docked = false,
-  onQuoteInParent,
   copy = codeCopyForLanguage('en'),
 }: {
   transcript: AgentTranscript
   onStop?: () => Promise<void>
-  docked?: boolean
-  onQuoteInParent?: (text: string) => void
   copy?: CodeCopy
 }) {
   const openRelatedSession = useContext(RelatedSessionNavigation)
   const { agentId: parentAgentId } = useContext(TranscriptFileOpenContext)
-  const active = ['working', 'waiting-for-permission', 'waiting-for-input', 'interrupting'].includes(transcript.state || '')
-  const available = docked || relatedSessionHasStatus(transcript.state || '', transcript.stopReason, transcript.error)
-  const status = relatedSessionStatusLabel(transcript.state || '', copy, transcript.stopReason, transcript.error)
+  const available = relatedSessionHasStatus(transcript.state || '', transcript.stopReason, transcript.error)
   const actionCount = transcript.turns.reduce((count, turn) => count + turn.processItems.filter(item => (
     !isAcpProgressUpdate(item) && !isAcpAnswerSegment(item) && item.type !== 'peer-receipt'
   )).length, 0)
   const [fullscreen, setFullscreen] = useState(false)
-  const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState('')
+  const [stopping, setStopping] = useState(false)
   const fullscreenTriggerRef = useRef<HTMLButtonElement | null>(null)
   const fullscreenCloseRef = useRef<HTMLButtonElement | null>(null)
   const fullscreenDialogRef = useModalFocusScope<HTMLDivElement>({
@@ -1171,7 +1201,7 @@ export function AgentTranscriptSubagentPreview({
     onEscape: () => setFullscreen(false),
   })
   if (!available) return null
-  const entries = docked ? <AgentTranscriptReadOnly transcript={transcript} copy={copy} onQuoteInParent={onQuoteInParent} /> : (
+  const entries = (
     <div className="code-agent-transcript-subagent-entries">
       {transcript.turns.map((turn, index) => (
         <div className={`code-agent-transcript-subagent-turn ${continuesPeerMessageGroup(turn, transcript.turns[index + 1]) ? 'peer-group-open' : ''} ${continuesPeerMessageGroup(transcript.turns[index - 1], turn) ? 'peer-group-continuation' : ''}`} key={turn.id}>
@@ -1190,32 +1220,15 @@ export function AgentTranscriptSubagentPreview({
   )
   const header = (dialog = false) => (
     <header>
-      {!docked ? <span>{transcript.title || 'Subagent'}</span> : null}
-      {!docked ? <span className="code-agent-transcript-subagent-meta" title={transcript.sessionId}>
+      <span>{transcript.title || 'Subagent'}</span>
+      <span className="code-agent-transcript-subagent-meta" title={transcript.sessionId}>
         {transcript.turns.length} {transcript.turns.length === 1 ? 'turn' : 'turns'}
         {actionCount > 0 ? ` · ${actionCount} ${actionCount === 1 ? 'action' : 'actions'}` : ''}
-      </span> : null}
-      <span className={`code-agent-transcript-subagent-status ${transcript.error ? 'error' : active ? 'active' : ''}`}>{status}</span>
-      {active && onStop && transcript.canCancel !== false ? (
-        <button
-          type="button"
-          className="code-agent-transcript-subagent-control stop"
-          data-testid="code-acp-subagent-stop"
-          aria-label="Stop subagent"
-          title="Stop subagent"
-          disabled={stopping}
-          onClick={() => {
-            setStopping(true)
-            setStopError('')
-            void onStop()
-              .catch(error => setStopError(error instanceof Error ? error.message : 'Failed to stop subagent'))
-              .finally(() => setStopping(false))
-          }}
-        >
-          {stopping ? <span className="code-permission-switching-spinner" /> : <CloseGlyph />}
-        </button>
-      ) : null}
-      {!docked ? <button
+      </span>
+      <SubagentSessionStatus transcript={transcript} copy={copy} />
+      <SubagentStopButton transcript={transcript} copy={copy} onStop={onStop} onError={setStopError}
+        stopping={stopping} setStopping={setStopping} />
+      <button
         ref={dialog ? fullscreenCloseRef : fullscreenTriggerRef}
         type="button"
         className="code-agent-transcript-subagent-control"
@@ -1229,11 +1242,11 @@ export function AgentTranscriptSubagentPreview({
         }}
       >
         {fullscreen ? <CloseGlyph /> : <span aria-hidden="true">↗</span>}
-      </button> : null}
+      </button>
     </header>
   )
   const preview = (
-    <section className={docked ? 'code-agent-transcript-related' : 'code-agent-transcript-subagent'} data-testid="code-agent-transcript-subagent">
+    <section className="code-agent-transcript-subagent" data-testid="code-agent-transcript-subagent">
       {header()}
       {transcript.error ? <div className="code-agent-transcript-subagent-error" role="status">{transcript.error}</div> : null}
       {stopError ? <div className="code-agent-transcript-subagent-error" role="alert">{stopError}</div> : null}
@@ -1936,6 +1949,7 @@ function AgentTranscriptProcessItemView({
         <AgentTranscriptSubagentPreview
           transcript={item.subagentTranscript}
           onStop={item.subagentSessionId && onStopSubagent ? () => onStopSubagent(item.subagentSessionId || '') : undefined}
+          copy={copy}
         />
       ) : null}
       {!planItems && hasDetail && shouldRenderDetailAsProse(item) ? (
@@ -2760,7 +2774,7 @@ function AgentTranscriptTurnView({
       || userSteerItems.length > 0 || hasAnyProcess
     )
   const progressDuration = turn.status === 'inProgress'
-    ? elapsedDurationLabel(turn.startedAt, progressClock)
+    ? elapsedDurationLabel(turn.startedAt, progressClock, copy)
     : ''
   const workingLabel = source === 'acp' ? acpActivityLabel(activityTurn, copy) : copy.agentTranscriptWorking
   const processSummaryWorkingLabel = compactProcess.items.length > 0
@@ -3145,7 +3159,7 @@ function AgentTranscriptTurnView({
                       key={entry.id}
                       groupId={entry.id}
                       items={entry.items}
-                      summaryLabel={source === 'acp' ? acpActionGroupLabel(entry.items) : undefined}
+                      summaryLabel={source === 'acp' ? acpActionGroupLabel(entry.items, copy) : undefined}
                       copy={copy}
                       copiedItemId={copiedItemId}
                       detailOpen={groupOpen}
@@ -3216,7 +3230,7 @@ function AgentTranscriptTurnView({
                       key={entry.id}
                       groupId={entry.id}
                       items={entry.items}
-                      summaryLabel={source === 'acp' ? acpActionGroupLabel(entry.items) : undefined}
+                      summaryLabel={source === 'acp' ? acpActionGroupLabel(entry.items, copy) : undefined}
                       copy={copy}
                       copiedItemId={copiedItemId}
                       detailOpen={groupOpen}
@@ -3460,7 +3474,7 @@ function AgentTranscriptTurnView({
 const StableAgentTranscriptTurnView = memo(AgentTranscriptTurnView)
 
 // Share the Chat turn renderer without its session lifecycle or mutation handlers.
-function AgentTranscriptReadOnly({ transcript, copy, onQuoteInParent }: { transcript: AgentTranscript; copy: CodeCopy; onQuoteInParent?: (text: string) => void }) {
+export function AgentTranscriptReadOnly({ transcript, copy, onQuoteInParent }: { transcript: AgentTranscript; copy: CodeCopy; onQuoteInParent?: (text: string) => void }) {
   const [openTurns, setOpenTurns] = useState<Set<string>>(() => new Set())
   const [openActivities, setOpenActivities] = useState<Set<string>>(() => new Set())
   return <div className="code-agent-transcript-scroll" data-testid="code-related-transcript">
@@ -4857,7 +4871,7 @@ export function AgentTranscriptPane({
       `/api/agents/${encodeURIComponent(agentId)}/acp-subagents/${encodeURIComponent(sessionId)}/cancel`,
     ), { method: 'POST' })
     const payload = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(payload.error || 'Failed to stop subagent')
+    if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : undefined)
   }, [agentId])
   const requestOlderTurns = useCallback((element: HTMLDivElement) => {
     if (

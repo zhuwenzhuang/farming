@@ -786,6 +786,8 @@ body.code-mode .code-instance-name:focus-visible {
   padding: 8px 12px;
 }
 .code-related-session-header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-related-session-heading { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; font-size: 12px; }
+.code-related-session-heading strong { flex: 0 1 auto; }
 .code-related-session-content { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 12px; }
 
 .code-main.related-session-compact { grid-template-columns: minmax(0, 1fr); }

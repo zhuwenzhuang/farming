@@ -1,4 +1,7 @@
 const assert = require('assert');
+const { codeCopyForLanguage } = require('../../src/components/code/copy.ts');
+const english = codeCopyForLanguage('en');
+const chinese = codeCopyForLanguage('zh');
 const {
   acpActionGroupLabel,
   acpProgressFlowEntries,
@@ -14,24 +17,33 @@ assert.strictEqual(
     { type: 'tool', kind: 'read', status: 'completed' },
     { type: 'thought', status: 'completed' },
     { type: 'tool', kind: 'execute', status: 'completed' },
-  ]),
+  ], english),
   'Edited a file, read files, ran a command',
 );
 assert.strictEqual(
-  acpActionGroupLabel([{ type: 'thought', status: 'completed' }]),
+  acpActionGroupLabel([{ type: 'thought', status: 'completed' }], english),
   'Reasoning',
 );
 assert.strictEqual(
-  acpActionGroupLabel([{ type: 'tool', kind: 'execute', status: 'failed' }]),
+  acpActionGroupLabel([{ type: 'tool', kind: 'execute', status: 'failed' }], english),
   'Ran a command',
 );
 assert.strictEqual(
   acpActionGroupLabel([
     { type: 'tool', kind: 'execute', status: 'completed' },
     { type: 'tool', kind: 'execute', status: 'failed' },
-  ]),
+  ], english),
   'Ran commands',
 );
+
+assert.strictEqual(
+  acpActionGroupLabel([{ type: 'command' }, { type: 'patch' }, { type: 'command' }], chinese),
+  '执行 2 条命令，编辑文件 1 次',
+);
+assert.strictEqual(acpActionGroupLabel([{ type: 'thought' }], chinese), '推理');
+assert.strictEqual(chinese.agentTranscriptWorkingFor(chinese.agentTranscriptDuration(1, 2)), '已运行 1 分 2 秒');
+assert.strictEqual(chinese.agentTranscriptWorkedFor(chinese.agentTranscriptDuration(1, 0)), '用时 1 分');
+assert.strictEqual(english.agentTranscriptWorkingFor(english.agentTranscriptDuration(0, 3)), 'Working for 3s');
 
 assert.deepStrictEqual(
   acpProgressFlowEntries([

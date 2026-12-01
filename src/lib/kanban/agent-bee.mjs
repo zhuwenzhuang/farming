@@ -124,8 +124,12 @@ export function beeStatusBadge(mode = 'working', zh = true) {
   return `<span class="kb-bee-status is-working"><span class="kb-bee-dot"></span>${zh ? '工作中' : 'Working'}</span>`;
 }
 
+export function agentDisplayName(a) {
+  return String(a?.display_name || a?.agent_id || 'agent').trim().replace(/^@+/, '');
+}
+
 export function agentShortName(a) {
-  const label = String(a?.display_name || a?.agent_id || 'agent').trim().replace(/^@+/, '');
+  const label = agentDisplayName(a);
   return label.length > 15 ? label.slice(0, 14) + '…' : label;
 }
 

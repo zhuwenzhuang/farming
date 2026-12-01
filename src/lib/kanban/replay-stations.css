@@ -141,7 +141,10 @@
   font-size: 10px;
   font-weight: 700;
   color: var(--kb-accent);
-  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kb-pc-score {
   display: inline-flex;

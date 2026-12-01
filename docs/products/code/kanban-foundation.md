@@ -40,8 +40,11 @@ The browser and `farming kanban replay` read the same history. The native replay
 
 Native card details and embedded boards share the document editor, activity filters and stage usage ledger. Saving a native document in the browser checks the observed card version and writer claim, records the human edit as `user`, and returns the new version to both the browser and CLI.
 
-The bee opens four lanes. The board fits its available panel width, arranging the lanes in four, two, or one column as space narrows. Doing preserves source order with optional grouping by stage. Done groups cards by
-outcome. Priority, stage progress and participating bees reflect source data.
+The bee opens four lanes. The board fits its available panel width, arranging
+the lanes in four, two, or one column as space narrows. In one column, empty
+lanes show only the heading and zero count. Doing preserves source order with
+optional grouping by stage. Done groups cards by outcome. Priority, stage
+progress and participating bees reflect source data.
 The overview and card detail share one ordered stage model. Each stage can
 declare its own substeps, sequence or parallel joins, owners, notes and
 budget. The connector leaving the current stage displays its reported
@@ -49,7 +52,11 @@ percentage. Select a stage to inspect its substeps without leaving the card.
 Expanding a stage changes only the reader's view. Completion, gaps, revisits
 and budget overruns come from the source and survive navigation.
 Search matches IDs, titles, assignees, tags and summaries. Filters can isolate
-active, blocked or muted work.
+active, blocked or muted work. A text search with no matching cards shows one
+board-wide message. Displayed IDs fit within live and replay cards, with the
+full ID available in their accessible names. Narrow cards preserve the bees,
+Agent names, meaningful focus and stage progress. The generic Agent activity
+subtitle can be hidden when space is limited.
 A card opens at `/kanban?id=<id>` with its documents and artifact links.
 The native board can create cards. Cards without an explicit workflow start with design, implementation and verification stages. External read sources expose browsing. Stage dispatch, Agent navigation, multi-CR review
 and replay below describe the intended product.

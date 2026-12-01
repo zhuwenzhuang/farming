@@ -190,5 +190,8 @@ function KanbanRead({ adapter, id, zh, open, query, filter, onLoaded }: {
     return !needle || [card.id, card.title, card.assignee, card.impact_metric, card.summary, ...(card.tags || [])]
       .some(value => value?.toLowerCase().includes(needle))
   }) }))
+  if (needle && columns.every(col => col.items.length === 0)) {
+    return <p className="kb-empty" role="status">{zh ? '未找到匹配的卡片' : 'No matching cards'}</p>
+  }
   return boardGrid(reactBoardElement, columns.map(col => <KanbanColumnView key={col.key} column={col} zh={zh} open={open} groupByStage={filter === 'stages'} />), zh)
 }
