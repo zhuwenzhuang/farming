@@ -74,6 +74,12 @@ Provider Fixture 必须保留真实能力声明和事件形状，包括缺失能
 公开 Runtime 边界回放并核验可见效果；Mock 无法证明的语义使用隔离的真实 Provider Smoke。
 在接纳、投递、结束和恢复行为得到验证前，不将文档声明直接转为 UI 可用能力。
 
+验证后台执行时，先运行 `npm run build`，再运行
+`node scripts/smoke-acp-background-local.mjs`。默认使用 PATH 中的 Pi、Qwen Code 和
+OpenCode，也可传入提供方名称只测其中几家。本地模拟模型驱动真实 CLI 调用工具，并检查延时结果是否写入隔离工作区。
+在 macOS 上可用 `node scripts/smoke-codex-background.mjs --preflight` 核验受管 Codex、登录及模型选项。
+设置 `FARMING_REAL_CODEX_BACKGROUND=1` 并去掉 `--preflight` 会运行一个计费轮次。
+
 ## 目标环境
 
 至少使用：

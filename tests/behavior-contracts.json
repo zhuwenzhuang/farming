@@ -257,6 +257,24 @@
       }
     },
     {
+      "id": "CODE-ACP-BACKGROUND-COMPLETION",
+      "surface": "ui",
+      "promise": "Chat and the Agent row show awaited commands and the follow-up reply as active. The browser sends one completion notification when the turn settles, while independent tasks remain visible.",
+      "owner": "docs/products/code/acp-runtime.md",
+      "evidence": {
+        "node": [
+          "backend/tests/test-acp-background-commands.ts",
+          "backend/tests/test-agy-native-acp.ts"
+        ],
+        "playwright": [
+          {
+            "file": "tests/e2e/agent-completion-notifications.spec.ts",
+            "title": "notifies once after awaited commands and the agent reply while a daemon stays live"
+          }
+        ]
+      }
+    },
+    {
       "id": "CODE-ACP-STRUCTURED-ERRORS",
       "surface": "ui",
       "promise": "ACP authentication failures remain in the structured turn and authentication card without a duplicate generic session error.",

@@ -373,7 +373,9 @@ test('notifies once for a background Agent completion and opens that Agent on cl
   ).__farmingNotifications?.length ?? 0)).toBe(1)
 })
 
-test('notifies once after awaited commands and the agent reply while a daemon stays live', async ({ page, workspaceRoot }) => {
+test('notifies once after awaited commands and the agent reply while a daemon stays live', {
+  tag: ['@critical-behavior', '@behavior-CODE-ACP-BACKGROUND-COMPLETION'],
+}, async ({ page, workspaceRoot }) => {
   await installNotificationFixture(page, { permission: 'granted', enabled: true })
   const workspace = fs.mkdtempSync(path.join(workspaceRoot, 'background-notification-'))
   let id: string | undefined

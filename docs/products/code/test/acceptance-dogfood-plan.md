@@ -90,6 +90,14 @@ their visible effect; use isolated real-provider smokes for semantics that mocks
 cannot establish. Do not turn a documented feature into a UI capability before
 its admission, delivery, settlement and recovery behavior are verified.
 
+For background execution, build Farming with `npm run build` and run
+`node scripts/smoke-acp-background-local.mjs` with Pi, Qwen Code and OpenCode
+installed on PATH. Optional provider names select a subset. A loopback model
+drives each CLI through a real tool call that writes a delayed result into an
+isolated workspace. On macOS, `node scripts/smoke-codex-background.mjs --preflight`
+checks the managed Codex runtime, login and model selection. Set
+`FARMING_REAL_CODEX_BACKGROUND=1` and omit `--preflight` to run one billed turn.
+
 ## Target Environments
 
 Use at least:
