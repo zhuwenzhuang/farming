@@ -1477,10 +1477,15 @@ class TokenAuth {
         ) || (
           method === 'DELETE' && url.pathname.startsWith(`${shareTicketPath}/`)
         );
+        const readerPreferencePrefix = `${this.basePath}/api/kanban/preferences/`;
+        const readOnlyReaderPreferenceMutation = method === 'PUT'
+          && url.pathname.startsWith(readerPreferencePrefix)
+          && /^[\w-]{1,128}$/.test(url.pathname.slice(readerPreferencePrefix.length));
         if (
           accessMode === 'read-only'
           && !SAFE_READ_ONLY_METHODS.has(method)
           && !readOnlyShareMutation
+          && !readOnlyReaderPreferenceMutation
         ) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'This Farming share is read-only.' }));

@@ -14,6 +14,26 @@ const projectRoot = path.resolve(__dirname, '..');
 const packageVersion = require(path.join(projectRoot, 'package.json')).version;
 const tasks: FastScreenTask[] = [
   {
+    name: 'native Kanban concurrent claims, handoff, archived reopen and hard-loss recovery',
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-concurrency.ts'],
+  },
+  {
+    name: 'native Kanban CLI revision and immutable-record boundaries',
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-cli.ts'],
+  },
+  {
+    name: 'native Kanban product CLI, card API and Harness interoperability',
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-cli-integration.ts'],
+  },
+  {
+    name: 'native Harness revision, profile and reference isolation',
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-guides.ts'],
+  },
+  {
+    name: 'native Kanban personal mute, reader isolation and read-only authorization',
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-viewer-preferences.ts'],
+  },
+  {
     name: 'isolated browser copies preserve working-tree additions and deletions',
     args: ['--test', 'scripts/run-playwright-isolated-lanes.test.mjs'],
   },
@@ -127,6 +147,10 @@ const tasks: FastScreenTask[] = [
   {
     name: 'appearance semantic palette and transcript style ownership',
     args: ['--import', 'tsx', 'backend/tests/test-code-appearance-css-contract.ts'],
+  },
+  {
+    name: 'Agent pane and origin toolbar style ownership',
+    args: ['--import', 'tsx', 'backend/tests/test-agent-list-style-ownership.ts'],
   },
   {
     name: 'transcript stylesheet semantic palette ownership',

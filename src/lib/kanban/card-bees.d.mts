@@ -3,6 +3,7 @@ type Agent = NonNullable<KanbanDetail['active_agents']>[number]
 export function renderCardBees(agents: Agent[], options: {
   id: string
   zh?: boolean
+  agentLinks?: boolean
   formatName?: (agent: Agent) => string
   formatModel?: (agent: Agent) => string
   renderResources?: (resources: Agent['resources']) => string

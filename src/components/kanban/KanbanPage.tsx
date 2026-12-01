@@ -12,13 +12,13 @@ function savedSource() {
 }
 function cardId() { return new URLSearchParams(location.search).get('id') || null }
 
-export function KanbanPage({ zh }: { zh: boolean }) {
+export function KanbanPage({ zh, openAgent, readOnly = false }: { zh: boolean; openAgent?: (id: string, cardId?: string) => void; readOnly?: boolean }) {
   const [source, setSource] = useState(savedSource)
   const [editing, edit] = useState(!source)
   const [draft, setDraft] = useState(source || '')
   const [error, setError] = useState('')
   const [id, setId] = useState(cardId)
-  const adapter = useMemo(() => source ? kanbanHttpAdapter(source) : null, [source])
+  const adapter = useMemo(() => source ? kanbanHttpAdapter(source, { readOnly }) : null, [source, readOnly])
   useEffect(() => {
     const restore = () => setId(cardId())
     window.addEventListener('popstate', restore)
@@ -49,7 +49,7 @@ export function KanbanPage({ zh }: { zh: boolean }) {
       <button className="primary">{zh ? '连接' : 'Connect'}</button>
     </div>
   </form>
-  return <KanbanSurface key={source} adapter={adapter} id={id} zh={zh} open={open} actions={
+  return <KanbanSurface key={source} adapter={adapter} id={id} zh={zh} open={open} openAgent={source === appPath('/api/kanban') ? openAgent : undefined} storageKey={'farming.kanban.view:' + source} actions={
     <button className="kb-btn" aria-label={zh ? '数据源' : 'Source'} title={zh ? '数据源' : 'Source'} onClick={() => edit(true)}><SettingsGlyph /></button>
   } />
 }

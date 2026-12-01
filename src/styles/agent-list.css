@@ -551,6 +551,33 @@ body.code-mode:not(.code-compact-layout) .code-agent-row:focus-within:has(.code-
   display: block;
 }
 
+.code-agent-work-pane.has-origin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.code-agent-work-pane.has-origin > .code-agent-work-view {
+  position: relative;
+  inset: auto;
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.code-agent-origin {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 6px 104px 6px 12px;
+  border-bottom: 1px solid var(--code-border);
+}
+
+.code-agent-origin .code-content-toolbar-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .code-agent-work-pane[hidden] {
   display: none;
 }
@@ -621,6 +648,17 @@ body.code-mode:not(.code-compact-layout) .code-agent-row:focus-within:has(.code-
 
 .code-agent-work-pane.runtime-switchable > .code-agent-activity-dock {
   top: 52px;
+}
+
+.code-agent-work-pane.has-origin > .code-agent-activity-dock {
+  position: relative;
+  grid-column: 1;
+  grid-row: 2;
+  top: auto;
+  right: auto;
+  align-self: start;
+  justify-self: end;
+  margin: 8px 12px 0 0;
 }
 
 .code-agent-work-pane:has(.code-terminal-search) > .code-agent-activity-dock {

@@ -1,4 +1,5 @@
 import { createKanbanRouter } from './kanban-router.cjs';
+import { createKanbanGuidesRouter } from './kanban-guides.cjs';
 import { A2aExtensionService } from '../extensions/a2a/backend/a2a-service.cjs';
 import { createA2aExtensionRouter } from '../extensions/a2a/backend/a2a-router.cjs';
 import { createAgentCommunicationExchangeRouter } from './agent-communication-exchanges.cjs';
@@ -1120,7 +1121,32 @@ app.use(routePath(BASE_PATH, '/api/computers'), createComputerRouter(
   workspaceRootRegistry,
   agentManager as Parameters<typeof createComputerRouter>[2],
 ));
-app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(configManager.farmingDir));
+app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(configManager.farmingDir, agentId => {
+  const state = agentManager.getAgentState(agentId);
+  if (!state) return null;
+  const alive = state.status === 'running' && state.runtimeObservation.phase !== 'exited';
+  const working = alive && (state.runtimeObservation.phase === 'working'
+    || state.chatTurn?.status === 'active' || state.chatTurn?.status === 'cancelling'
+    || (state.chatTurn?.backgroundCommands || 0) > 0);
+  const session = agentManager.acpRuntime.hasBinding(agentId)
+    ? agentManager.acpRuntime.getSession(agentId, { includeEntries: false, includeUpdates: false, maxEntries: 0 }) : null;
+  const options: unknown[] = Array.isArray(session?.configOptions) ? session.configOptions : [];
+  const selected = options.filter(isRecord).find(option => option.category === 'model' || option.id === 'model');
+  const terminalProfile = isRecord(state.codexTerminalProfile) ? state.codexTerminalProfile : null;
+  const model = typeof selected?.currentValue === 'string' ? selected.currentValue
+    : typeof terminalProfile?.model === 'string' ? terminalProfile.model : undefined;
+  return {
+    display_name: typeof state.customTitle === 'string' && state.customTitle || typeof state.sessionTitle === 'string' && state.sessionTitle || agentId,
+    provider: typeof state.providerSessionProvider === 'string' ? state.providerSessionProvider : undefined,
+    provider_session_id: typeof state.providerSessionId === 'string' ? state.providerSessionId : undefined,
+    worktree: typeof state.projectWorkspace === 'string' && state.projectWorkspace || state.cwd,
+    model, mode: working ? 'working' : 'resting', alive,
+  };
+}, request => {
+  const token = authEnabled ? tokenAuth.extractToken(request) : '';
+  return authenticatedAccessScopeId(token, authEnabled ? tokenAuth.accessForToken(token) : 'owner');
+}));
+app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanGuidesRouter(configManager.farmingDir));
 app.use(routePath(BASE_PATH, '/api/review-sessions'), createReviewSessionRouter(reviewSessionService));
 app.use(routePath(BASE_PATH, '/api/reviews'), createReviewDiffRouter(reviewDiffService, reviewSessionService));
 app.use(

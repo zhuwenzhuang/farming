@@ -1,5 +1,6 @@
 import type { WorkspaceFileOpenTarget } from './workspace-open-files'
 import type { WorkspaceFileEntry } from './workspace-files'
+import { kanbanReaderQuery } from '../../shared/kanban-reader-location'
 import {
   encodeReadingAnchorForKey,
   readingAnchorAgentKey,
@@ -8,6 +9,7 @@ import {
 } from './reading-anchor'
 
 export type WorkspaceShareTarget =
+  | { kind: 'kanban'; query: string }
   | { kind: 'agent'; agentId: string; readingSurface?: 'chat' | 'terminal'; readingAnchor?: string }
   | { kind: 'folder'; agentId?: string; folderPath: string; absolutePath?: string; projectLabel?: string }
   | {
@@ -130,6 +132,7 @@ function setPositiveInteger(params: URLSearchParams, name: string, value: number
 
 export function workspaceShareTargetKey(target: WorkspaceShareTarget | null | undefined) {
   if (!target) return ''
+  if (target.kind === 'kanban') return `kanban:${kanbanReaderQuery(target.query)}`
   if (target.kind === 'agent') return `agent:${target.agentId}:${target.readingAnchor || ''}`
   if (target.kind === 'folder') return `folder:${target.absolutePath || `${target.agentId || ''}:${target.folderPath}`}`
   return [
@@ -146,6 +149,11 @@ export function workspaceShareTargetSearchParams(target: WorkspaceShareTarget | 
   const params = new URLSearchParams()
   if (!target) return params
   params.set('ftarget', target.kind)
+
+  if (target.kind === 'kanban') {
+    for (const [key, value] of new URLSearchParams(kanbanReaderQuery(target.query))) params.set(key, value)
+    return params
+  }
 
   if (target.kind === 'agent') {
     if (!target.agentId) return new URLSearchParams()
@@ -224,6 +232,7 @@ export function workspaceShareTargetFromSearch(search: string) {
 
 export function workspaceShareTargetWithCurrentReadingAnchor(target: WorkspaceShareTarget | null | undefined) {
   if (!target) return target
+  if (target.kind === 'kanban') return { ...target, query: kanbanReaderQuery(window.location.search) }
   if (target.kind === 'agent') {
     if (!target.readingSurface) return target
     const readingAnchor = encodeReadingAnchorForKey(readingAnchorAgentKey(target.agentId, target.readingSurface))

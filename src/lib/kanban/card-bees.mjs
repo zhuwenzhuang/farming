@@ -75,7 +75,7 @@ function resourcePills(resources, zh) {
   }).join('');
 }
 
-export function renderCardBees(activeAgents, { id, zh = true, cleanFocus = cleanBeeFocusForCard, renderResources = resources => resourcePills(resources, zh), formatName = agentDisplayName, formatModel = agentModelShort }) {
+export function renderCardBees(activeAgents, { id, zh = true, agentLinks = false, cleanFocus = cleanBeeFocusForCard, renderResources = resources => resourcePills(resources, zh), formatName = agentDisplayName, formatModel = agentModelShort }) {
   const shownBees = activeAgents.slice(0, 2);
   const extraBeeCount = Math.max(0, activeAgents.length - shownBees.length);
   return shownBees.length
@@ -105,7 +105,7 @@ export function renderCardBees(activeAgents, { id, zh = true, cleanFocus = clean
           <div class="kb-bee-body">
             <div class="kb-bee-head">
               <span class="kb-bee-title-group">
-                <span class="kb-bee-name">@${esc(nm)}</span>
+                ${agentLinks ? `<button type="button" class="kb-agent-link kb-bee-name" data-agent-id="${esc(a.agent_id)}">@${esc(nm)}</button>` : `<span class="kb-bee-name">@${esc(nm)}</span>`}
                 ${mdl ? `<span class="kb-bee-model">${esc(mdl)}</span>` : ''}
                 ${roleTag}
               </span>

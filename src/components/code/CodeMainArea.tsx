@@ -7,6 +7,8 @@ import { sameAgentGoal, type AgentGoal } from '../../../shared/agent-goal'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type ComponentProps, type CSSProperties, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type SetStateAction, type SyntheticEvent as ReactSyntheticEvent } from 'react'
 import type { Agent, TaskHistoryEntry } from '@/types/agent'
 import { isAcpRuntime } from '@/lib/agent-runtime'
+import { kanbanUrl } from '@/lib/kanban/navigation'
+import { replaceInteractionHistoryState } from '@/lib/interaction-layer'
 import { agentTitle } from '@/lib/format'
 import type { TerminalPathOpenTarget } from '@/lib/terminal-session-pool'
 import type {
@@ -722,6 +724,15 @@ export function CodeMainArea({
   renderSubagentComposer,
 }: CodeMainAreaProps) {
   const [compactRelatedActive, setCompactRelatedActive] = useState(true)
+  const [kanbanOrigin, setKanbanOrigin] = useState<{ agentId: string; cardId: string | null } | null>(null)
+  const openKanbanAgent = useCallback((agentId: string, cardId?: string) => {
+    setKanbanOrigin({ agentId, cardId: cardId || new URLSearchParams(location.search).get('id') })
+    onOpenSearchAgent(agentId)
+  }, [onOpenSearchAgent])
+  function returnToKanban(card = false) {
+    onOpenKanban()
+    replaceInteractionHistoryState(history.state, kanbanUrl(card ? kanbanOrigin?.cardId || undefined : undefined))
+  }
   const unreadSurfaceRef = useRef<HTMLDivElement | null>(null)
   const [relatedRatio, setRelatedRatio] = useState(() => {
     try { const value = Number(localStorage.getItem('farming.code.relatedRatio.v1')); return value > 0 && value < 1 ? value : 0.5 }
@@ -1232,7 +1243,7 @@ export function CodeMainArea({
             />
           ) : sideView === 'kanban' ? (
             <Suspense fallback={<span role="status">{copy.kanban}…</span>}>
-              <KanbanPage zh={language === 'zh'} />
+              <KanbanPage zh={language === 'zh'} openAgent={openKanbanAgent} readOnly={readOnly} />
             </Suspense>
           ) : sideView === 'history' ? (
             <HistoryPanel
@@ -1465,6 +1476,10 @@ export function CodeMainArea({
         ) : null}
         {openAgents.map(agent => (
           <AgentWorkPane
+            origin={kanbanOrigin?.agentId === agent.id ? <nav className="code-agent-origin code-content-toolbar" aria-label={language === 'zh' ? '看板来源' : 'Kanban origin'}>
+              <button type="button" className="code-content-toolbar-text" onClick={() => returnToKanban()}>{language === 'zh' ? '← 返回看板' : '← Back to Kanban'}</button>
+              {kanbanOrigin.cardId && <button type="button" className="code-content-toolbar-text" onClick={() => returnToKanban(true)} title={kanbanOrigin.cardId}>{language === 'zh' ? '卡片 ' : 'Card '}{kanbanOrigin.cardId}</button>}
+            </nav> : undefined}
             outbox={!readOnly && agent.id === acpComposerProps.agentId
               && (acpComposerProps.submissions.length || acpComposerProps.pendingFollowUp || acpComposerProps.awaitingTranscript?.length)
               ? acpComposerProps : undefined}

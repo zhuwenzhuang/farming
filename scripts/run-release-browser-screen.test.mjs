@@ -194,7 +194,7 @@ test('shared menu surfaces and native Antigravity children retain their focused 
     'src/components/code/useWorkspaceContextMenu.ts', 'backend/agy-related-sessions.cts',
     'tests/e2e/agy-related-sessions.spec.ts']);
   assert.deepEqual(plan.unmapped, []);
-  assert.deepEqual(plan.lanes.map(lane => lane.name), ['mobile-menus', 'agy-children']);
+  assert.deepEqual(plan.lanes.map(lane => lane.name), ['mobile-menus', 'agy-children', 'kanban', 'review-responsive']);
 });
 
 test('CRT transcript projection, Pi launch fixture and menu contract regressions retain focused owners', () => {
@@ -265,4 +265,41 @@ test('opening, native child state, rich content, paths and model isolation selec
   assert.deepEqual(highlightAndAuthPlan.unmapped, []);
   assert.deepEqual(highlightAndAuthPlan.lanes.map(lane => lane.name),
     ['mobile-auth', 'interaction', 'ui-contract-oracles', 'sidebar', 'ui-boundaries', 'computer-resource']);
+});
+
+test('Kanban, Review, background commands and timeline outbox select their owning product scenarios', async () => {
+  const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const owners = [
+    ['kanban', 'kanban.spec.ts', ['shared/kanban.ts', 'shared/kanban.js', 'shared/kanban-guides.ts', 'backend/data/kanban/harness/profiles/default/verify.md', 'backend/kanban-router.cts',
+      'src/components/kanban/KanbanSurface.tsx', 'src/lib/kanban/board-element.mjs',
+      'src/lib/kanban/stage-rail.d.mts', 'src/lib/kanban/replay-transport.css', 'src/styles/kanban.css',
+      'src/App.tsx', 'src/components/IconGlyphs.tsx', 'src/components/markdown/MarkdownSurface.tsx', 'tests/e2e/kanban.spec.ts']],
+    ['kanban-auth', 'kanban.spec.ts', ['shared/kanban.ts', 'backend/kanban-router.cts', 'src/lib/kanban/adapter.ts', 'tests/e2e/kanban.spec.ts']],
+    ['review', 'review.spec.ts', ['src/components/review/ReviewPage.tsx',
+      'src/components/review/ReviewEndpointPicker.tsx', 'src/lib/review/adapter.ts',
+      'src/lib/review/file-info.ts', 'src/styles/review.css', 'tests/e2e/review-selection.spec.ts', 'tests/e2e/review-isolation.spec.ts']],
+    ['review-responsive', 'review-responsive.spec.ts', ['src/components/review/ReviewEndpointPicker.tsx',
+      'src/lib/review/labels.ts', 'src/styles/review.css', 'src/styles/tokens.css', 'src/styles/ui-design.css',
+      'tests/e2e/review-responsive.spec.ts-snapshots/review-compact-dark-chromium-linux.png']],
+    ['background-work', 'acp-command-activity.spec.ts', ['shared/chat-turn-state.ts', 'shared/chat-turn-state.js',
+      'src/types/agent.ts', 'backend/acp-background-commands.cts', 'backend/agy-background-task-control.cts',
+      'tests/e2e/internal/real-agy-background-stop.spec.ts', 'tests/e2e/agent-completion-notifications.spec.ts']],
+    ['outbox', 'composer-outbox.spec.ts', ['src/components/code/acp/TranscriptOutbox.tsx',
+      'src/components/code/useComposerFollowUpController.ts', 'tests/e2e/composer-outbox.spec.ts', 'tests/e2e/visual-regression.spec.ts']],
+  ];
+  for (const [name, scenario, files] of owners) {
+    for (const file of files) {
+      const plan = selectBrowserScreen([file]);
+      assert.deepEqual(plan.unmapped, [], file);
+      const lane = plan.lanes.find(lane => lane.name === name);
+      assert(lane, `${file} must run its ${name} owner`);
+      assert(scripts[lane.script].includes(`tests/e2e/${scenario}`), `${name} must execute ${scenario}`);
+    }
+  }
+  assert(scripts['release:fast-screen:review-responsive'].includes('--project=iphone-webkit'));
+  assert(scripts['release:fast-screen:background-work'].includes('notifies once'));
+  assert(scripts['release:fast-screen:outbox'].includes('tests/e2e/visual-regression.spec.ts'));
+  assert(scripts['release:fast-screen:outbox'].includes('FARMING_PLAYWRIGHT_OUTPUT_DIR'));
+  assert.deepEqual(selectBrowserScreen(['src/components/unknown/IssueBoard.tsx']).unmapped,
+    ['src/components/unknown/IssueBoard.tsx']);
 });

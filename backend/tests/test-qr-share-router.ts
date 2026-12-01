@@ -198,6 +198,21 @@ async function run(): Promise<void> {
       'ftarget=folder&project=Example&folder=%2Fworkspace',
     );
     assert.strictEqual(shareTargetQueryFromBody({ target: { kind: 'file' } }), '');
+    const kanbanQuery = shareTargetQueryFromBody({ target: {
+      kind: 'kanban', query: 'id=TASK-1&replay=1&at=2026-12-01T12%3A00%3A00Z&speed=2&tag=runtime&token=forged&agent=other&path=%2Fprivate&redirect=https%3A%2F%2Fexample.org',
+    } });
+    const kanbanEntry = new URL(entryPathWithQuery(kanbanQuery, {
+      authEnabled: true, basePath: '/custom/farm', token: 'verified-reader',
+    }), 'https://farming.example');
+    assert.strictEqual(kanbanEntry.pathname, '/custom/farm/kanban');
+    assert.strictEqual(kanbanEntry.searchParams.get('id'), 'TASK-1');
+    assert.strictEqual(kanbanEntry.searchParams.get('replay'), '1');
+    assert.strictEqual(kanbanEntry.searchParams.get('at'), '2026-12-01T12:00:00Z');
+    assert.strictEqual(kanbanEntry.searchParams.get('speed'), '2');
+    assert.strictEqual(kanbanEntry.searchParams.get('tag'), 'runtime');
+    assert.strictEqual(kanbanEntry.searchParams.get('token'), 'verified-reader');
+    for (const key of ['ftarget', 'agent', 'path', 'redirect']) assert.strictEqual(kanbanEntry.searchParams.has(key), false);
+    assert.strictEqual(shareTargetQueryFromBody({ target: { kind: 'kanban', query: 'id=bad%2Fid&id=TASK-2&tag=' + 'x'.repeat(257) } }), 'id=TASK-2&ftarget=kanban');
     assert.strictEqual(
       entryPathWithQuery('ftarget=agent&agent=one', {
         authEnabled: true,

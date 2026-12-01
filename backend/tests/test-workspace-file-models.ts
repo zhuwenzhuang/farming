@@ -185,6 +185,9 @@ function workingCopy(overrides = {}) {
 }
 
 function run() {
+  const kanbanShareTarget = { kind: 'kanban', query: 'id=TASK-1&replay=1&speed=2&token=private&path=%2Fprivate' };
+  assert.strictEqual(workspaceShareTargetKey(kanbanShareTarget), 'kanban:id=TASK-1&replay=1&speed=2');
+  assert.strictEqual(workspaceShareTargetSearchParams(kanbanShareTarget).toString(), 'ftarget=kanban&id=TASK-1&replay=1&speed=2');
   const folderShareTarget = { kind: 'folder', agentId: 'agent-1', folderPath: 'reference/lobe-icons' };
   assert.strictEqual(
     workspaceShareTargetKey(folderShareTarget),

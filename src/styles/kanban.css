@@ -58,3 +58,22 @@
 .kanban-create-error { position: fixed; z-index: 1000; inset-inline: 16px; bottom: 16px; margin: auto; width: fit-content; padding: 6px 12px; background: var(--kb-err-bg); color: var(--kb-err-fg); border-radius: 6px; }
 
 .kanban-doc-editor { min-width: 0; margin: 0; padding: 0; border: 0; }
+.kanban-action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kanban-action-row > span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.kanban-form { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.kanban-link-list { display: grid; gap: 10px; margin-top: 16px; }
+.kanban-participant { display: grid; gap: 4px; margin-top: 12px; min-width: 0; }
+.kanban-participant code { overflow-wrap: anywhere; }
+.kanban-facets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 10px; margin-bottom: 16px; }
+.kanban-facets .kb-field { margin-bottom: 0; }
+.kanban-guide-layout { display: grid; grid-template-columns: minmax(120px, 22%) minmax(0, 1fr); gap: 18px; }
+.kanban-guide-layout nav { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.kanban-guide-content { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.kanban-revision-snapshot { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--kb-surface-muted); padding: 12px; border-radius: 8px; }
+.kanban-records { display: grid; gap: 12px; }
+.kanban-records > section { margin-top: 12px; }
+@media (max-width: 767px) {
+  .kanban-surface .kb-modal-backdrop { padding: 12px; }
+  .kanban-guide-layout { grid-template-columns: minmax(0, 1fr); }
+  .kanban-guide-layout nav { flex-direction: row; flex-wrap: wrap; }
+}

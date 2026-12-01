@@ -1,14 +1,29 @@
 import { z } from 'zod'
 
 const optionalText = z.string().nullish()
+export const kanbanArtifactCheck = z.object({
+  kind: optionalText, ref_key: optionalText, status: optionalText, status_label: optionalText,
+  is_closed: z.boolean().nullish(), is_merged: z.boolean().nullish(), detail: optionalText,
+  assignee: optionalText, assignee_id: optionalText, checked_at: optionalText, checked_by: optionalText,
+})
+export const kanbanLinkWarning = z.object({ code: z.string(), message: z.string(), severity: optionalText })
+export const kanbanArtifactLink = z.object({
+  kind: z.string(), ref: optionalText, label: optionalText, url: optionalText,
+  id: optionalText, ref_key: optionalText, note: optionalText, added_by: optionalText, added_at: optionalText,
+  check: kanbanArtifactCheck.nullish(),
+})
+export type KanbanArtifactLink = z.input<typeof kanbanArtifactLink>
 const agent = z.object({
   agent_id: z.string(), display_name: optionalText, mode: optionalText, model: optionalText,
   bee_color: z.number().int().nullish(), focus: optionalText, role: optionalText, provider: optionalText,
+  worktree: optionalText, provider_session_id: optionalText, updated_at: optionalText,
+  alive: z.boolean().optional(), presence_source: z.enum(['runtime', 'reported']).optional(),
   resources: z.array(z.object({
     resource_type: z.string(), resource_id: z.string(), purpose: optionalText,
     machine_count: z.number().nullish(),
   })).nullish(),
 })
+export type KanbanParticipant = z.input<typeof agent>
 const stage = z.object({
   key: z.string(), label: z.string(), status: z.string(), exceeded: z.boolean().optional(),
   short_label: optionalText,
@@ -32,6 +47,8 @@ const stageBudget = z.object({
 })
 const card = z.object({
   id: z.string().min(1), title: z.string().min(1),
+  domain: optionalText,
+  flag: optionalText, participant_ids: z.array(z.string()).optional(),
   stage_label: optionalText, impact_metric: optionalText, assignee: optionalText, parent_id: optionalText,
   version: z.number().int().optional(), stage_index: z.number().nullish(), outcome_label: optionalText,
   priority: optionalText, priority_label: optionalText, summary: optionalText,
@@ -39,6 +56,7 @@ const card = z.object({
   transition_reason: optionalText, close_reason: optionalText,
   tags: z.array(z.string()).optional(), active_agents: z.array(agent).optional(),
   is_blocked: z.boolean().optional(), link_mismatch_count: z.number().nullish(),
+  link_warnings: z.array(kanbanLinkWarning).optional(),
   archived: z.boolean().optional(), pinned: z.boolean().optional(), pinned_at: optionalText, muted: z.boolean().optional(),
 })
 export const cardBadges = z.array(z.object({ label: z.string(), measured: z.boolean().optional() })).optional()
@@ -46,7 +64,27 @@ const overviewCard = card.extend({
   badges: cardBadges,
 })
 export const kanbanColumn = z.object({ key: z.string(), label: z.string(), items: z.array(overviewCard) })
-const documentBody = z.object({ body_md: z.string(), version: z.number().int().positive().optional() }).nullish()
+export const kanbanDocumentRevision = z.object({
+  body_md: z.string(), version: z.number().int().positive(), author: optionalText, created_at: optionalText,
+})
+export const kanbanSummaryRevision = kanbanDocumentRevision.extend({ through: z.string(), agent_id: optionalText })
+export const kanbanRecord = z.object({
+  record_id: z.string(), item_id: z.string(), agent_id: z.string(), kind: z.string(), body_md: z.string(),
+  references: z.array(z.string()), created_at: z.string(), version: z.number().int().positive(),
+  turns: z.number().int().nonnegative().optional(), tokens: z.number().int().nonnegative().optional(),
+  idempotency_key: z.string().optional(),
+})
+export const kanbanRelation = z.object({
+  rel: z.enum(['blocked_by', 'subtask_of', 'related', 'discovered_from', 'duplicates']), target: z.string(),
+  note: optionalText, author: optionalText, created_at: optionalText,
+})
+export const kanbanItemRevision = z.object({
+  version: z.number().int().positive(), author: z.string(), created_at: z.string(), reason: optionalText,
+  title: z.string(), summary: optionalText, priority: optionalText, assignee: optionalText, tags: z.array(z.string()).optional(),
+  column: optionalText, outcome: optionalText, archived: z.boolean().optional(), pinned: z.boolean().optional(),
+  muted: z.boolean().optional(), is_blocked: z.boolean().optional(), impact_metric: optionalText, branch: optionalText, flag: optionalText,
+})
+const documentBody = kanbanDocumentRevision.partial({ version: true }).extend({ through: optionalText, agent_id: optionalText }).nullish()
 export const kanbanDetail = card.extend({
   column_label: optionalText, review_md: optionalText, context_md: optionalText, branch: optionalText, flag: optionalText,
   historical_agents: z.array(agent).optional(),
@@ -57,8 +95,15 @@ export const kanbanDetail = card.extend({
     is_unsummarized: z.boolean().optional(), author: optionalText, kind_label: optionalText, body_md: optionalText, created_at: optionalText,
   })).optional(),
   current_summary: documentBody,
+  records: z.array(kanbanRecord).optional(), summaries: z.array(kanbanSummaryRevision).optional(),
+  relations: z.array(kanbanRelation).optional(), incoming_relations: z.array(kanbanRelation.extend({ source: z.string() })).optional(),
+  revisions: z.array(kanbanItemRevision).optional(),
+  document_revisions: z.object({
+    design: z.array(kanbanDocumentRevision).optional(), walkthrough: z.array(kanbanDocumentRevision).optional(),
+    test_report: z.array(kanbanDocumentRevision).optional(),
+  }).optional(),
   docs: z.object({ design: documentBody, walkthrough: documentBody, test_report: documentBody }).nullish(),
-  external_links: z.array(z.object({ kind: z.string(), ref: optionalText, label: optionalText, url: optionalText })).optional(),
+  external_links: z.array(kanbanArtifactLink).optional(),
 })
 
 export type KanbanColumn = {

@@ -36,6 +36,12 @@ const definitions = [
   ['path-navigation', 'release:fast-screen:path-navigation'],
   ['model-isolation', 'release:fast-screen:model-isolation'],
   ['search-checkpoints', 'release:fast-screen:search-checkpoints'],
+  ['kanban', 'release:fast-screen:kanban'],
+  ['kanban-auth', 'release:fast-screen:kanban-auth'],
+  ['review', 'release:fast-screen:review'],
+  ['review-responsive', 'release:fast-screen:review-responsive'],
+  ['background-work', 'release:fast-screen:background-work'],
+  ['outbox', 'release:fast-screen:outbox'],
 ];
 export function selectBrowserScreen(files) {
   const selected = new Set();
@@ -112,6 +118,16 @@ export function selectBrowserScreen(files) {
       'tests/e2e/search-index-and-fts5.spec.ts', 'tests/e2e/content-search-and-checkpoints.spec.ts',
       'tests/e2e/global-directory-search.spec.ts'].includes(filename)) select(['search-checkpoints']);
     if (filename === 'src/components/code/types.ts') select(['search-checkpoints', 'interaction']);
+    if (/^src\/(components\/kanban\/|lib\/kanban\/|styles\/kanban\.css$)|^shared\/kanban(?:-guides|-reader-location)?\.(ts|js)$|^backend\/kanban-.*\.cts$|^backend\/data\/kanban\/harness\/|^tests\/e2e\/kanban\.spec\.ts$/.test(filename)) select(['kanban', 'kanban-auth']);
+    if (/^src\/(components\/review\/|lib\/review\/|styles\/review\.css$)|^tests\/e2e\/review(?:-selection|-isolation)?\.spec\.ts$/.test(filename)) select(['review', 'review-responsive']);
+    if (/^tests\/e2e\/review-responsive\.spec\.ts(?:$|-snapshots\/)/.test(filename)) select(['review-responsive']);
+    if (['src/App.tsx', 'src/components/IconGlyphs.tsx'].includes(filename)) select(['kanban', 'interaction', 'background-work']);
+    if (filename === 'src/components/markdown/MarkdownSurface.tsx') select(['kanban', 'rich-content']);
+    if (['src/styles/tokens.css', 'src/styles/ui-design.css'].includes(filename)) select(['kanban', 'review-responsive']);
+    if (/^shared\/chat-turn-state\.(ts|js)$|^backend\/(?:acp-background-commands|agy-background-task-control|agy-background-task-reader)\.cts$|^tests\/e2e\/(?:acp-command-activity|agent-completion-notifications)\.spec\.ts$|^tests\/e2e\/internal\/real-agy-background-stop\.spec\.ts$/.test(filename)) select(['background-work', 'agy-children']);
+    if (filename === 'src/types/agent.ts') select(['background-work', 'wire-state']);
+    if (['src/components/code/acp/TranscriptOutbox.tsx', 'src/components/code/useComposerFollowUpController.ts',
+      'tests/e2e/composer-outbox.spec.ts', 'tests/e2e/visual-regression.spec.ts'].includes(filename)) select(['outbox']);
     if (!mapped && /^(src|frontend|extensions|shared)\/|^tests\/e2e\//.test(filename)) unmapped.push(filename);
   }
   return {
@@ -148,7 +164,7 @@ export function laneCommand(script) {
   return { command: process.platform === 'win32' ? 'npm.cmd' : 'npm',
     args: ['run', script, '--', '--workers=1', '--retries=0', `--global-timeout=${timeoutMs}`, '--max-failures=1', '--reporter=line'],
     env: { FARMING_E2E_REAL_CODEX: '0', FARMING_PLAYWRIGHT_INTERNAL: '0',
-      FARMING_PLAYWRIGHT_AUTH: script === 'release:fast-screen:mobile-auth' ? '1' : '0' } };
+      FARMING_PLAYWRIGHT_AUTH: ['release:fast-screen:mobile-auth', 'release:fast-screen:kanban-auth'].includes(script) ? '1' : '0' } };
 }
 async function availablePortRange(count, available) {
   for (let first = 43100; first < 43200; first += count) {

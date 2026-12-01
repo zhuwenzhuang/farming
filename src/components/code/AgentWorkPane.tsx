@@ -24,6 +24,7 @@ type TerminalFollowState = {
 }
 
 interface AgentWorkPaneProps {
+  origin?: ReactNode
   outbox?: TranscriptOutboxProps
   readOnly: boolean
   onInterruptTurn?: () => void
@@ -69,6 +70,7 @@ export function agentWorkPaneModeStorageIdentity(agent: Agent) {
 }
 
 export const AgentWorkPane = memo(function AgentWorkPane({
+  origin,
   outbox,
   readOnly,
   onInterruptTurn,
@@ -158,12 +160,13 @@ export const AgentWorkPane = memo(function AgentWorkPane({
 
   return (
     <section
-      className={`code-agent-work-pane ${active ? 'active' : ''} ${showRuntimeSwitch || showChatWidthToggle ? 'runtime-switchable' : ''} ${showChatWidthToggle ? 'has-chat-width-toggle' : ''}`}
+      className={`code-agent-work-pane ${active ? 'active' : ''} ${origin ? 'has-origin' : ''} ${showRuntimeSwitch || showChatWidthToggle ? 'runtime-switchable' : ''} ${showChatWidthToggle ? 'has-chat-width-toggle' : ''}`}
       data-testid="code-agent-work-pane"
       data-agent-id={agent.id}
       hidden={!active}
       aria-busy={switching}
     >
+      {origin}
       {showRuntimeSwitch || showChatWidthToggle ? (
         <div className={`code-terminal-mode-toggle ${!showRuntimeSwitch ? 'chat-width-only' : ''}`} data-testid="code-terminal-mode-toggle" title={runtimeSwitchReason} onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}>
           {showChatWidthToggle ? <button type="button" className={`code-chat-width-toggle ${wideLayout ? 'active' : ''}`} data-testid="code-chat-width-toggle" aria-pressed={wideLayout} aria-label={wideLayout ? copy.chatStandardWidth : copy.chatWideWidth} title={wideLayout ? copy.chatStandardWidth : copy.chatWideWidth} onClick={toggleChatWideLayout}>

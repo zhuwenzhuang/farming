@@ -40,6 +40,37 @@ The browser and `farming kanban replay` read the same history. The native replay
 
 Native card details and embedded boards share the document editor, activity filters and stage usage ledger. Saving a native document in the browser checks the observed card version and writer claim, records the human edit as `user`, and returns the new version to both the browser and CLI.
 
+Native and embedded hosts must provide equivalent generic collaboration capabilities: exclusive claims and handoff, versioned card edits, immutable evidence records, revisioned documents and summaries, dependencies and artifact links, participant contributions, guides, and replay. Different UI or CLI layouts do not justify missing operations. Domain-specific workload evidence, resource leases, and external review validators remain host-owned.
+
+Reopening clears the closed outcome and archive state so the card can be claimed again. Rejected or stale writes leave card, history and replay unchanged. Record idempotency is scoped to the Agent: replaying the same key and payload returns the original receipt, while different content conflicts. Corrections reference earlier immutable records; summaries bind both the observed card revision and the latest covered record.
+
+Resolving work requires Review and completed required stages and substeps,
+whether closing explicitly or moving to Done. Direct reopening into Doing or
+Review also checks unresolved dependencies; reopening into Review requires
+completed verification. An independent reviewer can append attributed review
+evidence without becoming the writer. Workflow and document writes require an
+author claim; supervised human edits remain explicit `user` actions with the
+same revision guard. Going idle or losing a runtime does not silently transfer
+or release a claim. Live presence and session coordinates come from fresh
+runtime state when available; otherwise the UI labels reported presence.
+
+Native controls expose card properties, stage/substep updates, comments and
+constraints, artifact and dependency links, and retained evidence and revisions.
+Reader filters and scroll survive navigation. Live reads have a bounded deadline
+and visible errors; refresh pauses during editing and active card inspection.
+A stale write preserves the draft for reconciliation. Agent links open the full
+session with separate return-to-board and bound-card actions. Personal mute has
+its own authenticated-reader revision and remains available to read-only guests;
+it cannot alter shared cards, claims, ready work, history or replay.
+
+Mine and unassigned uses a freshly authenticated assignee identity: `user` for
+the native human owner, and an isolated opaque reader identity for each read-only
+credential. It is a reader filter, not authorization to edit or claim work.
+Artifact checks and warnings retain host-provided provenance. Native links start
+unverified; adding a URL never implies that Farming verified an external service.
+
+`farming kanban prime` and `farming kanban guide` expose the same Harness as the native guide viewer. A Config may supply `kanban/harness/common/` and `kanban/harness/profiles/<owner>/` Markdown chapters; otherwise Farming supplies generic design, implementation and verification guides. Profile chapters compose with the corresponding shared contract. References are bounded Markdown reads beneath `profiles/<owner>/references/`, never arbitrary filesystem reads or symlink targets. Temporary guide edits and resets check the observed revision and source digest, preserve monotonic edit revisions, and do not alter source files. Source changes invalidate overlays based on the previous digest; durable changes belong in the source Harness.
+
 The bee opens four lanes. The board fits its available panel width, arranging
 the lanes in four, two, or one column as space narrows. In one column, empty
 lanes show only the heading and zero count. Doing preserves source order with
@@ -51,15 +82,17 @@ budget. The connector leaving the current stage displays its reported
 percentage. Select a stage to inspect its substeps without leaving the card.
 Expanding a stage changes only the reader's view. Completion, gaps, revisits
 and budget overruns come from the source and survive navigation.
-Search matches IDs, titles, assignees, tags and summaries. Filters can isolate
-active, blocked or muted work. A text search with no matching cards shows one
+Search matches IDs, titles, assignees, participants, flags, tags and summaries.
+Composable filters isolate assignee, priority, stage, tag and outcome alongside
+active, blocked, archived or muted work. A text search with no matching cards shows one
 board-wide message. Long IDs use a single ellipsized line on live and replay cards, with the
 full ID available in their accessible names. Board surfaces and text follow the host appearance. Bee colors identify Agents, a small activity dot marks work in progress, and resting and role labels use secondary text. Compact stage and substep labels use familiar English short forms such as Spec and Impl. Source-provided short labels take precedence. Detail views retain full names. Narrow cards preserve the bees,
 Agent names, meaningful focus and stage progress. The generic Agent activity
 subtitle can be hidden when space is limited.
 A card opens at `/kanban?id=<id>` with its documents and artifact links.
-The native board can create cards. Cards without an explicit workflow start with design, implementation and verification stages. External read sources expose browsing. Stage dispatch, Agent navigation, multi-CR review
-and replay below describe the intended product.
+Closed details show the recorded outcome and reason; duplicate outcomes link to their target card.
+The native board can create cards. Cards without an explicit workflow start with design, implementation and verification stages. External read sources expose browsing. Automatic dispatch and host-specific
+multi-CR review below remain broader product design, not native release claims.
 
 ### Ownership at migration
 

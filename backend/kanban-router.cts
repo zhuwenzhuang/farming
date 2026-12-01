@@ -1,16 +1,19 @@
 import { kanbanDirectory } from './kanban-directory.cjs';
 import { projectKanbanStages } from './kanban-projection.cjs';
-import { applyKanbanAction, claimAction, kanbanAction, KanbanConflict } from './kanban-actions.cjs';
+import { applyKanbanAction, claimAction, kanbanAction, kanbanFilters, recordRequest, KanbanConflict } from './kanban-actions.cjs';
 import express from 'express';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { cardBadges, kanbanDetail, kanbanReplay, replayCard, type KanbanReplay, type KanbanStage } from '../shared/kanban.js';
+import { cardBadges, kanbanDetail, kanbanReplay, replayCard, type KanbanParticipant, type KanbanReplay, type KanbanStage } from '../shared/kanban.js';
 import { atomicWriteJsonAsync } from './atomic-json-store.cjs';
+import { KanbanViewerPreferences, KanbanPreferenceConflict, kanbanViewerPreferenceUpdate } from './kanban-viewer-preferences.cjs';
+import type { AuthAccessMode } from './auth.cjs';
 
 const lanes = { backlog: 'Backlog', doing: 'Doing', review: 'Review', done: 'Done' } as const satisfies Record<z.infer<typeof lane>, string>;
 const lane = z.enum(['backlog', 'doing', 'review', 'done']);
-const itemSchema = kanbanDetail.extend({ column: lane, badges: cardBadges, id: z.string().regex(/^[\w-]{1,128}$/) }).strict();
+const itemSchema = kanbanDetail.extend({ column: lane, badges: cardBadges, id: z.string().regex(/^[\w-]{1,128}$/),
+  title: z.string().trim().min(1).max(240) }).strict();
 type Item = z.output<typeof itemSchema>;
 const storedSchema = z.array(itemSchema.extend({ version: z.number().int().positive() }));
 
@@ -18,19 +21,53 @@ const storedSchema = z.array(itemSchema.extend({ version: z.number().int().posit
 function project(item: Item) {
   const facts = item.stage_budget?.stages;
   const budget = facts?.length ? projectKanbanStages(facts, item.column, item.stage_budget?.current_stage) : null;
-  return { ...item, column_label: lanes[item.column], stage_label: budget?.current_label ?? item.stage_label,
+  const participant_ids = [...new Set([...(item.active_agents || []), ...(item.historical_agents || [])].map(agent => agent.agent_id)
+    .concat((item.records || []).map(record => record.agent_id), (item.timeline || []).map(event => event.agent_id || event.author || '')))].filter(id => id && id !== 'user');
+  return { ...item, participant_ids, column_label: lanes[item.column], stage_label: budget?.current_label ?? item.stage_label,
     stage_index: budget?.current_index ?? item.stage_index, stage_budget: budget && { ...item.stage_budget, ...budget } };
 }
 
 // Older native rows recorded the operation in kind_label without separate activity fields.
-function detailed(item: Item) {
+function detailed(item: Item, items: Item[] = []) {
   const detail = project(item);
-  return { ...detail, timeline: detail.timeline?.map(event => {
+  const through = Number(detail.current_summary?.through?.replace(/^record-/, '')) || 0;
+  const records = (detail.records || []).map(record => ({
+    uid: record.record_id, author: record.agent_id, agent_id: record.agent_id, source: 'record',
+    category: record.kind === 'review' ? 'review' : 'record', kind: record.kind, kind_label: record.kind,
+    body_md: record.body_md, references: record.references, created_at: record.created_at,
+    is_unsummarized: Number(record.record_id.replace(/^record-/, '')) > through,
+  }));
+  const timeline = (detail.timeline || []).map(event => {
     if (event.category) return event;
     const kind = event.kind_label || 'note';
     const source = kind === 'comment' ? 'comment' : ['claim', 'release', 'move'].includes(kind) ? 'event' : 'record';
     return { ...event, kind, source, category: source === 'comment' ? 'review' : source === 'event' ? 'system' : 'record' };
-  }) };
+  });
+  return { ...detail, is_blocked: blocked(item, items),
+    incoming_relations: items.flatMap(source => (source.relations || []).filter(link => link.target === item.id).map(link => ({ ...link, source: source.id }))),
+    timeline: [...timeline, ...records].sort((first, second) => (second.created_at || '').localeCompare(first.created_at || '')) };
+}
+
+function blocked(item: Item, items: Item[]) {
+  return !!item.is_blocked || !!item.relations?.some(link => link.rel === 'blocked_by' && items.find(target => target.id === link.target)?.column !== 'done')
+    || items.some(child => child.column !== 'done' && child.relations?.some(link => link.rel === 'subtask_of' && link.target === item.id));
+}
+
+function select(items: Item[], filters: z.output<typeof kanbanFilters>, all: Item[]) {
+  const query = filters.q?.toLowerCase();
+  return items.filter(item =>
+    (filters.include_archived === 'true' || !item.archived)
+    && (!filters.domain || item.domain === filters.domain)
+    && (!filters.column || item.column === filters.column)
+    && (!filters.stage || project(item).stage_budget?.current_stage === filters.stage)
+    && (!filters.priority || item.priority === filters.priority)
+    && (!filters.outcome || item.outcome === filters.outcome)
+    && (!filters.tag || item.tags?.includes(filters.tag))
+    && (!filters.agent || project(item).participant_ids.includes(filters.agent))
+    && (!filters.assignee || item.assignee === filters.assignee)
+    && (!query || [item.id, item.title, item.summary, item.assignee, item.domain, ...(item.tags || [])].some(text => text?.toLowerCase().includes(query))))
+    .slice(0, filters.limit || 500)
+    .map(item => ({ ...project(item), is_blocked: blocked(item, all) }));
 }
 
 function validStages(stages: KanbanStage[]) {
@@ -41,23 +78,50 @@ function validStages(stages: KanbanStage[]) {
       && (s.progress == null || s.progress >= 0 && s.progress <= 100));
 }
 
-export function createKanbanRouter(configDir: string) {
+export interface KanbanRuntimeAgent {
+  display_name?: string; provider?: string; model?: string; provider_session_id?: string; worktree?: string;
+  mode: 'working' | 'resting'; alive: boolean;
+}
+
+export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: string) => KanbanRuntimeAgent | null | undefined,
+  viewerScope: (request: express.Request) => string = () => 'owner') {
   const router = express.Router();
   const file = path.join(configDir, 'kanban', 'items.json');
+  const preferences = new KanbanViewerPreferences(configDir);
   let writes: Promise<unknown> = Promise.resolve();
-  const storage = z.object({ items: storedSchema, replay: kanbanReplay });
+  const storage = z.object({ items: storedSchema, replay: kanbanReplay, record_sequence: z.number().int().nonnegative().default(0) });
   function historyCard(item: Item) { return replayCard.parse(project(item)); }
 
   async function readStore(): Promise<z.output<typeof storage>> {
     let raw;
     try { raw = await readFile(file, 'utf8'); }
-    catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { items: [], replay: { baseline: [], events: [] } }; throw err; }
+    catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { items: [], replay: { baseline: [], events: [] }, record_sequence: 0 }; throw err; }
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return storage.parse(parsed);
     const items = storedSchema.parse(parsed);
-    return { items, replay: { baseline: items.map(historyCard), events: [] } };
+    return { items, replay: { baseline: items.map(historyCard), events: [] }, record_sequence: 0 };
   }
-  async function read() { return (await readStore()).items; }
+  function present(items: Item[]) {
+    const identities = new Map<string, KanbanRuntimeAgent | null | undefined>();
+    return items.map(item => ({ ...item, active_agents: item.active_agents?.map(agent => {
+      if (!identities.has(agent.agent_id)) identities.set(agent.agent_id, resolveAgent?.(agent.agent_id));
+      const runtime = identities.get(agent.agent_id);
+      if (runtime) return { ...agent, ...runtime, mode: runtime.alive ? runtime.mode : 'resting', presence_source: 'runtime' as const };
+      if (agent.presence_source === 'runtime') return { ...agent, mode: 'resting', alive: false };
+      return { ...agent, presence_source: 'reported' as const };
+    }) }));
+  }
+  function participant(agentId: string): KanbanParticipant {
+    const runtime = resolveAgent?.(agentId);
+    return runtime ? { ...runtime, agent_id: agentId, mode: runtime.alive ? runtime.mode : 'resting', presence_source: 'runtime' }
+      : { agent_id: agentId, mode: 'working', presence_source: 'reported' };
+  }
+  async function read() { return present((await readStore()).items); }
+  async function presentFor(request: express.Request, items: Item[]) {
+    const reader = await preferences.read(viewerScope(request));
+    return present(items).map(item => ({ ...item, muted: reader[item.id]?.muted ?? item.muted ?? false }));
+  }
+  async function readFor(request: express.Request) { return presentFor(request, (await readStore()).items); }
   async function persistFrame(store: z.output<typeof storage>, item: Item, action: string, before?: ReturnType<typeof historyCard>, actor?: string) {
     const card = historyCard(item);
     const event: KanbanReplay['events'][number] = { id: item.id, at: new Date().toISOString(), action, actor };
@@ -75,16 +139,47 @@ export function createKanbanRouter(configDir: string) {
     await atomicWriteJsonAsync(file, store, { mode: 0o600 });
   }
   const ready = (items: Item[]) => items.filter(item =>
-    item.column === 'backlog' && !item.archived && !item.muted && !item.is_blocked && !item.active_agents?.length);
+    item.column === 'backlog' && !item.archived && !item.muted && !blocked(item, items) && !item.active_agents?.length);
+  function revision(item: Item, author: string, reason?: string) {
+    item.revisions = [...(item.revisions || []), {
+      version: item.version!, author, reason, created_at: new Date().toISOString(), title: item.title,
+      summary: item.summary, priority: item.priority, assignee: item.assignee, tags: item.tags,
+      column: item.column, outcome: item.outcome, archived: item.archived, pinned: item.pinned,
+      muted: item.muted, is_blocked: item.is_blocked, impact_metric: item.impact_metric, branch: item.branch, flag: item.flag,
+    }];
+  }
   const setNoStoreHeader: express.RequestHandler = (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); };
   router.use(setNoStoreHeader);
-  router.get('/board', async (_req, res) => {
-    const items = (await read()).map(project);
+  router.get('/viewer', (req, res) => {
+    const readOnly = (req as express.Request & { authAccessMode?: AuthAccessMode }).authAccessMode === 'read-only';
+    res.json({ assignee: readOnly ? 'reader-' + viewerScope(req) : 'user', read_only: readOnly });
+  });
+  router.get('/board', async (req, res) => {
+    const all = await readFor(req);
+    const items = all.map(item => ({ ...project(item), is_blocked: blocked(item, all) }));
     res.json({ columns: Object.entries(lanes).map(([key, label]) => ({
       key, label, items: items.filter(item => item.column === key)
         .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (a.pinned && b.pinned ? (b.pinned_at || '').localeCompare(a.pinned_at || '') : 0))
-        .map(({ docs, timeline, context_md, review_md, human_constraints, historical_agents, current_summary, external_links, ...card }) => card),
+        .map(({ docs, timeline, context_md, review_md, human_constraints, historical_agents, current_summary, external_links,
+          records, summaries, revisions, document_revisions, incoming_relations, ...card }) => card),
     })) });
+  });
+  router.get('/preferences/:id', async (req, res) => {
+    const item = (await readStore()).items.find(card => card.id === req.params.id);
+    if (!item) { res.status(404).json({ error: 'Kanban item not found' }); return; }
+    const current = (await preferences.read(viewerScope(req)))[item.id];
+    res.json(current ?? { muted: item.muted ?? false, version: 0 });
+  });
+  router.put('/preferences/:id', express.json({ limit: '16kb' }), async (req, res) => {
+    const input = kanbanViewerPreferenceUpdate.safeParse(req.body);
+    if (!input.success) { res.status(400).json({ error: input.error.issues[0]?.message }); return; }
+    const item = (await readStore()).items.find(card => card.id === req.params.id);
+    if (!item) { res.status(404).json({ error: 'Kanban item not found' }); return; }
+    try { res.json(await preferences.set(viewerScope(req), item.id, input.data)); }
+    catch (error) {
+      if (!(error instanceof KanbanPreferenceConflict)) throw error;
+      res.status(409).json({ error: error.message });
+    }
   });
   router.get('/replay', async (_req, res) => { res.json((await readStore()).replay); });
   router.get('/agents', async (req, res) => {
@@ -94,7 +189,18 @@ export function createKanbanRouter(configDir: string) {
     if (!result) res.status(404).json({ error: 'Kanban agent not found' });
     else res.json(result);
   });
-  router.get('/ready', async (_req, res) => { res.json(ready(await read()).map(project)); });
+  router.get('/items', async (req, res) => {
+    const filters = kanbanFilters.safeParse(req.query);
+    if (!filters.success) { res.status(400).json({ error: filters.error.issues[0]?.message }); return; }
+    const items = await readFor(req);
+    res.json({ items: select(items, filters.data, items), next_after: null });
+  });
+  router.get('/ready', async (req, res) => {
+    const filters = kanbanFilters.safeParse(req.query);
+    if (!filters.success) { res.status(400).json({ error: filters.error.issues[0]?.message }); return; }
+    const items = await read();
+    res.json(select(ready(items), filters.data, items));
+  });
   router.post('/claim', express.json({ limit: '16kb' }), async (req, res) => {
     const parsed = claimAction.safeParse(req.body);
     if (!parsed.success || parsed.data.role === 'reviewer') {
@@ -104,13 +210,16 @@ export function createKanbanRouter(configDir: string) {
     const persist = writes.then(async () => {
       const store = await readStore();
       const { items } = store;
-      const item = ready(items)[0];
+      const candidate = select(ready(items), parsed.data.filters || {}, items)[0];
+      const item = candidate && items.find(record => record.id === candidate.id);
       if (!item) return null;
       const before = historyCard(item);
-      applyKanbanAction(item, parsed.data);
+      applyKanbanAction(item, parsed.data, { participant: participant(parsed.data.actor) });
       item.version = (item.version ?? 0) + 1;
+      revision(item, parsed.data.actor);
       await persistFrame(store, item, parsed.data.op, before, parsed.data.actor);
-      return project(item);
+      const presented = await presentFor(req, items);
+      return detailed(presented.find(record => record.id === item.id)!, presented);
     });
     writes = persist.catch(() => undefined);
     const item = await persist;
@@ -118,9 +227,92 @@ export function createKanbanRouter(configDir: string) {
     else res.json(item);
   });
   router.get('/items/:id', async (req, res) => {
-    const item = (await read()).find(i => i.id === req.params.id);
+    const items = await readFor(req);
+    const item = items.find(i => i.id === req.params.id);
     if (!item) { res.status(404).json({ error: 'Kanban item not found' }); return; }
-    res.json(detailed(item));
+    res.json(detailed(item, items));
+  });
+  router.get('/items/:id/records', async (req, res) => {
+    const query = z.object({ after: z.string().regex(/^record-[1-9][0-9]*$/).optional(),
+      limit: z.coerce.number().int().min(1).max(500).default(100), kind: z.enum(['note', 'evidence', 'correction', 'review']).optional() }).strict().safeParse(req.query);
+    if (!query.success) { res.status(400).json({ error: query.error.issues[0]?.message }); return; }
+    const item = (await read()).find(card => card.id === req.params.id);
+    if (!item) { res.status(404).json({ error: 'Kanban item not found' }); return; }
+    const records = item.records || [];
+    const after = query.data.after;
+    if (after && !records.some(record => record.record_id === after)) {
+      res.status(400).json({ error: 'The record cursor does not belong to this item' }); return;
+    }
+    const matching = records.filter(record => (!after || Number(record.record_id.slice(7)) > Number(after.slice(7)))
+      && (!query.data.kind || record.kind === query.data.kind));
+    const page = matching.slice(0, query.data.limit);
+    res.json({ records: page, next_after: matching.length > page.length ? page.at(-1)?.record_id : null, timeline: item.timeline || [] });
+  });
+  router.post('/items/:id/records', express.json({ limit: '1mb' }), async (req, res) => {
+    const parsed = recordRequest.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0]?.message }); return; }
+    const input = parsed.data;
+    const references = [...new Set(input.references)].sort();
+    const persist = writes.then(async () => {
+      const store = await readStore();
+      if (input.idempotency_key) {
+        const prior = store.items.flatMap(item => item.records || []).find(record => record.agent_id === input.actor && record.idempotency_key === input.idempotency_key);
+        if (prior) {
+          if (prior.item_id !== req.params.id || prior.body_md !== input.body || prior.kind !== input.kind
+            || JSON.stringify(prior.references) !== JSON.stringify(references)
+            || (prior.turns || 0) !== (input.turns || 0) || (prior.tokens || 0) !== (input.tokens || 0))
+            throw new KanbanConflict('The idempotency key already identifies different record content');
+          return prior;
+        }
+      }
+      const item = store.items.find(card => card.id === req.params.id);
+      if (!item) return null;
+      if (input.expected_version !== undefined && item.version !== input.expected_version)
+        throw new KanbanConflict('Kanban version conflict. Read the current item.');
+      const before = historyCard(item);
+      const recordId = 'record-' + (store.record_sequence + 1);
+      const action = kanbanAction.parse({ op: 'append', actor: input.actor, body: input.body, references, kind: input.kind, turns: input.turns, tokens: input.tokens });
+      applyKanbanAction(item, action, { items: store.items, recordId, version: item.version! + 1, idempotencyKey: input.idempotency_key });
+      item.version!++;
+      store.record_sequence++;
+      revision(item, input.actor);
+      await persistFrame(store, item, 'append', before, input.actor);
+      return item.records!.at(-1)!;
+    });
+    writes = persist.catch(() => undefined);
+    try {
+      const record = await persist;
+      if (!record) res.status(404).json({ error: 'Kanban item not found' }); else res.json(record);
+    } catch (error) {
+      if (!(error instanceof KanbanConflict)) throw error;
+      res.status(409).json({ error: error.message });
+    }
+  });
+  router.get('/items/:id/revisions', async (req, res) => {
+    const item = (await read()).find(card => card.id === req.params.id);
+    if (!item) { res.status(404).json({ error: 'Kanban item not found' }); return; }
+    res.json({ item_id: item.id, revisions: item.revisions || [] });
+  });
+  router.get('/items/:id/docs/:type', async (req, res) => {
+    const type = z.enum(['design', 'walkthrough', 'test_report']).safeParse(req.params.type);
+    const query = z.object({ version: z.coerce.number().int().positive().optional() }).strict().safeParse(req.query);
+    if (!type.success || !query.success) { res.status(400).json({ error: 'Invalid document type or revision' }); return; }
+    const item = (await read()).find(card => card.id === req.params.id);
+    if (!item) { res.status(404).json({ error: 'Kanban item not found' }); return; }
+    const current = item.docs?.[type.data];
+    const history = item.document_revisions?.[type.data] || (current ? [{ ...current, version: current.version || 1 }] : []);
+    const revisions = history.filter(document => !query.data.version || document.version === query.data.version);
+    if (query.data.version && !revisions.length) { res.status(404).json({ error: 'Document revision not found' }); return; }
+    res.json({ item_id: item.id, type: type.data, current_version: current?.version || 0, revisions });
+  });
+  router.get('/items/:id/summaries', async (req, res) => {
+    const query = z.object({ version: z.coerce.number().int().positive().optional() }).strict().safeParse(req.query);
+    if (!query.success) { res.status(400).json({ error: 'Invalid summary revision' }); return; }
+    const item = (await read()).find(card => card.id === req.params.id);
+    if (!item) { res.status(404).json({ error: 'Kanban item not found' }); return; }
+    const revisions = (item.summaries || []).filter(summary => !query.data.version || summary.version === query.data.version);
+    if (query.data.version && !revisions.length) { res.status(404).json({ error: 'Summary revision not found' }); return; }
+    res.json({ item_id: item.id, current_version: item.current_summary?.version || 0, revisions });
   });
   router.post('/items/:id/actions', express.json({ limit: '1mb' }), async (req, res) => {
     const parsed = z.object({ expected_version: z.number().int().positive(), action: kanbanAction }).safeParse(req.body);
@@ -133,26 +325,45 @@ export function createKanbanRouter(configDir: string) {
       if (!record) return null;
       if (record.version !== expected_version) throw new KanbanConflict('Kanban version conflict. Read the current item.');
       const before = historyCard(record);
-      applyKanbanAction(record, action);
+      if ((['claim', 'stage', 'substep'].includes(action.op)
+        || action.op === 'close' && action.outcome === 'resolved'
+        || action.op === 'reopen' && action.column !== 'backlog'
+        || action.op === 'move' && action.column !== 'backlog') && blocked(record, items))
+        throw new KanbanConflict('The item is blocked by an unresolved dependency');
+      applyKanbanAction(record, action, { items, recordId: 'record-' + (store.record_sequence + 1), version: record.version! + 1,
+        ...(action.op === 'claim' ? { participant: participant(action.actor) } : {}) });
       record.version++;
+      if (action.op === 'append') store.record_sequence++;
+      revision(record, action.actor, 'reason' in action ? action.reason : undefined);
       await persistFrame(store, record, action.op, before, action.actor);
-      return record;
+      const presented = await presentFor(req, items);
+      return detailed(presented.find(item => item.id === record.id)!, presented);
     });
     writes = persist.catch(() => undefined);
     try {
       const item = await persist;
-      if (item) res.json(detailed(item)); else res.status(404).json({ error: 'Kanban item not found' });
+      if (item) res.json(item); else res.status(404).json({ error: 'Kanban item not found' });
     } catch (err) {
       if (!(err instanceof KanbanConflict)) throw err;
       res.status(409).json({ error: err.message });
     }
   });
   router.put('/items/:id', express.json({ limit: '1mb' }), async (req, res) => {
-    const input = z.object({ expected_version: z.literal(0), item: itemSchema }).safeParse(req.body);
+    const input = z.object({ expected_version: z.literal(0), item: itemSchema.omit({ records: true, summaries: true,
+      revisions: true, document_revisions: true, incoming_relations: true, current_summary: true }).strict() }).safeParse(req.body);
     if (!input.success || input.data.item.id !== req.params.id || !validStages(input.data.item.stage_budget?.stages ?? [])) {
       res.status(400).json({ error: input.success ? 'Invalid item identity, stage keys, usage or current stage' : input.error.issues[0]?.message }); return;
     }
     const { expected_version, item } = input.data;
+    const initialRelations = [...(item.relations || [])];
+    if (item.parent_id && !initialRelations.some(link => link.rel === 'subtask_of' && link.target === item.parent_id))
+      initialRelations.push({ rel: 'subtask_of', target: item.parent_id });
+    const initialActions = [...initialRelations.map(link => ({ op: 'link', actor: 'user', rel: link.rel, target: link.target, note: link.note ?? undefined })),
+      ...(item.external_links || []).map(link => ({ op: 'link', actor: 'user', kind: link.kind, ref: link.ref || link.url, url: link.url }))];
+    const actions = z.array(kanbanAction).safeParse(initialActions);
+    const constraints = z.array(z.object({ author: z.string().optional(), body_md: z.string().trim().min(1).max(100000) }))
+      .safeParse(item.human_constraints || []);
+    if (!actions.success || !constraints.success) { res.status(400).json({ error: 'Invalid initial relation, artifact or constraint' }); return; }
     if (item.stage_budget === undefined) {
       item.stage_budget = { stages: [
         { key: 'design', label: 'Design', status: 'pending' },
@@ -171,19 +382,29 @@ export function createKanbanRouter(configDir: string) {
       if (items.some(i => i.id === item.id)) return null;
       // Only persist workflow facts. Counts, current-stage readings and automatic
       // expansion are computed for each response, including after a restart.
-      const next = { ...item, version: expected_version + 1, stage_budget: item.stage_budget && {
+      const next = { ...item, relations: undefined, parent_id: null, external_links: undefined,
+        human_constraints: constraints.data.map(constraint => ({ author: 'user', body_md: constraint.body_md })),
+        version: expected_version + 1, stage_budget: item.stage_budget && {
         stages: item.stage_budget.stages, current_stage: item.stage_budget.current_stage,
         backlog_hint: item.stage_budget.backlog_hint,
         refine_detail: item.stage_budget.refine_detail,
       } };
+      for (const action of actions.data) applyKanbanAction(next, action, { items: [...items, next] });
       items.push(next);
+      revision(next, 'user', 'Created');
       await persistFrame(store, next, 'created');
-      return next;
+      const presented = await presentFor(req, items);
+      return detailed(presented.find(record => record.id === next.id)!, presented);
     });
     writes = persist.catch(() => undefined);
-    const next = await persist;
-    if (!next) { res.status(409).json({ error: 'Kanban version conflict. Read the current item before updating.' }); return; }
-    res.status(201).json(project(next));
+    try {
+      const next = await persist;
+      if (!next) { res.status(409).json({ error: 'Kanban version conflict. Read the current item before updating.' }); return; }
+      res.status(201).json(next);
+    } catch (error) {
+      if (!(error instanceof KanbanConflict)) throw error;
+      res.status(409).json({ error: error.message });
+    }
   });
   return router;
 }

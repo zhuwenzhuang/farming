@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import { normalizeReadOnlyShareHours } from '../shared/read-only-share-duration.js';
+import { kanbanReaderQuery } from '../shared/kanban-reader-location.js';
 import { normalizeBasePath, routePath } from './index-html.cjs';
 import { SHARE_TICKET_TTL_MS } from './qr-share-tickets.cjs';
 import type { ReadOnlyShareStore } from './read-only-share-store.cjs';
@@ -117,6 +118,12 @@ function shareTargetQueryFromBody(body: unknown) {
   if (!target || typeof target !== 'object') return '';
   const targetRecord = target as Record<string, unknown>;
 
+  if (targetRecord.kind === 'kanban') {
+    const params = new URLSearchParams(kanbanReaderQuery(targetRecord.query));
+    params.set('ftarget', 'kanban');
+    return params.toString();
+  }
+
   const kind = targetRecord.kind === 'file'
     ? 'file'
     : targetRecord.kind === 'folder'
@@ -166,8 +173,14 @@ function shareTargetQueryFromBody(body: unknown) {
 }
 
 function entryPathWithQuery(query = '', options: EntryPathOptions = {}) {
-  const entryPath = `${normalizeBasePath(options.basePath)}/`;
   const params = new URLSearchParams(query || '');
+  const kanban = params.get('ftarget') === 'kanban';
+  const entryPath = `${normalizeBasePath(options.basePath)}/${kanban ? 'kanban' : ''}`;
+  if (kanban) {
+    const readerQuery = kanbanReaderQuery(params.toString());
+    for (const key of [...params.keys()]) params.delete(key);
+    for (const [key, value] of new URLSearchParams(readerQuery)) params.set(key, value);
+  }
   if (options.token && options.authEnabled) {
     params.set('token', options.token);
   }

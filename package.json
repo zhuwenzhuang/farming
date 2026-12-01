@@ -1,6 +1,6 @@
 {
   "name": "farming-code",
-  "version": "2.2.103",
+  "version": "2.2.104",
   "farmingUserInstall": 1,
   "description": "Farming Code is a self-hosted browser workspace for running and supervising AI coding agents",
   "main": "backend/server.cjs",
@@ -172,7 +172,13 @@
     "release:fast-screen:structured-composer": "playwright test tests/e2e/composer-rich-document.spec.ts tests/e2e/acp-goal.spec.ts --project=chromium --workers=1 --retries=0",
     "release:fast-screen:quoted-side": "playwright test tests/e2e/quoted-side-flow.spec.ts --project=chromium --project=iphone-webkit --workers=1 --retries=0",
     "release:fast-screen:dynamic-pinning": "playwright test tests/e2e/dynamic-pinning.spec.ts --project=chromium --workers=1 --retries=0",
-    "release:fast-screen:search-checkpoints": "playwright test tests/e2e/search-index-and-fts5.spec.ts tests/e2e/content-search-and-checkpoints.spec.ts tests/e2e/global-directory-search.spec.ts --project=chromium --workers=1 --retries=0"
+    "release:fast-screen:search-checkpoints": "playwright test tests/e2e/search-index-and-fts5.spec.ts tests/e2e/content-search-and-checkpoints.spec.ts tests/e2e/global-directory-search.spec.ts --project=chromium --workers=1 --retries=0",
+    "release:fast-screen:kanban": "playwright test tests/e2e/kanban.spec.ts --project=chromium --workers=1 --retries=0",
+    "release:fast-screen:kanban-auth": "playwright test tests/e2e/kanban.spec.ts --project=chromium --workers=1 --retries=0 --grep 'read-only Kanban shares'",
+    "release:fast-screen:review": "playwright test tests/e2e/review.spec.ts tests/e2e/review-selection.spec.ts tests/e2e/review-isolation.spec.ts --project=chromium --workers=1 --retries=0 --grep 'Gerrit-style review controls|complete Light, Dark, and Paper|selected code range|diff preferences across a refresh|scoped to each patchset|refreshes a review revision|git-range endpoint|invalid|optimistic comment|in-flight comment save|uncertain comment saves|every comparison source|Reviewed and current diff preferences|standalone review bundle|Farming app bundle'",
+    "release:fast-screen:review-responsive": "playwright test tests/e2e/review-responsive.spec.ts --project=chromium --project=iphone-webkit --workers=1 --retries=0",
+    "release:fast-screen:background-work": "playwright test tests/e2e/acp-command-activity.spec.ts tests/e2e/agent-completion-notifications.spec.ts --project=chromium --workers=1 --retries=0 --grep 'truthful command activity|elapsed time and command history|notifies once'",
+    "release:fast-screen:outbox": "FARMING_VISUAL_OUTPUT_DIR=${FARMING_PLAYWRIGHT_OUTPUT_DIR:-.tmp/release-outbox}/visual playwright test tests/e2e/composer-outbox.spec.ts tests/e2e/visual-regression.spec.ts --project=chromium --workers=1 --retries=0 --grep 'stages messages immediately|uncertain delivery pauses|keeps an acknowledged message visible|only definite failure|shows the outbox capacity|captures queued follow-ups'"
   },
   "keywords": [
     "coding-agent-workspace",

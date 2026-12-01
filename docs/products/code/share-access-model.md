@@ -37,6 +37,12 @@ request origin must set `FARMING_PUBLIC_ORIGIN` to its exact HTTP(S) origin.
 
 ### Clipboard delivery
 
+Sharing a Kanban card or replay preserves the Kanban route and bounded reader
+coordinates, including card identity, replay time, window and filters. The
+backend accepts only Kanban reader parameters, never a caller-provided route,
+credential or arbitrary redirect. The shared link carries its newly authorized
+capability rather than copying the sender's URL credential.
+
 The backend owns link creation and expiry; the share popover owns clipboard
 feedback independently. Once generated, the read-only URL and its exact expiry
 remain visible in a selectable, read-only field, with an explicit Copy action.
@@ -64,13 +70,20 @@ The backend assigns every authenticated HTTP request and WebSocket connection on
 access mode:
 
 - `owner`: the instance credential; read and mutation are allowed.
-- `read-only`: a signed capability; observation and further read-only sharing are
-  allowed, while other mutation is rejected.
+- `read-only`: a signed capability; observation, further read-only sharing and
+  personal Kanban mute preferences are allowed, while shared workspace mutation
+  is rejected.
 - `none`: no valid credential; access is rejected.
 
 The frontend presents these modes but is never the authorization boundary. A
 read-only session keeps a visible workspace-level read-only indicator after the
 share popover closes.
+
+Kanban mute belongs to the exact authenticated reader, including a read-only
+visitor, rather than to a shared card. It has its own observed revision and
+persists independently of card versions, claims, ready-work eligibility, history
+and replay. Another credential cannot read or overwrite those preferences.
+Read-only permission never grants card, document, workflow or guide edits.
 
 ## Share Creation
 
@@ -198,8 +211,9 @@ field remains a compatibility alias for the new readOnlyUrl at the API boundary.
 
 ## Read-Only Enforcement
 
-For `read-only` HTTP access, `GET`, `HEAD`, and `OPTIONS` are admitted. The only
-mutation exceptions are creating or revoking a share ticket, and creation can issue
+For `read-only` HTTP access, `GET`, `HEAD`, and `OPTIONS` are admitted. Mutation
+exceptions are limited to creating or revoking a share ticket and revision-guarded
+updates to the caller's personal Kanban mute preferences. Share creation can issue
 only read-only capabilities for a read-only caller. All other methods return `403`
 before their route handlers run.
 

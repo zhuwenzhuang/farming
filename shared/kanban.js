@@ -1,12 +1,25 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.agentDirectory = exports.directoryAgent = exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanColumn = exports.cardBadges = void 0;
+exports.agentDirectory = exports.directoryAgent = exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanItemRevision = exports.kanbanRelation = exports.kanbanRecord = exports.kanbanSummaryRevision = exports.kanbanDocumentRevision = exports.kanbanColumn = exports.cardBadges = exports.kanbanArtifactLink = exports.kanbanLinkWarning = exports.kanbanArtifactCheck = void 0;
 const zod_1 = require("zod");
 const optionalText = zod_1.z.string().nullish();
+exports.kanbanArtifactCheck = zod_1.z.object({
+    kind: optionalText, ref_key: optionalText, status: optionalText, status_label: optionalText,
+    is_closed: zod_1.z.boolean().nullish(), is_merged: zod_1.z.boolean().nullish(), detail: optionalText,
+    assignee: optionalText, assignee_id: optionalText, checked_at: optionalText, checked_by: optionalText,
+});
+exports.kanbanLinkWarning = zod_1.z.object({ code: zod_1.z.string(), message: zod_1.z.string(), severity: optionalText });
+exports.kanbanArtifactLink = zod_1.z.object({
+    kind: zod_1.z.string(), ref: optionalText, label: optionalText, url: optionalText,
+    id: optionalText, ref_key: optionalText, note: optionalText, added_by: optionalText, added_at: optionalText,
+    check: exports.kanbanArtifactCheck.nullish(),
+});
 const agent = zod_1.z.object({
     agent_id: zod_1.z.string(), display_name: optionalText, mode: optionalText, model: optionalText,
     bee_color: zod_1.z.number().int().nullish(), focus: optionalText, role: optionalText, provider: optionalText,
+    worktree: optionalText, provider_session_id: optionalText, updated_at: optionalText,
+    alive: zod_1.z.boolean().optional(), presence_source: zod_1.z.enum(['runtime', 'reported']).optional(),
     resources: zod_1.z.array(zod_1.z.object({
         resource_type: zod_1.z.string(), resource_id: zod_1.z.string(), purpose: optionalText,
         machine_count: zod_1.z.number().nullish(),
@@ -35,6 +48,8 @@ const stageBudget = zod_1.z.object({
 });
 const card = zod_1.z.object({
     id: zod_1.z.string().min(1), title: zod_1.z.string().min(1),
+    domain: optionalText,
+    flag: optionalText, participant_ids: zod_1.z.array(zod_1.z.string()).optional(),
     stage_label: optionalText, impact_metric: optionalText, assignee: optionalText, parent_id: optionalText,
     version: zod_1.z.number().int().optional(), stage_index: zod_1.z.number().nullish(), outcome_label: optionalText,
     priority: optionalText, priority_label: optionalText, summary: optionalText,
@@ -42,6 +57,7 @@ const card = zod_1.z.object({
     transition_reason: optionalText, close_reason: optionalText,
     tags: zod_1.z.array(zod_1.z.string()).optional(), active_agents: zod_1.z.array(agent).optional(),
     is_blocked: zod_1.z.boolean().optional(), link_mismatch_count: zod_1.z.number().nullish(),
+    link_warnings: zod_1.z.array(exports.kanbanLinkWarning).optional(),
     archived: zod_1.z.boolean().optional(), pinned: zod_1.z.boolean().optional(), pinned_at: optionalText, muted: zod_1.z.boolean().optional(),
 });
 exports.cardBadges = zod_1.z.array(zod_1.z.object({ label: zod_1.z.string(), measured: zod_1.z.boolean().optional() })).optional();
@@ -49,7 +65,27 @@ const overviewCard = card.extend({
     badges: exports.cardBadges,
 });
 exports.kanbanColumn = zod_1.z.object({ key: zod_1.z.string(), label: zod_1.z.string(), items: zod_1.z.array(overviewCard) });
-const documentBody = zod_1.z.object({ body_md: zod_1.z.string(), version: zod_1.z.number().int().positive().optional() }).nullish();
+exports.kanbanDocumentRevision = zod_1.z.object({
+    body_md: zod_1.z.string(), version: zod_1.z.number().int().positive(), author: optionalText, created_at: optionalText,
+});
+exports.kanbanSummaryRevision = exports.kanbanDocumentRevision.extend({ through: zod_1.z.string(), agent_id: optionalText });
+exports.kanbanRecord = zod_1.z.object({
+    record_id: zod_1.z.string(), item_id: zod_1.z.string(), agent_id: zod_1.z.string(), kind: zod_1.z.string(), body_md: zod_1.z.string(),
+    references: zod_1.z.array(zod_1.z.string()), created_at: zod_1.z.string(), version: zod_1.z.number().int().positive(),
+    turns: zod_1.z.number().int().nonnegative().optional(), tokens: zod_1.z.number().int().nonnegative().optional(),
+    idempotency_key: zod_1.z.string().optional(),
+});
+exports.kanbanRelation = zod_1.z.object({
+    rel: zod_1.z.enum(['blocked_by', 'subtask_of', 'related', 'discovered_from', 'duplicates']), target: zod_1.z.string(),
+    note: optionalText, author: optionalText, created_at: optionalText,
+});
+exports.kanbanItemRevision = zod_1.z.object({
+    version: zod_1.z.number().int().positive(), author: zod_1.z.string(), created_at: zod_1.z.string(), reason: optionalText,
+    title: zod_1.z.string(), summary: optionalText, priority: optionalText, assignee: optionalText, tags: zod_1.z.array(zod_1.z.string()).optional(),
+    column: optionalText, outcome: optionalText, archived: zod_1.z.boolean().optional(), pinned: zod_1.z.boolean().optional(),
+    muted: zod_1.z.boolean().optional(), is_blocked: zod_1.z.boolean().optional(), impact_metric: optionalText, branch: optionalText, flag: optionalText,
+});
+const documentBody = exports.kanbanDocumentRevision.partial({ version: true }).extend({ through: optionalText, agent_id: optionalText }).nullish();
 exports.kanbanDetail = card.extend({
     column_label: optionalText, review_md: optionalText, context_md: optionalText, branch: optionalText, flag: optionalText,
     historical_agents: zod_1.z.array(agent).optional(),
@@ -60,8 +96,15 @@ exports.kanbanDetail = card.extend({
         is_unsummarized: zod_1.z.boolean().optional(), author: optionalText, kind_label: optionalText, body_md: optionalText, created_at: optionalText,
     })).optional(),
     current_summary: documentBody,
+    records: zod_1.z.array(exports.kanbanRecord).optional(), summaries: zod_1.z.array(exports.kanbanSummaryRevision).optional(),
+    relations: zod_1.z.array(exports.kanbanRelation).optional(), incoming_relations: zod_1.z.array(exports.kanbanRelation.extend({ source: zod_1.z.string() })).optional(),
+    revisions: zod_1.z.array(exports.kanbanItemRevision).optional(),
+    document_revisions: zod_1.z.object({
+        design: zod_1.z.array(exports.kanbanDocumentRevision).optional(), walkthrough: zod_1.z.array(exports.kanbanDocumentRevision).optional(),
+        test_report: zod_1.z.array(exports.kanbanDocumentRevision).optional(),
+    }).optional(),
     docs: zod_1.z.object({ design: documentBody, walkthrough: documentBody, test_report: documentBody }).nullish(),
-    external_links: zod_1.z.array(zod_1.z.object({ kind: zod_1.z.string(), ref: optionalText, label: optionalText, url: optionalText })).optional(),
+    external_links: zod_1.z.array(exports.kanbanArtifactLink).optional(),
 });
 // Historical frames retain only the fields needed to draw a board card.
 exports.replayCard = overviewCard.pick({

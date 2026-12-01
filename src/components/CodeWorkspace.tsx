@@ -93,6 +93,7 @@ import {
   type WorkspaceShareTarget,
 } from '@/lib/workspace-share-target'
 import { importSharedReadingAnchor } from '@/lib/reading-anchor'
+import { kanbanReaderQuery } from '../../shared/kanban-reader-location'
 import { COMPACT_VIEWPORT_QUERY, isCompactViewport, isIOSLikeTouchViewport, isTouchInputViewport } from '@/lib/responsive-mode'
 import {
   fetchWorkspaceFile,
@@ -1910,6 +1911,7 @@ export function CodeWorkspace({
     ? requestedResourceAgentId
     : null
   const shareTarget = useMemo<WorkspaceShareTarget | null>(() => {
+    if (activeView === 'kanban') return { kind: 'kanban', query: kanbanReaderQuery(window.location.search) }
     // Field-level guard keeps the deps below field-level; the record identity changes on every edit.
     if (showFileEditor && openWorkspaceFile?.file.path) {
       const workspaceRoot = openWorkspaceFile.workspaceRoot
@@ -1938,6 +1940,7 @@ export function CodeWorkspace({
     }
     return null
   }, [
+    activeView,
     activeTerminalId,
     openWorkspaceFile?.agentId,
     openWorkspaceFile?.cursor?.column,
@@ -4167,6 +4170,10 @@ export function CodeWorkspace({
     target: WorkspaceShareTarget,
     allowFileFallback = false,
   ) => {
+    if (target.kind === 'kanban') {
+      onWorkspaceViewChange('kanban')
+      return true
+    }
     // A partial inventory cannot prove that an absolute file is external.
     // Keep the bounded share-restore attempt pending until both owners settle.
     if (!agentInventoryComplete || (target.kind !== 'agent' && !projectWorkspacesLoaded)) return false
@@ -4307,6 +4314,8 @@ export function CodeWorkspace({
     let retryTimer: number | null = null
     const sharedPath = pendingShareTarget.kind === 'agent'
       ? pendingShareTarget.agentId
+      : pendingShareTarget.kind === 'kanban'
+        ? 'Kanban'
       : pendingShareTarget.absolutePath || (pendingShareTarget.kind === 'folder' ? pendingShareTarget.folderPath : pendingShareTarget.filePath)
 
     void restoreWorkspaceShareTargetRef.current(

@@ -1,6 +1,6 @@
 import { boardColumn } from '@/lib/kanban/board-frame'
 import { reactBoardElement } from './board-element'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { renderBoardCard } from '@/lib/kanban/board-card.mjs'
 import { renderCardBees } from '@/lib/kanban/card-bees.mjs'
 import { renderStageRail } from '@/lib/kanban/stage-rail.mjs'
@@ -9,17 +9,19 @@ import '@/lib/kanban/board-layout.css'
 
 type Card = KanbanColumn['items'][number]
 
-function CardButton({ card, column, open, zh }: { card: Card; column: string; open: (id: string) => void; zh: boolean }) {
+function CardButton({ card, column, open, zh, openAgent }: { card: Card; column: string; open: (id: string) => void; zh: boolean; openAgent?: (id: string, cardId?: string) => void }) {
   const [peek, setPeek] = useState<string | null>()
   const html = useMemo(() => {
-    const item = { ...card, column }
+    const item = { ...card, column, link_mismatch_count: card.link_mismatch_count || card.link_warnings?.length }
     return { __html: renderBoardCard(item, { zh,
       rail: renderStageRail(item, { peek, zh, keyboard: true }),
-      bees: renderCardBees(item.active_agents || [], { id: item.id, zh }),
+      bees: renderCardBees(item.active_agents || [], { id: item.id, zh, agentLinks: !!openAgent }),
     }) }
-  }, [card, column, peek, zh])
+  }, [card, column, peek, zh, openAgent])
   return <div onClick={event => {
     if (!(event.target instanceof Element) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const agentId = event.target.closest<HTMLElement>('[data-agent-id]')?.dataset.agentId
+    if (agentId && openAgent) { event.preventDefault(); openAgent(agentId, card.id); return }
     const cardLink = event.target.closest('a[data-open-item]')
     if (!cardLink) return
     event.preventDefault()
@@ -31,9 +33,19 @@ function CardButton({ card, column, open, zh }: { card: Card; column: string; op
   }} dangerouslySetInnerHTML={html} />
 }
 
-export function KanbanColumnView({ column, zh, open, groupByStage }: {
-  column: KanbanColumn; zh: boolean; open: (id: string) => void; groupByStage: boolean
+export function KanbanColumnView({ column, zh, open, groupByStage, openAgent, storageKey }: {
+  column: KanbanColumn; zh: boolean; open: (id: string) => void; groupByStage: boolean; openAgent?: (id: string, cardId?: string) => void; storageKey?: string
 }) {
+  const [collapsed, setCollapsed] = useState<string[]>(() => {
+    try {
+      const value: unknown = storageKey && JSON.parse(localStorage.getItem(storageKey + ':groups:' + column.key) || '[]')
+      return Array.isArray(value) ? value.filter((label): label is string => typeof label === 'string').slice(0, 100) : []
+    } catch { return [] }
+  })
+  useEffect(() => {
+    if (!storageKey) return
+    try { localStorage.setItem(storageKey + ':groups:' + column.key, JSON.stringify(collapsed)) } catch { return }
+  }, [storageKey, column.key, collapsed])
   const groups = new Map<string, Card[]>()
   for (const card of column.items) {
     const group = (groupByStage && column.key === 'doing' ? card.stage_label : column.key === 'done' ? card.outcome_label : '') || ''
@@ -45,8 +57,11 @@ export function KanbanColumnView({ column, zh, open, groupByStage }: {
   if (column.key === 'doing') entries.sort((a, b) => (a[1][0]?.stage_index ?? Infinity) - (b[1][0]?.stage_index ?? Infinity))
   return boardColumn(reactBoardElement, column.key, column.label, column.items.length, <>
     {entries.map(([label, cards]) => {
-      const content = <div className="kb-cards">{cards.map(card => <CardButton key={card.id} card={card} column={column.key} zh={zh} open={open} />)}</div>
-      return label ? <details key={label} open className="kb-done-group">
+      const content = <div className="kb-cards">{cards.map(card => <CardButton key={card.id} card={card} column={column.key} zh={zh} open={open} openAgent={openAgent} />)}</div>
+      return label ? <details key={label} open={!collapsed.includes(label)} className="kb-done-group" onToggle={event => {
+        const expanded = event.currentTarget.open
+        setCollapsed(value => expanded ? value.includes(label) ? value.filter(entry => entry !== label) : value : value.includes(label) ? value : [...value, label])
+      }}>
         <summary><span className="kb-done-group-label">{label} <small className="kb-done-group-count">{cards.length}</small></span></summary>{content}
       </details> : <div key={label}>{content}</div>
     })}
