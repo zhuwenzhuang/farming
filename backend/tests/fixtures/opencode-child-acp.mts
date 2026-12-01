@@ -11,7 +11,7 @@ const answer = (id: number, result: unknown) => send({ id, result });
 const notify = (method: string, params: object) => send({ method, params });
 const update = (sessionId: string, value: object) => notify('session/update', { sessionId, update: value });
 const choices = {
-  type: 'object', properties: { q0: { type: 'string', title: 'Color', enum: ['Red', 'Blue'] } }, required: ['q0'],
+  type: 'object', properties: { q0: { type: 'string', title: 'Checkout report', enum: ['unit.log', 'compile.log'] } }, required: ['q0'],
 };
 const permissionOptions = [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }];
 const replies = new Map<string, (result: unknown) => void>();
@@ -53,18 +53,18 @@ function runChildren(sessionId: string, promptId: number) {
     childEvent({ ...grandchild, parentSessionId: sessionId, depth: 1 }, { type: 'status', status: 'completed' });
     childEvent({ ...grandchild, rootSessionId: 'unknown-root' }, { type: 'status', status: 'failed' });
   }
-  const form = { mode: 'form', sessionId, message: 'Deeper: Choose a color', requestedSchema: choices };
+  const form = { mode: 'form', sessionId, message: 'Which report needs review?', requestedSchema: choices };
   ask('form-first', 'elicitation/create', { ...form, ...(projected ? { toolCallId } : {}) }, response => {
-    assert.deepEqual(response, { action: 'accept', content: { q0: 'Red' } });
+    assert.deepEqual(response, { action: 'accept', content: { q0: 'unit.log' } });
     if (!projected) {
       childEvent(grandchild, { type: 'update', update: { sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text: 'The grandchild received Red' } } });
+        content: { type: 'text', text: 'Queued unit.log for review' } } });
     }
     ask('grandchild-permission', 'session/request_permission', {
       sessionId, toolCall: { ...tool, _meta: grandchildMeta }, options: permissionOptions,
     }, permission => {
       assert.deepEqual(permission, { outcome: { outcome: 'selected', optionId: 'once' } });
-      ask('form-late', 'elicitation/create', { ...form, message: 'Deeper: Choose a color again' }, lateResponse => {
+      ask('form-late', 'elicitation/create', { ...form, message: 'Include a second report?' }, lateResponse => {
         assert.deepEqual(lateResponse, { action: 'decline' });
         if (!projected) {
           childEvent(grandchild, { type: 'status', status: 'interrupted' });
@@ -94,9 +94,9 @@ for await (const line of input) {
         runChildren(params.sessionId, id);
       } else {
         ask('other-form', 'elicitation/create', {
-          mode: 'form', sessionId: params.sessionId, message: 'Deeper: Choose a color', requestedSchema: choices,
+          mode: 'form', sessionId: params.sessionId, message: 'Which report needs review?', requestedSchema: choices,
         }, response => {
-          assert.deepEqual(response, { action: 'accept', content: { q0: 'Blue' } });
+          assert.deepEqual(response, { action: 'accept', content: { q0: 'compile.log' } });
           answer(id, { stopReason: 'end_turn' });
         });
       }

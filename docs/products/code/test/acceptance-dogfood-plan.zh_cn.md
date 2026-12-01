@@ -69,6 +69,10 @@ Initialize 响应不能证明后两项。
 每项被审查能力标明已验证、已确认缺口、有意不支持或待验证及原因。
 带日期的发现放在 Issue 或本地不跟踪的证据中，不另建一份产品规格。
 
+可以参考其他客户端来发现值得验证的行为。Farming 的回归从用户能观察到的结果出发，
+自行编写输入、测试夹具和断言。例如，在一个工作目录里回答问题后，另一个工作目录里
+待回答的问题仍应保留。
+
 Provider Fixture 必须保留真实能力声明和事件形状，包括缺失能力及 Provider 扩展。
 统一声明所有功能的通用 Fixture 不能证明 Provider 兼容性。将脱敏后的 Provider 事件通过
 公开 Runtime 边界回放并核验可见效果；Mock 无法证明的语义使用隔离的真实 Provider Smoke。
@@ -77,6 +81,8 @@ Provider Fixture 必须保留真实能力声明和事件形状，包括缺失能
 验证后台执行时，先运行 `npm run build`，再运行
 `node scripts/smoke-acp-background-local.mjs`。默认使用 PATH 中的 Pi、Qwen Code 和
 OpenCode，也可传入提供方名称只测其中几家。本地模拟模型驱动真实 CLI 调用工具，并检查延时结果是否写入隔离工作区。
+使用 OpenCode 2 时，传入 `opencode-child` 可验证嵌套子会话从自己的工作目录读取用户选定的报告。
+用 `FARMING_OPENCODE_BIN` 可指定待测 CLI。
 在 macOS 上可用 `node scripts/smoke-codex-background.mjs --preflight` 核验受管 Codex、登录及模型选项。
 设置 `FARMING_REAL_CODEX_BACKGROUND=1` 并去掉 `--preflight` 会运行一个计费轮次。
 

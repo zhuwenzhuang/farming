@@ -60,9 +60,12 @@ function configure(provider, providerHome, baseURL, env) {
   }
 }
 
-const rootPrompt = 'FARMING_OPENCODE_ROOT';
-const middlePrompt = 'FARMING_OPENCODE_MIDDLE';
-const leafPrompt = 'FARMING_OPENCODE_LEAF';
+const rootPrompt = 'Prepare a handover for this checkout.';
+const middlePrompt = 'Coordinate the checkout report review.';
+const leafPrompt = 'Ask the maintainer which report to inspect and read it in this checkout.';
+
+const reportFiles = ['compile.log', 'unit.log'];
+const handover = 'The checkout review has been assigned.';
 
 async function childCompletion(prompt, tools, scenario) {
   const users = JSON.stringify(prompt.messages.filter(message => message.role === 'user'));
@@ -71,22 +74,29 @@ async function childCompletion(prompt, tools, scenario) {
   const step = scenario.calls.get(group) || 0;
   scenario.calls.set(group, step + 1);
   if (group === rootPrompt) {
-    if (step === 0) return { tool: 'subagent', args: { agent: 'general', description: 'Middle smoke work', prompt: middlePrompt } };
+    if (step === 0) return { tool: 'subagent', args: { agent: 'general', description: 'Coordinate review', prompt: middlePrompt } };
     await scenario.finishRoot.promise;
-    return { text: 'ROOT_OK' };
+    return { text: handover };
   }
   if (group === middlePrompt) {
-    if (step === 0) return { tool: 'subagent', args: { agent: 'general', description: 'Leaf smoke work', prompt: leafPrompt, background: true } };
-    return { text: 'MIDDLE_OK' };
+    if (step === 0) return { tool: 'subagent', args: { agent: 'general', description: 'Inspect report', prompt: leafPrompt, background: true } };
+    return { text: 'The report reviewer will collect the result.' };
   }
   if (step === 0) {
     await scenario.askLeaf.promise;
-    return { tool: 'question', args: { questions: [{ question: 'Which color?', header: 'Color', custom: false,
-      options: [{ label: 'Red', description: 'Use red' }, { label: 'Blue', description: 'Use blue' }] }] } };
+    return { tool: 'question', args: { questions: [{ question: 'Which report should I read?', header: 'Checkout report', custom: false,
+      options: reportFiles.map(label => ({ label, description: `Inspect ${label} in this checkout` })) }] } };
   }
-  assert(JSON.stringify(prompt.messages.filter(message => message.role === 'tool')).includes('Red'),
-    'OpenCode did not deliver the answer to the leaf model');
-  return { text: 'LEAF_RECEIVED_RED' };
+  const lastToolResult = JSON.stringify(prompt.messages.findLast(message => message.role === 'tool')?.content);
+  if (step === 1) {
+    const selected = reportFiles.filter(file => lastToolResult?.includes(file));
+    assert.equal(selected.length, 1, 'the leaf must receive one report choice');
+    scenario.reportToRead = selected[0];
+    return { tool: 'read', args: { path: scenario.reportToRead } };
+  }
+  const receipt = lastToolResult?.match(/checkout receipt ([0-9a-f-]{36})/);
+  assert(receipt, 'the report must contain a checkout receipt');
+  return { text: `Reviewed ${scenario.reportToRead}: ${receipt[1]}` };
 }
 
 const server = http.createServer(async (request, response) => {
@@ -173,15 +183,15 @@ async function verifyChild(runtime, agentId, fixture, earlyQuestion) {
     fixture.child.askLeaf.resolve();
   }
   const question = await waitFor(() => read().pendingElicitation, 'nested OpenCode question');
-  assert.match(question.message, /^Leaf smoke work:/);
+  assert.match(question.message, /^Inspect report:/);
   assert.equal(question.sessionId, read().sessionId);
   if (earlyQuestion) {
     fixture.child.finishRoot.resolve();
-    await waitFor(() => JSON.stringify(read().entries).includes('ROOT_OK'), 'root final message');
+    await waitFor(() => JSON.stringify(read().entries).includes(handover), 'root final message');
     await delay(200);
     assert.equal(read().chatTurn.status, 'active', 'OpenCode ACP holds its root request for a question already queued');
   } else assert.equal(read().chatTurn.status, 'completed');
-  runtime.respondElicitation(agentId, question.requestId, 'accept', { q0: 'Red' });
+  runtime.respondElicitation(agentId, question.requestId, 'accept', { q0: fixture.child.selected });
   await waitFor(() => read().chatTurn?.status === 'completed', 'root turn after the answer');
   assert.equal((await result).stopReason, 'end_turn');
   const [middle] = (await runtime.listSubagents(agentId)).children;
@@ -189,12 +199,17 @@ async function verifyChild(runtime, agentId, fixture, earlyQuestion) {
   const leafId = await waitFor(() => runtime.getSubagentTranscriptSession(agentId, middle.sessionId)?.entries
     .find(entry => entry._meta?.subagent_session_info?.session_id)?._meta.subagent_session_info.session_id,
   'the middle session linking to the leaf');
-  await waitFor(() => JSON.stringify(runtime.getSubagentTranscriptSession(agentId, leafId)).includes('LEAF_RECEIVED_RED'),
-    'the leaf model receiving the answer');
-  assert(!JSON.stringify(read().entries).includes('LEAF_RECEIVED_RED'));
+  const childReport = `Reviewed ${fixture.child.selected}: ${fixture.child.receipt}`;
+  const hasReport = entries => entries.some(entry => entry.role === 'assistant'
+    && entry.content?.some(part => part.type === 'text' && part.text === childReport));
+  await waitFor(() => {
+    if (fixture.error) throw fixture.error;
+    return hasReport(runtime.getSubagentTranscriptSession(agentId, leafId)?.entries ?? []);
+  }, 'review in the leaf transcript');
+  assert(!hasReport(read().entries), 'the parent transcript must keep its own handover');
   assert.equal(read().entries.find(entry => entry.id === question.requestId)?.status, 'answered');
   console.log(JSON.stringify({ provider: 'opencode', version: read().agentInfo.version,
-    questionTiming: earlyQuestion ? 'before-root-completion' : 'after-root-completion', nestedAnswer: true }));
+    questionTiming: earlyQuestion ? 'before-root-completion' : 'after-root-completion', report: fixture.child.selected, checkoutVerified: true }));
 }
 
 async function verifyOpenCodeWorkspaces(runtime, options, fixtureDir) {
@@ -229,7 +244,11 @@ async function verify(provider, port, earlyQuestion = false) {
   const marker = randomUUID();
   const fixture = { requests: 0, command: `sleep 2; printf '%s' '${marker}' > ${filename}` };
   if (childSmoke) {
-    fixture.child = { calls: new Map(), finishRoot: Promise.withResolvers(), askLeaf: Promise.withResolvers() };
+    const selected = earlyQuestion ? 'compile.log' : 'unit.log';
+    for (const file of reportFiles) {
+      fs.writeFileSync(path.join(cwd, file), `checkout receipt ${file === selected ? marker : randomUUID()}\n`);
+    }
+    fixture.child = { selected, receipt: marker, calls: new Map(), finishRoot: Promise.withResolvers(), askLeaf: Promise.withResolvers() };
     if (earlyQuestion) fixture.child.askLeaf.resolve();
     else fixture.child.finishRoot.resolve();
   }

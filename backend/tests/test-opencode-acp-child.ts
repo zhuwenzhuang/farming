@@ -88,12 +88,13 @@ async function run(projected: boolean) {
     const distinctQuestion = await until(otherQuestion, 'other root question');
     assert.equal(distinctQuestion.message, question.message);
     assert.notEqual(distinctQuestion.requestId, question.requestId);
-    assert.throws(() => runtime.respondElicitation('other', question.requestId, 'accept', { q0: 'Red' }), /no longer pending/);
-    runtime.respondElicitation('parent', question.requestId, 'accept', { q0: 'Red' });
-    assert.throws(() => runtime.respondElicitation('parent', question.requestId, 'accept', { q0: 'Red' }), /no longer pending/);
-    assert.equal(otherQuestion()?.requestId, distinctQuestion.requestId);
-    runtime.respondElicitation('other', distinctQuestion.requestId, 'accept', { q0: 'Blue' });
+    assert.throws(() => runtime.respondElicitation('other', question.requestId, 'accept', { q0: 'unit.log' }), /no longer pending/);
+    runtime.respondElicitation('other', distinctQuestion.requestId, 'accept', { q0: 'compile.log' });
     assert.equal((await otherTurn).stopReason, 'end_turn');
+    assert.equal(parentQuestion()?.requestId, question.requestId, 'answering in the other checkout must leave this question open');
+    assert.equal(read().entries.some(entry => entry.id === distinctQuestion.requestId), false);
+    runtime.respondElicitation('parent', question.requestId, 'accept', { q0: 'unit.log' });
+    assert.throws(() => runtime.respondElicitation('parent', question.requestId, 'accept', { q0: 'unit.log' }), /no longer pending/);
 
     const permission = await until(() => pendingInteraction(read().pendingPermission), 'nested child permission after the foreground');
     assert.equal(permission.origin, 'subagent');
@@ -109,8 +110,8 @@ async function run(projected: boolean) {
     if (!projected) {
       await until(() => grandchild()?.state === 'idle' && child()?.state === 'idle', 'background children completion');
       assert.equal(grandchild()?.stopReason, 'cancelled');
-      assert(JSON.stringify(grandchild()).includes('The grandchild received Red'));
-      assert(!JSON.stringify(read().entries).includes('The grandchild received Red'));
+      assert(JSON.stringify(grandchild()).includes('Queued unit.log for review'));
+      assert(!JSON.stringify(read().entries).includes('Queued unit.log for review'));
     }
   } finally {
     await runtime.dispose();

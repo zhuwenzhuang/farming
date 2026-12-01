@@ -82,6 +82,11 @@ verified, a confirmed gap, intentionally unsupported, or unverified with a reaso
 Keep dated findings in issues or local untracked evidence, not a second product
 specification.
 
+Use other clients to identify behaviors worth investigating. Design Farming regressions
+from what its users can observe, using locally authored inputs, fixtures and
+assertions. For example, answering a question in one checkout must leave another
+checkout’s pending question intact.
+
 Provider fixtures must preserve their actual capability declarations and event
 shapes, including absent capabilities and provider extensions. A generic fixture
 that advertises every feature is not provider-compatibility evidence. Replay
@@ -94,7 +99,9 @@ For background execution, build Farming with `npm run build` and run
 `node scripts/smoke-acp-background-local.mjs` with Pi, Qwen Code and OpenCode
 installed on PATH. Optional provider names select a subset. A loopback model
 drives each CLI through a real tool call that writes a delayed result into an
-isolated workspace. On macOS, `node scripts/smoke-codex-background.mjs --preflight`
+isolated workspace. With OpenCode 2, pass `opencode-child` to verify that a
+nested reviewer reads the selected report from its own checkout. Set
+`FARMING_OPENCODE_BIN` to select the CLI under test. On macOS, `node scripts/smoke-codex-background.mjs --preflight`
 checks the managed Codex runtime, login and model selection. Set
 `FARMING_REAL_CODEX_BACKGROUND=1` and omit `--preflight` to run one billed turn.
 
