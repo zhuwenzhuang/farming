@@ -73,15 +73,20 @@ start; ordinary lifecycle cleanup removes an inactive or orphaned Resource.
 Any existing container with mismatched identity or ownership labels still
 fails closed.
 
-The Resource owns one driver session identity and desktop capture scope. Inside
+The Resource owns one named driver session identity and its capture context. Inside
 the Resource's serialized action queue, Farming idempotently refreshes that
-exact session before every desktop-session tool call, including an explicit
-`start_session`. Caller-supplied session identities and capture scopes cannot
-replace the Resource-owned values. Window and AT-SPI tools instead run
-cursor-less, as declared by the pinned Driver manifest, so the immutable
-desktop session policy cannot disable window discovery or accessibility-targeted
-actions. If the preflight refresh for another tool fails, that requested tool
-has not been sent. Farming exposes this fact through the HTTP and Agent CLI
+exact session before every session-capable tool call, including an explicit
+`start_session`. Caller-supplied session identities cannot replace it, and the
+retired session-wide `capture_scope` field is removed. Window and desktop
+modality is selected by each tool's target rather than an immutable session
+policy. Window observations and their later actions share the same capture
+context across finite CLI connections; an idempotent refresh preserves that
+context. An unread or stale window remains an explicit rejection, not a hidden
+observation or retry. Driver rejection codes and safe reasons survive the HTTP
+and Agent CLI boundaries. A refusal proven to precede input reports
+`actionStarted: false`; an unknown process failure never invents that proof.
+If the preflight refresh for another tool fails, that requested tool has not
+been sent. Farming exposes this fact through the HTTP and Agent CLI
 error envelope. A transient refresh transport failure is retryable;
 deterministic runtime failures remain explicit. An explicit `start_session` is
 itself the refresh, so its delivery may be uncertain, but the operation is

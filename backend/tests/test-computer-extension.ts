@@ -227,6 +227,8 @@ class FakeDocker {
   toolInputs: Array<{ tool: string; input: Record<string, unknown> }>;
   toolTimeouts: Array<{ tool: string; timeoutMs: number | undefined }>;
   sessionActive: boolean;
+  requireWindowCapture = false;
+  windowCaptures = new Set<string>();
   nextSessionRefreshError: (Error & { killed?: boolean; code?: string }) | null;
   blockTool: string | null;
   releaseTool: (() => void) | null;
@@ -413,6 +415,14 @@ class FakeDocker {
           this.sessionActive = false;
         } else if (input.session && !this.sessionActive) {
           throw new Error(`session '${input.session}' has ended`);
+        }
+        const windowKey = JSON.stringify([input.session, input.pid, input.window_id]);
+        if (this.requireWindowCapture && tool === 'get_window_state') {
+          assert(input.session, 'window observations require the Resource-owned named session');
+          this.windowCaptures.add(windowKey);
+        }
+        if (this.requireWindowCapture && tool === 'click') {
+          assert(this.windowCaptures.has(windowKey), 'window_never_read: observation and action must share a named session');
         }
         if (this.blockTool === tool) {
           await new Promise<void>(resolve => {
@@ -1331,8 +1341,8 @@ async function run() {
     );
     assert.strictEqual(
       fake.toolInputs.filter(call => call.tool === 'start_session').at(-1)?.input.capture_scope,
-      'desktop',
-      'session recovery must preserve the Resource-owned desktop capture scope',
+      undefined,
+      'session recovery must not restore the retired session-wide capture policy',
     );
     assert.strictEqual(
       fake.toolTimeouts.filter(call => call.tool === 'start_session').at(-1)?.timeoutMs,
@@ -1377,14 +1387,17 @@ async function run() {
       'a session refresh failure must leave the original action unsent',
     );
 
-    fake.nextSessionRefreshError = new Error('injected permanent session permission failure');
+    fake.nextSessionRefreshError = Object.assign(new Error('injected permanent session permission failure'), {
+      code: '1',
+      stdout: JSON.stringify({ code: 'permission_denied', effect: 'refused' }),
+    });
     await assert.rejects(
       manager.callTool(created.id, 'click', { scope: 'desktop', x: 1, y: 1 }),
       error => (
         error.code === 'COMPUTER_SESSION_REFRESH_FAILED'
         && error.actionStarted === false
         && error.retryable === false
-        && /permission failure/.test(error.message)
+        && /permission_denied/.test(error.message)
       ),
       'a deterministic refresh failure must preserve its cause without inviting blind retries',
     );
@@ -1407,19 +1420,20 @@ async function run() {
     );
 
     fake.sessionActive = false;
-    const callsBeforeSessionIndependentTool = fake.toolCalls.length;
+    const callsBeforeHealthTool = fake.toolCalls.length;
     await manager.callTool(created.id, 'health_report', { session: 'caller-supplied-noise' });
     assert.deepStrictEqual(
-      fake.toolCalls.slice(callsBeforeSessionIndependentTool),
-      ['health_report'],
-      'caller input must not make a session-independent tool depend on session liveness',
+      fake.toolCalls.slice(callsBeforeHealthTool),
+      ['start_session', 'health_report'],
+      'every session-capable tool must retain one Resource-owned identity across finite CLI calls',
     );
     assert.strictEqual(
       fake.toolInputs.at(-1)?.input.session,
-      undefined,
-      'session-independent tools must not forward a caller-supplied session identity',
+      manager.get(created.id).sessionId,
+      'health tools must not forward a caller-supplied session identity',
     );
 
+    fake.requireWindowCapture = true;
     const callsBeforeWindowAccessibility = fake.toolCalls.length;
     await manager.callTool(created.id, 'get_accessibility_tree', {
       session: 'caller-must-not-bind-desktop-policy',
@@ -1428,23 +1442,45 @@ async function run() {
       include_screenshot: false,
       pid: 417,
       session: 'caller-must-not-bind-desktop-policy',
+      capture_scope: 'desktop',
       window_id: 31_457_283,
     });
     await manager.callTool(created.id, 'click', {
       element_index: 1,
       pid: 417,
       session: 'caller-must-not-bind-desktop-policy',
+      capture_scope: 'window',
       window_id: 31_457_283,
     });
     assert.deepStrictEqual(
       fake.toolCalls.slice(callsBeforeWindowAccessibility),
-      ['get_accessibility_tree', 'get_window_state', 'click'],
-      'window accessibility must remain cursor-less instead of refreshing the desktop session policy',
+      ['start_session', 'get_accessibility_tree', 'start_session', 'get_window_state', 'start_session', 'click'],
+      'window observation and action must retain their captured context across an idempotent refresh',
     );
     assert(
-      fake.toolInputs.slice(-3).every(call => call.input.session === undefined),
-      'window discovery and accessibility-targeted actions must not forward a caller session',
+      fake.toolInputs.slice(-6).every(call => call.input.session === manager.get(created.id).sessionId
+        && call.input.capture_scope === undefined),
+      'window discovery and actions must share the Resource identity without caller or legacy capture policy',
     );
+    await manager.callTool(created.id, 'get_desktop_state', { capture_scope: 'window' });
+    await manager.callTool(created.id, 'click', {
+      target: { kind: 'window', pid: 417, window_id: 31_457_283 },
+      pid: 417,
+      window_id: 31_457_283,
+      x: 2,
+      y: 2,
+    });
+    assert.strictEqual(fake.toolInputs.at(-1)?.input.session, manager.get(created.id).sessionId);
+    assert.deepStrictEqual(fake.toolInputs.at(-1)?.input.target, { kind: 'window', pid: 417, window_id: 31_457_283 });
+    const capturesBeforeUnreadWindow = fake.windowCaptures.size;
+    await assert.rejects(manager.callTool(created.id, 'click', {
+      pid: 417,
+      window_id: 31_457_284,
+      x: 2,
+      y: 2,
+    }), error => error.code === 'COMPUTER_DRIVER_CALL_FAILED' && error.retryable === false);
+    assert.strictEqual(fake.windowCaptures.size, capturesBeforeUnreadWindow, 'an unread window must not trigger a hidden observation');
+    fake.requireWindowCapture = false;
 
     fake.blockTool = 'type_text';
     fake.releaseTool = null;

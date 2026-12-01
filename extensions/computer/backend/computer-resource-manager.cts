@@ -62,29 +62,6 @@ const SCREENSHOT_TOOLS = new Set([
   'get_window_state',
   'zoom',
 ]);
-const WINDOW_SCOPED_TOOLS = new Set([
-  'click',
-  'drag',
-  'hotkey',
-  'move_cursor',
-  'press_key',
-  'scroll',
-  'type_text',
-]);
-const WINDOW_ONLY_CURSORLESS_TOOLS = new Set([
-  'double_click',
-  'get_window_state',
-  'mouse_button_down',
-  'mouse_button_up',
-  'mouse_drag',
-  'right_click',
-  'set_value',
-  'verify_state',
-  'set_window_frame',
-  'invoke_menu',
-  'get_accessibility_tree',
-  'health_report',
-]);
 const UNSUPPORTED_COMPOSITE_TOOLS = new Set(['run_steps', 'run_script']);
 const DRIVER_CALL_TIMEOUT_MS = 45_000;
 const SESSION_REFRESH_TIMEOUT_MS = 5_000;
@@ -260,6 +237,35 @@ function sanitizeDriverResult(value: unknown): unknown {
 
 function computerError(message: string, status: number, code: string, extra: Record<string, unknown> = {}) {
   return Object.assign(new Error(message), { status, code, ...extra });
+}
+
+function computerDriverCallError(caught: unknown, tool: string): Error {
+  if (isUncertainTransportError(caught)) return caught as Error;
+  const error = recordValue(caught);
+  let result: Record<string, unknown> = {};
+  if (typeof error.stdout === 'string' && error.stdout.length <= 16_384) {
+    try { result = recordValue(JSON.parse(error.stdout)); }
+    catch { result = {}; }
+  }
+  const refusal = recordValue(result.refusal);
+  const detail = recordValue(result.error);
+  const code = [result.code, refusal.code, detail.code]
+    .find(value => typeof value === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(value));
+  if (typeof code !== 'string') {
+    return computerError(`Computer Driver ${tool} failed. Inspect the exact Desktop runtime before another action.`,
+      502, 'COMPUTER_DRIVER_CALL_FAILED', { retryable: false });
+  }
+  const reason = typeof result.reason === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(result.reason)
+    ? ` (${result.reason})` : '';
+  const notStarted = code === 'screenshot_context_missing' || result.effect === 'refused';
+  return computerError(`Computer Driver rejected ${tool}: ${code}${reason}.`, 409,
+    `COMPUTER_DRIVER_${code.toUpperCase()}`, {
+      retryable: false,
+      ...(notStarted ? { actionStarted: false } : {}),
+      ...(code === 'screenshot_context_missing'
+        ? { hint: 'Observe the exact target window in this Computer before deciding on another action.' }
+        : { hint: 'Inspect the Driver rejection and current Computer state; do not replay the action automatically.' }),
+    });
 }
 
 // Transport-timeout contract for this module. A timed-out mutation has an
@@ -1182,7 +1188,8 @@ class ComputerResourceManager extends EventEmitter {
       }
       const args = { ...input };
       delete args.screenshot_out_file;
-      const usesSession = this.toolUsesManagedSession(tool, args);
+      delete args.capture_scope;
+      const usesSession = this.toolUsesManagedSession(tool);
       if (usesSession) args.session = current.sessionId;
       else delete args.session;
       if (tool === 'end_session') {
@@ -1845,10 +1852,16 @@ class ComputerResourceManager extends EventEmitter {
       COMPUTER_DRIVER_BIN, 'call', tool, JSON.stringify(input),
       ...(screenshotPath ? ['--screenshot-out-file', screenshotPath] : []),
     ];
-    const result = await this.docker(args, {
-      timeoutMs: this.timeoutBeforeDeadline(deadline, timeoutMs, false),
-      maxBuffer: 32 * 1024 * 1024,
-    });
+    let result: DockerResult;
+    try {
+      result = await this.docker(args, {
+        timeoutMs: this.timeoutBeforeDeadline(deadline, timeoutMs, false),
+        maxBuffer: 32 * 1024 * 1024,
+      });
+    } catch (caught) {
+      if (recordValue(caught).actionStarted === false) throw caught;
+      throw computerDriverCallError(caught, tool);
+    }
     let structuredContent: unknown;
     const text = result.stdout.trim();
     try {
@@ -1951,10 +1964,11 @@ class ComputerResourceManager extends EventEmitter {
     input: Record<string, unknown> = {},
     deadline = 0,
   ) {
+    const args = { ...input };
+    delete args.capture_scope;
     return this.driverCall(resource, 'start_session', {
-      ...input,
+      ...args,
       session: sessionId,
-      capture_scope: 'desktop',
     }, { timeoutMs: SESSION_REFRESH_TIMEOUT_MS, deadline });
   }
 
@@ -2017,18 +2031,10 @@ class ComputerResourceManager extends EventEmitter {
     );
   }
 
-  private toolUsesManagedSession(tool: string, input: Record<string, unknown>): boolean {
+  private toolUsesManagedSession(tool: string): boolean {
     const descriptor = TOOL_DESCRIPTORS.get(tool);
     const properties = descriptor?.inputSchema?.properties || {};
-    if (!Object.prototype.hasOwnProperty.call(properties, 'session')) return false;
-    if ((descriptor?.inputSchema?.required || []).includes('session')) return true;
-    if (WINDOW_ONLY_CURSORLESS_TOOLS.has(tool)) return false;
-    if (WINDOW_SCOPED_TOOLS.has(tool)) {
-      const target = recordValue(input.target);
-      if (target.kind === 'window') return false;
-      return target.kind === 'desktop' || input.scope === 'desktop';
-    }
-    return true;
+    return Object.prototype.hasOwnProperty.call(properties, 'session');
   }
 
   private holdStopAdmission(id: string): void {

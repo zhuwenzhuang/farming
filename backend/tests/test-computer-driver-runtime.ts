@@ -196,6 +196,32 @@ test('stalled and failed body streams terminate within the deadline and clean ex
   } finally { fixtureState.cleanup(); }
 });
 
+test('Driver download deadline keeps an otherwise idle process alive through rejection and cleanup', () => {
+  const fixtureState = fixture();
+  try {
+    const result = execFileSync(process.execPath, ['-e', `
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { prepareComputerDriverRuntime } = require(process.argv[1]);
+const root = process.argv[2];
+const artifact = JSON.parse(process.argv[3]);
+let cancelled = false;
+prepareComputerDriverRuntime(root, 'amd64', {
+  artifacts: { 'linux-x64': artifact }, downloadTimeoutMs: 25,
+  fetch: async () => new Response(new ReadableStream({ cancel() { cancelled = true; } })),
+}).then(() => { throw new Error('Stalled download unexpectedly succeeded'); }).catch(error => {
+  assert.match(error.message, /timed out/);
+  assert(cancelled);
+  assert.deepEqual(fs.readdirSync(path.join(root, '0.36.0')), []);
+  console.log('deadline-rejected-and-cleaned');
+}).catch(error => { console.error(error); process.exitCode = 1; });
+`, path.resolve('extensions/computer/backend/computer-driver-runtime.cjs'), fixtureState.root, JSON.stringify(fixtureState.artifact)],
+    { timeout: 5000, encoding: 'utf8' });
+    assert.equal(result.trim(), 'deadline-rejected-and-cleaned');
+  } finally { fixtureState.cleanup(); }
+});
+
 test('an independently published immutable cache wins without overwrite and a corrupt winner fails closed', async () => {
   for (const corrupt of [false, true]) {
     const fixtureState = fixture();

@@ -61,11 +61,14 @@ Runtime Identity。仍活跃的 Resource 会进入 Stopped，下一次 Start 时
 普通 Lifecycle Cleanup 会删除不活跃或孤立的 Resource。任何仍存在但 Identity 或 Ownership
 Label 不匹配的 Container 仍然失败封闭。
 
-Resource 拥有唯一的 driver session 身份和 desktop capture scope。在 Resource 的串行 Action
-Queue 内，Farming 会在每个 Desktop Session Tool（包括显式 `start_session`）之前幂等刷新这个
-确切 Session。调用方提供的 Session 身份和 Capture Scope 都不能替换 Resource 所有的值。
-Window 与 AT-SPI Tool 则按照固定 Driver Manifest 以 Cursor-less 方式运行，避免不可变的
-Desktop Session Policy 禁用 Window Discovery 或 Accessibility Target Action。其它 Tool 的前置
+Resource 拥有唯一的具名 driver session 身份及其捕获上下文。在 Resource 的串行 Action
+Queue 内，Farming 会在每个支持 Session 的 Tool（包括显式 `start_session`）之前幂等刷新这个
+确切 Session。调用方不能替换 Session 身份，已退役的 Session 级 `capture_scope` 字段会被移除。
+Window 和 Desktop 模式由每个 Tool 的 Target 选择，而不是不可变的 Session Policy。
+Window Observation 与后续 Action 在不同有限 CLI 连接之间共享同一捕获上下文；幂等刷新不会
+抹除它。未读取或陈旧的 Window 保持显式拒绝，不做隐藏 Observation 或重试。Driver 的拒绝
+代码与安全原因会保留到 HTTP 和 Agent CLI；已证明发生在输入之前的拒绝报告
+`actionStarted: false`，未知进程失败不能捏造这个证明。其它 Tool 的前置
 Refresh 失败时，该 Tool 尚未发送；Farming 会通过 HTTP 和 Agent CLI Error Envelope 暴露这个
 事实。临时的 Refresh Transport Failure 可以重试，确定性的 Runtime Failure 保持显式错误。
 显式 `start_session` 本身就是 Refresh，因此它的 Delivery 可能不确定；但该操作幂等，临时失败

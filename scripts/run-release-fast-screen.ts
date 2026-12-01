@@ -272,6 +272,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-computer-driver-runtime.ts'],
   },
   {
+    name: 'Computer Driver rejection and uncertain transport evidence',
+    args: ['--import', 'tsx', 'backend/tests/test-computer-driver-errors.ts'],
+  },
+  {
     name: 'First-run Browser and Computer prerequisite classification',
     args: ['--import', 'tsx', 'backend/tests/test-installation-first-run.ts'],
   },

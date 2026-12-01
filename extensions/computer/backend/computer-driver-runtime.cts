@@ -152,7 +152,9 @@ async function downloadComputerDriverArchive(
   timeoutMs: number,
 ): Promise<void> {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > DOWNLOAD_TIMEOUT_MS) throw new Error('Computer Driver download deadline is invalid');
-  const signal = AbortSignal.timeout(timeoutMs);
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const deadline = setTimeout(() => controller.abort(new DOMException('Computer Driver download timed out', 'TimeoutError')), timeoutMs);
   async function bounded<Value>(operation: Promise<Value>): Promise<Value> {
     signal.throwIfAborted();
     let abort: () => void = () => undefined;
@@ -163,39 +165,43 @@ async function downloadComputerDriverArchive(
     try { return await Promise.race([operation, expired]); }
     finally { signal.removeEventListener('abort', abort); }
   }
-  const url = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${COMPUTER_DRIVER_RUNTIME_VERSION}/${artifact.archiveName}`;
-  const response = await bounded(fetcher(url, { signal }));
-  if (!response.ok || !response.body) {
-    void response.body?.cancel().catch(() => undefined);
-    throw new Error(`Computer Driver download failed with HTTP ${response.status}`);
-  }
-  const length = response.headers.get('content-length');
-  if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_ARCHIVE_BYTES)) {
-    void response.body.cancel().catch(() => undefined);
-    throw new Error('Computer Driver archive download exceeds its size limit');
-  }
-  const file = await fs.promises.open(filename, 'wx', 0o600);
-  const reader = response.body.getReader();
-  let size = 0;
   try {
-    for (;;) {
-      const chunk = await bounded(reader.read());
-      if (chunk.done) break;
-      signal.throwIfAborted();
-      size += chunk.value.byteLength;
-      if (size > MAX_ARCHIVE_BYTES) throw new Error('Computer Driver archive download exceeds its size limit');
-      let offset = 0;
-      while (offset < chunk.value.byteLength) {
-        const written = await file.write(chunk.value, offset, chunk.value.byteLength - offset);
-        if (!written.bytesWritten) throw new Error('Computer Driver archive file write did not progress');
-        offset += written.bytesWritten;
-      }
+    const url = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${COMPUTER_DRIVER_RUNTIME_VERSION}/${artifact.archiveName}`;
+    const response = await bounded(fetcher(url, { signal }));
+    if (!response.ok || !response.body) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new Error(`Computer Driver download failed with HTTP ${response.status}`);
     }
-    if (!size) throw new Error('Computer Driver archive download is empty');
-    await file.sync();
+    const length = response.headers.get('content-length');
+    if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_ARCHIVE_BYTES)) {
+      void response.body.cancel().catch(() => undefined);
+      throw new Error('Computer Driver archive download exceeds its size limit');
+    }
+    const file = await fs.promises.open(filename, 'wx', 0o600);
+    const reader = response.body.getReader();
+    let size = 0;
+    try {
+      for (;;) {
+        const chunk = await bounded(reader.read());
+        if (chunk.done) break;
+        signal.throwIfAborted();
+        size += chunk.value.byteLength;
+        if (size > MAX_ARCHIVE_BYTES) throw new Error('Computer Driver archive download exceeds its size limit');
+        let offset = 0;
+        while (offset < chunk.value.byteLength) {
+          const written = await file.write(chunk.value, offset, chunk.value.byteLength - offset);
+          if (!written.bytesWritten) throw new Error('Computer Driver archive file write did not progress');
+          offset += written.bytesWritten;
+        }
+      }
+      if (!size) throw new Error('Computer Driver archive download is empty');
+      await file.sync();
+    } finally {
+      void reader.cancel().catch(() => undefined);
+      await file.close();
+    }
   } finally {
-    void reader.cancel().catch(() => undefined);
-    await file.close();
+    clearTimeout(deadline);
   }
 }
 
