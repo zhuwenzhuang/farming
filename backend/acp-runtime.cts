@@ -186,7 +186,6 @@ interface SubagentControl {
 }
 interface AcpBinding {
   detachedCommands: Map<string, TranscriptEntry>;
-  detachedWake?: { id: string; expiresAt: number };
   pendingSessionSetup?: () => Promise<void>;
   chatTurn: ChatTurnState | null;
   retained?: boolean;
@@ -2541,7 +2540,6 @@ class AcpRuntime extends EventEmitter {
       completion,
       resolveCompletion,
     };
-    delete binding.detachedWake;
     binding.activeTurn = turn;
     return turn;
   }
@@ -2604,8 +2602,8 @@ class AcpRuntime extends EventEmitter {
           turn?.background?.release(toolId);
           binding.detachedCommands.set(toolId, entry);
         } else if (binding.detachedCommands.delete(toolId) && !turn && binding.state === 'idle' && policy.backgroundReplyEndsWithUsage
-          && entry.status !== 'cancelled') {
-          binding.detachedWake = { id: 'background:' + toolId, expiresAt: Date.now() + 120_000 };
+          && !binding.sessionMutation && (entry.status === 'completed' || entry.status === 'failed')) {
+          this.startBackgroundReply(binding, 'background:' + toolId);
         }
         if (turn && ownership === 'awaited' && entry.status === 'in_progress'
           && (previousStatus === undefined || previousStatus === 'pending' || turn.commandIds?.has(toolId))) {
@@ -2614,10 +2612,6 @@ class AcpRuntime extends EventEmitter {
       }
     }
     if (binding.detachedCommands.size !== previousDetached) this.emitRuntime(binding);
-    if (!turn && binding.state === 'idle' && binding.detachedWake && policy.backgroundReplyEndsWithUsage && kind === 'agent_message_chunk'
-      && binding.detachedWake.expiresAt > Date.now()) {
-      this.startBackgroundReply(binding, binding.detachedWake.id);
-    }
     if (turn?.background) {
       const count = binding.chatTurn?.backgroundCommands;
       turn.background.observe(kind, entry, turn.commandIds?.has(toolId) === true, turn.phase === 'cancelling', followupTool);
@@ -2633,7 +2627,7 @@ class AcpRuntime extends EventEmitter {
     const turn = binding.activeTurn;
     if (!turn?.providerInitiated || turn.nativeTurnId !== id) return;
     const work = turn.background = this.backgroundCommands(binding, []);
-    work.observe('agent_message_chunk', undefined, false, false);
+    if (binding.chatTurn) binding.chatTurn = { ...binding.chatTurn, backgroundCommands: 0 };
     void work.completion.then(reason => {
       if (this.isCurrentTurn(binding, turn)) this.applyBackgroundTurn(binding, id, reason === 'cancelled' ? 'cancelled' : 'completed');
     }, (error: Error) => {
@@ -4327,7 +4321,6 @@ class AcpRuntime extends EventEmitter {
     const stateBeforeCancellation = binding.state;
     let cancelAcknowledged = false;
     const cancelOperation = async () => {
-      delete binding.detachedWake;
       const activeSubagentSessionIds = this.activeSubagentSessionIds(binding);
       const tasksToStop = [...binding.detachedCommands].filter(([id, entry]) => {
         const input = recordValue(entry.rawInput);

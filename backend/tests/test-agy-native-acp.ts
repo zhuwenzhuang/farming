@@ -28,7 +28,8 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
  if (!req.method && permissions.has(req.id)) {
   const {promptId,sessionId}=permissions.get(req.id); permissions.delete(req.id);
   fs.writeFileSync(path.join(home,sessionId+'.permission'),JSON.stringify(req.result));
-  send({id:promptId,result:{stopReason:'end_turn'}}); return;
+  if (promptId !== undefined) send({id:promptId,result:{stopReason:'end_turn'}});
+  return;
  }
  if(req.method==='initialize') result={protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.5'},agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{},close:{}}}};
  else if(['session/new','session/load','session/resume'].includes(req.method)) {
@@ -61,6 +62,29 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
    send({method:'session/update',params:{sessionId:p.sessionId,update:{sessionUpdate:'config_option_update',configOptions:config(sessions.get(p.sessionId))}}});
    const id='permission-'+req.id; permissions.set(id,{promptId:req.id,sessionId:p.sessionId});
    send({id,method:'session/request_permission',params:{sessionId:p.sessionId,toolCall:{toolCallId:id,title:'Write isolated proof',kind:'execute',status:'pending'},options:[{optionId:'always',name:'Always',kind:'allow_always'},{optionId:'once',name:'Once',kind:'allow_once'},{optionId:'deny',name:'Deny',kind:'reject_once'}]}});return;
+  }
+  if(p.prompt[0].text==='daemon with permission') {
+   const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
+   update({sessionUpdate:'tool_call',toolCallId:'report-daemon',title:'Generate report',kind:'execute',
+     status:'in_progress',rawInput:{CommandLine:'make report',IsDaemon:true}});
+   send({id:req.id,result:{stopReason:'end_turn'}});
+   const flags=['daemon-exit','daemon-ask','daemon-reply'];
+   const timer=setInterval(()=>{
+    const flag=flags[0]; if(!fs.existsSync(path.join(home,flag))) return;
+    flags.shift();
+    if(flag==='daemon-exit') update({sessionUpdate:'tool_call_update',toolCallId:'report-daemon',status:'completed'});
+    else if(flag==='daemon-ask') {
+     const id='follow-up-permission'; permissions.set(id,{sessionId:p.sessionId});
+     send({id,method:'session/request_permission',params:{sessionId:p.sessionId,
+       toolCall:{toolCallId:'inspect-report',title:'Read report',kind:'read',status:'pending'},
+       options:[{optionId:'once',name:'Allow',kind:'allow_once'}]}});
+    } else {
+     clearInterval(timer);
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Report is ready'}});
+     update({sessionUpdate:'usage_update',used:120,size:1000});
+    }
+   },10);
+   return;
   }
   if(p.prompt[0].text==='fast background') {
    const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
@@ -133,8 +157,8 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     assert.equal(value('agy-0','mode'),'bypassPermissions', 'native config notifications retain client policy');
     assert.equal(value('agy-1','model'),'new-provider-model-1');
     await assert.rejects(runtime.setSessionConfigOption('agy-0','model','not-advertised'));
-    const waitFor = async (predicate: () => boolean) => {
-      const deadline = Date.now() + 3000;
+    const waitFor = async (predicate: () => boolean, timeoutMs = 3000) => {
+      const deadline = Date.now() + timeoutMs;
       while (!predicate()) {
         if (Date.now() > deadline) throw new Error('Permission state transition timed out');
         await new Promise(resolve => setTimeout(resolve, 10));
@@ -167,6 +191,20 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     const permissionResult = () => JSON.parse(fs.readFileSync(path.join(homes[0], sessions[0].sessionId + '.permission'), 'utf8'));
     await runtime.prompt('agy-0', [{ type: 'text', text: 'permission' }]);
     assert.equal(permissionResult().outcome.optionId, 'once', 'full access must never persist allow_always rules');
+    await runtime.setSessionMode('agy-0', 'default');
+    await runtime.prompt('agy-0', [{ type: 'text', text: 'daemon with permission' }]);
+    assert.equal(runtime.getSession('agy-0').state, 'idle');
+    fs.writeFileSync(path.join(homes[0], 'daemon-exit'), '');
+    await waitFor(() => runtime.getSession('agy-0').providerTurnId === 'background:report-daemon');
+    assert.equal(runtime.getSession('agy-0').state, 'working', 'a daemon exit wakes the provider before its first reply');
+    fs.writeFileSync(path.join(homes[0], 'daemon-ask'), '');
+    const wakeBinding = runtime.bindings.get('agy-0')!;
+    await waitFor(() => wakeBinding.pendingPermissions.size === 1);
+    const wakePermission = [...wakeBinding.pendingPermissions.values()][0];
+    runtime.respondPermission('agy-0', String(wakePermission.requestId), 'once');
+    assert.equal(runtime.getSession('agy-0').providerTurnId, 'background:report-daemon');
+    fs.writeFileSync(path.join(homes[0], 'daemon-reply'), '');
+    await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);
     for (const mode of ['default', 'auto', 'accept-edits', 'plan']) {
       await runtime.setSessionMode('agy-0', mode);
       const turn = runtime.prompt('agy-0', [{ type: 'text', text: 'permission' }]);
