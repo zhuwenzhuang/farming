@@ -14,7 +14,8 @@
 }
 .kb-replay-rangebtn { padding: 0 10px; }
 .kb-replay-speed { padding: 0 7px; font-size: 11.5px; }
-.kb-replay-icon { width: 30px; font-size: 12px; }
+.kb-replay-icon { display: inline-grid; place-items: center; width: 30px; }
+.kb-rp-deck input[type="range"] { accent-color: var(--kb-accent); }
 .kb-replay-rangebtn:hover,
 .kb-replay-speed:hover,
 .kb-replay-icon:hover { background: var(--kb-hover); color: var(--kb-text); }
@@ -40,9 +41,9 @@
 }
 .kb-replay-play:hover { background: var(--kb-hover); }
 .kb-replay-play.is-playing {
-  background: var(--kb-accent);
-  border-color: var(--kb-accent);
-  color: #fff;
+  background: var(--kb-surface-muted);
+  border-color: var(--kb-border-strong);
+  color: var(--kb-text);
 }
 .kb-rp-deck {
   margin: 0 0 8px;

@@ -2683,7 +2683,16 @@ test.describe('ACP human-like browser matrix', () => {
     await openFarming(page)
     await agentRow(page, agentId).click()
 
-    await sendAcpMessage(page, 'long subagent')
+    const themes = ['light', 'dark', 'paper'] as const
+    const sendColors = new Map<string, string>()
+    await page.getByTestId('code-acp-composer-input').fill('long subagent')
+    const send = page.getByTestId('code-acp-composer-send')
+    await expect(send).toBeEnabled()
+    for (const theme of themes) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+      sendColors.set(theme, await send.evaluate(el => getComputedStyle(el).backgroundColor))
+    }
+    await send.click()
     const turn = page.locator('.code-agent-transcript-turn').filter({ hasText: 'long subagent' }).last()
     const processSummary = turn.getByTestId('code-agent-transcript-process-summary')
     await expect(processSummary).toHaveAttribute('aria-expanded', 'false')
@@ -2713,11 +2722,12 @@ test.describe('ACP human-like browser matrix', () => {
     await expect(stop.locator('svg circle')).toHaveCount(1)
     await expect(stop.locator('svg rect')).toHaveCount(1)
     await expect(close.locator('svg circle, svg rect')).toHaveCount(0)
-    for (const appearance of ['light', 'dark', 'paper']) {
+    for (const appearance of themes) {
       await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, appearance)
       await page.evaluate(() => document.fonts.ready)
       const color = await close.evaluate(element => getComputedStyle(element).color)
       await expect(stop).toHaveCSS('color', color)
+      await expect(page.locator('.code-composer-send.interrupt')).toHaveCSS('background-color', sendColors.get(appearance)!)
       const png = await page.screenshot({ path: testInfo.outputPath(`subagent-stop-${appearance}.png`), animations: 'disabled' })
       expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1440, 900])
     }

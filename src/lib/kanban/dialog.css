@@ -26,3 +26,6 @@
 .kb-coord-chip:hover{background:var(--kb-hover);border-color:var(--kb-border-strong);color:var(--kb-text)}
 .kb-agent-directory{display:grid;gap:10px}
 .kb-agent-row{display:grid;gap:6px;text-align:left;border:1px solid var(--kb-border,#ddd);background:transparent;color:inherit;border-radius:8px;padding:12px;cursor:pointer;overflow-wrap:anywhere}
+
+.kb-link,.kb-agent-link{color:var(--kb-accent);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+button.kb-agent-link{padding:0;border:0;background:transparent;font:inherit;text-align:start;cursor:pointer}

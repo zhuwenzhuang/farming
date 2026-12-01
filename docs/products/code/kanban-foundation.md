@@ -54,7 +54,7 @@ and budget overruns come from the source and survive navigation.
 Search matches IDs, titles, assignees, tags and summaries. Filters can isolate
 active, blocked or muted work. A text search with no matching cards shows one
 board-wide message. Long IDs use a single ellipsized line on live and replay cards, with the
-full ID available in their accessible names. Narrow cards preserve the bees,
+full ID available in their accessible names. Board surfaces and text follow the host appearance. Bee colors identify Agents, a small activity dot marks work in progress, and resting and role labels use secondary text. Narrow cards preserve the bees,
 Agent names, meaningful focus and stage progress. The generic Agent activity
 subtitle can be hidden when space is limited.
 A card opens at `/kanban?id=<id>` with its documents and artifact links.
