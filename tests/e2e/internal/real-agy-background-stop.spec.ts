@@ -57,7 +57,7 @@ test('real agy stops only the selected command from the waiting details', async 
     'done',
   ].join('\n'))
 
-  const settings = await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+  const settings = await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
   expect(settings.ok()).toBeTruthy()
   const response = await page.request.post('/farming/api/control/agents', {
     data: { command: 'agy', workspace: workspaceRoot, agentRuntimeMode: 'chat', dangerouslySkipPermissions: true },
@@ -94,10 +94,12 @@ test('real agy stops only the selected command from the waiting details', async 
     const selectedReference = await targetReference.innerText()
     const otherReference = await siblingReference.innerText()
     expect(selectedReference).not.toBe(otherReference)
-    const stopTarget = targetRow.getByRole('button', { name: /^Ask agent to stop /u })
-    const stopSibling = siblingRow.getByRole('button', { name: /^Ask agent to stop /u })
+    const stopTarget = targetRow.getByRole('button', { name: /^请 Agent 终止 /u })
+    const stopSibling = siblingRow.getByRole('button', { name: /^请 Agent 终止 /u })
     await expect(stopTarget).toHaveAccessibleName(new RegExp(`\\(${selectedReference}\\)$`, 'u'))
     await expect(stopSibling).toHaveAccessibleName(new RegExp(`\\(${otherReference}\\)$`, 'u'))
+    await expect(stopTarget).toHaveText('终止')
+    await expect(stopSibling).toHaveText('终止')
     await expect(stopTarget).toBeEnabled()
     for (const appearance of ['light', 'dark', 'paper']) {
       await page.evaluate(name => {
@@ -120,6 +122,8 @@ test('real agy stops only the selected command from the waiting details', async 
     const siblingHeartbeat = Number(await readHeartbeat(sibling))
     await expect.poll(async () => Number(await readHeartbeat(sibling))).toBeGreaterThanOrEqual(siblingHeartbeat + 2)
     expect(await readHeartbeat(target)).toBe(stoppedHeartbeat)
+    await expect(waiting).toContainText('等待 1 个后台命令')
+    await details.screenshot({ path: info.outputPath('agy-after-stop-paper.png'), animations: 'disabled' })
   } finally {
     await fs.writeFile(releaseFile, '')
     await page.request.delete(`/farming/api/control/agents/${agentId}`)

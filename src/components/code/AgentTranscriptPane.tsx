@@ -1002,12 +1002,14 @@ function detailDuplicatesTerminalOutcome(detail: string, terminals: AgentTranscr
 }
 
 function AgentTranscriptTerminals({
+  copy,
   terminals,
   terminalStateFinal = false,
   onStop,
   onInput,
   onResize,
 }: {
+  copy: CodeCopy
   terminals: AgentTranscriptTerminal[]
   terminalStateFinal?: boolean
   onStop?: (terminalId: string) => Promise<void>
@@ -1035,8 +1037,8 @@ function AgentTranscriptTerminals({
                     type="button"
                     className="code-agent-transcript-terminal-stop"
                     data-testid="code-acp-terminal-stop"
-                    aria-label="Stop command"
-                    title="Stop command"
+                    aria-label={copy.stopBackgroundTask(command)}
+                    title={copy.stopBackgroundTask(command)}
                     disabled={Boolean(stoppingTerminalId)}
                     onClick={() => {
                       setStoppingTerminalId(terminal.terminalId)
@@ -1046,7 +1048,8 @@ function AgentTranscriptTerminals({
                         .finally(() => setStoppingTerminalId(''))
                     }}
                   >
-                    {stoppingTerminalId === terminal.terminalId ? <span className="code-permission-switching-spinner" /> : <CloseGlyph />}
+                    {stoppingTerminalId === terminal.terminalId && <span className="code-permission-switching-spinner" />}
+                    {copy.stopCommand}
                   </button>
                 ) : null}
                 {output ? (
@@ -1525,7 +1528,7 @@ function AgentTranscriptSteerItem({ item, copy }: { item: AgentTranscriptProcess
         <AgentTranscriptUserImages images={images} />
         <AgentTranscriptAudios audios={audios} />
         <AgentTranscriptUserFiles files={files} />
-        <AgentTranscriptTerminals terminals={terminals} />
+        <AgentTranscriptTerminals copy={copy} terminals={terminals} />
         <div className="code-agent-transcript-steer-meta" data-testid="code-agent-transcript-steer-meta">
           <span className="code-agent-transcript-steer-label" data-testid="code-agent-transcript-steer-label">
             {copy.steerQueuedMessage}
@@ -1921,6 +1924,7 @@ function AgentTranscriptProcessItemView({
         </div>
       ) : (
         <AgentTranscriptTerminals
+          copy={copy}
           terminals={terminals}
           terminalStateFinal={!isProcessItemRunning(item)}
           onStop={onStopTerminal ? terminalId => onStopTerminal(item.id, terminalId) : undefined}
@@ -3429,7 +3433,8 @@ function AgentTranscriptTurnView({
                       void onStopBackgroundTask(task.id).catch((error: unknown) => setBackgroundStopError(String(error)))
                         .finally(() => setStoppingBackgroundTask(''))
                     }}>
-                    {stoppingBackgroundTask === task.id ? <span className="code-permission-switching-spinner" /> : <CloseGlyph />}
+                    {stoppingBackgroundTask === task.id && <span className="code-permission-switching-spinner" />}
+                    {copy.stopCommand}
                   </button>
                 )}
               </header>

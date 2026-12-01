@@ -100,6 +100,7 @@ export interface CodeCopy {
   agentTranscriptProcess: string
   independentTask: string
   awaitedCommand: string
+  stopCommand: string
   stopCurrentTurn: string
   backgroundTurnStopScope: string
   backgroundTaskDetails: string
@@ -921,6 +922,7 @@ const EN_COPY: CodeCopy = {
   agentTranscriptProcess: 'Process',
   independentTask: 'Independent',
   awaitedCommand: 'Awaited by this turn',
+  stopCommand: 'Stop',
   stopCurrentTurn: 'Stop current turn',
   backgroundTurnStopScope: 'Some commands can only be interrupted with the current turn.',
   backgroundTaskDetails: 'Background task details',
@@ -1781,12 +1783,13 @@ const ZH_COPY: CodeCopy = {
   agentTranscriptProcess: '执行过程',
   independentTask: '独立任务',
   awaitedCommand: '本轮等待',
+  stopCommand: '终止',
   stopCurrentTurn: '停止当前轮次',
   backgroundTurnStopScope: '本轮等待的部分命令只能随整个轮次一起中断。',
   backgroundTaskDetails: '后台任务详情',
-  backgroundStopRequested: '已请求停止',
-  requestBackgroundTaskStop: name => `请 Agent 停止 ${name}`,
-  stopBackgroundTask: name => `停止 ${name}`,
+  backgroundStopRequested: '已请求终止',
+  requestBackgroundTaskStop: name => `请 Agent 终止 ${name}`,
+  stopBackgroundTask: name => `终止 ${name}`,
   detachedCommandActivity: count => `${count} 个独立后台任务运行中`,
   backgroundCommandActivity: count => count ? `等待 ${count} 个后台命令` : '等待 Agent 继续回复',
   agentTranscriptWorking: '处理中',
