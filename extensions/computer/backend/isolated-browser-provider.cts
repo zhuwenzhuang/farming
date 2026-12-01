@@ -103,7 +103,7 @@ class IsolatedBrowserProvider {
     const chromium = chromiumValue && typeof chromiumValue === 'object'
       ? chromiumValue as Record<string, unknown>
       : {};
-    const imageReady = computer.imageReady === true && chromium.state === 'ready';
+    const imageReady = computer.available === true && chromium.state === 'ready';
     return {
       available: computer.dockerAvailable === true && imageReady,
       dockerAvailable: computer.dockerAvailable === true,

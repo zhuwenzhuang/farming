@@ -112,8 +112,9 @@ by its release manifest. The `agent-browser` license text is included at
 `backend/data/LICENSE.agent-browser`.
 
 The optional Computer plugin interoperates with the version-pinned Cua Driver
-0.12.4 and `trycua/xfce-cua` container image. Farming does not bundle that
-container image in its release package. Cua is licensed under MIT; its license
+0.36.0 and `trycua/xfce-cua` container image. Preparation downloads and verifies
+the official Driver separately; Farming does not bundle that container image
+in its release package. Cua is licensed under MIT; its license
 text is included at `backend/data/LICENSE.cua`.
 
 Farming's monochrome Pi launch icon is copied from the `pi-acp` entry in the

@@ -2766,6 +2766,7 @@ async function testBrowserCapabilitySnapshotCoherence() {
     capability: async () => {
       computerProbes += 1;
       return {
+        available: true,
         dockerAvailable: true,
         imageReady: true,
         image: '',

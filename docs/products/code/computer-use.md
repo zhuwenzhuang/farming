@@ -20,6 +20,21 @@ information. Browser remains the structured webpage and DOM capability.
 Farming shows only targets backed by a working, verified runtime. Missing
 prerequisites remain explicit rather than producing a low-quality fallback.
 
+The Docker image pins the desktop OS separately from the Computer Driver.
+Preparation downloads the pinned official Linux Driver for the Docker image's
+architecture, verifies its archive and executable digests, and atomically
+publishes it in Config-scoped immutable runtime storage. Every Desktop mounts
+that verified runtime read-only; the Driver embedded in the image is not a
+fallback. Capability reads verify current image and Driver readiness without
+downloading. Missing content remains unprepared, while corrupt content fails
+explicitly. Concurrent preparation verifies one published winner, and a partial
+staging directory after abrupt loss is never accepted as a runtime.
+
+Existing Desktops without the exact pinned runtime mount must close their
+Browser lease and be recreated through ordinary ownership-checked lifecycle
+operations. Runtime or permission replacement retains an already valid mount;
+stop/delete removes the exact Desktop, not its immutable Driver cache.
+
 ## Ownership And Lifecycle
 
 An Agent owns at most one Desktop in Docker and its exact runtime. Different
@@ -88,6 +103,10 @@ before acting again.
 
 A timed-out action has an uncertain outcome. Farming observes and reconciles
 before any retry and never replays the action automatically.
+
+Driver-side script and batch execution are not supported: each action must pass
+the Resource's session, control, deadline and uncertain-outcome boundary. Use
+individual observed actions rather than nesting calls inside a Driver script.
 
 ## Safety And Acceptance
 

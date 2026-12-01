@@ -268,6 +268,14 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-computer-extension.ts'],
   },
   {
+    name: 'Computer Driver immutable installation and bounded download',
+    args: ['--import', 'tsx', 'backend/tests/test-computer-driver-runtime.ts'],
+  },
+  {
+    name: 'Computer Driver raw manifest provenance and safety metadata',
+    args: ['--test', 'scripts/test-generate-computer-tool-manifest.mjs'],
+  },
+  {
     name: 'Agent update protocol field ownership',
     args: ['--import', 'tsx', 'backend/tests/test-browser-protocol.ts'],
   },

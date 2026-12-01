@@ -113,6 +113,10 @@ function managedChromiumRootDir(configDir: string): string {
   return path.join(runtimeDependenciesDir(configDir), 'chromium');
 }
 
+function managedComputerDriverRootDir(configDir: string): string {
+  return path.join(runtimeDependenciesDir(configDir), 'computer-driver');
+}
+
 function managedChromiumVersionDir(
   configDir: string,
   agentBrowserVersion: string,
@@ -233,6 +237,7 @@ export {
   managedChromiumInstallLockDir,
   managedChromiumRootDir,
   managedChromiumVersionDir,
+  managedComputerDriverRootDir,
   runtimeDependenciesActiveFile,
   runtimeDependencyBindingFile,
   runtimeDependencyBindingsDir,

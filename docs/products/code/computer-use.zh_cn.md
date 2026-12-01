@@ -16,6 +16,20 @@ Screenshot 与 Accessibility Information。Browser 继续负责结构化网页�
 
 Farming 只展示拥有真实、已验证 Runtime 的 Target。前置条件缺失时显式说明，不提供低质量 Fallback。
 
+Docker Image 分别固定 Desktop OS 与 Computer Driver。Preparation 根据 Docker Image 的
+Architecture 下载固定版本的官方 Linux Driver，验证 Archive 和 Executable Digest，再原子发布到
+Config 范围内的不可变 Runtime Storage。每台 Desktop 只读挂载已验证 Runtime；Image 内置的
+Driver 不是 Fallback。Capability Read 验证当前 Image 与 Driver 是否准备完成，不触发下载。
+缺失内容保持未准备状态，损坏内容显式失败。并发 Preparation 验证唯一发布结果，Abrupt Loss
+留下的不完整 Staging Directory 不会被视为 Runtime。
+
+没有精确固定 Runtime Mount 的现有 Desktop，必须先关闭 Browser Lease，再通过普通的
+Ownership 验证生命周期操作重新创建。Runtime 或 Permission Replacement 保留已有效的 Mount；
+Stop/Delete 删除精确 Desktop，不删除不可变 Driver Cache。
+
+不支持 Driver 内部的 Script 或 Batch 执行：每个 Action 都必须经过 Resource 的 Session、Control、
+Deadline 与不确定结果边界。使用逐个观察的 Action，不在 Driver Script 内嵌套调用。
+
 ## Ownership 与生命周期
 
 一个 Agent 最多拥有一台 Docker 中的桌面及其精确 Runtime。不同 Agent 不共享 Desktop

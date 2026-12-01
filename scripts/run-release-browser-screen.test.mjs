@@ -10,6 +10,18 @@ import { run as runIsolated } from './run-playwright-isolated-lanes.mjs';
 
 const changed = ['src/components/files/FileEditorTouchSource.tsx',
   'src/components/code/CodeComposer.tsx', 'tests/e2e/acp-human-cases.spec.ts'];
+test('Computer Driver installation and schema changes select the owned Desktop browser lane', () => {
+  const plan = selectBrowserScreen([
+    'extensions/computer/backend/computer-constants.cts',
+    'extensions/computer/backend/computer-driver-runtime.cts',
+    'extensions/computer/backend/cua-tools.json',
+    'extensions/computer/backend/isolated-browser-provider.cts',
+    'extensions/computer/bin/farming-computer',
+  ]);
+  assert.deepEqual(plan.unmapped, []);
+  assert.deepEqual(plan.lanes.map(lane => lane.name), ['computer-resource']);
+});
+
 test('2.2.86 native Files/Composer/disclosure changes select owning bounded lanes', () => {
   const plan = selectBrowserScreen(changed);
   assert.deepEqual(plan.lanes.map(lane => lane.name), ['touch-files', 'mobile-files', 'mobile-auth', 'composer', 'interaction']);

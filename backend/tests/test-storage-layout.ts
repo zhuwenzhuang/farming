@@ -61,6 +61,10 @@ function run() {
       path.join(configDir, 'runtimes', 'chromium'),
     );
     assert.strictEqual(
+      storageLayout.managedComputerDriverRootDir(configDir),
+      path.join(configDir, 'runtimes', 'computer-driver'),
+    );
+    assert.strictEqual(
       storageLayout.managedChromiumVersionDir(configDir, '0.32.3', 'linux-x64'),
       path.join(configDir, 'runtimes', 'chromium', '0.32.3', 'linux-x64'),
     );

@@ -63,8 +63,29 @@ function invokeWithInput(executable, args, input, env = {}): Promise<{
 async function run() {
   const discovered = Object.values(TOOL_TOPICS).flat();
   const upstream = manifest.tools.map(tool => tool.upstreamName);
-  assert.deepStrictEqual([...discovered].sort(), [...upstream].sort(), 'all 53 former Computer MCP tools must remain discoverable through CLI topics');
+  assert.deepStrictEqual([...discovered].sort(), [...upstream].sort(), 'every pinned Computer tool must remain discoverable through CLI topics');
   assert.strictEqual(new Set(discovered).size, upstream.length, 'each Computer tool belongs to exactly one topic');
+  assert(TOOL_TOPICS.apps.includes('set_window_frame'), 'native window geometry belongs to app controls');
+  assert(TOOL_TOPICS.apps.includes('invoke_menu'), 'native application menus belong to app controls');
+  assert(TOOL_TOPICS.observe.includes('verify_state'), 'bounded state verification belongs to observations');
+  assert(TOOL_TOPICS.session.includes('set_agent_cursor_theme'), 'the pinned cursor theme operation must be discoverable');
+  assert(!discovered.includes('set_agent_cursor_style'), 'a removed upstream tool must not remain advertised');
+  const windowFrame = describeTool('set_window_frame');
+  assert.strictEqual(windowFrame.topic, 'apps');
+  assert.strictEqual(windowFrame.inputSchema.properties.width.type, 'number');
+  assert.strictEqual(windowFrame.annotations.uncertainOnTransportFailure, true);
+  const verifyState = describeTool('verify_state');
+  assert.strictEqual(verifyState.topic, 'observe');
+  assert.strictEqual(verifyState.annotations.readOnlyHint, true);
+  assert.strictEqual(verifyState.annotations.uncertainOnTransportFailure, false);
+  assert.strictEqual(windowFrame.annotations.available, true);
+  for (const tool of ['run_steps', 'run_script']) {
+    const composite = describeTool(tool);
+    assert.strictEqual(composite.annotations.available, false, 'unverified composite execution must not be advertised as available');
+    assert.match(composite.annotations.unavailableReason, /nested session, screenshot, deadline, and retry ownership/);
+    assert(composite.description.includes('Upstream contract (unavailable)'));
+    assert(composite.failures.includes('COMPUTER_COMPOSITE_NOT_SUPPORTED'));
+  }
   upstream.forEach(tool => assert.strictEqual(describeTool(tool).tool, tool));
 
   // A transport timeout on a mutating lifecycle command has an uncertain
@@ -115,6 +136,9 @@ async function run() {
   const observationHelp = (await invoke(computerCli, ['help', 'observe'])).stdout;
   assert(observationHelp.includes('get_desktop_state'));
   assert(!observationHelp.includes('kill_app'));
+  const inputHelp = (await invoke(computerCli, ['help', 'input'])).stdout;
+  assert(inputHelp.includes('run_steps (unavailable in Farming)'));
+  assert(inputHelp.includes('run_script (unavailable in Farming)'));
 
   const description = JSON.parse((await invoke(computerCli, [
     'describe', 'computer_get_desktop_state', '--json',

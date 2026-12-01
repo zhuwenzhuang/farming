@@ -16,6 +16,7 @@ const {
 } = require('../../extensions/computer/backend/isolated-browser-provider.cjs');
 const {
   COMPUTER_AGENT_HTTP_TIMEOUT_MS,
+  COMPUTER_DRIVER_VERSION,
   COMPUTER_IMAGE,
   COMPUTER_TOOL_REQUEST_TIMEOUT_MS,
 } = require('../../extensions/computer/backend/computer-constants.cjs');
@@ -31,6 +32,16 @@ const {
 } = importTsModule('extensions/computer/frontend/computer-resource-state.ts');
 
 const CONTAINER_ID = 'a'.repeat(64);
+
+function fakeDriverRuntime(fake: FakeDocker) {
+  async function verified(root: string) {
+    const directory = path.join(root, COMPUTER_DRIVER_VERSION, 'linux-x64');
+    fake.driverDirectory = directory;
+    return { directory, executable: path.join(directory, 'cua-driver'), architecture: 'amd64' as const,
+      platformKey: 'linux-x64', version: COMPUTER_DRIVER_VERSION, sha256: 'b'.repeat(64), archiveSha256: 'c'.repeat(64) };
+  }
+  return { prepare: verified, verify: verified };
+}
 
 function computerResource(id: string, revision: number, collectionRevision: number) {
   return {
@@ -204,6 +215,8 @@ async function testComputerViewerProxyPaths() {
 }
 
 class FakeDocker {
+  driverDirectory = '';
+  driverMountWritable = false;
   viewerPort: number;
   running: boolean;
   removed: boolean;
@@ -282,13 +295,13 @@ class FakeDocker {
     if (args[0] === 'version') return { stdout: '20.10.18\n', stderr: '' };
     if (args[0] === 'pull') return { stdout: 'pulled\n', stderr: '' };
     if (args[0] === 'image' && args[1] === 'inspect') {
-      return { stdout: 'sha256:image\n', stderr: '' };
+      return { stdout: args.includes('{{.Architecture}}') ? 'amd64\n' : 'sha256:image\n', stderr: '' };
     }
     if (args[0] === 'run') {
       if (args.includes('farming.dev/kind=computer-browser-probe')) {
         return { stdout: 'Chromium 140.0\n', stderr: '' };
       }
-      return { stdout: 'cua-driver 0.12.4\n', stderr: '' };
+      return { stdout: `cua-driver ${COMPUTER_DRIVER_VERSION}\n`, stderr: '' };
     }
     if (args[0] === 'ps') {
       // Exact-name ownership lookup used by the pure reconciliation of rows
@@ -352,6 +365,10 @@ class FakeDocker {
           Mounts: [{
             Destination: '/opt/farming/chromium',
             RW: false,
+          }, {
+            Destination: '/opt/farming/cua-driver',
+            Source: this.driverDirectory,
+            RW: this.driverMountWritable,
           }],
         }]),
         stderr: '',
@@ -376,7 +393,7 @@ class FakeDocker {
     }
     if (args[0] === 'exec') {
       if (args.includes('--version')) {
-        return { stdout: 'cua-driver 0.12.4\n', stderr: '' };
+        return { stdout: `cua-driver ${COMPUTER_DRIVER_VERSION}\n`, stderr: '' };
       }
       const callIndex = args.indexOf('call');
       if (callIndex >= 0) {
@@ -449,6 +466,7 @@ async function testComputerUncertainTransitionReconciliation() {
       isEnabled: () => true,
       getSettings: () => settings,
       dockerRunner: fake.run,
+      driverRuntime: fakeDriverRuntime(fake),
       ...(options.manager || {}),
     });
     manager.store.init();
@@ -897,6 +915,7 @@ async function testComputerCapabilityFreshAndCachedReads() {
     isEnabled: () => true,
     getSettings: () => settings,
     dockerRunner: fake.run,
+    driverRuntime: fakeDriverRuntime(fake),
     capabilityNavCacheMs: 1000,
     capabilityCacheNow: () => clock,
   });
@@ -957,6 +976,7 @@ async function testComputerCapabilityEndpointCurrentStateReads() {
     isEnabled: () => true,
     getSettings: () => settings,
     dockerRunner: fake.run,
+    driverRuntime: fakeDriverRuntime(fake),
   });
   manager.store.init();
   const app = express();
@@ -995,6 +1015,7 @@ async function testIsolatedBrowserCapabilityFollowsComputerState() {
     isEnabled: () => true,
     getSettings: () => settings,
     dockerRunner: fake.run,
+    driverRuntime: fakeDriverRuntime(fake),
   });
   manager.store.init();
   const provider = new IsolatedBrowserProvider({
@@ -1006,6 +1027,7 @@ async function testIsolatedBrowserCapabilityFollowsComputerState() {
       status: () => ({ state: 'ready' }),
     },
     dockerRunner: fake.run,
+    driverRuntime: fakeDriverRuntime(fake),
   });
   try {
     // The isolated Browser source presents Computer availability as current
@@ -1046,6 +1068,7 @@ async function testBrowserLeaseCannotOutlivePendingStop() {
       configDir: tempDir, isEnabled: () => true,
       getSettings: () => ({ computerImage: COMPUTER_IMAGE, computerCompatibilityMode: false }),
       dockerRunner: fake.run,
+      driverRuntime: fakeDriverRuntime(fake),
     });
     manager.store.init();
     const pending: Promise<unknown>[] = [];
@@ -1114,6 +1137,7 @@ async function run() {
     isEnabled: () => true,
     getSettings: () => settings,
     dockerRunner: fake.run,
+    driverRuntime: fakeDriverRuntime(fake),
   });
   manager.store.init();
   const cleanupDeadline = Date.now() - 500;
@@ -1129,10 +1153,24 @@ async function run() {
     const capability = await manager.capability();
     assert.strictEqual(capability.dockerAvailable, true);
     assert.strictEqual(capability.imageReady, true);
-    assert.strictEqual(capability.driverVersion, '0.12.4');
+    assert.strictEqual(capability.driverVersion, COMPUTER_DRIVER_VERSION);
 
     const prepared = await manager.prepare();
     assert.strictEqual(prepared.available, true);
+    assert(fake.calls.some(args => args[0] === 'run' && args.includes(`${fake.driverDirectory}:/opt/farming/cua-driver:ro`)),
+      'preparation must verify the read-only pinned Driver, never the image-embedded executable');
+
+    const originalVerifier = manager.driverRuntime.verify;
+    manager.driverRuntime.verify = async () => null;
+    const missingDriver = await manager.capability();
+    assert.strictEqual(missingDriver.desktopImageReady, true);
+    assert.strictEqual(missingDriver.driverReady, false);
+    assert.strictEqual(missingDriver.available, false);
+    manager.driverRuntime.verify = async () => { throw new Error('corrupt executable'); };
+    const corruptDriver = await manager.capability();
+    assert.strictEqual(corruptDriver.available, false);
+    assert.match(corruptDriver.error, /Driver runtime failed verification/);
+    manager.driverRuntime.verify = originalVerifier;
 
     const created = manager.create({
       ownerAgentId: 'agent_owner',
@@ -1145,12 +1183,22 @@ async function run() {
       projectRootId: 'root_project',
       workspace,
     });
+    for (const tool of ['run_steps', 'run_script']) {
+      assert.throws(() => manager.callTool(created.id, tool, {}), error => error.code === 'COMPUTER_COMPOSITE_NOT_SUPPORTED'
+        && error.actionStarted === false, 'unbounded Driver composites must be rejected before dispatch');
+    }
     assert.strictEqual(same.id, created.id, 'one Agent should own at most one Computer');
     assert.strictEqual(created.vncPassword, undefined, 'public state must not expose Viewer password');
 
     const running = await manager.start(created.id);
     assert.strictEqual(running.status, 'running');
     assert.strictEqual(fake.running, true);
+    fake.driverMountWritable = true;
+    const startsBeforeMountFailure = fake.calls.filter(args => args[0] === 'start').length;
+    await assert.rejects(manager.start(created.id), error => error.code === 'COMPUTER_DRIVER_MOUNT_MISMATCH',
+      'an already running Desktop must not accept a writable or stale Driver mount');
+    assert.strictEqual(fake.calls.filter(args => args[0] === 'start').length, startsBeforeMountFailure);
+    fake.driverMountWritable = false;
     assert.strictEqual(
       fake.labels['farming.dev/config'],
       configInstanceFingerprint(tempDir),
@@ -1183,6 +1231,7 @@ async function run() {
     assert(
       createCall.includes('127.0.0.1::9223')
       && createCall.some(value => String(value).endsWith(':/opt/farming/chromium:ro'))
+      && createCall.includes(`${fake.driverDirectory}:/opt/farming/cua-driver:ro`)
     );
 
     const browserExecutable = path.join(
@@ -1593,6 +1642,7 @@ async function run() {
       isEnabled: () => true,
       getSettings: () => settings,
       dockerRunner: restartFake.run,
+      driverRuntime: fakeDriverRuntime(restartFake),
     });
     beforeRestart.store.init();
     const persistedRunning = beforeRestart.create({
@@ -1608,6 +1658,7 @@ async function run() {
       isEnabled: () => true,
       getSettings: () => settings,
       dockerRunner: restartFake.run,
+      driverRuntime: fakeDriverRuntime(restartFake),
     });
     await afterRestart.init();
     const recoveredMissing = afterRestart.privateResource(persistedRunning.id);
@@ -1634,6 +1685,7 @@ async function run() {
       isEnabled: () => true,
       getSettings: () => settings,
       dockerRunner: mismatchedMissingFake.run,
+      driverRuntime: fakeDriverRuntime(mismatchedMissingFake),
     });
     beforeMismatchedMissing.store.init();
     const mismatchedMissing = beforeMismatchedMissing.create({
@@ -1650,6 +1702,7 @@ async function run() {
       isEnabled: () => true,
       getSettings: () => settings,
       dockerRunner: mismatchedMissingFake.run,
+      driverRuntime: fakeDriverRuntime(mismatchedMissingFake),
     });
     await afterMismatchedMissing.init();
     const rejectedMissing = afterMismatchedMissing.privateResource(mismatchedMissing.id);

@@ -78,7 +78,8 @@ export function selectBrowserScreen(files) {
     if (['tests/e2e/project-subdirectory-scope.spec.ts', 'tests/e2e/transcript-file-links.spec.ts'].includes(filename)) select(['identity-files']);
     if (['shared/browser-protocol.ts', 'shared/browser-protocol.js', 'frontend/agent-state-bridge.js',
       'tests/e2e/crt-agent-state-protocol.spec.ts'].includes(filename)) select(['wire-state']);
-    if (['extensions/computer/backend/computer-resource-manager.cts', 'tests/e2e/computer-resources.spec.ts'].includes(filename)) select(['computer-resource']);
+    if (/^extensions\/computer\/(backend\/(computer-(?:resource-manager|constants|driver-runtime)\.cts|cua-tools\.json|isolated-browser-provider\.cts)|bin\/farming-computer)$/.test(filename)
+      || filename === 'tests/e2e/computer-resources.spec.ts') select(['computer-resource']);
     if (/^extensions\/(browser\/frontend\/(BrowserSidebarPortals\.tsx|browser\.css)|computer\/frontend\/(ComputerSection\.tsx|computer\.css))$|^tests\/e2e\/(browser-resources|computer-extension-visibility|resource-agent-activity-side-panel|resource-surface-hierarchy)\.spec\.ts$/.test(filename)) select(['computer-resource', 'sidebar']);
     if (['src/components/code/BrowserTabStatus.tsx', 'src/components/code/browser-tab-status.ts',
       'tests/e2e/browser-tab-status.spec.ts', 'index.html'].includes(filename)) select(['ui-boundaries']);

@@ -20,6 +20,7 @@ import { isSameOrDescendantPath } from '../../../backend/path-containment.cjs';
 import { AsyncCache } from '../../../backend/async-cache.cjs';
 import { COMPUTER_CONTAINER_CPUS, COMPUTER_CONTAINER_MEMORY, COMPUTER_CONTAINER_PIDS, COMPUTER_CONTAINER_SHM_SIZE, COMPUTER_DRIVER_BIN, COMPUTER_DRIVER_VERSION, COMPUTER_IMAGE, COMPUTER_IMAGE_INDEX_DIGEST, COMPUTER_TOOL_REQUEST_TIMEOUT_MS, COMPUTER_USER } from './computer-constants.cjs';
 import { ComputerResourceStore, publicResource } from './computer-resource-store.cjs';
+import { prepareComputerDriverRuntime, verifyComputerDriverRuntime, type ComputerDriverRuntime } from './computer-driver-runtime.cjs';
 
 const execFileAsync = promisify(execFile);
 const INACTIVE_AGENT_STATUSES = new Set(['dead', 'error', 'exited', 'stopped']);
@@ -78,7 +79,13 @@ const WINDOW_ONLY_CURSORLESS_TOOLS = new Set([
   'mouse_drag',
   'right_click',
   'set_value',
+  'verify_state',
+  'set_window_frame',
+  'invoke_menu',
+  'get_accessibility_tree',
+  'health_report',
 ]);
+const UNSUPPORTED_COMPOSITE_TOOLS = new Set(['run_steps', 'run_script']);
 const DRIVER_CALL_TIMEOUT_MS = 45_000;
 const SESSION_REFRESH_TIMEOUT_MS = 5_000;
 const SCREENSHOT_CLEANUP_GRACE_MS = 1_000;
@@ -96,6 +103,7 @@ const CAPABILITY_NAV_CACHE_MS = 30_000;
 const UNCERTAIN_RECONCILE_TIMEOUT_MS = 15_000;
 const COMPUTER_BROWSER_CDP_PORT = '9223/tcp';
 const COMPUTER_BROWSER_MOUNT = '/opt/farming/chromium';
+const COMPUTER_DRIVER_MOUNT = '/opt/farming/cua-driver';
 const COMPUTER_BROWSER_RELAY_SCRIPT = [
   'import select,socket,threading',
   'MAX_CLIENTS=32',
@@ -171,6 +179,10 @@ interface ComputerManagerOptions {
   uncertainReconcileBudgetMs?: number;
   capabilityNavCacheMs?: number;
   capabilityCacheNow?: () => number;
+  driverRuntime?: {
+    prepare(root: string, architecture: string): Promise<ComputerDriverRuntime>;
+    verify(root: string, architecture: string): Promise<ComputerDriverRuntime | null>;
+  };
 }
 
 interface AgentLifecycleState {
@@ -391,6 +403,7 @@ class ComputerResourceManager extends EventEmitter {
   readonly capabilityCache: AsyncCache<Record<string, unknown>>;
   readonly capabilityNavCacheMs: number;
   readonly uncertainReconcileBudgetMs: number;
+  readonly driverRuntime: NonNullable<ComputerManagerOptions['driverRuntime']>;
   preparePromise: Promise<unknown> | null = null;
 
   constructor(options: ComputerManagerOptions) {
@@ -398,6 +411,10 @@ class ComputerResourceManager extends EventEmitter {
     this.configDir = canonicalConfigDir(options.configDir);
     this.isEnabled = options.isEnabled || (() => false);
     this.getSettings = options.getSettings || (() => ({}));
+    this.driverRuntime = options.driverRuntime || {
+      prepare: prepareComputerDriverRuntime,
+      verify: verifyComputerDriverRuntime,
+    };
     this.store = new ComputerResourceStore(this.configDir);
     this.configFingerprint = configInstanceFingerprint(this.configDir);
     this.legacyConfigFingerprints = new Set([
@@ -749,12 +766,16 @@ class ComputerResourceManager extends EventEmitter {
     const image = exactImageRef(settings.computerImage);
     let dockerAvailable = false;
     let imageReady = false;
+    let desktopImageReady = false;
+    let driverReady = false;
     let error = '';
     try {
       await this.docker(['version', '--format', '{{.Server.Version}}'], { timeoutMs: 8_000 });
       dockerAvailable = true;
-      await this.docker(['image', 'inspect', image, '--format', '{{.Id}}'], { timeoutMs: 8_000 });
-      imageReady = true;
+      const architecture = await this.desktopArchitecture(image);
+      desktopImageReady = true;
+      driverReady = Boolean(await this.driverRuntime.verify(this.driverRuntimeRoot(), architecture));
+      imageReady = driverReady;
     } catch (caught) {
       const failure = caught as NodeJS.ErrnoException & { stderr?: string; killed?: boolean };
       const detail = String(failure.stderr || failure.message || caught);
@@ -767,11 +788,12 @@ class ComputerResourceManager extends EventEmitter {
         error = failure.code === 'ENOENT' ? 'Docker is not installed.'
           : /permission denied|access denied/i.test(detail) ? 'Cannot access Docker. Check Docker permissions.'
             : failure.killed ? 'Docker did not respond in time. Check the Docker service and try again.'
-              : dockerAvailable ? 'Could not check the Docker image. Check the Docker service and try again.'
+              : desktopImageReady ? 'The Computer Driver runtime failed verification. Prepare a clean Computer runtime.'
+                : dockerAvailable ? 'Could not check the Docker image. Check the Docker service and try again.'
                 : 'Docker is unavailable. Start the Docker service and try again.';
       }
     }
-    return { dockerAvailable, imageReady, image, error };
+    return { dockerAvailable, imageReady, desktopImageReady, driverReady, image, error };
   }
 
   prepare(): Promise<unknown> {
@@ -779,6 +801,8 @@ class ComputerResourceManager extends EventEmitter {
     this.preparePromise = (async () => {
       await this.docker(['version', '--format', '{{.Server.Version}}'], { timeoutMs: 8_000 });
       await this.docker(['pull', this.imageRef()], { timeoutMs: 20 * 60_000, maxBuffer: 64 * 1024 * 1024 });
+      const architecture = await this.desktopArchitecture(this.imageRef());
+      const runtime = await this.driverRuntime.prepare(this.driverRuntimeRoot(), architecture);
       const probeName = `farming-computer-probe-${this.configFingerprint}-${crypto.randomBytes(3).toString('hex')}`;
       const args = [
         'run',
@@ -787,6 +811,7 @@ class ComputerResourceManager extends EventEmitter {
         '--label', 'farming.dev/kind=computer-probe',
         '--label', `farming.dev/config=${this.configFingerprint}`,
         ...(this.compatibilityMode() ? ['--security-opt', 'seccomp=unconfined'] : []),
+        '-v', `${runtime.directory}:${COMPUTER_DRIVER_MOUNT}:ro`,
         '--entrypoint', '/bin/sh',
         this.imageRef(),
         '-lc',
@@ -794,7 +819,7 @@ class ComputerResourceManager extends EventEmitter {
       ];
       try {
         const result = await this.docker(args, { timeoutMs: 60_000 });
-        if (!result.stdout.includes(COMPUTER_DRIVER_VERSION)) {
+        if (result.stdout.trim() !== `cua-driver ${COMPUTER_DRIVER_VERSION}`) {
           throw computerError(
             `Computer image contains an unexpected Cua Driver version: ${result.stdout.trim()}`,
             409,
@@ -829,7 +854,11 @@ class ComputerResourceManager extends EventEmitter {
     return this.enqueue(id, async () => {
       this.assertTransitionAdmissionOpen(id);
       let resource = this.privateResource(id);
-      if (resource.status === 'running') return publicResource(resource, this.store.revision);
+      if (resource.status === 'running') {
+        const runtime = await this.requireDriverRuntime();
+        this.assertDriverRuntimeMount(await this.inspectOwnedContainer(resource), runtime);
+        return publicResource(resource, this.store.revision);
+      }
       if (resource.needsObserve && resource.status === 'failed') {
         // An uncertain start outcome stays a pure reconciliation: observe the
         // authoritative container state only, never re-issue docker
@@ -839,6 +868,7 @@ class ComputerResourceManager extends EventEmitter {
           new Error('the previous start outcome is still uncertain'),
         );
       }
+      const runtime = await this.requireDriverRuntime();
       const generation = resource.generation + 1;
       const password = resource.vncPassword || randomPassword();
       const containerName = resource.containerName || this.containerName(resource);
@@ -860,6 +890,7 @@ class ComputerResourceManager extends EventEmitter {
         if (containerId) {
           try {
             preInspect = await this.inspectOwnedContainer(resource);
+            this.assertDriverRuntimeMount(preInspect, runtime);
           } catch (caught) {
             if (!isMissingDockerContainer(caught, containerId)) throw caught;
             // The recorded container is authoritatively gone. Drop the stale
@@ -898,6 +929,7 @@ class ComputerResourceManager extends EventEmitter {
             '-p', '127.0.0.1::6901',
             '-p', '127.0.0.1::9223',
             '-v', `${this.browserCacheRoot()}:${COMPUTER_BROWSER_MOUNT}:ro`,
+            '-v', `${runtime.directory}:${COMPUTER_DRIVER_MOUNT}:ro`,
             '-e', `VNC_PW=${password}`,
             ...(this.compatibilityMode() ? ['--security-opt', 'seccomp=unconfined'] : []),
             this.imageRef(),
@@ -1107,6 +1139,9 @@ class ComputerResourceManager extends EventEmitter {
     this.requireEnabled();
     if (!SUPPORTED_UPSTREAM_TOOLS.has(tool)) {
       throw computerError(`Computer tool is not supported: ${tool}`, 400, 'COMPUTER_TOOL_NOT_SUPPORTED');
+    }
+    if (UNSUPPORTED_COMPOSITE_TOOLS.has(tool)) {
+      throw computerError('Computer composite execution is not supported. Use individually observed Computer actions.', 400, 'COMPUTER_COMPOSITE_NOT_SUPPORTED', { actionStarted: false });
     }
     const resource = this.privateResource(id);
     if (this.isStopping(id)) {
@@ -1360,6 +1395,38 @@ class ComputerResourceManager extends EventEmitter {
     const root = storageLayout.managedChromiumRootDir(this.configDir);
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
     return root;
+  }
+
+  private driverRuntimeRoot(): string {
+    return storageLayout.managedComputerDriverRootDir(this.configDir);
+  }
+
+  private async desktopArchitecture(image: string): Promise<string> {
+    const result = await this.docker(['image', 'inspect', image, '--format', '{{.Architecture}}'], { timeoutMs: 8_000 });
+    const architecture = result.stdout.trim();
+    if (!['amd64', 'arm64'].includes(architecture)) {
+      throw computerError('The Computer desktop image has an unsupported architecture.', 409, 'COMPUTER_ARCHITECTURE_UNSUPPORTED');
+    }
+    return architecture;
+  }
+
+  private async requireDriverRuntime(): Promise<ComputerDriverRuntime> {
+    const architecture = await this.desktopArchitecture(this.imageRef());
+    const runtime = await this.driverRuntime.verify(this.driverRuntimeRoot(), architecture);
+    if (!runtime) {
+      throw computerError('Prepare the Computer runtime before starting a Desktop.', 409, 'COMPUTER_DRIVER_NOT_PREPARED');
+    }
+    return runtime;
+  }
+
+  private assertDriverRuntimeMount(inspect: Record<string, unknown>, runtime: ComputerDriverRuntime): void {
+    const mounts = Array.isArray(inspect.Mounts) ? inspect.Mounts : [];
+    if (!mounts.some(mount => {
+      const binding = recordValue(mount);
+      return binding.Destination === COMPUTER_DRIVER_MOUNT && binding.Source === runtime.directory && binding.RW === false;
+    })) {
+      throw computerError('This Desktop uses an older Computer runtime. Close its Browser and recreate the Desktop.', 409, 'COMPUTER_DRIVER_MOUNT_MISMATCH');
+    }
   }
 
   private hasBrowserRuntimeWiring(inspect: Record<string, unknown>): boolean {
@@ -1718,10 +1785,12 @@ class ComputerResourceManager extends EventEmitter {
   }
 
   private async ensureDriver(
-    resource: { containerId: string; workspace: string },
+    resource: { id: string; ownerAgentId: string; containerId: string; workspace: string },
     sessionId: string,
     timeoutMs = START_TIMEOUT_MS,
   ): Promise<void> {
+    const runtime = await this.requireDriverRuntime();
+    this.assertDriverRuntimeMount(await this.inspectOwnedContainer(resource), runtime);
     await this.docker([
       'exec', '-u', COMPUTER_USER,
       '-e', 'HOME=/home/cua',
@@ -1746,7 +1815,7 @@ class ComputerResourceManager extends EventEmitter {
           resource.containerId,
           COMPUTER_DRIVER_BIN, '--version',
         ], { timeoutMs: 5_000 });
-        if (!version.stdout.includes(COMPUTER_DRIVER_VERSION)) {
+        if (version.stdout.trim() !== `cua-driver ${COMPUTER_DRIVER_VERSION}`) {
           throw new Error(`Expected Cua Driver ${COMPUTER_DRIVER_VERSION}, got ${version.stdout.trim()}`);
         }
         await this.refreshDriverSession(resource, sessionId);
@@ -1954,7 +2023,11 @@ class ComputerResourceManager extends EventEmitter {
     if (!Object.prototype.hasOwnProperty.call(properties, 'session')) return false;
     if ((descriptor?.inputSchema?.required || []).includes('session')) return true;
     if (WINDOW_ONLY_CURSORLESS_TOOLS.has(tool)) return false;
-    if (WINDOW_SCOPED_TOOLS.has(tool)) return input.scope === 'desktop';
+    if (WINDOW_SCOPED_TOOLS.has(tool)) {
+      const target = recordValue(input.target);
+      if (target.kind === 'window') return false;
+      return target.kind === 'desktop' || input.scope === 'desktop';
+    }
     return true;
   }
 
