@@ -272,6 +272,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-computer-driver-runtime.ts'],
   },
   {
+    name: 'First-run Browser and Computer prerequisite classification',
+    args: ['--import', 'tsx', 'backend/tests/test-installation-first-run.ts'],
+  },
+  {
     name: 'Computer Driver raw manifest provenance and safety metadata',
     args: ['--test', 'scripts/test-generate-computer-tool-manifest.mjs'],
   },

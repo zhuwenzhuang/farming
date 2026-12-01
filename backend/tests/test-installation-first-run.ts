@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { COMPUTER_DRIVER_VERSION } from '../../extensions/computer/backend/computer-constants.cjs';
+import type { ComputerDriverRuntime } from '../../extensions/computer/backend/computer-driver-runtime.cjs';
 import { ComputerResourceManager } from '../../extensions/computer/backend/computer-resource-manager.cjs';
 import { IsolatedBrowserProvider } from '../../extensions/computer/backend/isolated-browser-provider.cjs';
 
@@ -53,19 +55,35 @@ assert.equal(restarted.getSettings().language, ${JSON.stringify(expected === 'en
   });
 }
 
-test('Docker image absence is installable state; permissions, timeout and unknown failures stay explicit', async () => {
+test('Docker image and Driver absence are installable states; permissions, timeout and corruption stay explicit', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-image-probe-'));
-  let failure: 'missing' | 'permission' | 'timeout' | 'unknown' | 'ready' = 'missing';
+  let failure: 'missing' | 'permission' | 'timeout' | 'unknown' | 'driver-missing' | 'driver-corrupt' | 'ready' = 'missing';
+  async function verifiedDriver(root: string): Promise<ComputerDriverRuntime | null> {
+    if (failure === 'driver-missing') return null;
+    if (failure === 'driver-corrupt') throw new Error('Computer Driver runtime bytes do not match the pinned artifact');
+    const runtimeDirectory = path.join(root, COMPUTER_DRIVER_VERSION, 'linux-x64');
+    return { directory: runtimeDirectory, executable: path.join(runtimeDirectory, 'cua-driver'), architecture: 'amd64',
+      platformKey: 'linux-x64', version: COMPUTER_DRIVER_VERSION, sha256: 'b'.repeat(64), archiveSha256: 'c'.repeat(64) };
+  }
   const manager = new ComputerResourceManager({
     configDir: directory,
+    driverRuntime: {
+      verify: verifiedDriver,
+      prepare: async root => {
+        const runtime = await verifiedDriver(root);
+        if (!runtime) throw new Error('Computer Driver runtime is missing');
+        return runtime;
+      },
+    },
     dockerRunner: async args => {
-      if (args[0] === 'image' && failure !== 'ready') {
+      if (args[0] === 'image' && ['missing', 'permission', 'timeout', 'unknown'].includes(failure)) {
         const stderr = failure === 'missing' ? `Error response from daemon: No such image: ${args[2]}`
           : failure === 'permission' ? 'permission denied while connecting to Docker' : 'unexpected transport failure';
         throw Object.assign(new Error(`Command failed: docker image inspect ${args[2]}\n${stderr}`), {
           stderr, killed: failure === 'timeout',
         });
       }
+      if (args[0] === 'image' && args.includes('{{.Architecture}}')) return { stdout: 'amd64', stderr: '' };
       return { stdout: 'fixture', stderr: '' };
     },
   });
@@ -74,17 +92,18 @@ test('Docker image absence is installable state; permissions, timeout and unknow
     chromiumInstaller: { browserOption: () => null, install: async () => {}, status: () => ({ state: 'ready' }) },
   });
   try {
-    for (const state of ['missing', 'permission', 'timeout', 'unknown', 'ready'] as const) {
+    for (const state of ['missing', 'permission', 'timeout', 'unknown', 'driver-missing', 'driver-corrupt', 'ready'] as const) {
       failure = state;
       const result = await browser.capability();
       assert.equal(result.dockerAvailable, true);
       assert.equal(result.imageReady, state === 'ready');
       assert.equal(result.available, state === 'ready');
-      assert.equal(Boolean(result.error), !['missing', 'ready'].includes(state));
+      assert.equal(Boolean(result.error), !['missing', 'driver-missing', 'ready'].includes(state));
       assert(!String(result.error).includes('sha256:'), String(result.error));
       assert(!String(result.error).includes('Command failed:'), String(result.error));
       if (state === 'permission') assert.match(String(result.error), /permissions/);
       if (state === 'timeout') assert.match(String(result.error), /time/);
+      if (state === 'driver-corrupt') assert.match(String(result.error), /failed verification.*Prepare a clean Computer runtime/);
     }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
