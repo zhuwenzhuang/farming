@@ -168,6 +168,54 @@ function hasSessionScenario(sessionId, scenario) {
   return Boolean(marker && fs.existsSync(marker));
 }
 
+interface CompletedPermissionTurn {
+  prompt: string;
+  reply: string;
+  userMessageId: string;
+  answerMessageId: string;
+}
+
+function permissionHistoryEnabled() {
+  return fs.existsSync(path.join(process.cwd(), '.fake-acp-permission-history'));
+}
+
+function completedPermissionTurn(value: unknown): value is CompletedPermissionTurn {
+  return Boolean(value && typeof value === 'object'
+    && 'prompt' in value && typeof value.prompt === 'string'
+    && 'reply' in value && typeof value.reply === 'string'
+    && 'userMessageId' in value && typeof value.userMessageId === 'string'
+    && 'answerMessageId' in value && typeof value.answerMessageId === 'string');
+}
+
+async function readPermissionHistory(id: string): Promise<CompletedPermissionTurn[]> {
+  const marker = sessionScenarioMarker(id, 'permission-history.json');
+  if (!marker) throw new Error('Permission history fixture requires a Config directory and Session identity');
+  let contents: string;
+  try { contents = await fs.promises.readFile(marker, 'utf8'); }
+  catch (error: unknown) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return [];
+    throw error;
+  }
+  const history: unknown = JSON.parse(contents);
+  if (!history || typeof history !== 'object' || !('version' in history) || history.version !== 1
+    || !('sessionId' in history) || history.sessionId !== id || !('turns' in history)
+    || !Array.isArray(history.turns) || !history.turns.every(completedPermissionTurn)) {
+    throw new Error('Permission history fixture does not match its exact Session');
+  }
+  return history.turns;
+}
+
+async function writePermissionHistory(id: string, turns: CompletedPermissionTurn[]) {
+  const marker = sessionScenarioMarker(id, 'permission-history.json');
+  if (!marker) throw new Error('Permission history fixture requires a Config directory and Session identity');
+  const staging = `${marker}.${process.pid}.tmp`;
+  await fs.promises.mkdir(path.dirname(marker), { recursive: true });
+  try {
+    await fs.promises.writeFile(staging, JSON.stringify({ version: 1, sessionId: id, turns }), { flag: 'wx', mode: 0o600 });
+    await fs.promises.rename(staging, marker);
+  } finally { await fs.promises.rm(staging, { force: true }); }
+}
+
 function sessionConfigState(id: string): SessionConfigState {
   const key = String(id || sessionId);
   let state = sessionConfigStates.get(key);
@@ -337,6 +385,22 @@ class FakeAgent {
     if (failOnceFile && !fs.existsSync(failOnceFile)) {
       fs.writeFileSync(failOnceFile, sessionId);
       throw new Error('Fake transient session/load failure');
+    }
+    if (permissionHistoryEnabled()) {
+      const turns = await readPermissionHistory(sessionId);
+      if (turns.length) {
+        for (const turn of turns) {
+          await client.notify('session/update', { sessionId, update: {
+            sessionUpdate: 'user_message_chunk', messageId: turn.userMessageId,
+            content: { type: 'text', text: turn.prompt },
+          } });
+          await client.notify('session/update', { sessionId, update: {
+            sessionUpdate: 'agent_message_chunk', messageId: turn.answerMessageId,
+            content: { type: 'text', text: turn.reply },
+          } });
+        }
+        return { configOptions: sessionConfigOptions(sessionId) };
+      }
     }
     if (sessionId === initialSessionId || hasSessionScenario(sessionId, 'rich-timeline')) {
       const replay = [
@@ -3315,6 +3379,8 @@ class FakeAgent {
       });
       throw new Error('stream disconnected before completion: request to http://example.invalid/v1/responses failed');
     }
+    const permissionTurns = permissionHistoryEnabled() ? await readPermissionHistory(params.sessionId) : null;
+    const answerMessageId = permissionTurns ? `permission-history-answer-${permissionTurns.length + 1}` : 'answer-1';
     const permission = await client.request('session/request_permission', {
       sessionId: params.sessionId,
       toolCall: { toolCallId: 'tool-1', title: 'Run fake command', kind: 'execute' },
@@ -3346,10 +3412,14 @@ class FakeAgent {
       sessionId: params.sessionId,
       update: {
         sessionUpdate: 'agent_message_chunk',
-        messageId: 'answer-1',
+        messageId: answerMessageId,
         content: { type: 'text', text: 'ACP reply' },
       },
     });
+    if (permissionTurns) await writePermissionHistory(params.sessionId, [...permissionTurns, {
+      prompt: promptText, reply: 'ACP reply', userMessageId: `permission-history-user-${permissionTurns.length + 1}`,
+      answerMessageId,
+    }]);
     return { stopReason: 'end_turn' };
   }
 

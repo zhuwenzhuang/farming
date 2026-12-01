@@ -92,6 +92,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-acp-runtime.ts'],
   },
   {
+    name: 'completed permission fixture history survives exact-session process replacement',
+    args: ['--import', 'tsx', 'backend/tests/test-acp-fixture-permission-history.ts'],
+  },
+  {
     name: 'cold Codex ACP patch-package installation',
     managedUpgrade: true,
     args: ['--import', 'tsx', '--test', 'tests/codex-acp-cold-install.test.ts'],
