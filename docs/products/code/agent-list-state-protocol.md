@@ -453,6 +453,9 @@ main-page Session, including pinned rows.
 
 ## Sidebar Disclosure And Reordering
 
+Users create subagents from Chat with `/side` or the text-selection action
+“Ask in subagent”. Sidebar rows open existing subagents.
+
 Each Agent row has at most one visibility control for its nested Resources and
 subagents, including native related Sessions. Core owns one browser-local
 expanded state per Agent; the row action and context menu change it together.

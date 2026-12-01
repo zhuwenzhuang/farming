@@ -140,6 +140,7 @@ order must not decide which design wins.
   roles must have stable hierarchy. Auxiliary actions must not accidentally
   outrank their labels through font inheritance or unrelated emphasis.
 - The same action uses the same glyph, optical size and stroke/fill treatment.
+  Chat and Markdown preview use the horizontal arrows to toggle reading width.
   Do not substitute text dots, emoji, Unicode crosses or a private SVG for an
   existing shared action icon. Icon drawing size and hit-area size are separate
   decisions. Provider/file identity and semantic-status artwork retain the

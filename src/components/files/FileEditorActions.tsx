@@ -5,10 +5,10 @@ import type { WorkspaceEditorActionState } from '@/lib/workspace-editor-model'
 import {
   ChatBubblesGlyph,
   ErrorGlyph,
+  HorizontalExpandGlyph,
   MoreHorizontalGlyph,
   RefreshGlyph,
   RevealInExplorerGlyph,
-  ScreenFullGlyph,
   ShareGlyph,
 } from '@/components/IconGlyphs'
 import type { CodeCopy } from '../code/copy'
@@ -285,7 +285,7 @@ export function FileEditorActions({
           aria-label={wideLayoutLabel}
           title={wideLayoutLabel}
         >
-          <ScreenFullGlyph className="code-file-editor-action-svg" />
+          <HorizontalExpandGlyph className="code-file-editor-action-svg" />
         </button>
       )}
       {showWordWrap && (
@@ -418,7 +418,7 @@ export function FileEditorActions({
               disabled={openFile.saving}
               onClick={() => runMoreAction(onToggleMarkdownWideLayout)}
             >
-              <ScreenFullGlyph aria-hidden="true" />
+              <HorizontalExpandGlyph />
               <span>{wideLayoutLabel}</span>
             </button>
           )}

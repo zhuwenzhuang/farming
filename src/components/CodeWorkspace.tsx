@@ -6034,7 +6034,6 @@ export function CodeWorkspace({
         onOpenProjectMenu={openProjectContextMenu}
         onReorderProject={reorderSidebarProject}
         onOpenAgent={openTerminalFromSidebar}
-        onOpenSubagent={readOnly ? undefined : openSubagent}
         onUpdateAgentFlags={updateSidebarAgentFlags}
         onReorderAgent={reorderSidebarAgent}
         onOpenAgentMenu={openAgentContextMenu}

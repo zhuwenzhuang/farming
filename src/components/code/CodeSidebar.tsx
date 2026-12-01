@@ -56,7 +56,6 @@ import {
 } from '@/lib/workspace-files'
 import { appPath } from '@/lib/base-path'
 import { isAcpRuntime } from '@/lib/agent-runtime'
-import { canForkAgentConversation } from './capabilities'
 import { agentDisplayName, formatRelativeAge } from '@/lib/format'
 import { agentIconName, agentIconNameFromCommand, type AgentIconName } from '@/lib/agent-presentation'
 import { GLOBAL_WORKSPACE_FILES_AGENT_ID } from '@/lib/global-workspace-files'
@@ -280,7 +279,6 @@ interface CodeSidebarProps {
   onOpenProjectMenu: (event: ContextMenuTriggerEvent, projectId: string, protectedAgentIds?: readonly string[]) => void
   onReorderProject: (workspace: string, beforeWorkspace: string, afterWorkspace: string) => void
   onOpenAgent: (agentId: string) => void
-  onOpenSubagent?: (agentId: string) => void
   onUpdateAgentFlags: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>>) => void
   onReorderAgent: (agentId: string, beforeAgentId: string, afterAgentId: string) => void
   onOpenAgentMenu: (event: ContextMenuTriggerEvent, agentId: string, relatedVisibility?: RelatedRowsVisibility) => void
@@ -376,7 +374,6 @@ export const CodeSidebar = memo(function CodeSidebar({
   onOpenProjectMenu,
   onReorderProject,
   onOpenAgent,
-  onOpenSubagent,
   onUpdateAgentFlags,
   onReorderAgent,
   onOpenAgentMenu,
@@ -743,7 +740,6 @@ export const CodeSidebar = memo(function CodeSidebar({
       activeId: activeTerminalId,
       selected: relatedSession,
       onOpen: onOpenRelatedSession,
-      onOpenSubagent,
     }}>
     <aside
       ref={navigationDialogRef}
@@ -3004,7 +3000,6 @@ const RelatedSidebarRows = createContext<{
   activeId: string | null
   selected?: RelatedSessionTarget | null
   onOpen?: (target: RelatedSessionTarget) => void
-  onOpenSubagent?: (agentId: string) => void
 }>({ agents: [], activeId: null })
 
 function AgentRow({
@@ -3101,13 +3096,6 @@ function AgentRow({
   const providerIcon = childSessionId ? null : liveAgent
     ? previewAgentIconNameForAgent(liveAgent)
     : agentIconName(session?.provider)
-  const canOpenSubagent = Boolean(
-    liveAgent
-    && !liveAgent.subagentParentSessionKey
-    && isAcpRuntime(liveAgent)
-    && canForkAgentConversation(liveAgent)
-    && relatedRows.onOpenSubagent,
-  )
   const relatedCollapsed = !expanded
   const relatedVisibility: RelatedRowsVisibility | undefined = liveAgent && (hasRelatedRows || hasResources) ? {
     collapsed: relatedCollapsed,
@@ -3141,11 +3129,6 @@ function AgentRow({
     event.stopPropagation()
     if (!liveAgent) return
     onUpdateAgentFlags?.(liveAgent, { followUp: liveAgent.followUp !== true })
-  }
-  const openSubagent = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    event.preventDefault()
-    event.stopPropagation()
-    if (liveAgent) relatedRows.onOpenSubagent?.(liveAgent.id)
   }
   const archiveAgent = (event: ReactMouseEvent<HTMLButtonElement>) => {
     event.preventDefault()
@@ -3331,18 +3314,6 @@ function AgentRow({
                 }}
               >
                 {relatedCollapsed ? <VisibilityGlyph /> : <VisibilityOffGlyph />}
-              </button>
-            )}
-            {canOpenSubagent && (
-              <button
-                type="button"
-                className="code-agent-row-action subagent"
-                data-testid="code-agent-row-subagent"
-                aria-label={copy.subagent}
-                title={copy.subagent}
-                onClick={openSubagent}
-              >
-                <ProjectNewAgentIcon />
               </button>
             )}
             {agent && (

@@ -158,7 +158,7 @@ test('renders Markdown files by default and keeps preview, source, and split con
   await expect(wideLayout).toHaveAttribute('aria-pressed', 'false')
   await expect(wideLayout).toHaveAttribute('aria-label', 'Use wide Markdown layout')
   await expect(wideLayout).toHaveAttribute('title', 'Use wide Markdown layout')
-  await expect(wideLayout.locator('svg')).toHaveAttribute('viewBox', '0 0 16 16')
+  await expect(wideLayout.locator('svg')).toHaveAttribute('viewBox', '0 0 24 24')
   const actionOrder = await actions.locator('.code-file-editor-action').evaluateAll(elements => (
     elements.map(element => element.className)
   ))
