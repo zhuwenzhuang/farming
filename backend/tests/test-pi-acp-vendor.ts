@@ -18,6 +18,13 @@ interface RpcMessage {
   };
 }
 
+interface NativeTurnEvent {
+  sequence: number;
+  turnId: string;
+  status: string;
+  error?: string;
+}
+
 async function stopChild(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   child.kill('SIGTERM');
@@ -78,6 +85,19 @@ const writeSplit = (value, splitAt) => {
     setImmediate(() => process.stdout.write(value.subarray(splitAt), resolve));
   }));
 };
+const emit = event => write(JSON.stringify(event) + '\\n');
+const delivered = new Set();
+if (process.argv.includes('--mode')) fs.watch(process.cwd(), (_event, name) => {
+  if (!/^wake-\\d+\\.json$/.test(name || '') || delivered.has(name)) return;
+  delivered.add(name);
+  for (const event of JSON.parse(fs.readFileSync(name, 'utf8'))) {
+    if (event.type === 'fixture_exit') {
+      void output.then(() => process.exit(19));
+      return;
+    }
+    emit(event);
+  }
+});
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const request = JSON.parse(line);
   let data = {};
@@ -101,7 +121,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   write(JSON.stringify({
     type: 'response', id: request.id, command: request.type, success: true, data,
   }) + '\\n');
-  if (request.type === 'prompt' && request.message === 'steer-turn') {
+  if (request.type === 'abort') {
+    fs.appendFileSync('abort.log', 'abort\\n');
+    emit({ type: 'agent_end', willRetry: false });
+    emit({ type: 'agent_settled', aborted: true });
+    emit({ type: 'agent_settled', aborted: true });
+  } else if (request.type === 'prompt' && request.message === 'steer-turn') {
     write(JSON.stringify({ type: 'agent_start' }) + '\\n');
     write(JSON.stringify({
       type: 'message_update',
@@ -304,13 +329,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       prompt: [{ type: 'text', text: 'usage smoke' }],
     });
     assert.strictEqual(prompted.error, undefined);
-    const wakeEvents = () => updates.map(update => (update._meta as { farmingTurn?: { status: string; turnId: string } })?.farmingTurn)
+    const wakeEvents = () => updates.map(update => (update._meta as { farmingTurn?: NativeTurnEvent })?.farmingTurn)
       .filter(event => event !== undefined);
-    const wakeDeadline = Date.now() + 5000;
-    while (!wakeEvents().some(event => event.status === 'completed')) {
-      assert(Date.now() < wakeDeadline, 'Pi autonomous execution must close the native turn');
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    const waitFor = async (observed: () => boolean, label: string) => {
+      const deadline = Date.now() + 5_000;
+      while (!observed()) {
+        assert(Date.now() < deadline, `Timed out waiting for ${label}: ${JSON.stringify(wakeEvents())}\n${stderr}`);
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    };
+    await waitFor(() => wakeEvents().some(event => event.status === 'completed'), 'the autonomous turn to complete');
     assert.deepEqual(wakeEvents().map(event => event.status), ['started', 'completed']);
     assert.equal(wakeEvents()[0].turnId, wakeEvents()[1].turnId);
     const expectedPiText = '分割中文\u2028仍是同一条\u2029结束';
@@ -336,6 +364,58 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       },
       'Pi Chat must publish its live context window and session cost after each settled turn',
     );
+
+    let wakeCommand = 0;
+    const sendNative = (...events: Array<Record<string, unknown>>) => {
+      const file = path.join(root, `wake-${++wakeCommand}.json`);
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify(events));
+      fs.renameSync(`${file}.tmp`, file);
+    };
+    const startWake = { type: 'agent_start' };
+    const settleWake = { type: 'agent_settled' };
+    const nativeRetry = {
+      type: 'auto_retry_start', attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: 'Wake stream interrupted',
+    };
+    const nativeRetryStart = [startWake, {
+      type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'Wake stream interrupted' },
+    }, { type: 'agent_end', willRetry: true }, nativeRetry];
+
+    sendNative(startWake);
+    await waitFor(() => wakeEvents().length >= 3, 'autonomous Stop target to start');
+    child.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'pi-farming-smoke' } })}\n`);
+    await waitFor(() => wakeEvents().length >= 4, 'Pi to acknowledge autonomous Stop with its terminal event');
+    assert.deepStrictEqual(wakeEvents().slice(2).map(event => event.status), ['started', 'cancelled']);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'abort.log'), 'utf8'), 'abort\n');
+
+    let updateStart = updates.length;
+    sendNative(...nativeRetryStart);
+    await waitFor(() => updates.slice(updateStart).some(update => (update.content as Record<string, unknown>)?.text === 'Retrying (attempt 1/3, waiting 1s)...'), 'retry feedback for the autonomous turn');
+    assert.deepStrictEqual(wakeEvents().slice(4).map(event => event.status), ['started']);
+    sendNative(startWake, { type: 'auto_retry_end', attempt: 1, success: true }, {
+      type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Autonomous retry recovered.' },
+    }, { type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } }, { type: 'agent_end', willRetry: false }, settleWake, settleWake);
+    await waitFor(() => wakeEvents().length >= 6, 'one successful autonomous retry settlement');
+    assert.deepStrictEqual(wakeEvents().slice(4).map(event => event.status), ['started', 'completed']);
+
+    updateStart = updates.length;
+    sendNative(...nativeRetryStart, { type: 'auto_retry_end', success: false, attempt: 3, finalError: 'Wake retries exhausted' }, settleWake, settleWake);
+    await waitFor(() => wakeEvents().length >= 8, 'one failed autonomous retry settlement');
+    assert.deepStrictEqual(wakeEvents().slice(6).map(event => event.status), ['started', 'failed']);
+    assert.strictEqual(wakeEvents()[7]?.error, 'Wake retries exhausted');
+    assert(!updates.slice(updateStart).some(update => (update.content as Record<string, unknown>)?.text === 'Retry finished, resuming.'));
+
+    sendNative(startWake);
+    await waitFor(() => wakeEvents().length >= 9, 'autonomous execution before Pi subprocess exit');
+    sendNative({ type: 'fixture_exit' });
+    await waitFor(() => wakeEvents().length >= 10, 'one failed autonomous settlement after Pi subprocess exit');
+    assert.deepStrictEqual(wakeEvents().slice(8).map(event => event.status), ['started', 'failed']);
+    assert.match(wakeEvents()[9]?.error || '', /pi process exited \(code=19,/i);
+    const events = wakeEvents();
+    assert.deepStrictEqual(events.map(event => event.sequence), events.map((_, index) => index + 1));
+    for (let index = 0; index < events.length; index += 2) {
+      assert.equal(events[index].turnId, events[index + 1].turnId);
+      assert.equal(events.filter(event => event.turnId === events[index].turnId).length, 2);
+    }
 
     const launch = JSON.parse(fs.readFileSync(launchLog, 'utf8')) as {
       argv: string[];

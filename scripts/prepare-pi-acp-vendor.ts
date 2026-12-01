@@ -9,7 +9,7 @@ const expectedVersion = '0.0.35';
 const expectedSdkVersion = '0.26.0';
 const expectedZodVersion = '4.6.7';
 const expectedUpstreamSha256 = '4d5d0c8e992c3e7b86eede71acc004fe5838153598f44c946153a7db9d94ba2e';
-const expectedBundleSha256 = '8f15b29d068b520ca70c040a8202bb7c4db7444eb22bfd495c258d3506813a89';
+const expectedBundleSha256 = 'aafdd1ef08a66ec034ea58a8c2a7a34b66fe810b4d5bd8606da839010581e6cd';
 const packageRoot = path.dirname(require.resolve('pi-acp/package.json'));
 const packageJsonPath = path.join(packageRoot, 'package.json');
 const sourceEntry = path.join(packageRoot, 'dist', 'index.js');
@@ -129,6 +129,43 @@ function farmingPiPlugin(): esbuild.Plugin {
             '    child.on("exit", (code, signal) => {',
           ].join('\n'),
           'strict LF stream framing',
+        );
+        source = replaceExactly(
+          source,
+          [
+            '    child.on("exit", (code, signal) => {',
+            '      const err = new Error(`pi process exited (code=${code}, signal=${signal})`);',
+            '      for (const [, p] of this.pending) p.reject(err);',
+            '      this.pending.clear();',
+            '    });',
+            '    child.on("error", (err) => {',
+            '      for (const [, p] of this.pending) p.reject(err);',
+            '      this.pending.clear();',
+            '    });',
+            '  }',
+          ].join('\n'),
+          [
+            '    // Drain the provider\'s final events before classifying a lost turn.',
+            '    child.on("close", (code, signal) => {',
+            '      this.failProcess(new Error(`pi process exited (code=${code}, signal=${signal})`));',
+            '    });',
+            '    child.on("error", (error) => this.failProcess(error));',
+            '  }',
+            '  failProcess(error) {',
+            '    if (this.farmingProcessError) return;',
+            '    this.farmingProcessError = error;',
+            '    for (const pending of this.pending.values()) pending.reject(error);',
+            '    this.pending.clear();',
+            '    for (const handler of this.eventHandlers) handler({ type: "farming_process_exit", error: error.message });',
+            '  }',
+          ].join('\n'),
+          'Pi RPC process exit notification',
+        );
+        source = replaceExactly(
+          source,
+          '  request(cmd, opts) {\n    const id = crypto.randomUUID();',
+          '  request(cmd, opts) {\n    if (this.farmingProcessError) return Promise.reject(this.farmingProcessError);\n    const id = crypto.randomUUID();',
+          'Pi RPC closed-process request fence',
         );
         source = replaceExactly(
           source,
@@ -322,10 +359,25 @@ function farmingPiPlugin(): esbuild.Plugin {
             '    return { outcome: "injected" };',
             '  }',
             '  async cancel() {',
+            '    const turn = this.pendingTurn || this.farmingBackgroundTurnId;',
+            '    if (!turn || this.cancelRequested) return;',
             '    this.cancelRequested = true;',
             '    this.turnSteerable = false;',
           ].join('\n'),
           'Pi session steer method',
+        );
+        source = replaceExactly(
+          source,
+          '    await this.proc.abort();',
+          [
+            '    try {',
+            '      await this.proc.abort();',
+            '    } catch (error) {',
+            '      if ((this.pendingTurn || this.farmingBackgroundTurnId) === turn) this.cancelRequested = false;',
+            '      throw error;',
+            '    }',
+          ].join('\n'),
+          'Pi session abort rejection',
         );
         source = replaceExactly(
           source,
@@ -344,13 +396,28 @@ function farmingPiPlugin(): esbuild.Plugin {
             '      version: 1, sequence: this.farmingTurnSequence, turnId, status, error',
             '    } }});',
             '  }',
+            '  finishFarmingBackgroundTurn(status, error) {',
+            '    const turnId = this.farmingBackgroundTurnId;',
+            '    if (!turnId) return;',
+            '    this.farmingBackgroundTurnId = null;',
+            '    this.cancelRequested = false;',
+            '    this.lastTurnError = null;',
+            '    this.turnSteerable = false;',
+            '    this.inAgentLoop = false;',
+            '    this.emitFarmingTurn(turnId, status, error);',
+            '  }',
             '  async settleTurn() {',
-            '    await this.publishContextUsage();',
-            '    const turnError = !this.cancelRequested ? this.lastTurnError : null;',
             '    if (this.farmingBackgroundTurnId) {',
-            '      this.emitFarmingTurn(this.farmingBackgroundTurnId, this.cancelRequested ? "cancelled" : turnError ? "failed" : "completed", turnError);',
-            '      this.farmingBackgroundTurnId = null;',
+            '      const turnError = this.cancelRequested ? null : this.lastTurnError;',
+            '      this.finishFarmingBackgroundTurn(this.cancelRequested ? "cancelled" : turnError ? "failed" : "completed", turnError);',
+            '      await this.publishContextUsage();',
+            '      return;',
             '    }',
+            '    const prompt = this.pendingTurn;',
+            '    if (!prompt) return;',
+            '    await this.publishContextUsage();',
+            '    if (this.pendingTurn !== prompt) return;',
+            '    const turnError = !this.cancelRequested ? this.lastTurnError : null;',
             '    this.lastTurnError = null;',
             '    this.turnSteerable = false;',
             '    if (turnError) {',
@@ -458,9 +525,15 @@ function farmingPiPlugin(): esbuild.Plugin {
             '      }',
           ].join('\n'),
           [
+            '      case "farming_process_exit": {',
+            '        this.finishFarmingBackgroundTurn("failed", ev.error);',
+            '        break;',
+            '      }',
             '      case "agent_start": {',
             '        this.inAgentLoop = true;',
             '        if (!this.pendingTurn && !this.farmingBackgroundTurnId) {',
+            '          this.cancelRequested = false;',
+            '          this.lastTurnError = null;',
             '          this.farmingBackgroundTurnId = crypto.randomUUID();',
             '          this.emitFarmingTurn(this.farmingBackgroundTurnId, "started");',
             '        }',
