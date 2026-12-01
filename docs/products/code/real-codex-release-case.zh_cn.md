@@ -36,3 +36,10 @@ Model/Profile Change、Appearance Change 与重复 Window Resize。
 结果必须和精确 Release Revision 与 Environment 一起记录。通过只证明该 Revision、Browser、
 Codex Runtime 与 Model Catalog。真实 Capability 变化时，应有意识地修改这一条 Case，并审阅
 新的成本与兼容边界；不得增加自动 Fallback Path。
+
+Coordinator 可以在 Case 开始前有意识地选择同一已登录账号的其他 Model，但必须同时提供
+`FARMING_RELEASE_CODEX_MODEL`、`FARMING_RELEASE_CODEX_EFFORT` 与
+`FARMING_RELEASE_CODEX_LAUNCH_MODEL`。Acceptance Receipt 必须记录用户授权、精确 Catalog
+Identity、账号与审阅后的 Model/Cost Boundary。不完整或无效 Profile 在发送 Prompt 前失败。
+Launch Model 必须不同，且只在第一次付费 Turn 前选择；每个付费 Turn 都通过 Provider Truth
+固定在预选 Primary Model 与 Effort。不得根据错误自动换 Model，也不得按 Catalog 顺序 Fallback。

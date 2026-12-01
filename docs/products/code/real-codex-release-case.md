@@ -42,3 +42,13 @@ Record the command result with the exact release revision and environment. A
 pass proves only that revision, browser, Codex runtime, and model catalog. If a
 required real capability changes, update this one case intentionally and review
 the new cost and compatibility boundary; do not add an automatic fallback path.
+
+A coordinator may deliberately preselect a different authenticated-account model
+before the case starts by supplying all three environment variables:
+`FARMING_RELEASE_CODEX_MODEL`, `FARMING_RELEASE_CODEX_EFFORT`, and
+`FARMING_RELEASE_CODEX_LAUNCH_MODEL`. Record the user's authorization, exact catalog
+identities, account, and reviewed model/cost boundary in the acceptance receipt.
+Partial or invalid profiles fail before prompting. The launch model must be
+distinct and is selected only before the first billed turn; every billed turn
+remains pinned to the chosen primary model and effort through provider truth.
+There is no error-driven model substitution or catalog-order fallback.

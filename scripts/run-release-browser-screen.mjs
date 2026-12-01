@@ -98,7 +98,7 @@ export function selectBrowserScreen(files) {
     if (['src/components/code/model.ts', 'src/components/code/ModelMatrixPicker.tsx', 'src/components/code/useCodexModelCatalog.ts', 'tests/e2e/model-matrix.spec.ts'].includes(filename)) select(['model-isolation']);
     // The separate live-provider composite remains mandatory for this case;
     // the early deterministic screen exercises its shared interaction owners.
-    if (filename === 'tests/e2e/internal/real-codex-release-case.spec.ts') select(['interaction', 'wire-state']);
+    if (['tests/e2e/internal/real-codex-release-case.spec.ts', 'tests/e2e/internal/release-model-profile.ts'].includes(filename)) select(['interaction', 'wire-state']);
     if (/^tests\/e2e\/(backend-connection-status|mermaid-module-recovery|background-chat-continuity)\.spec\.ts$/.test(filename)) select(['interaction']);
     if (['src/hooks/useInteractionLayer.ts', 'src/lib/interaction-history.ts', 'src/lib/interaction-layer.ts',
       'src/lib/terminal-session-interaction.ts', 'src/components/review/ReviewPage.tsx', 'src/lib/review/api.ts'].includes(filename)) select(['interaction', 'ui-boundaries']);

@@ -133,6 +133,12 @@ test('semantic transport changes select the actual LSP browser scenarios', () =>
   assert.deepEqual(plan.lanes.map(lane => lane.script), ['release:fast-screen:language-server']);
 });
 
+test('explicit live-release model profiles retain deterministic interaction and wire coverage', () => {
+  const plan = selectBrowserScreen(['tests/e2e/internal/release-model-profile.ts']);
+  assert.deepEqual(plan.unmapped, []);
+  assert.deepEqual(plan.lanes.map(lane => lane.name), ['interaction', 'wire-state']);
+});
+
 test('A2A plugin and attributed messages select the complete communication story', () => {
   const plan = selectBrowserScreen(['extensions/a2a/frontend/A2aPluginCard.tsx',
     'extensions/a2a/backend/a2a-router.cts', 'shared/agent-communication.ts',

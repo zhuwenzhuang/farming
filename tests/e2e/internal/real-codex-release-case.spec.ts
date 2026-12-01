@@ -6,14 +6,13 @@ import type { SessionBootstrapState } from '../../../src/lib/terminal-bootstrap'
 import { expect, openFarming, test } from '../fixtures'
 import { freshCodexSessionConfigured } from './codex-startup-readiness'
 import { codexTerminalReportsModel } from './codex-model-status'
+import { releaseModelProfile } from './release-model-profile'
 
 // This gate runs against a real Codex account, so every billed turn must stay
 // on one fixed low-cost model. LAUNCH_MODEL is only selected to prove a live
 // model switch; the switch below completes before the first prompt is sent, and
 // each surface re-checks provider truth before it spends anything.
-const PRIMARY_MODEL = 'gpt-6-luna'
-const PRIMARY_EFFORT = 'low'
-const LAUNCH_MODEL = 'gpt-6-sol'
+const { primaryModel: PRIMARY_MODEL, primaryEffort: PRIMARY_EFFORT, launchModel: LAUNCH_MODEL } = releaseModelProfile(process.env)
 const CLI_BEGIN = 'CLI_FLOW_BEGIN_7F3A'
 const CLI_END = 'CLI_FLOW_END_7F3A'
 const COMPOSITE_BEGIN = 'COMPOSITE_BEGIN_7F3A'
@@ -1110,17 +1109,11 @@ test.describe('real Codex pre-release composite case', () => {
     const catalogBody = await catalogResponse.json() as { catalog?: CodexCatalogModel[] }
     const catalog = catalogBody.catalog ?? []
     const primaryModelId = releasePrimaryModel(catalog)
-    const primaryFamily = primaryModelId.replace(/-(sol|terra|luna)$/i, '')
-    const isPrimarySibling = (model: CodexCatalogModel) => (
-      model.value !== primaryModelId
-      && model.value.startsWith(`${primaryFamily}-`)
-      && model.reasoningLevels?.some(level => level.value === PRIMARY_EFFORT) === true
-    )
-    // Pin the sibling instead of taking whatever the catalog lists first, so the
-    // model this gate touches never depends on catalog ordering.
-    const launchModel = catalog.find(model => matchesCatalogModel(model.value, LAUNCH_MODEL) && isPrimarySibling(model))
-      ?? catalog.find(isPrimarySibling)
-    expect(launchModel, `A ${primaryModelId} sibling is required to prove a live model switch`).toBeTruthy()
+    const launchModels = catalog.filter(model => matchesCatalogModel(model.value, LAUNCH_MODEL))
+    expect(launchModels, `${LAUNCH_MODEL} must have one exact identity for the pre-prompt model switch`).toHaveLength(1)
+    const launchModel = launchModels[0]!
+    expect(launchModel.value).not.toBe(primaryModelId)
+    expect(launchModel.reasoningLevels?.some(level => level.value === PRIMARY_EFFORT)).toBe(true)
 
     await configureReleaseHome(page, homeId, launchModel!.value, 'light')
 
