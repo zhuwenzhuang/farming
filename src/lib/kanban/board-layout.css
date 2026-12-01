@@ -31,7 +31,7 @@
 .kb-card:hover{background:var(--kb-hover);border-color:var(--kb-border-strong)}
 .kb-card-top{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
 .kb-card-id-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0}
-.kb-id{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;font-weight:650;color:var(--kb-text-secondary);min-width:0;overflow-wrap:anywhere}
+.kb-id{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;font-weight:650;color:var(--kb-text-secondary);min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kb-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:5px;font-size:11px;font-weight:600;white-space:nowrap}
 .kb-prio-high{background:var(--kb-high-bg);color:var(--kb-high-fg);border:1px solid var(--kb-high-bd)}
 .kb-prio-medium{background:var(--kb-med-bg);color:var(--kb-med-fg)}

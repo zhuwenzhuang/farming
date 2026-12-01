@@ -162,7 +162,10 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(building.locator('.kb-node-dot')).toHaveCount(6)
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((b, t) => { b.dataset.appearance = t }, theme)
-    for (const label of await building.locator('.kb-id, .kb-bee-name').all()) {
+    const id = building.locator('.kb-id')
+    await expect(id).toHaveCSS('text-overflow', 'ellipsis')
+    expect(await id.evaluate(el => el.scrollWidth > el.clientWidth && el.clientHeight < 24)).toBe(true)
+    for (const label of await building.locator('.kb-bee-name').all()) {
       expect(await label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     }
     await page.screenshot({ path: info.outputPath('kanban-narrow-' + theme + '.png'), animations: 'disabled' })
@@ -375,7 +378,9 @@ test('Farming Kanban CLI and browser read the same versioned stages', async ({ p
     await expect(replayBacklog.locator('.kb-col-count')).toHaveText('0')
     expect((await replayBacklog.boundingBox())!.height).toBeLessThan(52)
     await latest.scrollIntoViewIfNeeded()
-    expect(await latest.locator('.kb-id').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(latest.locator('.kb-id')).toHaveCSS('white-space', 'nowrap')
+    expect(await latest.locator('.kb-id').evaluate(el =>
+      el.getBoundingClientRect().right <= el.closest('.kb-card')!.getBoundingClientRect().right)).toBe(true)
     await page.screenshot({ path: info.outputPath('kanban-replay-narrow-' + theme + '.png'), animations: 'disabled' })
     await page.setViewportSize(desktop)
   }

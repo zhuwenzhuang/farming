@@ -53,7 +53,7 @@ Expanding a stage changes only the reader's view. Completion, gaps, revisits
 and budget overruns come from the source and survive navigation.
 Search matches IDs, titles, assignees, tags and summaries. Filters can isolate
 active, blocked or muted work. A text search with no matching cards shows one
-board-wide message. Displayed IDs fit within live and replay cards, with the
+board-wide message. Long IDs use a single ellipsized line on live and replay cards, with the
 full ID available in their accessible names. Narrow cards preserve the bees,
 Agent names, meaningful focus and stage progress. The generic Agent activity
 subtitle can be hidden when space is limited.
