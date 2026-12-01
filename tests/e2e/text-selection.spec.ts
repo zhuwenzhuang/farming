@@ -70,7 +70,7 @@ test('keeps mouse selection and clipboard copy working in Chat and text inputs',
   await composer.fill('usage warning mouse selectable transcript text')
   await page.getByTestId('code-acp-composer-send').click()
   const transcriptText = 'usage warning mouse selectable transcript text'
-  const userMessage = page.locator('.code-agent-transcript-user')
+  const userMessage = page.locator('.code-agent-transcript-turn .code-agent-transcript-user[data-process-item-id]')
     .filter({ hasText: transcriptText })
   await expect(userMessage).toBeVisible({ timeout: 20_000 })
   await dragSelectText(page, userMessage, transcriptText)

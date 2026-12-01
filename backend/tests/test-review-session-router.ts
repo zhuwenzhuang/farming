@@ -48,9 +48,25 @@ async function run() {
   const server = await new Promise<HttpServer>(resolve => {
     const listener = app.listen(0, () => resolve(listener));
   });
+  const transport = { connections: 0, closed: 0, timeouts: 0, clientErrors: 0 };
+  server.on('connection', socket => {
+    transport.connections += 1;
+    socket.on('close', () => { transport.closed += 1; });
+    socket.on('timeout', () => { transport.timeouts += 1; });
+  });
+  const originalEmit = server.emit;
+  server.emit = function (event: string | symbol, ...args: unknown[]): boolean {
+    if (event === 'clientError') transport.clientErrors += 1;
+    return Reflect.apply(originalEmit, this, [event, ...args]);
+  };
+  let requestStep = 'setup';
+  function request(step: string, url: string, init?: RequestInit): Promise<Response> {
+    requestStep = step;
+    return fetch(url, init);
+  }
   const baseUrl = `http://127.0.0.1:${serverPort(server)}`;
   try {
-    const created = await fetch(`${baseUrl}/api/review-sessions`, {
+    const created = await request('create', `${baseUrl}/api/review-sessions`, {
       body: JSON.stringify({ agentId: 'agent-1', base: 'HEAD' }),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
@@ -58,7 +74,7 @@ async function run() {
     assert.strictEqual(created.status, 201);
     assert.deepStrictEqual(calls.at(-1), ['create', { agentId: 'agent-1', base: 'HEAD', root: undefined }]);
 
-    const scoped = await fetch(`${baseUrl}/api/review-sessions`, {
+    const scoped = await request('create-scoped', `${baseUrl}/api/review-sessions`, {
       body: JSON.stringify({ agentId: 'agent-1', base: 'HEAD', modifiedWithinDays: 3, scope: 'untracked' }),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
@@ -72,7 +88,7 @@ async function run() {
       scope: 'untracked',
     }]);
 
-    const acp = await fetch(`${baseUrl}/api/review-sessions/acp`, {
+    const acp = await request('create-acp', `${baseUrl}/api/review-sessions/acp`, {
       body: JSON.stringify({ agentId: 'agent-1', itemIds: ['tool-1', 'tool-2'] }),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
@@ -83,7 +99,7 @@ async function run() {
       itemIds: ['tool-1', 'tool-2'],
     }]);
 
-    const preview = await fetch(`${baseUrl}/api/review-sessions/acp/preview`, {
+    const preview = await request('preview-acp', `${baseUrl}/api/review-sessions/acp/preview`, {
       body: JSON.stringify({ agentId: 'agent-1', itemIds: ['tool-1', 'tool-2'] }),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
@@ -95,7 +111,7 @@ async function run() {
       itemIds: ['tool-1', 'tool-2'],
     }]);
 
-    const selected = await fetch(`${baseUrl}/api/review-sessions`, {
+    const selected = await request('create-selected', `${baseUrl}/api/review-sessions`, {
       body: JSON.stringify({ root: '/repo', base: 'HEAD', paths: ['src/a.ts', 'src/b.ts'] }),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
@@ -108,17 +124,27 @@ async function run() {
       root: '/repo',
     }]);
 
-    const loaded = await fetch(`${baseUrl}/api/review-sessions/${revision.reviewId}`);
+    const loaded = await request('load', `${baseUrl}/api/review-sessions/${revision.reviewId}`);
     assert.strictEqual(loaded.status, 200);
     assert.deepStrictEqual(calls.at(-1), ['get', revision.reviewId]);
 
-    const refreshed = await fetch(`${baseUrl}/api/review-sessions/${revision.reviewId}/revisions`, { method: 'POST' });
+    const refreshed = await request('refresh', `${baseUrl}/api/review-sessions/${revision.reviewId}/revisions`, { method: 'POST' });
     assert.strictEqual(refreshed.status, 200);
     assert.deepStrictEqual(calls.at(-1), ['refresh', revision.reviewId]);
 
     console.log('test-review-session-router passed');
+  } catch (error: unknown) {
+    const causeCode = (error as { cause?: { code?: unknown } }).cause?.code;
+    console.error(JSON.stringify({
+      test: 'review-session-router',
+      requestStep,
+      causeCode: typeof causeCode === 'string' && /^[A-Z0-9_]{1,80}$/.test(causeCode) ? causeCode : null,
+      transport,
+    }));
+    throw error;
   } finally {
     await new Promise(resolve => server.close(resolve));
+    server.emit = originalEmit;
   }
 }
 
