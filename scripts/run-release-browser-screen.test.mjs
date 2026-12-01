@@ -36,6 +36,15 @@ test('unexpected worker rejection leaves unexecuted lanes failed instead of acce
   assert.equal(code, 1);
   assert.equal(started, 4, 'the fifth queued lane was never executed and must remain failed');
 });
+test('restored directory changes execute their owning workspace refresh scenario', async () => {
+  const plan = selectBrowserScreen(['tests/e2e/file-auto-refresh.spec.ts']);
+  assert.deepEqual(plan.unmapped, []);
+  const lane = plan.lanes.find(candidate => candidate.name === 'workspace');
+  assert(lane);
+  const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert(scripts[lane.script].includes('tests/e2e/file-auto-refresh.spec.ts'));
+  assert(scripts[lane.script].includes('one hundred expanded'));
+});
 test('explicit Git base includes staged/unstaged tracked changes and new untracked product/test files', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'farming-screen-diff-'));
   const git = args => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });

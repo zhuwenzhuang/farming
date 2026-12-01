@@ -71,6 +71,10 @@ const tasks: FastScreenTask[] = [
     args: ['audit', '--omit=dev'],
   },
   {
+    name: 'bounded automatic WebSocket pong responses',
+    args: ['--import', 'tsx', '--test', 'tests/websocket-auto-pong.test.ts'],
+  },
+  {
     name: 'ACP streamed answer and Steer chronology',
     args: ['--import', 'tsx', 'backend/tests/test-acp-answer-continuation.ts'],
   },

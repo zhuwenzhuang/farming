@@ -4,7 +4,7 @@ import {
   requestWorkspace, requestLanguageServerTransport, setWorkspaceRequestTransport,
   setWorkspaceRequestTransportReady, settleWorkspaceRequest, settleLanguageServerRequest, WorkspaceTransportError,
 } from '../src/lib/workspace-request-client'
-import type { WorkspaceRequestMessage } from '../shared/browser-protocol'
+import type { WorkspaceCancelMessage, WorkspaceRequestMessage } from '../shared/browser-protocol'
 import { createWebSocketWorkspaceRequestHandlers } from '../backend/websocket-workspace-request-handlers.cjs'
 import { rejectReadOnlyClientMutation } from '../backend/read-only-access.cjs'
 
@@ -108,6 +108,41 @@ test('restored directory bursts stay bounded and background work cannot block na
     await Promise.all(pending)
     setWorkspaceRequestTransport(null)
   }
+})
+
+test('decoration supersession consumes only its explicitly cancelled acknowledgement', { timeout: 5_000 }, async context => {
+  const sent: Array<WorkspaceRequestMessage | WorkspaceCancelMessage> = []
+  const controller = new AbortController()
+  context.after(() => { controller.abort(); setWorkspaceRequestTransport(null) })
+  setWorkspaceRequestTransport(message => {
+    if (message.type === 'workspace-request' || message.type === 'workspace-cancel') sent.push(message)
+    return true
+  })
+  setWorkspaceRequestTransportReady(true)
+  const decoration = requestWorkspace({ operation: 'tree-decorations', rootId: 'root', path: 'directory', entryPaths: ['directory/file.md'] },
+    { signal: controller.signal })
+  const decorationRequest = sent.at(-1) as WorkspaceRequestMessage
+  controller.abort()
+  await assert.rejects(decoration, { name: 'AbortError' })
+  assert.deepEqual(sent.at(-1), { type: 'workspace-cancel', requestId: decorationRequest.requestId })
+  const cancellation = {
+    type: 'workspace-result' as const, requestId: decorationRequest.requestId, ok: false,
+    error: { code: 'CANCELLED', message: 'Workspace request was cancelled', status: 499 },
+  }
+  assert.equal(settleWorkspaceRequest(cancellation), true)
+  assert.equal(settleWorkspaceRequest(cancellation), false, 'the cancelled admission is consumed exactly once')
+
+  const tree = requestWorkspace<{ items: string[] }>({ operation: 'tree', rootId: 'root', path: 'directory' })
+  const treeRequest = sent.at(-1) as WorkspaceRequestMessage
+  assert.equal(settleWorkspaceRequest({ type: 'workspace-result', requestId: treeRequest.requestId, ok: true,
+    result: { items: ['file.md'] } }), true)
+  assert.deepEqual(await tree, { items: ['file.md'] })
+
+  const liveDecoration = requestWorkspace({ operation: 'tree-decorations', rootId: 'root', path: 'directory', entryPaths: ['directory/file.md'] })
+  const liveRequest = sent.at(-1) as WorkspaceRequestMessage
+  const rejected = assert.rejects(liveDecoration, error => error instanceof WorkspaceTransportError && error.code === 'CANCELLED')
+  assert.equal(settleWorkspaceRequest({ ...cancellation, requestId: liveRequest.requestId }), true)
+  await rejected
 })
 
 test('queued cancellation and deadline never send mutations or claim an uncertain outcome', { timeout: 5_000 }, async t => {

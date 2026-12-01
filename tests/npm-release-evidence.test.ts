@@ -38,6 +38,7 @@ async function observe(
     state?: (directory: string) => string;
     uploadResult?: { exitCode: number; gitHead?: string };
     advanceAbortByMs?: number;
+    deadlineAfterFirstPublicAbsence?: boolean;
     workflow?: { recovery: boolean; exists: boolean; uploadExit: number; corrupt?: boolean; priorUploadExit?: number; automatic?: boolean; candidatePublicationRunId?: string };
   } = {},
 ) {
@@ -55,6 +56,28 @@ async function observe(
     if (options.advanceAbortByMs) {
       const preload = path.join(files.directory, 'coarse-abort-timer.mjs');
       fs.writeFileSync(preload, `const timeout = AbortSignal.timeout.bind(AbortSignal);\nAbortSignal.timeout = milliseconds => timeout(Math.max(1, milliseconds - ${options.advanceAbortByMs}));\n`);
+      env.NODE_OPTIONS = `${env.NODE_OPTIONS || ''} --import=${preload}`;
+    }
+    if (options.deadlineAfterFirstPublicAbsence) {
+      const preload = path.join(files.directory, 'confirmed-absence-deadline.mjs');
+      fs.writeFileSync(preload, `import fs from 'node:fs';
+if (process.argv[2] === 'watch') {
+  let clock = 0;
+  const controller = new AbortController();
+  Object.defineProperty(performance, 'now', { value: () => clock });
+  AbortSignal.timeout = () => controller.signal;
+  const rename = fs.renameSync;
+  fs.renameSync = (source, destination) => {
+    rename(source, destination);
+    const checkpoint = JSON.parse(fs.readFileSync(destination, 'utf8'));
+    if (checkpoint.attempts === 1 && checkpoint.status === 'awaiting-public'
+      && checkpoint.reason === 'Public registry HTTP 404.') {
+      clock = ${options.timeout || 2_000};
+      controller.abort(new DOMException('Observation deadline reached', 'TimeoutError'));
+    }
+  };
+}
+`);
       env.NODE_OPTIONS = `${env.NODE_OPTIONS || ''} --import=${preload}`;
     }
     if (options.workflow) {
@@ -281,7 +304,8 @@ test('the workflow rejects corrupted bytes before upload using the smoke receipt
 
 test('successful upload and public 404 finish observation with a pending publication, never success or failure', async () => {
   const result = await observe((_request, response) => response.writeHead(404).end(), {
-    timeout: 150, workflow: { recovery: false, exists: false, uploadExit: 0 },
+    timeout: 150, deadlineAfterFirstPublicAbsence: true,
+    workflow: { recovery: false, exists: false, uploadExit: 0 },
   });
   assert.equal(result.code, 0, result.output);
   assert.equal(result.state.status, 'awaiting-public');
@@ -295,7 +319,7 @@ test('successful upload and public 404 finish observation with a pending publica
 
 test('known accepted upload remains pending at the bounded deadline, with dedicated exit code 3', async () => {
   const result = await observe((_request, response) => response.writeHead(404).end(), {
-    timeout: 150, uploadResult: { exitCode: 0 },
+    timeout: 150, deadlineAfterFirstPublicAbsence: true, uploadResult: { exitCode: 0 },
   });
   assert.equal(result.code, 3, result.output);
   assert.equal(result.state.status, 'awaiting-public');
@@ -304,7 +328,8 @@ test('known accepted upload remains pending at the bounded deadline, with dedica
 
 test('read-only continuation preserves accepted upload evidence while still waiting for public availability', async () => {
   const result = await observe((_request, response) => response.writeHead(404).end(), {
-    timeout: 150, workflow: { recovery: true, exists: false, uploadExit: 90, priorUploadExit: 0 },
+    timeout: 150, deadlineAfterFirstPublicAbsence: true,
+    workflow: { recovery: true, exists: false, uploadExit: 90, priorUploadExit: 0 },
   });
   assert.equal(result.code, 0, result.output);
   assert.equal(result.state.status, 'awaiting-public');
@@ -622,12 +647,23 @@ for (const [firstUploadInRecovery, priorRecovery] of [[false, false], [true, fal
 });
 
 test('automatic observer deadline retains accepted waiting state and records ended observation without uploading', async () => {
-  const result = await observe((_request, response) => response.writeHead(404).end(), {
-    timeout: 150, workflow: { recovery: true, exists: false, uploadExit: 90, priorUploadExit: 0, automatic: true },
+  let reads = 0;
+  const result = await observe((request, response) => {
+    assert.equal(request.method, 'GET');
+    assert.equal(request.url, '/farming-code/1.2.3');
+    assert.equal(request.headers.authorization, undefined);
+    reads += 1;
+    response.writeHead(404).end();
+  }, {
+    timeout: 150, deadlineAfterFirstPublicAbsence: true,
+    workflow: { recovery: true, exists: false, uploadExit: 90, priorUploadExit: 0, automatic: true },
   });
   assert.equal(result.code, 0, result.output);
+  assert.equal(reads, 1);
   assert.equal(result.uploads, 0);
   assert.equal(result.state.status, 'awaiting-public');
+  assert.equal(result.state.attempts, 1);
+  assert.equal(result.state.elapsedMs, 150);
   assert.equal(result.state.observationStatus, 'ended');
   assert.equal(result.state.originalUploadRunId, '101');
   assert.match(result.summary, /bounded automatic continuation has ended/);

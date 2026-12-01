@@ -59,7 +59,7 @@ are preserved in `dist/frontend-licenses.txt` during the frontend build.
 | `unified` | 11.0.5 | MIT | Markdown parser pipeline for virtual preview sections |
 | `vscode-jsonrpc` | 9.0.1 | MIT | Language Server JSON-RPC stream transport |
 | `vscode-languageserver-protocol` | 3.18.2 | MIT | Language Server Protocol types and contracts |
-| `ws` | 8.21.0 | MIT | WebSocket server/client support |
+| `ws` | 8.23.1 | MIT | WebSocket server/client support |
 | `xlsx` | 0.20.3 | Apache-2.0 | XLSX and delimited-text workbook parsing |
 | `yaml` | 2.9.0 | ISC | YAML parsing |
 | `yauzl` | 3.4.0 | MIT | Validated managed ZIP archive parsing |

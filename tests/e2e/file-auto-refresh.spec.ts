@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Page, WebSocket as PlaywrightWebSocket } from '@playwright/test'
+import type { WorkspaceCancelMessage, WorkspaceRequestMessage, WorkspaceResultMessage } from '../../shared/browser-protocol'
 import { expect, openFarming, test } from './fixtures'
 
 async function createControlAgent(page: Page, workspace: string) {
@@ -46,7 +47,7 @@ function recordWorkspaceWatchReady(socket: PlaywrightWebSocket, onReady: (paths:
   })
 }
 
-test('restores and refreshes one hundred expanded directories without overflowing the request queue', async ({ page, workspaceRoot }) => {
+test('restores and refreshes one hundred expanded directories without overflowing the request queue', async ({ page, workspaceRoot }, testInfo) => {
   const workspace = path.join(workspaceRoot, 'restored-tree')
   const directories = Array.from({ length: 100 }, (_, i) => `directory-${String(i).padStart(3, '0')}`)
   for (const directory of directories) {
@@ -62,14 +63,31 @@ test('restores and refreshes one hundred expanded directories without overflowin
   }, { workspace, directories })
   const errors: string[] = []
   const loaded = new Set<string>()
+  const requests = new Map<string, WorkspaceRequestMessage['request']>()
+  const cancelledDecorationRequests = new Set<string>()
+  const cancellationReceipts: Array<{ requestId: string; operation: string; path: string }> = []
   page.on('websocket', socket => {
-    socket.on('framereceived', frame => {
-      const message = JSON.parse(String(frame.payload)) as {
-        type?: string; ok?: boolean; error?: { code: string }; result?: { path?: string; items?: unknown[] }
+    socket.on('framesent', frame => {
+      const message = JSON.parse(String(frame.payload)) as WorkspaceRequestMessage | WorkspaceCancelMessage
+      if (message.type === 'workspace-request') requests.set(message.requestId, message.request)
+      if (message.type === 'workspace-cancel' && requests.get(message.requestId)?.operation === 'tree-decorations') {
+        cancelledDecorationRequests.add(message.requestId)
       }
+    })
+    socket.on('framereceived', frame => {
+      const message = JSON.parse(String(frame.payload)) as WorkspaceResultMessage
       if (message.type !== 'workspace-result') return
-      if (!message.ok) errors.push(message.error?.code || 'unknown')
-      if (Array.isArray(message.result?.items) && message.result.path) loaded.add(message.result.path)
+      if (!message.ok) {
+        const request = requests.get(message.requestId)
+        if (message.error?.code === 'CANCELLED' && request?.operation === 'tree-decorations'
+          && cancelledDecorationRequests.delete(message.requestId)) {
+          cancellationReceipts.push({ requestId: message.requestId, operation: request.operation, path: request.path || '' })
+        } else {
+          errors.push(message.error?.code || 'unknown')
+        }
+      }
+      const result = message.result as { path?: string; items?: unknown[] } | undefined
+      if (message.ok && Array.isArray(result?.items) && result.path) loaded.add(result.path)
     })
   })
   await openFarming(page)
@@ -81,6 +99,10 @@ test('restores and refreshes one hundred expanded directories without overflowin
   await expect(refresh).toHaveAttribute('data-refresh-status', 'success')
   await openProjectFile(page, 'restored-tree', 'directory-000/guide.md')
   await expect(page.getByTestId('code-file-markdown-preview').getByRole('heading', { name: 'Restored file' })).toBeVisible()
+  await testInfo.attach('restored-directory-cancellation-receipts', {
+    body: Buffer.from(JSON.stringify({ restoredDirectories: loaded.size, cancellationReceipts, errors }, null, 2)),
+    contentType: 'application/json',
+  })
   expect(errors).toEqual([])
 })
 
