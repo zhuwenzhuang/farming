@@ -5,6 +5,7 @@ import path from 'node:path';
 import { mock } from 'node:test';
 import { AcpBackgroundCommands } from '../acp-background-commands.cjs';
 import { AcpRuntime } from '../acp-runtime.cjs';
+import { isChatTurnState } from '../../shared/chat-turn-state';
 import { projectAcpTranscript } from '../../src/components/code/acp/acp-entry-projection';
 
 async function until(condition: () => boolean, message: string) {
@@ -15,7 +16,8 @@ async function until(condition: () => boolean, message: string) {
   }
 }
 
-async function verify(provider: string, cancel = false, legacy = false) {
+type Scenario = 'finish' | 'stop' | 'provider-exit' | 'legacy-qwen';
+async function verify(provider: string, scenario: Scenario) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farming-background-'));
   const runtime = new AcpRuntime({ resolveLaunch: () => ({
     command: process.execPath, args: ['--import', path.resolve('node_modules/tsx/dist/loader.mjs'),
@@ -23,7 +25,8 @@ async function verify(provider: string, cancel = false, legacy = false) {
   }) });
   try {
     await runtime.prepareAgent({ agentId: provider, provider, capabilityRuntimeEpoch: 'test-session-1', providerHomePath: root, cwd: root,
-      env: { ...process.env, FARMING_TEST_QWEN_BACKGROUND: provider === 'qwen' ? (legacy ? 'metadata' : 'request') : '',
+      env: { ...process.env, FARMING_TEST_QWEN_BACKGROUND: provider === 'qwen' ? (scenario === 'legacy-qwen' ? 'metadata' : 'request') : '',
+        FARMING_TEST_DETACHED_SURVIVES_CANCEL: provider === 'agy' ? '' : '1',
         FARMING_TEST_CODEX_BACKGROUND: provider === 'codex' ? '1' : '',
         FARMING_TEST_NATIVE_STEERING: provider === 'agy' ? 'concurrent-prompt' : '' } });
     const events: string[] = [];
@@ -36,12 +39,24 @@ async function verify(provider: string, cancel = false, legacy = false) {
     assert.equal(runtime.getSession(provider).state, 'working');
     assert.deepEqual(events, []);
     assert.equal(projectAcpTranscript(runtime.getSession(provider)).backgroundCommands, 2);
-    if (cancel) {
+    if (scenario === 'provider-exit') {
+      const child = runtime.bindings.get(provider)?.child;
+      assert(child?.kill('SIGKILL'), 'the isolated fixture must be running');
+      await assert.rejects(prompt);
+      const snapshot = runtime.getSession(provider);
+      assert(isChatTurnState(snapshot.chatTurn));
+      assert.equal(snapshot.chatTurn.status, 'interrupted', provider);
+      assert.equal(snapshot.detachedCommands, 0, 'a lost provider cannot confirm a live task');
+      assert(!events.includes('end_turn'), 'provider loss must never signal success');
+      return;
+    }
+    if (scenario === 'stop') {
       await runtime.cancel(provider);
       const end = await prompt;
       assert.equal(end.stopReason, 'cancelled');
       assert.deepEqual(events, ['cancelled']);
-      assert.equal(runtime.getSession(provider).detachedCommands, 0);
+      assert.equal(runtime.getSession(provider).detachedCommands, provider === 'agy' ? 0 : 1,
+        'only provider-confirmed daemon exits may remove the independent task');
       return;
     }
     if (provider === 'agy') {
@@ -76,6 +91,12 @@ async function verify(provider: string, cancel = false, legacy = false) {
       await until(() => runtime.getSession(provider).state === 'idle', provider + ' did not settle the wake');
       assert.equal(runtime.getSession(provider).detachedCommands, 1, 'the unrelated server remains running');
     }
+    const nextTurn = await runtime.prompt(provider, [{ type: 'text', text: 'Finish the previous daemon during this turn' }], {
+      onTurnSettled: value => { events.push(value.stopReason); },
+    });
+    assert.equal(nextTurn.stopReason, 'end_turn');
+    assert.deepEqual(events, ['end_turn', 'end_turn']);
+    assert.equal(runtime.getSession(provider).detachedCommands, 0, 'late progress must not revive the preceding daemon');
   } finally {
     await runtime.dispose();
     await fs.rm(root, { recursive: true, force: true });
@@ -131,9 +152,14 @@ async function verifyWaitBoundaries() {
 }
 
 async function main() {
-  const results = await Promise.allSettled(['agy', 'claude', 'codex', 'pi', 'opencode', 'qwen', 'qoder'].map(provider => verify(provider)));
-  for (const result of results) if (result.status === 'rejected') throw result.reason;
-  await Promise.all([verify('agy', true), verify('qwen', false, true)]);
+  const providers = ['agy', 'claude', 'codex', 'pi', 'opencode', 'qwen', 'qoder'];
+  for (const scenario of ['finish', 'stop', 'provider-exit'] as const) {
+    const results = await Promise.allSettled(providers.map(provider => verify(provider, scenario)));
+    const failures = results.flatMap((result, index) => result.status === 'rejected'
+      ? [new Error(providers[index] + ' / ' + scenario, { cause: result.reason })] : []);
+    if (failures.length) throw new AggregateError(failures, 'Background lifecycle regression');
+  }
+  await verify('qwen', 'legacy-qwen');
   await verifyWaitBoundaries();
   console.log('All seven ACP providers passed the background-command lifecycle');
 }

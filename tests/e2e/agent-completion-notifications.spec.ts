@@ -373,6 +373,37 @@ test('notifies once for a background Agent completion and opens that Agent on cl
   ).__farmingNotifications?.length ?? 0)).toBe(1)
 })
 
+test('notifies once after awaited commands and the agent reply while a daemon stays live', async ({ page, workspaceRoot }) => {
+  await installNotificationFixture(page, { permission: 'granted', enabled: true })
+  const workspace = fs.mkdtempSync(path.join(workspaceRoot, 'background-notification-'))
+  let id: string | undefined
+  try {
+    const holdReply = path.join(workspace, '.hold-background-reply')
+    fs.writeFileSync(holdReply, '')
+    id = await createAcpAgent(page, workspace, 'agy')
+    await openFarming(page)
+    const row = page.locator(`[data-testid="code-agent-row"][data-agent-id="${id}"]`)
+    await row.locator('.code-agent-name').click()
+    await page.getByTestId('code-acp-composer-input').fill('Verify background command lifecycle')
+    await setPageVisibility(page, 'hidden')
+    await page.getByTestId('code-acp-composer-send').click()
+    const notifications = () => page.evaluate(() => (window as Window & {
+      __farmingNotifications?: Array<{ tag: string; body: string }>
+    }).__farmingNotifications?.map(({ tag, body }) => ({ tag, body })) ?? [])
+    await expect(row.getByTestId('code-agent-row-detail')).toContainText('2 background commands')
+    expect(await notifications()).toEqual([])
+    fs.writeFileSync(path.join(workspace, '.finish-background-checks'), '')
+    await expect(row.getByTestId('code-agent-row-detail')).toContainText('Waiting for the agent’s follow-up')
+    expect(await notifications()).toEqual([])
+    fs.unlinkSync(holdReply)
+    await expect(row.getByTestId('code-agent-row-detail')).toContainText('1 independent background task running')
+    await expect.poll(notifications).toEqual([{ tag: `farming-agent-${id}`, body: expect.stringContaining('Build and tests passed.') }])
+  } finally {
+    if (id) await page.request.delete(`/farming/api/control/agents/${id}`)
+    fs.rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
 test('uses Terminal-native notification requests instead of inferred command completion', async ({ page, workspaceRoot }) => {
   await installNotificationFixture(page, { permission: 'granted', enabled: true })
   const workspace = path.join(workspaceRoot, 'terminal-native-notifications')

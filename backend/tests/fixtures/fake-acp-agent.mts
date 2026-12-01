@@ -626,6 +626,17 @@ class FakeAgent {
       await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'user_message_chunk', content: params.prompt[0] } });
       return { stopReason: 'end_turn' };
     }
+    if (params.prompt.some(block => block.type === 'text' && block.text === 'Finish the previous daemon during this turn')) {
+      for (const status of ['completed', 'in_progress']) {
+        await client.notify('session/update', { sessionId: params.sessionId, update: {
+          sessionUpdate: 'tool_call_update', toolCallId: 'dev-server', status,
+        } });
+      }
+      await client.notify('session/update', { sessionId: params.sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Second request complete.' },
+      } });
+      return { stopReason: 'end_turn' };
+    }
     if (params.prompt.some(block => block.type === 'text' && block.text === 'Verify background command lifecycle')) {
       const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });
       await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Build and tests started.' } });
@@ -633,18 +644,24 @@ class FakeAgent {
         await update({ sessionUpdate: 'tool_call', kind: 'execute', title: name, toolCallId: name, status: 'in_progress',
           rawInput: { command: name, background: name === 'dev-server', IsDaemon: name === 'dev-server' } });
       }
+      const holdReply = fs.existsSync('.hold-background-reply');
+      let commandsEnded = false;
       const watcher = fs.watch(process.cwd(), async (_event, filename) => {
-        if (filename !== '.finish-background-checks' || !fs.existsSync('.finish-background-checks')) return;
+        if (filename === '.finish-background-checks' && !commandsEnded && fs.existsSync('.finish-background-checks')) {
+          commandsEnded = true;
+          for (const toolCallId of ['build', 'tests']) {
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
+          }
+          if (holdReply) return;
+        } else if (filename !== '.hold-background-reply' || !commandsEnded || fs.existsSync('.hold-background-reply')) return;
         watcher.close();
-        for (const toolCallId of ['build', 'tests']) {
-          await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
-        }
         await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Build and tests passed.' } });
         await update({ sessionUpdate: 'usage_update', used: 42, size: 1000 });
       });
       cancelledSessions.set(params.sessionId, () => {
         watcher.close();
-        for (const toolCallId of ['build', 'tests', 'dev-server']) void update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' });
+        const stopped = process.env.FARMING_TEST_DETACHED_SURVIVES_CANCEL === '1' ? ['build', 'tests'] : ['build', 'tests', 'dev-server'];
+        for (const toolCallId of stopped) void update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' });
         cancelledSessions.delete(params.sessionId);
       });
       return { stopReason: 'end_turn' };
