@@ -15,6 +15,16 @@ async function until<T>(read: () => T | undefined | null | false, label: string)
   throw new Error(`Timed out waiting for ${label}`);
 }
 
+function pendingInteraction(value: unknown) {
+  if (value == null) return null;
+  assert(typeof value === 'object');
+  assert('requestId' in value && typeof value.requestId === 'string');
+  assert('sessionId' in value && typeof value.sessionId === 'string');
+  assert('origin' in value && typeof value.origin === 'string');
+  const message = 'message' in value && typeof value.message === 'string' ? value.message : undefined;
+  return { requestId: value.requestId, sessionId: value.sessionId, origin: value.origin, message };
+}
+
 async function run(projected: boolean) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-opencode-acp-child-'));
   const runtime = new AcpRuntime({
@@ -32,6 +42,12 @@ async function run(projected: boolean) {
     const other = await prepare('other');
     assert.notEqual(parent.sessionId, other.sessionId);
     const read = () => runtime.getSession('parent');
+    const turnStatus = () => {
+      const turn = read().chatTurn;
+      return turn && typeof turn === 'object' && 'status' in turn ? turn.status : undefined;
+    };
+    const parentQuestion = () => pendingInteraction(read().pendingElicitation);
+    const otherQuestion = () => pendingInteraction(runtime.getSession('other').pendingElicitation);
     const childId = `${parent.sessionId}-child`;
     const grandchildId = `${parent.sessionId}-grandchild`;
     const child = () => runtime.getSubagentTranscriptSession('parent', childId);
@@ -40,10 +56,10 @@ async function run(projected: boolean) {
 
     const running = prompt('parent', 'Start nested background work');
     void running.catch(() => {});
-    const question = await until(() => read().pendingElicitation, 'parent question');
-    await until(() => read().chatTurn?.status === 'completed', 'foreground completion before answer');
+    const question = await until(parentQuestion, 'parent question');
+    await until(() => turnStatus() === 'completed', 'foreground completion before answer');
     assert.equal((await running).stopReason, 'end_turn');
-    assert.equal(read().pendingElicitation?.requestId, question.requestId);
+    assert.equal(parentQuestion()?.requestId, question.requestId);
     assert.equal(question.sessionId, projected ? grandchildId : parent.sessionId);
     assert.equal(question.origin, projected ? 'subagent' : 'agent');
     assert.equal(runtime.getSubagentTranscriptSession('other', grandchildId), null);
@@ -60,25 +76,25 @@ async function run(projected: boolean) {
 
     const otherTurn = prompt('other', 'Ask an identically titled question');
     void otherTurn.catch(() => {});
-    const otherQuestion = await until(() => runtime.getSession('other').pendingElicitation, 'other root question');
-    assert.equal(otherQuestion.message, question.message);
-    assert.notEqual(otherQuestion.requestId, question.requestId);
+    const distinctQuestion = await until(otherQuestion, 'other root question');
+    assert.equal(distinctQuestion.message, question.message);
+    assert.notEqual(distinctQuestion.requestId, question.requestId);
     assert.throws(() => runtime.respondElicitation('other', question.requestId, 'accept', { q0: 'Red' }), /no longer pending/);
     runtime.respondElicitation('parent', question.requestId, 'accept', { q0: 'Red' });
     assert.throws(() => runtime.respondElicitation('parent', question.requestId, 'accept', { q0: 'Red' }), /no longer pending/);
-    assert.equal(runtime.getSession('other').pendingElicitation?.requestId, otherQuestion.requestId);
-    runtime.respondElicitation('other', otherQuestion.requestId, 'accept', { q0: 'Blue' });
+    assert.equal(otherQuestion()?.requestId, distinctQuestion.requestId);
+    runtime.respondElicitation('other', distinctQuestion.requestId, 'accept', { q0: 'Blue' });
     assert.equal((await otherTurn).stopReason, 'end_turn');
 
-    const permission = await until(() => read().pendingPermission, 'nested child permission after the foreground');
+    const permission = await until(() => pendingInteraction(read().pendingPermission), 'nested child permission after the foreground');
     assert.equal(permission.origin, 'subagent');
     assert.equal(permission.sessionId, grandchildId);
     assert.equal(grandchild()?.state, 'waiting-for-permission');
     runtime.respondPermission('parent', permission.requestId, 'once');
-    const late = await until(() => read().pendingElicitation, 'question after the foreground');
+    const late = await until(parentQuestion, 'question after the foreground');
     assert.equal(late.sessionId, parent.sessionId, 'without structured evidence the question retains its wire Session');
     runtime.respondElicitation('parent', late.requestId, 'decline', undefined);
-    assert.equal(read().chatTurn?.status, 'completed');
+    assert.equal(turnStatus(), 'completed');
     assert.equal(read().entries.find(entry => entry.id === question.requestId)?.status, 'answered');
     assert.equal(read().entries.find(entry => entry.id === late.requestId)?.status, 'skipped');
     if (!projected) {
