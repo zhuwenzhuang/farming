@@ -1517,7 +1517,7 @@ button.code-agent-transcript-message-source {
   gap: 2px;
 }
 
-.code-background-stop-scope {
+.code-agent-transcript-background-stop-scope {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -1525,7 +1525,7 @@ button.code-agent-transcript-message-source {
   color: var(--code-text-subtle);
 }
 
-.code-background-stop-scope button {
+.code-agent-transcript-background-stop-scope button {
   padding: 0;
   border: 0;
   background: transparent;
@@ -3712,11 +3712,11 @@ body.code-mode:not(.code-compact-layout) .code-agent-work-pane.has-chat-width-to
   }
 }
 
-.code-background-work > summary > .code-agent-transcript-live-activity-icon {
+.code-agent-transcript-background-work > summary > .code-agent-transcript-live-activity-icon {
   flex: none;
 }
 
-.code-background-work > .code-agent-transcript-terminal > header code {
+.code-agent-transcript-background-work > .code-agent-transcript-terminal > header code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

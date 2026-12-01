@@ -3404,7 +3404,7 @@ function AgentTranscriptTurnView({
       ) : null}
 
       {awaitedTasks?.length || detachedTasks?.length ? (
-        <details className="code-agent-transcript-subagent-action code-background-work" data-testid="code-background-task-details">
+        <details className="code-agent-transcript-subagent-action code-agent-transcript-background-work" data-testid="code-background-task-details">
           <summary data-testid="code-agent-transcript-live-activity">
             <AgentTranscriptLiveActivityIcon kind={liveActivityKind} />
             <span aria-live="polite">{liveActivityText || copy.backgroundTaskDetails}</span><ChevronRightGlyph />
@@ -3432,7 +3432,7 @@ function AgentTranscriptTurnView({
             </div>
           ))}
           {Boolean(awaitedTasks?.some(task => !task.canStop)) && (
-            <p className="code-background-stop-scope">{copy.backgroundTurnStopScope}
+            <p className="code-agent-transcript-background-stop-scope">{copy.backgroundTurnStopScope}
               {onInterruptTurn && <button type="button" onClick={onInterruptTurn}>{copy.stopCurrentTurn}</button>}
             </p>
           )}
