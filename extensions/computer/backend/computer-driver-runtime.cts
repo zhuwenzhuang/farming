@@ -61,7 +61,7 @@ function runtimeLocation(root: string, architecture: string, dependencies: Compu
   const artifact = (dependencies.artifacts || COMPUTER_DRIVER_ARTIFACTS)[platform.platformKey];
   if (!artifact || !/^[a-f0-9]{64}$/.test(artifact.sha256) || !/^[a-f0-9]{64}$/.test(artifact.archiveSha256)
     || !Number.isSafeInteger(artifact.size) || artifact.size <= 0 || artifact.size > MAX_BINARY_BYTES
-    || !/^[a-zA-Z0-9.-]+\.tar\.gz$/.test(artifact.archiveName)) throw new Error('Computer Driver artifact pin is invalid');
+    || !/^[a-zA-Z0-9._-]+\.tar\.gz$/.test(artifact.archiveName)) throw new Error('Computer Driver artifact pin is invalid');
   const directory = path.join(root, COMPUTER_DRIVER_RUNTIME_VERSION, platform.platformKey);
   return { artifact, runtime: { directory, executable: path.join(directory, 'cua-driver'), ...platform,
     version: COMPUTER_DRIVER_RUNTIME_VERSION, sha256: artifact.sha256, archiveSha256: artifact.archiveSha256 } };

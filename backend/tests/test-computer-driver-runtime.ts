@@ -44,7 +44,8 @@ function fixture(archiveEntries?: Parameters<typeof archive>[0]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-computer-driver-test-'));
   const bytes = Buffer.from('exact immutable driver fixture\n');
   const packed = archive(archiveEntries || [{ name: 'cua-driver', bytes }, { name: 'unused-library', bytes: Buffer.from('not installed') }]);
-  const artifact = { archiveName: 'driver.tar.gz', archiveSha256: digest(packed), sha256: digest(bytes), size: bytes.length };
+  const artifact = { archiveName: COMPUTER_DRIVER_ARTIFACTS['linux-x64'].archiveName,
+    archiveSha256: digest(packed), sha256: digest(bytes), size: bytes.length };
   let downloads = 0;
   const dependencies = {
     artifacts: { 'linux-x64': artifact, 'linux-arm64': artifact },
@@ -63,6 +64,28 @@ test('Computer Driver platform follows the Docker target rather than host archit
   assert.deepEqual(computerDriverPlatform('aarch64'), { platformKey: 'linux-arm64', architecture: 'arm64' });
   assert.throws(() => computerDriverPlatform('riscv64'), /does not provide/);
   assert.equal(COMPUTER_DRIVER_ARTIFACTS['linux-arm64'].sha256, 'ae3fe9bac780abf09a7728c7d9e53ad84c10353309cc160f178538a6fe9e2b6f');
+});
+
+test('official default Driver pins admit both Docker architectures and keep download integrity mandatory', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-computer-driver-pins-'));
+  try {
+    for (const architecture of ['amd64', 'arm64']) {
+      const runtimeRoot = path.join(root, architecture);
+      assert.equal(await verifyComputerDriverRuntime(runtimeRoot, architecture), null);
+      const artifact = COMPUTER_DRIVER_ARTIFACTS[computerDriverPlatform(architecture).platformKey];
+      let downloads = 0;
+      await assert.rejects(prepareComputerDriverRuntime(runtimeRoot, architecture, {
+        fetch: async url => {
+          downloads++;
+          assert.equal(String(url), `https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.36.0/${artifact.archiveName}`);
+          return new Response('wrong artifact');
+        },
+      }), /archive checksum mismatch/);
+      assert.equal(downloads, 1);
+      assert.deepEqual(fs.readdirSync(path.join(runtimeRoot, '0.36.0')), []);
+      assert.equal(await verifyComputerDriverRuntime(runtimeRoot, architecture), null);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('read-only verification does not download and preparation atomically installs only the pinned executable', async () => {
