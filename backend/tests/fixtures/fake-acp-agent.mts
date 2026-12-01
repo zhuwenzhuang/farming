@@ -611,6 +611,17 @@ class FakeAgent {
             if (codex) await nativeTurn('started', 1);
             else await update({ sessionUpdate: 'async_task_spawned', asyncTaskId: task.turnId, name: 'Follow-up', taskType: 'turn' });
           }
+        } else if (filename === '.probe-wake-ownership' && qwen && fs.existsSync('.probe-wake-ownership')) {
+          if (!legacy) {
+            const start = (turnId: string) => client.request<{ accepted: boolean }>('_qwencode/start_turn', { ...task, turnId });
+            if (!(await start(task.turnId)).accepted || (await start('second-wake')).accepted) throw new Error('Incorrect wake admission');
+          }
+          // An extension end from a different wire generation cannot finish this turn.
+          await client.notify('_qwencode/end_turn', legacy
+            ? { ...task, reason: 'end_turn' }
+            : { sessionId: task.sessionId, reason: 'end_turn', source: task.source });
+          await client.notify('_qwencode/end_turn', { ...task, turnId: 'stale-wake', reason: 'cancelled' });
+          await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Wake ownership checked.' } });
         } else if (filename === '.end-native-wake' && fs.existsSync('.end-native-wake')) {
           watcher.close();
           await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Native result delivered.' } });

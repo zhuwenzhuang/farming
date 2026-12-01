@@ -87,6 +87,11 @@ async function verify(provider: string, scenario: Scenario) {
       await until(() => runtime.getSession(provider).state === 'working', provider + ' missed autonomous activity');
       const id = runtime.getSession(provider).providerTurnId;
       assert(id, 'independent activity has its own turn identity');
+      if (provider === 'qwen') {
+        await fs.writeFile(path.join(root, '.probe-wake-ownership'), '');
+        await until(() => JSON.stringify(runtime.getSession(provider).entries).includes('Wake ownership checked.'), 'Qwen wake probe was not delivered');
+        assert.equal(runtime.getSession(provider).providerTurnId, id, 'unrelated or incompatible end events cannot close this reply');
+      }
       await fs.writeFile(path.join(root, '.end-native-wake'), '');
       await until(() => runtime.getSession(provider).state === 'idle', provider + ' did not settle the wake');
       assert.equal(runtime.getSession(provider).detachedCommands, 1, 'the unrelated server remains running');
