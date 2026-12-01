@@ -10,11 +10,14 @@ import {
 import {
   TRANSCRIPT_BOTTOM_FOLLOW_THRESHOLD,
   captureTranscriptReadingAnchor,
+  fitAppendedTranscriptTurnRunway,
   isTranscriptAtBottom,
   isTranscriptNearBottom,
   persistTranscriptReadingAnchor,
   restoreTranscriptReadingAnchor,
   transcriptBottomDistance,
+  transcriptReadableTailTop,
+  transcriptTurnRunwayHeight,
 } from '../src/lib/transcript-reading-anchor'
 
 // Node does not provide the platform CSS helper the module uses to build
@@ -145,6 +148,112 @@ test('bottom distance and near-bottom threshold keep the pinned geometry', () =>
   scroller.scrollTop = 503
   assert.equal(transcriptBottomDistance(scroller), 97)
   assert.equal(isTranscriptNearBottom(scroller), false)
+})
+
+test('readable tail reserves one actual line, including short and wrapped blocks', () => {
+  assert.equal(transcriptReadableTailTop(88, 20, 20), 68)
+  assert.equal(transcriptReadableTailTop(88, 12, 20), 76)
+  assert.equal(transcriptReadableTailTop(88, 100, 20), 68)
+  assert.equal(transcriptReadableTailTop(88, 0, 20), null)
+  assert.equal(transcriptReadableTailTop(88, 20, 0), null)
+  assert.equal(transcriptReadableTailTop(88, 20, Number.NaN), null)
+})
+
+test('appended runway accounts for sticky wrapper, readable tail and trailing outbox', () => {
+  const geometry = {
+    viewportTop: 8,
+    viewportBottom: 530.203125,
+    stickyBottom: 98,
+    currentRunwayHeight: 318.203125,
+    tailToTurnEndHeight: 45,
+    turnGap: 26,
+    trailingFlowHeight: 65,
+    paddingBottom: 8,
+  }
+  assert.equal(transcriptTurnRunwayHeight(geometry), 288.203125)
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, trailingFlowHeight: 0 }), geometry.currentRunwayHeight)
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, stickyBottom: 88 }), 298.203125)
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, currentRunwayHeight: 120 }), 120)
+  const fitted = transcriptTurnRunwayHeight(geometry)!
+  const tailTopAtBottom = geometry.viewportBottom - geometry.paddingBottom - geometry.trailingFlowHeight
+    - fitted - geometry.turnGap - geometry.tailToTurnEndHeight
+  assert.equal(tailTopAtBottom, geometry.stickyBottom)
+})
+
+test('appended runway remains bounded by the viewport and rejects invalid geometry', () => {
+  const geometry = {
+    viewportTop: 8,
+    viewportBottom: 530,
+    stickyBottom: 98,
+    currentRunwayHeight: 318,
+    tailToTurnEndHeight: 45,
+    turnGap: 26,
+    trailingFlowHeight: 65,
+    paddingBottom: 8,
+  }
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, stickyBottom: 600 }), 0)
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, trailingFlowHeight: 500 }), 0)
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, stickyBottom: -100 }), 318)
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, viewportBottom: 8 }), null)
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, paddingBottom: Number.NaN }), null)
+  assert.equal(transcriptTurnRunwayHeight({ ...geometry, turnGap: -1 }), null)
+})
+
+test('appended runway measures outbox with collapsed margin and inner viewport without moving the reader', () => {
+  const properties = new Map<string, string>()
+  const tail = {
+    getClientRects: () => [fakeRect(386, 20)],
+    getBoundingClientRect: () => fakeRect(386, 20),
+  }
+  const previous = {
+    matches: () => true,
+    getBoundingClientRect: () => fakeRect(-596, 1027),
+    querySelectorAll: () => [tail],
+  }
+  const turn = {
+    previousElementSibling: previous,
+    getBoundingClientRect: () => fakeRect(457, 318.203125),
+  }
+  const outbox = {
+    getClientRects: () => [fakeRect(775.203125, 39)],
+    getBoundingClientRect: () => fakeRect(775.203125, 39),
+  }
+  const sticky = {
+    getClientRects: () => [fakeRect(8, 90)],
+    getBoundingClientRect: () => fakeRect(8, 90),
+  }
+  let stickyVisible = true
+  let lineHeight = '20px'
+  const element = {
+    scrollTop: 640,
+    scrollHeight: 1480,
+    clientTop: 0,
+    clientHeight: 522,
+    getBoundingClientRect: () => fakeRect(8, 522.203125),
+    querySelector: () => turn,
+    parentElement: { querySelector: () => stickyVisible ? sticky : null },
+    lastElementChild: { getClientRects: () => [], previousElementSibling: outbox },
+    style: { setProperty: (key: string, value: string) => properties.set(key, value) },
+  }
+  const previousComputedStyle = globalThis.getComputedStyle
+  Reflect.set(globalThis, 'getComputedStyle', (target: object) => target === tail
+    ? { lineHeight } : { paddingBottom: '8px' })
+  try {
+    fitAppendedTranscriptTurnRunway(element as unknown as HTMLElement)
+    assert.equal(properties.get('--code-transcript-runway-height'), '288.203125px')
+    assert.equal(element.scrollTop, 640)
+    properties.clear()
+    stickyVisible = false
+    fitAppendedTranscriptTurnRunway(element as unknown as HTMLElement)
+    assert.equal(properties.size, 0)
+    stickyVisible = true
+    lineHeight = 'normal'
+    fitAppendedTranscriptTurnRunway(element as unknown as HTMLElement)
+    assert.equal(properties.size, 0)
+  } finally {
+    if (previousComputedStyle) Reflect.set(globalThis, 'getComputedStyle', previousComputedStyle)
+    else Reflect.deleteProperty(globalThis, 'getComputedStyle')
+  }
 })
 
 test('capture clears the anchor while following the latest output', () => {

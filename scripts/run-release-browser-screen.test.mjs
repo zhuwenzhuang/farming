@@ -162,7 +162,7 @@ test('read acknowledgement owners select interaction and mobile unread screens',
   const plan = selectBrowserScreen(['src/components/CodeWorkspace.tsx',
     'src/components/code/AgentTranscriptPane.tsx', 'tests/e2e/terminal-state-protocol.spec.ts']);
   assert.deepEqual(plan.unmapped, []);
-  assert.deepEqual(plan.lanes.map(lane => lane.name), ['interaction', 'mobile-viewport']);
+  assert.deepEqual(plan.lanes.map(lane => lane.name), ['interaction', 'sticky-runway', 'mobile-viewport']);
 });
 
 test('structured documents, quoted child preparation and attention pinning retain owning scenarios', () => {
@@ -281,6 +281,10 @@ test('Kanban, Review, background commands and timeline outbox select their ownin
     ['review-responsive', 'review-responsive.spec.ts', ['src/components/review/ReviewEndpointPicker.tsx',
       'src/lib/review/labels.ts', 'src/styles/review.css', 'src/styles/tokens.css', 'src/styles/ui-design.css',
       'tests/e2e/review-responsive.spec.ts-snapshots/review-compact-dark-chromium-linux.png']],
+    ['mobile-audit', 'mobile-visual-acceptance.spec.ts', ['src/components/code/CodeSidebar.tsx',
+      'src/styles/sidebar.css', 'tests/e2e/mobile-visual-acceptance.spec.ts', 'tests/e2e/agent-row-responsive.spec.ts']],
+    ['sticky-runway', 'acp-sticky-turn-prompt.spec.ts', ['src/components/code/AgentTranscriptPane.tsx',
+      'src/lib/transcript-reading-anchor.ts', 'src/styles/transcript.css', 'tests/e2e/acp-sticky-turn-prompt.spec.ts']],
     ['background-work', 'acp-command-activity.spec.ts', ['shared/chat-turn-state.ts', 'shared/chat-turn-state.js',
       'src/types/agent.ts', 'backend/acp-background-commands.cts', 'backend/agy-background-task-control.cts',
       'tests/e2e/internal/real-agy-background-stop.spec.ts', 'tests/e2e/agent-completion-notifications.spec.ts']],
@@ -297,6 +301,9 @@ test('Kanban, Review, background commands and timeline outbox select their ownin
     }
   }
   assert(scripts['release:fast-screen:review-responsive'].includes('--project=iphone-webkit'));
+  assert(scripts['release:fast-screen:review'].includes('retains the selected Review file after collapse'));
+  assert(scripts['release:fast-screen:review'].includes('protects and recovers review drafts'));
+  assert(scripts['release:fast-screen:mobile-audit'].includes('New Agent stays on one line'));
   assert(scripts['release:fast-screen:background-work'].includes('notifies once'));
   assert(scripts['release:fast-screen:outbox'].includes('tests/e2e/visual-regression.spec.ts'));
   assert(scripts['release:fast-screen:outbox'].includes('FARMING_PLAYWRIGHT_OUTPUT_DIR'));

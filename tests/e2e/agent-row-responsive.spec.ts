@@ -18,6 +18,26 @@ async function resizeSidebar(page: Page, width: number) {
   await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(width)
 }
 
+async function toolbarProjection(page: Page) {
+  return page.locator('.code-nav-top-row').evaluate(element => {
+    const toolbar = element as HTMLElement
+    const button = toolbar.querySelector<HTMLElement>('[data-testid="code-new-agent"]')
+    if (!button) throw new Error('New Agent toolbar target is missing')
+    const style = getComputedStyle(button)
+    const bounds = toolbar.getBoundingClientRect()
+    const targets = [...toolbar.querySelectorAll<HTMLButtonElement>('button')].map(target => {
+      const targetBounds = target.getBoundingClientRect()
+      return { id: target.dataset.testid, name: target.getAttribute('aria-label'), tabIndex: target.tabIndex,
+        left: targetBounds.left, right: targetBounds.right, top: targetBounds.top, bottom: targetBounds.bottom,
+        width: targetBounds.width, height: targetBounds.height }
+    })
+    return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
+      clientWidth: toolbar.clientWidth, scrollWidth: toolbar.scrollWidth,
+      contentWidth: button.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
+      labelThreshold: 9 * Number.parseFloat(style.fontSize), targets }
+  })
+}
+
 for (const language of ['en', 'zh'] as const) {
   test(`New Agent stays on one line and becomes icon-only in a narrow sidebar (${language})`, async ({ page }, testInfo) => {
     const settings = await page.request.post('/farming/api/settings', { data: { language } })
@@ -31,17 +51,39 @@ for (const language of ['en', 'zh'] as const) {
         document.documentElement.dataset.appearance = value
         document.body.dataset.appearance = value
       }, appearance)
-      await resizeSidebar(page, 360)
+      await resizeSidebar(page, 390)
       await expect(label).toBeVisible()
       const height = (await button.boundingBox())!.height
-      for (const width of [220, 296, 360]) {
+      const measurements = []
+      for (const width of [220, 296, 360, 390]) {
         await resizeSidebar(page, width)
-        if (width < 360) {
+        const toolbar = await toolbarProjection(page)
+        measurements.push({ width, ...toolbar })
+        if (width < 390) {
+          expect(toolbar.contentWidth).toBeLessThanOrEqual(toolbar.labelThreshold)
           await expect(label).toBeHidden()
           await expect(button.locator('kbd')).toBeHidden()
         } else {
+          expect(toolbar.contentWidth).toBeGreaterThan(toolbar.labelThreshold)
           await expect(label).toBeVisible()
           expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+        }
+        expect(toolbar.scrollWidth).toBeLessThanOrEqual(toolbar.clientWidth)
+        for (const target of toolbar.targets) {
+          expect(target.name).toBeTruthy()
+          expect(target.tabIndex).toBeGreaterThanOrEqual(0)
+          expect(target.width).toBeGreaterThanOrEqual(24)
+          expect(target.height).toBeGreaterThanOrEqual(24)
+          expect(target.left).toBeGreaterThanOrEqual(toolbar.left)
+          expect(target.right).toBeLessThanOrEqual(toolbar.right)
+          expect(target.top).toBeGreaterThanOrEqual(toolbar.top)
+          expect(target.bottom).toBeLessThanOrEqual(toolbar.bottom)
+        }
+        for (let index = 0; index < toolbar.targets.length; index++) {
+          for (const other of toolbar.targets.slice(index + 1)) {
+            const target = toolbar.targets[index]
+            expect(target.right <= other.left || other.right <= target.left || target.bottom <= other.top || other.bottom <= target.top).toBe(true)
+          }
         }
         await expect(button.locator('.code-nav-icon')).toBeVisible()
         expect((await button.boundingBox())!.height).toBe(height)
@@ -51,13 +93,20 @@ for (const language of ['en', 'zh'] as const) {
           animations: 'disabled',
         })
       }
+      fs.writeFileSync(testInfo.outputPath(`new-agent-${language}-${appearance}-geometry.json`), JSON.stringify(measurements, null, 2))
+      await resizeSidebar(page, 220)
+      await button.focus()
+      await page.keyboard.press('Enter')
+      await expect(page.getByTestId('input-dialog')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('input-dialog')).toBeHidden()
+      await button.focus()
+      const targets = page.locator('.code-nav-top-row button')
+      for (let index = 1; index < await targets.count(); index++) {
+        await page.keyboard.press('Tab')
+        await expect(targets.nth(index)).toBeFocused()
+      }
     }
-    await resizeSidebar(page, 220)
-    await button.focus()
-    await page.keyboard.press('Enter')
-    await expect(page.getByTestId('input-dialog')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('input-dialog')).toBeHidden()
   })
 }
 

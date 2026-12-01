@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { StringDecoder } = require('string_decoder');
+const { spawnSync } = require('child_process');
 
 const { AcpRuntimeHostProcess } = require('../acp-runtime-host-process.cts');
 const { promptContentHash } = require('../acp-runtime-host-service.cts');
@@ -194,6 +195,54 @@ function trackSettled(promise: Promise<unknown>) {
 }
 
 async function main() {
+  const launchConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-fake-acp-launch-'));
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const originalExecutable = Object.getOwnPropertyDescriptor(process, 'execPath');
+  const originalFakeAgent = process.env.FARMING_E2E_FAKE_ACP_AGENT;
+  const nodeExecutable = process.execPath;
+  let launchHost;
+  try {
+    process.env.FARMING_E2E_FAKE_ACP_AGENT = '1';
+    const loader = path.join(launchConfigDir, 'private loader');
+    fs.writeFileSync(loader, '#!/bin/sh\nshift 2\nexec "$@"\n', { mode: 0o755 });
+    Object.defineProperty(process, 'execPath', { ...originalExecutable, value: loader });
+    launchHost = new AcpRuntimeHostProcess({ configDir: launchConfigDir, exitOnShutdown: false });
+    const runtimeEnv = {
+      ...process.env,
+      FARMING_NODE_BIN: nodeExecutable,
+      FARMING_NODE_LD: loader,
+      FARMING_NODE_LIBRARY_PATH: path.join(launchConfigDir, 'private libraries'),
+    };
+    for (const platform of ['linux', 'darwin']) {
+      Object.defineProperty(process, 'platform', { ...originalPlatform, value: platform });
+      const launch = launchHost.runtime.resolveLaunch('codex', { runtimeEnv });
+      const fixtureArgs = ['--import', require.resolve('tsx'), path.join(__dirname, 'fixtures', 'fake-acp-agent.mts')];
+      assert.strictEqual(launch.command, platform === 'linux' ? loader : nodeExecutable);
+      assert.deepStrictEqual(launch.args, platform === 'linux'
+        ? ['--library-path', runtimeEnv.FARMING_NODE_LIBRARY_PATH, nodeExecutable, ...fixtureArgs]
+        : fixtureArgs);
+      const child = spawnSync(launch.command, [...launch.args, '--fake-terminal-login'], {
+        env: runtimeEnv,
+        input: 'approved\n',
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      assert.strictEqual(child.status, 0, child.stderr || String(child.error || 'fake ACP launch failed'));
+      assert.strictEqual(child.stdout, 'fake-login> signed-in:approved');
+      const missingLaunch = launchHost.runtime.resolveLaunch('codex', {
+        runtimeEnv: { ...runtimeEnv, FARMING_NODE_BIN: path.join(launchConfigDir, 'missing-node') },
+      });
+      const missingChild = spawnSync(missingLaunch.command, missingLaunch.args, { env: runtimeEnv, timeout: 5000 });
+      assert.notStrictEqual(missingChild.status, 0, 'missing selected Node must not fall back to another runtime');
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', originalPlatform);
+    Object.defineProperty(process, 'execPath', originalExecutable);
+    if (originalFakeAgent === undefined) delete process.env.FARMING_E2E_FAKE_ACP_AGENT;
+    else process.env.FARMING_E2E_FAKE_ACP_AGENT = originalFakeAgent;
+    await launchHost?.dispose();
+    fs.rmSync(launchConfigDir, { recursive: true, force: true });
+  }
   const splitUtf8Host = new AcpRuntimeHostProcess({
     configDir: os.tmpdir(),
     socketPath: '/unused',

@@ -145,6 +145,11 @@ order must not decide which design wins.
   existing shared action icon. Icon drawing size and hit-area size are separate
   decisions. Provider/file identity and semantic-status artwork retain the
   exceptions defined by the appearance contract.
+- Sidebar navigation retains its desktop and compact minimum action target sizes
+  (24px and 44px). When the complete toolbar cannot fit in one row, use balanced
+  rows rather than clipping actions, overlapping targets, or reducing their
+  hit areas. New Agent labels yield to persistent actions when their own
+  container lacks room; the accessible action remains available.
 - Use explicit leading, label/metadata and trailing slots. Persistent actions
   participate in width allocation; text truncates before them. Hover overlays
   must not obscure a required status, mix label text into icons, or create

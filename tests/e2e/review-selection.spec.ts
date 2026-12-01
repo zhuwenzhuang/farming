@@ -37,7 +37,7 @@ for (const appearance of ['light', 'dark', 'paper']) {
     await page.evaluate(() => window.dispatchEvent(new Event('scroll')))
     await expect(row).toHaveClass(/selected/)
     await page.screenshot({ path: testInfo.outputPath(`review-selection-${appearance}.png`), fullPage: true })
-    await page.getByRole('button', { name: 'NEXT FILE', exact: true }).click()
+    await page.getByRole('button', { name: 'Next file', exact: true }).click()
     await expect(next).toHaveClass(/selected/)
     await expect(next).toHaveClass(/expanded/)
     await next.getByRole('button', { name: 'Collapse file diff', exact: true }).press('Enter')

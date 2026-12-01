@@ -22,6 +22,8 @@ const definitions = [
   ['agy-children', 'release:fast-screen:agy-children'],
   ['language-server', 'release:fast-screen:language-server'],
   ['sidebar', 'release:fast-screen:sidebar-mobile'],
+  ['mobile-audit', 'release:fast-screen:mobile-audit'],
+  ['sticky-runway', 'release:fast-screen:sticky-runway'],
   ['communication', 'release:fast-screen:communication'],
   ['ui-boundaries', 'release:fast-screen:ui-boundaries'],
   ['mobile-viewport', 'release:fast-screen:mobile-viewport'],
@@ -60,6 +62,10 @@ export function selectBrowserScreen(files) {
     if (filename === 'src/lib/agent-live-state.ts') select(['interaction', 'sidebar']);
     if (/^src\/.*(auth|sharing|access)|^backend\/.*(auth|sharing|access-control|read-only-access)|^frontend\/runtime-paths\.(js|ts)$|^src\/(lib\/base-path\.ts|main\.tsx|components\/code\/ShareQrButton\.tsx|styles\/share\.css)$|^tests\/e2e\/(mobile-auth-readonly|read-only-chat-rejection|share-qr|share-short-link)/.test(filename)) select(['mobile-auth']);
     if (/^src\/.*[Ss]idebar|^src\/styles\/sidebar|^tests\/e2e\/sidebar-/.test(filename)) select(['sidebar']);
+    if (['src/components/code/CodeSidebar.tsx', 'src/styles/sidebar.css',
+      'tests/e2e/mobile-visual-acceptance.spec.ts', 'tests/e2e/agent-row-responsive.spec.ts'].includes(filename)) select(['mobile-audit']);
+    if (['src/components/code/AgentTranscriptPane.tsx', 'src/lib/transcript-reading-anchor.ts', 'src/styles/transcript.css',
+      'tests/e2e/acp-sticky-turn-prompt.spec.ts'].includes(filename)) select(['sticky-runway']);
     if (/^extensions\/a2a\/|^shared\/agent-communication\.|^src\/components\/code\/(CodeMainArea|PluginsPanel|copy|related-session-navigation)\.|^src\/styles\/plugin\.css$|^tests\/e2e\/(a2a-plugin|acp-peer-messages|shared-config-plugin)\.spec\.ts$/.test(filename)) select(['communication']);
     if (['src/components/code/MobileShareSheet.tsx', 'tests/e2e/mobile-navigation-modal.spec.ts',
       'tests/e2e/sidebar-focus-appearance.spec.ts', 'src/styles/sidebar.css'].includes(filename)) select(['ui-boundaries']);

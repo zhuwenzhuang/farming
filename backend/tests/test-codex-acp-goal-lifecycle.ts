@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AcpRuntime } from '../acp-runtime.cts';
 import { normalizeAgentGoal } from '../../shared/agent-goal';
+import { publishTestGate } from './helpers/atomic-test-gate';
 
 function turnStatus(turn: unknown) {
   assert.ok(turn && typeof turn === 'object' && 'status' in turn);
@@ -44,7 +45,7 @@ async function scenario(status: 'completed' | 'interrupted' | 'failed') {
     await runtime.steer('goal-agent', [{ type: 'text', text: 'Keep the work scoped' }]);
     assert.match(fs.readFileSync(requestLog, 'utf8'), /"method":"turn\/steer".*"expectedTurnId":"goal-continuation"/);
     if (status === 'interrupted') await runtime.cancel('goal-agent');
-    else fs.writeFileSync(gate, status);
+    else publishTestGate(gate, status);
     const expected = status === 'interrupted' ? 'cancelled' : status;
     await waitFor(() => turnStatus(runtime.getSession('goal-agent').chatTurn) === expected, expected);
     assert.equal(runtime.getSession('goal-agent').state, status === 'failed' ? 'error' : 'idle');

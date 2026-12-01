@@ -85,8 +85,6 @@ export function checkComputerEnvironment({ root, candidateSha, image }, {
       facts.ripgrepSha256 = digest(executable);
     });
     check('CU_CHILD_NODE_OR_NATIVE_PTY_LOAD_FAILED', () => {
-      // ACP fixture launches process.execPath. Probe that same child boundary;
-      // a working parent launched under a private loader does not prove this.
       const probe = 'const [a,b]=process.versions.node.split(".").map(Number);'
         + 'if(!((a===22&&b>=13)||a>=23))process.exit(2);'
         + 'if(typeof require(process.argv[1]).nodePty?.spawn!=="function")process.exit(3);'

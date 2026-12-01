@@ -26,6 +26,7 @@ import {
 } from './config-process-ownership.cjs';
 import { readServerProcessIdentity } from './server-process-identity.cjs';
 import { probeUnixSocket } from './terminal-runtime-cleanup.cjs';
+import { runtimeExecutableInvocation } from './runtime-executable-invocation.cjs';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -270,15 +271,17 @@ class AcpRuntimeHostProcess {
       configDir: this.configDir,
       ...(process.env.FARMING_E2E_FAKE_ACP_AGENT === '1'
         ? {
-            resolveLaunch: () => ({
-              command: process.execPath,
-              args: [
-                '--import',
-                require.resolve('tsx'),
-                path.join(__dirname, 'tests', 'fixtures', 'fake-acp-agent.mts'),
-              ],
-              version: 'e2e',
-            }),
+            resolveLaunch: (_provider, launchOptions = {}) => {
+              const runtimeEnv = launchOptions.runtimeEnv || process.env;
+              return {
+                ...runtimeExecutableInvocation(runtimeEnv.FARMING_NODE_BIN || process.execPath, [
+                  '--import',
+                  require.resolve('tsx'),
+                  path.join(__dirname, 'tests', 'fixtures', 'fake-acp-agent.mts'),
+                ], runtimeEnv),
+                version: 'e2e',
+              };
+            },
           }
         : {}),
     });

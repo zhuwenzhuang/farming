@@ -1637,7 +1637,7 @@ for (const appearance of ['light', 'dark', 'paper']) {
     await expect(row.locator('.review-comment-editor')).toHaveCount(0)
     await expect(row.locator('.review-comment-thread').filter({ hasText: draftText })).toHaveCount(1)
     await expect(row.locator('.review-file-metadata')).toContainText('unresolved')
-    await page.getByRole('button', { name: 'NEXT FILE', exact: true }).click()
+    await page.getByRole('button', { name: 'Next file', exact: true }).click()
     await expect(page.locator('[data-file-path="clis/diagnose.py"]')).toHaveClass(/expanded/)
     } finally {
       if (savedCommentId) expect((await page.request.delete(`/farming/api/reviews/review-fixture-553987/patchsets/Patchset%2020/comments/${savedCommentId}`)).ok()).toBeTruthy()

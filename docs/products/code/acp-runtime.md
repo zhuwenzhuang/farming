@@ -694,7 +694,8 @@ Accepted input may reveal latest content; background updates, pagination and
 layout changes must not force that navigation. When Sticky turn prompt
 (`stickyTurnPromptEnabled`, enabled by default in Settings → Interface) is active,
 an appended human turn while following latest temporarily reserves space on send,
-leaving the previous reply's tail visible. Manual scrolling shrinks unused space
+leaving the previous reply's tail visible. The reservation accounts for the
+rendered sticky overlay and trailing queued-input flow. Manual scrolling shrinks unused space
 below the viewport without moving the reader; leaving and re-entering Chat uses
 natural content height. The jump-to-latest control indicates actual content below
 the viewport, not empty runway, and remains available when history paging excludes

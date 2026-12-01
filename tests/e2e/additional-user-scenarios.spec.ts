@@ -618,7 +618,7 @@ test.describe('additional Farming Code user scenarios', () => {
   test.describe('touch mobile scenarios', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-    test('covers 14 additional mobile user-facing UI scenarios', async ({ page, workspaceRoot }) => {
+    test('covers 14 additional mobile user-facing UI scenarios', async ({ page, workspaceRoot }, info) => {
     const checked: string[] = []
     const scenario: ScenarioRunner = async (name, fn) => {
       await test.step(`${String(checked.length + 1).padStart(2, '0')} ${name}`, async () => {
@@ -869,6 +869,16 @@ test.describe('additional Farming Code user scenarios', () => {
     })
 
     await scenario('mobile model and speed choices expand inside the picker panel', async () => {
+      const catalogResponse = { catalog: [{
+        value: 'gpt-5.6-terra', model: 'gpt-5.6-terra', label: '5.6-terra', displayName: 'GPT-5.6-Terra',
+        defaultEffort: 'medium', source: 'fixture',
+        reasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].map(value => ({ value, effort: value, label: value })),
+        serviceTiers: [{ value: 'default', label: 'Standard', description: 'Default speed' }, { value: 'priority', label: 'Fast', description: 'Faster responses' }],
+      }], source: 'fixture' }
+      const catalogPath = '**/farming/api/codex/models**'
+      const catalogRoute = (route: import('@playwright/test').Route) => route.fulfill({ json: catalogResponse })
+      await page.route(catalogPath, catalogRoute)
+      try {
       const codexAgentId = await createControlAgent(
         page,
         'codex --farming-fixture-idle-profile',
@@ -879,6 +889,7 @@ test.describe('additional Farming Code user scenarios', () => {
       await expect(codexRow).toBeVisible({ timeout: 30_000 })
       await codexRow.click()
       await expect(page.locator(`[data-testid="code-terminal-pane"][data-agent-id="${codexAgentId}"]`)).toBeVisible()
+      await expect.poll(() => terminalText(page, codexAgentId)).toContain('gpt-5.6-terra medium')
       const composer = page.getByTestId('code-composer')
       const textarea = page.getByTestId('code-composer-input')
       await textarea.evaluate(element => (element as HTMLElement).blur())
@@ -901,7 +912,13 @@ test.describe('additional Farming Code user scenarios', () => {
       await page.getByTestId('code-composer-model-picker').click()
       const modelMenu = page.getByTestId('code-model-menu')
       await expect(modelMenu).toBeVisible()
-      await modelsLoaded
+      const modelsResponse = await modelsLoaded
+      expect(modelsResponse.ok()).toBe(true)
+      const observedCatalog = await modelsResponse.json()
+      expect(observedCatalog).toEqual(catalogResponse)
+      const catalogReceipt = info.outputPath('mobile-model-catalog.json')
+      fs.writeFileSync(catalogReceipt, JSON.stringify({ status: modelsResponse.status(), requestPath: new URL(modelsResponse.url()).pathname, response: observedCatalog }, null, 2))
+      await info.attach('mobile-model-catalog', { path: catalogReceipt, contentType: 'application/json' })
       await expectMenuFitsViewport(page, 'code-model-menu')
       await openModelSubmenuStably(
         page,
@@ -925,6 +942,9 @@ test.describe('additional Farming Code user scenarios', () => {
       await expect.poll(async () => page.getByTestId('code-speed-submenu').evaluate(element => getComputedStyle(element as HTMLElement).position)).toBe('static')
       await page.keyboard.press('Escape')
       await expect(modelMenu).toHaveCount(0)
+      } finally {
+        await page.unroute(catalogPath, catalogRoute)
+      }
     })
 
     await scenario('mobile Search and History views collapse the sidebar and preserve layout', async () => {

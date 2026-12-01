@@ -127,6 +127,7 @@ import {
 import {
   captureTranscriptReadingAnchor,
   captureTranscriptLayoutAnchor,
+  fitAppendedTranscriptTurnRunway,
   restoreTranscriptLayoutAnchor,
   type TranscriptLayoutAnchor,
   hasTranscriptContentBelow,
@@ -4513,6 +4514,7 @@ export function AgentTranscriptPane({
       const prevScrollTop = scrollTopBeforeCommitRef.current ?? element.scrollTop
       stationaryScrollTopRef.current = null
       setReadingAnchorRestorePending(false)
+      if (isNewAppendedRunwayTurn) fitAppendedTranscriptTurnRunway(element)
       element.scrollTop = element.scrollHeight
       const deltaY = element.scrollTop - prevScrollTop
       if (

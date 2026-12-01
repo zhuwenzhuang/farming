@@ -74,6 +74,7 @@ async function openSidebar(page: Page) {
   }
   await expect(sidebar).toBeVisible()
   await expect(sidebar).not.toHaveClass(/collapsed/)
+  await expect(sidebar).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
 }
 
 async function openAgent(page: Page, agentId: string) {
@@ -241,26 +242,35 @@ test('audits compact Composer and sidebar geometry across mobile widths and appe
         const controls = [...row.querySelectorAll<HTMLElement>('button')]
           .map(control => {
             const rect = control.getBoundingClientRect()
-            return { left: rect.left, right: rect.right, width: rect.width, height: rect.height }
+            return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }
           })
           .filter(control => control.width > 0 && control.height > 0)
-          .sort((left, right) => left.left - right.left)
+          .sort((left, right) => left.top - right.top || left.left - right.left)
         return {
-          row: { left: rowRect.left, right: rowRect.right, scrollWidth: row.scrollWidth, clientWidth: row.clientWidth },
+          row: { left: rowRect.left, right: rowRect.right, top: rowRect.top, bottom: rowRect.bottom, scrollWidth: row.scrollWidth, clientWidth: row.clientWidth },
           controls,
         }
       })
-      expect(topRowGeometry.controls).toHaveLength(5)
+      expect(topRowGeometry.controls).toHaveLength(6)
       expect(topRowGeometry.row.scrollWidth).toBeLessThanOrEqual(topRowGeometry.row.clientWidth)
       topRowGeometry.controls.forEach((control, index) => {
         expect(control.width).toBeCloseTo(44, 3)
         expect(control.height).toBeCloseTo(44, 3)
         expect(control.left).toBeGreaterThanOrEqual(topRowGeometry.row.left - 0.01)
         expect(control.right).toBeLessThanOrEqual(topRowGeometry.row.right + 0.01)
+        expect(control.top).toBeGreaterThanOrEqual(topRowGeometry.row.top - 0.01)
+        expect(control.bottom).toBeLessThanOrEqual(topRowGeometry.row.bottom + 0.01)
         if (index > 0) {
-          expect(control.left).toBeGreaterThanOrEqual(topRowGeometry.controls[index - 1]!.right - 0.01)
+          const previous = topRowGeometry.controls[index - 1]!
+          if (Math.abs(control.top - previous.top) < 0.01) {
+            expect(control.left).toBeGreaterThanOrEqual(previous.right - 0.01)
+          } else {
+            expect(control.top).toBeGreaterThanOrEqual(previous.bottom - 0.01)
+          }
         }
       })
+      expect(new Set(topRowGeometry.controls.map(control => Math.round(control.top))).size).toBe(viewport.width === 320 ? 2 : 1)
+      await assertRawMobileTarget(page.getByTestId('code-nav-kanban'), viewport, { width: 44, height: 44 })
       const pinnedRow = page.getByTestId('code-pinned-section')
         .locator(`[data-testid="code-agent-row"][data-agent-id="${pinnedId}"]`)
       const ordinaryRow = page.locator(`[data-testid="code-agent-row"][data-agent-id="${ordinaryId}"]`)

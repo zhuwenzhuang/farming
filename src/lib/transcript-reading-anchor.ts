@@ -38,6 +38,69 @@ export function hasTranscriptContentBelow(element: HTMLElement) {
     > element.getBoundingClientRect().bottom + TRANSCRIPT_BOTTOM_EPSILON)
 }
 
+export function transcriptReadableTailTop(bottom: number, height: number, lineHeight: number) {
+  if (![bottom, height, lineHeight].every(Number.isFinite) || height <= 0 || lineHeight <= 0) return null
+  return bottom - Math.min(height, lineHeight)
+}
+
+interface TranscriptTurnRunwayGeometry {
+  viewportTop: number
+  viewportBottom: number
+  stickyBottom: number
+  currentRunwayHeight: number
+  tailToTurnEndHeight: number
+  turnGap: number
+  trailingFlowHeight: number
+  paddingBottom: number
+}
+
+export function transcriptTurnRunwayHeight(geometry: TranscriptTurnRunwayGeometry) {
+  if (!Object.values(geometry).every(Number.isFinite)
+    || geometry.viewportBottom <= geometry.viewportTop
+    || [geometry.currentRunwayHeight, geometry.tailToTurnEndHeight,
+      geometry.turnGap, geometry.trailingFlowHeight, geometry.paddingBottom].some(value => value < 0)) return null
+  const stickyBottom = Math.max(geometry.viewportTop, Math.min(geometry.viewportBottom, geometry.stickyBottom))
+  const available = geometry.viewportBottom - stickyBottom - geometry.tailToTurnEndHeight
+    - geometry.turnGap - geometry.trailingFlowHeight - geometry.paddingBottom
+  return Math.min(geometry.currentRunwayHeight, Math.max(0, available))
+}
+
+export function fitAppendedTranscriptTurnRunway(element: HTMLElement) {
+  const turn = element.querySelector<HTMLElement>(':scope > .turn-focus-runway')
+  const sticky = element.parentElement?.querySelector<HTMLElement>(':scope > .code-agent-transcript-sticky-turn-wrap')
+  if (!turn || !sticky || sticky.getClientRects().length === 0) return
+  let previous = turn.previousElementSibling
+  while (previous && !previous.matches('.code-agent-transcript-turn')) previous = previous.previousElementSibling
+  if (!previous) return
+  const blocks = previous.querySelectorAll<HTMLElement>('.code-agent-transcript-assistant :is(p, pre, h1, h2, h3, h4, h5, h6, tr, li)')
+  const tail = Array.from(blocks).reverse().find(block => block.getClientRects().length > 0)
+    || Array.from(previous.querySelectorAll<HTMLElement>('.code-agent-transcript-assistant'))
+      .reverse().find(block => block.getClientRects().length > 0)
+  if (!tail) return
+  const tailRect = tail.getBoundingClientRect()
+  const tailTop = transcriptReadableTailTop(tailRect.bottom, tailRect.height, Number.parseFloat(getComputedStyle(tail).lineHeight))
+  if (tailTop === null) return
+  const previousRect = previous.getBoundingClientRect()
+  const turnRect = turn.getBoundingClientRect()
+  const viewportRect = element.getBoundingClientRect()
+  const viewportTop = viewportRect.top + element.clientTop
+  const paddingBottom = Number.parseFloat(getComputedStyle(element).paddingBottom)
+  const flowBottom = viewportTop + element.scrollHeight - element.scrollTop - paddingBottom
+  const height = transcriptTurnRunwayHeight({
+    viewportTop,
+    viewportBottom: viewportTop + element.clientHeight,
+    stickyBottom: sticky.getBoundingClientRect().bottom,
+    currentRunwayHeight: turnRect.height,
+    tailToTurnEndHeight: Math.max(0, previousRect.bottom - tailTop),
+    turnGap: Math.max(0, turnRect.top - previousRect.bottom),
+    trailingFlowHeight: Math.max(0, flowBottom - turnRect.bottom),
+    paddingBottom,
+  })
+  if (height !== null && height < turnRect.height) {
+    element.style.setProperty('--code-transcript-runway-height', `${height}px`)
+  }
+}
+
 export function shrinkTranscriptTurnRunway(element: HTMLElement) {
   const turn = element.querySelector<HTMLElement>(':scope > .turn-focus-runway')
   const content = turn && lastRenderedChild(turn)

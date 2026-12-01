@@ -14,6 +14,22 @@ const projectRoot = path.resolve(__dirname, '..');
 const packageVersion = require(path.join(projectRoot, 'package.json')).version;
 const tasks: FastScreenTask[] = [
   {
+    name: 'atomic fixture gate publication and exact failure cleanup',
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-atomic-test-gate.ts'],
+  },
+  {
+    name: 'autonomous Codex goal completion, cancellation and failure',
+    args: ['--import', 'tsx', 'backend/tests/test-codex-acp-goal-lifecycle.ts'],
+  },
+  {
+    name: 'ACP Host fixture selected Node and configured loader ownership',
+    args: ['--import', 'tsx', 'backend/tests/test-acp-runtime-host-process.ts'],
+  },
+  {
+    name: 'shared transcript runway, trailing input and reading-anchor geometry',
+    args: ['--import', 'tsx', '--test', 'tests/transcript-reading-anchor.test.ts'],
+  },
+  {
     name: 'native Kanban concurrent claims, handoff, archived reopen and hard-loss recovery',
     args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-concurrency.ts'],
   },

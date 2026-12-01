@@ -24,6 +24,21 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     )}`
     let stage: 'one-short-turn' | 'two-short-turns' | 'long-latest-turn' = 'one-short-turn'
     let revision = 100
+    let composerRequestId = ''
+    page.on('websocket', socket => {
+      socket.on('framesent', frame => {
+        let payload: { type?: string; agentId?: string; requestId?: string }
+        try {
+          payload = JSON.parse(String(frame.payload))
+        } catch {
+          return
+        }
+        if (payload.type === 'composer-input' && payload.agentId === agentId && payload.requestId) {
+          composerRequestId = payload.requestId
+          if (stage === 'one-short-turn') stage = 'two-short-turns'
+        }
+      })
+    })
     const firstTurnEntries = [
       {
         id: 'turn-1-user',
@@ -50,6 +65,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
                 id: 'turn-2-user',
                 type: 'message',
                 role: 'user',
+                _meta: { composerRequestId },
                 content: [{ type: 'text', text: 'Second turn prompt: summarize all verification gates and scroll behavior across long responses.' }],
               },
               {
@@ -65,6 +81,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
                 id: 'turn-2-user',
                 type: 'message',
                 role: 'user',
+                _meta: { composerRequestId },
                 content: [{ type: 'text', text: 'Second turn prompt: summarize all verification gates and scroll behavior across long responses.' }],
               },
               {
@@ -108,9 +125,9 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await expect(scroll.getByText('First turn paragraph 30.', { exact: true })).toBeVisible()
 
     // A send gives the latest turn room while keeping the previous reply tail.
-    stage = 'two-short-turns'
     await page.getByTestId('code-acp-composer-input').fill('Second turn prompt: summarize all verification gates and scroll behavior across long responses.')
     await page.getByTestId('code-acp-composer-send').click()
+    await expect.poll(() => composerRequestId).not.toBe('')
     await expect(scroll.getByText('Second turn short answer.', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeVisible()
     await expect.poll(() => scroll.evaluate(element => Array.from(element.children)
