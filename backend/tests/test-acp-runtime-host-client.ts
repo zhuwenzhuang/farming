@@ -84,13 +84,26 @@ async function main() {
     replacementClient.attachSocket(newSocket);
     await oldRejected;
     assert.strictEqual(oldSocket.destroyed, true, 'replacement must close the old transport');
+    const bindingEvent = (seq: number, state: string) => Buffer.from(`${JSON.stringify({
+      event: 'runtime-event',
+      payload: { seq, type: 'binding', payload: { agentId: 'agent-stream', bindingEpoch: 'same-binding', state } },
+    })}\n`);
+    newSocket.emit('data', bindingEvent(1, 'working'));
     const requestId = replacementClient.nextRequestId;
     const currentRequest = replacementClient.request('ping', {}, { timeoutMs: 0 });
+    oldSocket.emit('data', bindingEvent(2, 'failed'));
+    oldSocket.emit('data', Buffer.from(`${JSON.stringify({ id: requestId, ok: true, result: 'stale' })}\n`));
+    assert.strictEqual(replacementClient.eventSeq, 1, 'a detached socket cannot advance the current event stream');
+    assert.strictEqual(replacementClient.bindings.get('agent-stream').state, 'working');
     oldSocket.emit('error', new Error('late old-socket error'));
     oldSocket.emit('close');
     oldSocket.emit('data', Buffer.from('{"stale":'));
     assert.strictEqual(replacementClient.socket, newSocket);
     assert.strictEqual(replacementClient.pending.size, 1, 'old events must not reject new work');
+    newSocket.emit('data', bindingEvent(2, 'idle'));
+    newSocket.emit('data', bindingEvent(1, 'working'));
+    assert.strictEqual(replacementClient.eventSeq, 2);
+    assert.strictEqual(replacementClient.bindings.get('agent-stream').state, 'idle', 'a replayed event cannot revive a completed binding');
     newSocket.emit('data', Buffer.from(`${JSON.stringify({ id: requestId, ok: true, result: 'current' })}\n`));
     assert.strictEqual(await currentRequest, 'current', 'new framing must exclude old partial data');
     const invalidRequest = replacementClient.request('ping', {}, { timeoutMs: 0 });

@@ -1,3 +1,6 @@
+import type { AcpRuntimeHostClient as HostClient } from '../acp-runtime-host-client.cts';
+import type { AcpTranscriptSession } from '../agent-manager-provider-types.js';
+
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -15,9 +18,21 @@ async function waitForExit(child, timeoutMs = 5000) {
   ]);
 }
 
+async function waitFor<T>(read: () => T | null | Promise<T | null>, label: string): Promise<T> {
+  const deadline = Date.now() + 5_000;
+  do {
+    const result = await read();
+    if (result) return result;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  } while (Date.now() < deadline);
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
 async function main() {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-acp-runtime-host-restart-'));
   const socketPath = path.join(configDir, 'host.sock');
+  const workspace = path.join(configDir, 'workspace');
+  const holdReply = path.join(workspace, '.hold-background-reply');
   let hostChild;
   let first;
   let second;
@@ -74,11 +89,13 @@ async function main() {
       connectRetryMs: 20,
     });
     await first.ensureConnected();
+    fs.mkdirSync(workspace);
+    fs.writeFileSync(holdReply, '');
     const prepared = await first.request('prepareAgent', {
       options: {
         agentId: 'agent-restart',
         provider: 'codex',
-        cwd: process.cwd(),
+        cwd: workspace,
         capabilityRuntimeEpoch: 'binding-restart',
         approvalMode: 'full',
       },
@@ -86,21 +103,35 @@ async function main() {
     const sessionId = prepared.sessionId;
     assert(sessionId);
 
-    const original = first.request('submitPrompt', {
+    const prompt = [{ type: 'text', text: 'Verify background command lifecycle' }];
+    const request = {
       agentId: 'agent-restart',
       bindingEpoch: 'binding-restart',
       clientPromptId: 'prompt-restart',
-      contentHash: promptContentHash([{ type: 'text', text: 'live progress across server restart' }]),
-      prompt: [{ type: 'text', text: 'live progress across server restart' }],
-    }, { timeoutMs: 0 });
+      contentHash: promptContentHash(prompt),
+      prompt,
+    };
+    const readTranscript = (client: HostClient) => client.request<AcpTranscriptSession>('getTranscriptSessionForRead', {
+      agentId: request.agentId,
+      options: { maxTurns: 3 },
+    });
+    const commandStatuses = (transcript: AcpTranscriptSession) => Object.fromEntries(transcript.entries
+      .filter(entry => entry.type === 'tool')
+      .map(entry => [String(entry.id), entry.status]));
+    const original = first.request('submitPrompt', request, { timeoutMs: 0 });
+    const originalDisconnect = assert.rejects(original, /disconnected|closed/);
+    void originalDisconnect.catch(() => {});
 
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline && first.bindings.get('agent-restart')?.state !== 'working') {
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    assert.strictEqual(first.bindings.get('agent-restart')?.state, 'working');
+    const started = await waitFor(async () => {
+      const snapshot = await readTranscript(first);
+      return commandStatuses(snapshot)['dev-server'] === 'in_progress' ? snapshot : null;
+    }, 'running background commands and detached daemon');
+    assert.deepStrictEqual(commandStatuses(started), {
+      build: 'in_progress', tests: 'in_progress', 'dev-server': 'in_progress',
+    });
     first.disconnect();
-    await assert.rejects(original, /disconnected|closed/);
+    await originalDisconnect;
+    fs.writeFileSync(path.join(workspace, '.finish-background-checks'), '');
 
     second = new AcpRuntimeHostClient({
       configDir,
@@ -117,22 +148,36 @@ async function main() {
       'provider-owned',
     );
 
-    const joined = await second.request('submitPrompt', {
-      agentId: 'agent-restart',
-      bindingEpoch: 'binding-restart',
-      clientPromptId: 'prompt-restart',
-      contentHash: promptContentHash([{ type: 'text', text: 'live progress across server restart' }]),
-      prompt: [{ type: 'text', text: 'live progress across server restart' }],
-    }, { timeoutMs: 0 });
-    assert.strictEqual(joined.stopReason, 'end_turn');
-    const transcript = await second.request('getTranscriptSessionForRead', {
-      agentId: 'agent-restart',
-      options: { maxTurns: 1 },
+    const recovered = await waitFor(async () => {
+      const snapshot = await readTranscript(second);
+      return commandStatuses(snapshot).tests === 'completed' ? snapshot : null;
+    }, 'provider command completions around controller reconnection');
+    assert.strictEqual(recovered.sessionId, sessionId);
+    assert.strictEqual(recovered.state, 'working', 'command completion must leave the follow-up open');
+    assert.strictEqual(recovered.detachedCommands, 1);
+    assert.deepStrictEqual(commandStatuses(recovered), {
+      build: 'completed', tests: 'completed', 'dev-server': 'in_progress',
     });
-    assert(
-      JSON.stringify(transcript).includes('Live progress complete.'),
-      'the continued provider Turn must publish its final answer after Server restart',
-    );
+    const joined = second.request('submitPrompt', request, { timeoutMs: 10_000 });
+    fs.rmSync(holdReply);
+    assert.strictEqual((await joined).stopReason, 'end_turn');
+    const settled = await readTranscript(second);
+    assert.strictEqual(settled.state, 'idle');
+    assert.strictEqual(settled.detachedCommands, 1, 'the unrelated daemon survives the completed Turn');
+    assert.strictEqual(settled.entries.filter(entry => entry.role === 'assistant'
+      && entry.content?.some(part => part.text === 'Build and tests passed.')).length, 1);
+
+    const nextPrompt = [{ type: 'text', text: 'Finish the previous daemon during this turn' }];
+    const next = await second.request('submitPrompt', {
+      ...request,
+      clientPromptId: 'prompt-after-restart',
+      contentHash: promptContentHash(nextPrompt),
+      prompt: nextPrompt,
+    });
+    assert.strictEqual(next.stopReason, 'end_turn');
+    const afterNextTurn = await readTranscript(second);
+    assert.strictEqual(afterNextTurn.detachedCommands, 0, 'late in-progress events must not revive the completed daemon');
+    assert.strictEqual(commandStatuses(afterNextTurn)['dev-server'], 'completed');
 
     await second.request('shutdownHost');
     await waitForExit(hostChild);

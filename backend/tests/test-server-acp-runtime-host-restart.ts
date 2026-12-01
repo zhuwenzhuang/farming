@@ -22,6 +22,10 @@ function recordArray(value: unknown): UnknownRecord[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
+function entryText(entry?: UnknownRecord): string {
+  return recordArray(entry?.content).map(part => String(part.text || '')).join('');
+}
+
 function agentById(body: UnknownRecord, agentId: string): UnknownRecord | null {
   return recordArray(body.agents).find(agent => String(agent.id || '') === agentId) || null;
 }
@@ -279,9 +283,21 @@ async function run(): Promise<void> {
   let serverB: ReturnType<typeof startServerProcess> | null = null;
   let serverC: ReturnType<typeof startServerProcess> | null = null;
   let adapterPid = 0;
+  let streamAdapterPid = 0;
   let hostPid = 0;
   let agentId = '';
+  let streamAgentId = '';
+  const streamWorkspace = path.join(workspace, 'streaming-reply');
+  const streamGate = path.join(streamWorkspace, '.table-link-stage');
+  const streamPrompt = 'streaming table links';
   const capabilityEnvFile = path.join(configDir, 'test-acp-capability-env.json');
+  const streamTranscript = async (baseUrl: string, sinceRevision?: number) => {
+    const query = sinceRevision === undefined ? '' : `?sinceRevision=${sinceRevision}`;
+    const result = await fetchJson(baseUrl, `/api/agents/${streamAgentId}/acp-transcript${query}`);
+    if (result.response.status !== 200 || !isRecord(result.body.transcript)) return null;
+    const { transcript } = result.body;
+    return { checkpoint: result.body, transcript, entries: recordArray(transcript.entries) };
+  };
 
   try {
     currentPhase = 'starting Server A';
@@ -345,6 +361,36 @@ async function run(): Promise<void> {
       return result as UnknownRecord;
     };
 
+    currentPhase = 'opening a reply held mid-message';
+    fs.mkdirSync(streamWorkspace);
+    const streamCreated = await fetchJson(firstBaseUrl, '/api/control/agents', {
+      method: 'POST',
+      body: JSON.stringify({ command: 'codex', workspace: streamWorkspace, agentRuntimeMode: 'chat' }),
+    });
+    assert.strictEqual(streamCreated.response.status, 201, JSON.stringify(streamCreated.body));
+    streamAgentId = String(streamCreated.body.agentId || '');
+    assert(streamAgentId);
+    const streamProcess = await waitFor(
+      () => structuredRuntimeProcess(persistedAgentRecord(configDir, streamAgentId)),
+      'streaming ACP adapter identity',
+    );
+    streamAdapterPid = Number(streamProcess.pid || 0);
+    assert(processAlive(streamAdapterPid));
+    const streamSubmitted = await fetchJson(firstBaseUrl, `/api/control/agents/${streamAgentId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ message: streamPrompt, requestId: `${promptRequestId}-stream`, delivery: 'prompt' }),
+    });
+    assert.strictEqual(streamSubmitted.response.status, 202, JSON.stringify(streamSubmitted.body));
+    const beforeReconnect = await waitFor(async () => {
+      const snapshot = await streamTranscript(firstBaseUrl);
+      const reply = snapshot?.entries.find(entry => entry.role === 'assistant' && entryText(entry).endsWith('query='));
+      return snapshot && reply ? { ...snapshot, reply } : null;
+    }, 'first part of the reply before Server loss');
+    assert.strictEqual(beforeReconnect.transcript.state, 'working');
+    const beforeRevision = Number(beforeReconnect.checkpoint.toRevision);
+    assert(Number.isSafeInteger(beforeRevision) && beforeRevision > 0);
+    assert(beforeReconnect.reply.id);
+
     currentPhase = 'submitting active Turn';
     const submitted = await fetchJson(firstBaseUrl, `/api/control/agents/${agentId}/messages`, {
       method: 'POST',
@@ -387,6 +433,9 @@ async function run(): Promise<void> {
     assert.strictEqual(hostAfterServerA.pid, hostA.pid, 'Server exit must not replace the ACP Runtime Host');
     assert.strictEqual(hostAfterServerA.hostEpoch, hostA.hostEpoch, 'Server exit must preserve hostEpoch');
     assert(processAlive(adapterPid), 'Server exit must not stop the Host-owned ACP adapter');
+    assert(processAlive(streamAdapterPid), 'Server exit must not stop the streaming ACP adapter');
+    fs.writeFileSync(streamGate, '1');
+    await waitFor(() => fs.readFileSync(`${streamGate}.ack`, 'utf8') === '1', 'provider emitted the second chunk while Server was down');
 
     currentPhase = 'starting Server B';
     serverB = startServerProcess({ capabilityEnvFile, configDir, port: secondPort });
@@ -429,6 +478,38 @@ async function run(): Promise<void> {
     const hostB = await pingHost(socketPath);
     assert.strictEqual(hostB.pid, hostA.pid, 'Server B must attach the existing Host process');
     assert.strictEqual(hostB.hostEpoch, hostA.hostEpoch, 'Server B must recover the existing hostEpoch');
+
+    currentPhase = 'continuing the original streaming reply';
+    const continuedText = `${entryText(beforeReconnect.reply)}${'x'.repeat(240)}`;
+    const reconnectedDelta = await waitFor(async () => {
+      const snapshot = await streamTranscript(secondBaseUrl, beforeRevision);
+      const reply = snapshot?.entries.find(entry => entry.id === beforeReconnect.reply.id);
+      return snapshot && reply && Number(snapshot.checkpoint.toRevision) > beforeRevision ? { ...snapshot, reply } : null;
+    }, 'same reply with its continuation after Server recovery');
+    assert.strictEqual(reconnectedDelta.checkpoint.sessionId, beforeReconnect.checkpoint.sessionId);
+    assert.strictEqual(reconnectedDelta.checkpoint.runtimeEpoch, beforeReconnect.checkpoint.runtimeEpoch);
+    assert.strictEqual(reconnectedDelta.checkpoint.replace, false);
+    assert.strictEqual(reconnectedDelta.checkpoint.fromRevision, beforeRevision);
+    assert(Number(reconnectedDelta.checkpoint.toRevision) > beforeRevision);
+    assert.strictEqual(reconnectedDelta.transcript.state, 'working');
+    assert.strictEqual(entryText(reconnectedDelta.reply), continuedText);
+    assert.strictEqual(Number(structuredRuntimeProcess(persistedAgentRecord(configDir, streamAgentId))?.pid), streamAdapterPid);
+    assert(processAlive(streamAdapterPid));
+
+    fs.writeFileSync(streamGate, '2');
+    const settledStream = await waitFor(async () => {
+      const snapshot = await streamTranscript(secondBaseUrl);
+      return snapshot?.transcript.state === 'idle' && snapshot.transcript.stopReason === 'end_turn' ? snapshot : null;
+    }, 'streaming reply and subsequent provider output settled without resubmission');
+    assert.deepStrictEqual(
+      settledStream.entries.filter(entry => entry.role === 'assistant').map(entry => [entry.id, entryText(entry)]),
+      [[beforeReconnect.reply.id, `${continuedText}) | 9.36 s |`]],
+    );
+    assert.strictEqual(settledStream.entries.filter(entry => entry.role === 'user' && entryText(entry) === streamPrompt).length, 1);
+    const deletedStream = await fetchJson(secondBaseUrl, `/api/control/agents/${streamAgentId}?recordHistory=0`, { method: 'DELETE' });
+    assert([200, 202].includes(deletedStream.response.status), JSON.stringify(deletedStream.body));
+    await waitFor(() => !processAlive(streamAdapterPid), 'streaming ACP adapter exit after Agent deletion');
+    streamAdapterPid = 0;
 
     const browserAfterRestart = await fetchJson(secondBaseUrl, '/api/browsers', {
       headers: capabilityHeaders,
@@ -699,6 +780,7 @@ async function run(): Promise<void> {
     await stopServerProcess(serverC).catch(() => {});
     await shutdownHost(configDir).catch(() => {});
     await stopExactProcess(adapterPid).catch(() => {});
+    await stopExactProcess(streamAdapterPid).catch(() => {});
     await stopExactProcess(hostPid).catch(() => {});
     await removeExactDirectory(configDir);
     await removeExactDirectory(workspace);
