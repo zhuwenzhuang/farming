@@ -15,6 +15,8 @@ const { Readable, Writable } = require('stream');
 const { pathToFileURL } = require('url');
 const { promisify } = require('util');
 const packageJson = require('../package.json');
+import { AgyBackgroundTaskControl } from './agy-background-task-control.cjs';
+import type { readAgyBackgroundTaskIds } from './agy-conversation-store.cjs';
 import { AcpBackgroundCommands } from './acp-background-commands.cjs';
 import { acpSessionProviderPolicy, airBackgroundTool } from './acp-session-provider-policy.cjs';
 import { AcpCheckpointStore } from './acp-checkpoint-store.cjs';
@@ -187,6 +189,7 @@ interface SubagentControl {
   cancelPromise?: Promise<unknown> | null; [key: string]: unknown;
 }
 interface AcpBinding {
+  agentTasks?: AgyBackgroundTaskControl;
   detachedCommands: Map<string, TranscriptEntry>;
   pendingSessionSetup?: () => Promise<void>;
   chatTurn: ChatTurnState | null;
@@ -256,6 +259,7 @@ interface AcpSessionRequestOptions extends UnknownRecord {
   cwd: string; additionalDirectories: string[]; mcpServers: UnknownRecord[];
 }
 interface AcpRuntimeOptions extends PrepareAgentOptions {
+  readAgyBackgroundTaskIds?: typeof readAgyBackgroundTaskIds;
   spawn?: typeof spawn; createConnection?: (handlers: UnknownRecord, child: AcpBinding['child'], binding: AcpBinding) => Promise<AcpConnection>;
   resolveLaunch?: typeof resolveAcpLaunch; maxUpdates?: number; initializeTimeoutMs?: number;
   sessionSetupTimeoutMs?: number; requestTimeoutMs?: number; cancelTimeoutMs?: number;
@@ -308,6 +312,7 @@ interface PrepareAgentOptions extends UnknownRecord {
     | { capabilityRuntimeEpoch: string; mcpServers: UnknownRecord[] };
   onTurnAdmitted?: (admission?: { previousState: string }) => Promise<void> | void;
   onTurnSettled?: (settlement: { stopReason: string }) => Promise<void> | void;
+  beforePromptDispatch?: () => void;
   onSubmitted?: (submission?: { steered: boolean }) => Promise<void> | void; delivery?: string;
 }
 interface ProcessIdentity {
@@ -1277,6 +1282,7 @@ function attachProviderSessionIdentity(
 }
 
 class AcpRuntime extends EventEmitter {
+  private readonly readAgyBackgroundTaskIds?: typeof readAgyBackgroundTaskIds;
   private readonly backgroundStops = new WeakMap<TranscriptEntry, Promise<{ stopped: boolean }>>();
   declare bindings: Map<string, AcpBinding>;
   declare runtimeProcesses: Map<string, AcpRuntimeProcess>;
@@ -1330,6 +1336,7 @@ class AcpRuntime extends EventEmitter {
     this.initializeTimeoutMs = options.initializeTimeoutMs || DEFAULT_INITIALIZE_TIMEOUT_MS;
     this.sessionSetupTimeoutMs = options.sessionSetupTimeoutMs || DEFAULT_SESSION_SETUP_TIMEOUT_MS;
     this.requestTimeoutMs = options.requestTimeoutMs || DEFAULT_REQUEST_TIMEOUT_MS;
+    this.readAgyBackgroundTaskIds = options.readAgyBackgroundTaskIds;
     this.cancelTimeoutMs = options.cancelTimeoutMs || DEFAULT_CANCEL_TIMEOUT_MS;
     this.historyReplayMinWaitMs = options.historyReplayMinWaitMs ?? DEFAULT_HISTORY_REPLAY_MIN_WAIT_MS;
     this.historyReplayQuietMs = options.historyReplayQuietMs ?? DEFAULT_HISTORY_REPLAY_QUIET_MS;
@@ -1885,6 +1892,13 @@ class AcpRuntime extends EventEmitter {
     // Re-validate immediately before registration: steps between admission
     // and this point may have transferred slot ownership.
     this.assertReconnectSlotOwnership(agentId, internal);
+    if (acpSessionProviderPolicy(provider).agentTaskControl) {
+      binding.agentTasks = new AgyBackgroundTaskControl(
+        () => ({ home: binding.providerHomePath, sessionId: binding.sessionId, open: this.isOpenBinding(binding) }),
+        () => { binding.sessionState.revision++; this.emitSession(binding); this.emitRuntime(binding); },
+        this.readAgyBackgroundTaskIds,
+      );
+    }
     this.bindings.set(agentId, binding);
     if (internal.reconnectReservation === undefined) {
       // An external prepare supersedes any reconnect reservation for this
@@ -2569,8 +2583,8 @@ class AcpRuntime extends EventEmitter {
 
   awaitedWork(binding: AcpBinding) {
     const turn = binding.activeTurn;
-    const tasks: { id: string; title: string; command: string; terminalId: string; canStop: boolean }[] = [];
-    if (!turn?.background) return tasks;
+    const tasks: { id: string; title: string; command: string; terminalId: string; canStop: boolean; stopMode?: 'agent'; taskReference?: string }[] = [];
+    if (!turn) return tasks;
     const terminalReferences = new Map<string, number>();
     const recordTerminalReferences = (entry: TranscriptEntry) => {
       const ids = (entry.content || []).flatMap(block => block.type === 'terminal' && typeof block.terminalId === 'string' ? [block.terminalId] : []);
@@ -2578,9 +2592,11 @@ class AcpRuntime extends EventEmitter {
       return ids;
     };
     for (const entry of binding.detachedCommands.values()) recordTerminalReferences(entry);
-    for (const id of turn.background.commandIds) {
+    for (const id of turn.background?.commandIds ?? turn.commandIds ?? []) {
       const entry = binding.sessionState.toolEntries.get(id);
       if (!entry) continue;
+      const native = binding.agentTasks?.descriptor(entry);
+      if (!turn.background && !native) continue;
       const input = recordValue(entry.rawInput);
       const command = input.command || input.CommandLine;
       const terminals = recordTerminalReferences(entry);
@@ -2590,9 +2606,11 @@ class AcpRuntime extends EventEmitter {
         command: typeof command === 'string' ? command.slice(0, 4096) : '',
         terminalId: terminals.length === 1 ? terminals[0] : '',
         canStop: false,
+        ...native,
       });
     }
     for (const task of tasks) {
+      if (task.stopMode) continue;
       task.canStop = terminalReferences.get(task.terminalId) === 1 && !binding.detachedCommands.has(task.id)
         && this.clientTerminals.isLiveOwnedTerminal(binding, task.terminalId);
     }
@@ -2601,7 +2619,7 @@ class AcpRuntime extends EventEmitter {
 
   detachedWorkSnapshot(binding: AcpBinding) {
     return {
-      awaitedTasks: this.awaitedWork(binding).map(({ id, title, command, canStop }) => ({ id, title, command, canStop })),
+      awaitedTasks: this.awaitedWork(binding).map(({ terminalId: _terminalId, ...task }) => task),
       detachedCommands: binding.detachedCommands.size,
       detachedTasks: [...binding.detachedCommands.entries()].slice(0, 128).map(([id, entry]) => {
         const input = recordValue(entry.rawInput);
@@ -2610,7 +2628,8 @@ class AcpRuntime extends EventEmitter {
         const command = sourceInput.command || sourceInput.CommandLine;
         return { id, title: String(entry.title || id).slice(0, 256),
           command: typeof command === 'string' ? command.slice(0, 4096) : '',
-          canStop: acpSessionProviderPolicy(binding.provider).asyncTaskEvents === true && input.canStop === true && id === 'air-task:' + input.asyncTaskId };
+          canStop: acpSessionProviderPolicy(binding.provider).asyncTaskEvents === true && input.canStop === true && id === 'air-task:' + input.asyncTaskId,
+          ...binding.agentTasks?.descriptor(entry) };
       }),
     };
   }
@@ -2627,6 +2646,7 @@ class AcpRuntime extends EventEmitter {
     let followupTool = false;
     if (entry && (kind === 'tool_call' || kind === 'tool_call_update')) {
       const input = recordValue(entry.rawInput);
+      binding.agentTasks?.observe(entry, Boolean(policy.commandOwnership(entry)) && typeof input.CommandLine === 'string');
       const airTask = policy.asyncTaskEvents && toolId === 'air-task:' + input.asyncTaskId;
       if (airTask && input.taskType === 'turn') {
         if (!turn || turn.providerInitiated && turn.nativeTurnId === toolId) {
@@ -3807,6 +3827,7 @@ class AcpRuntime extends EventEmitter {
   }
 
   submissionPhase(binding: AcpBinding, options: PrepareAgentOptions, phase: ComposerSubmissionPhase) {
+    if (phase === 'dispatching') options.beforePromptDispatch?.();
     this.emit('submission-phase', { agentId: binding.agentId, clientPromptId: String(options.clientPromptId || ''), phase });
   }
 
@@ -4348,6 +4369,23 @@ class AcpRuntime extends EventEmitter {
     const binding = this.requireBinding(agentId);
     this.requireOpenBinding(binding);
     if (!expectedEpoch || this.bindingEpoch(agentId) !== expectedEpoch) throw new Error('Background task belongs to an earlier runtime');
+    if (taskId.startsWith('native-task:') && binding.agentTasks) {
+      const entry = binding.agentTasks.entryFor(taskId.slice('native-task:'.length));
+      if (!entry) throw new Error('The selected Antigravity task is no longer available');
+      const existing = this.backgroundStops.get(entry);
+      if (existing) return existing;
+      const operation = binding.agentTasks.stop(entry, async (text, beforePromptDispatch) => {
+        this.requireOpenBinding(binding);
+        if (this.bindingEpoch(agentId) !== expectedEpoch) throw new Error('Background task belongs to an earlier runtime');
+        const message = [{ type: 'text', text }];
+        // Fixed delivery forbids queueing a stale stop for a later turn.
+        const options = { beforePromptDispatch, admissionDeadline: Date.now() + COMPOSER_ADMISSION_TIMEOUT_MS };
+        return binding.activeTurn ? this.steer(agentId, message, options) : this.prompt(agentId, message, options);
+      }, this.requestTimeoutMs);
+      this.backgroundStops.set(entry, operation);
+      try { return await operation; }
+      finally { this.backgroundStops.delete(entry); }
+    }
     if (taskId.startsWith('awaited:') && !binding.detachedCommands.has(taskId)) {
       const task = this.awaitedWork(binding).find(item => item.id === taskId);
       if (!task?.canStop) throw new Error('This command has no live, individually stoppable terminal');
@@ -6320,6 +6358,7 @@ class AcpRuntime extends EventEmitter {
     binding.interactionOrigins.clear();
     binding.subagentStates.clear();
     binding.subagentControls.clear();
+    binding.agentTasks?.close();
     this.clientTerminals.cleanupAgent(binding.agentId);
     if (promptWasActive) this.emitSession(binding);
     this.emitRuntime(binding);
@@ -6354,6 +6393,7 @@ class AcpRuntime extends EventEmitter {
     binding.interactionOrigins.clear();
     binding.subagentStates.clear();
     binding.subagentControls.clear();
+    binding.agentTasks?.close();
     this.clientTerminals.cleanupAgent(binding.agentId);
     this.releaseRuntimeSessions(binding);
     if (runtime) {

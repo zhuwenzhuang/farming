@@ -176,6 +176,81 @@ async function verifyWaitBoundaries() {
   } finally { missingReply.close(); mock.timers.reset(); }
 }
 
+async function verifyAgyTaskStop(mode: 'awaited' | 'detached') {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'farming-agy-background-stop-')));
+  const detached = mode === 'detached';
+  const fixtureSessionId = 'acp-agy-background-stop';
+  let allowTaskRead!: () => void;
+  let staleAssociation = false;
+  const taskReadAllowed = new Promise<void>(resolve => { allowTaskRead = resolve; });
+  const runtime = new AcpRuntime({
+    resolveLaunch: () => ({
+      command: process.execPath, args: ['--import', path.resolve('node_modules/tsx/dist/loader.mjs'),
+        path.resolve('backend/tests/fixtures/fake-acp-agent.mts'), '--test-session-id', fixtureSessionId], version: 'background-fixture',
+    }),
+    cancelTimeoutMs: 1500,
+    ...(detached ? { requestTimeoutMs: 1500 } : {}),
+    readAgyBackgroundTaskIds: async (home: string, sessionId: string, toolCallIds: readonly string[]) => {
+      assert.equal(home, root);
+      assert.equal(sessionId, fixtureSessionId);
+      await taskReadAllowed;
+      return new Map((detached ? [1, 2, 3] : [1, 2]).flatMap(number => toolCallIds.includes(`agy-check-${number}`)
+        ? [[`agy-check-${number}`, `${sessionId}/task-${number === 3 && staleAssociation ? 4 : number}`] as const] : []));
+    },
+  });
+  try {
+    await runtime.prepareAgent({ agentId: 'agy', provider: 'agy', capabilityRuntimeEpoch: 'agy-task-epoch',
+      providerHomePath: root, cwd: root, env: { ...process.env, FARMING_TEST_NATIVE_STEERING: 'concurrent-prompt', FARMING_TEST_AGY_TASK_STOP: mode } });
+    const prompt = runtime.prompt('agy', [{ type: 'text', text: 'Start identical Antigravity commands' }]);
+    void prompt.catch(() => {});
+    const tasks = () => projectAcpTranscript(runtime.getSession('agy'))[detached ? 'detachedTasks' : 'awaitedTasks'] || [];
+    await until(() => tasks().length === 3, 'all three identical commands should be visible');
+    assert(tasks().every(task => !task.canStop), 'pending provider identity must not grant Stop');
+    allowTaskRead();
+    await until(() => tasks().length === 3 && tasks().filter(task => task.canStop).length === (detached ? 3 : 2),
+      'only commands with a resolved Antigravity task ID should offer Stop');
+    const [first, second, third] = tasks();
+    assert.deepEqual(tasks().map(task => task.command), ['make check', 'make check', 'make check']);
+    assert.deepEqual([first.stopMode, second.stopMode, third.canStop], ['agent', 'agent', detached]);
+    const epoch = runtime.bindingEpoch('agy');
+    const stop = (id: string) => runtime.cancelBackgroundTask('agy', id, epoch);
+    const requests = path.join(root, '.agy-stop-requests');
+    await assert.rejects(runtime.cancelBackgroundTask('agy', first.id, 'stale'), /earlier runtime/);
+    if (detached) {
+      await prompt;
+      assert.equal(runtime.getSession('agy').state, 'idle');
+      staleAssociation = true;
+      await assert.rejects(stop(third.id), /no longer available/);
+      staleAssociation = false;
+    } else {
+      await assert.rejects(stop(third.id));
+    }
+    await assert.rejects(fs.access(requests), { code: 'ENOENT' });
+    assert.deepEqual(await Promise.all([stop(first.id), stop(first.id)]), [{ stopped: true }, { stopped: true }]);
+    assert.deepEqual(tasks().map(task => task.id), [second.id, third.id]);
+    if (detached) {
+      await until(() => runtime.getSession('agy').state === 'idle', 'the idle stop prompt should finish');
+      await assert.rejects(stop(second.id), /outcome unknown/);
+      assert.equal(tasks().find(task => task.id === second.id)?.canStop, false);
+      await assert.rejects(stop(second.id), /no longer available/);
+    } else {
+      assert.equal(runtime.getSession('agy').state, 'working');
+      await assert.rejects(stop(second.id), /could not stop/);
+    }
+    assert.deepEqual(tasks().map(task => task.id), [second.id, third.id], 'the provider did not confirm the second stop');
+    if (detached) {
+      await assert.rejects(stop(third.id), /outcome unknown/, 'exit without the kill receipt cannot confirm Stop');
+      await assert.rejects(stop(third.id), /no longer available/);
+      assert.deepEqual(tasks().map(task => task.id), [second.id]);
+    }
+    assert.equal(await fs.readFile(requests, 'utf8'), detached ? '1\n2\n3\n' : '1\n2\n', 'one provider request per exact task');
+  } finally {
+    allowTaskRead();
+    try { await runtime.dispose(); }
+    finally { await fs.rm(root, { recursive: true, force: true }); }
+  }
+}
+
 async function main() {
   const providers = ['agy', 'claude', 'codex', 'pi', 'opencode', 'qwen', 'qoder'];
   for (const scenario of ['finish', 'stop', 'provider-exit'] as const) {
@@ -185,6 +260,8 @@ async function main() {
     if (failures.length) throw new AggregateError(failures, 'Background lifecycle regression');
   }
   await verify('qwen', 'legacy-qwen');
+  await verifyAgyTaskStop('awaited');
+  await verifyAgyTaskStop('detached');
   await verifyWaitBoundaries();
   console.log('All seven ACP providers passed the background-command lifecycle');
 }

@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { ensureAgyConversationDatabase, readAgyBackgroundTaskIds } from '../agy-conversation-store.cjs';
+
+const live = 'live-native-session';
+const stale = 'stale-native-session';
+
+function field(tag: number, value: Buffer | string): Buffer {
+  const bytes = Buffer.from(value);
+  assert.ok(bytes.length < 128);
+  return Buffer.concat([Buffer.from([tag, bytes.length]), bytes]);
+}
+
+function fixture(t: TestContext, sessionId = live) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-agy-native-tasks-'));
+  let connection: DatabaseSync | undefined;
+  t.after(() => {
+    connection?.close();
+    fs.rmSync(home, { force: true, recursive: true });
+  });
+  assert.equal(ensureAgyConversationDatabase(home, sessionId), true);
+  const db = new DatabaseSync(path.join(home, 'conversations', `${sessionId}.db`));
+  connection = db;
+  function insert(idx: number, call: string, taskId: string, status = 2, name = 'run_command') {
+    const args = '{"CommandLine":"same command","WaitMsBeforeAsync":1}';
+    const metadata = field(0x22, Buffer.concat([field(0x0a, call), field(0x12, name), field(0x1a, args)]));
+    db.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (?, 132, ?, ?, ?)')
+      .run(idx, status, metadata, field(0x0a, taskId));
+  }
+  return { home, db, insert };
+}
+
+test('joins exact tool call ids in the same owning live WAL, independent of command text', async t => {
+  const { home, db, insert } = fixture(t);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0');
+  insert(2, 'call_10', `${live}/task-3`);
+  insert(3, 'call_1', `${live}/task-2`);
+  insert(4, 'call_23', `${live}/task-4`, 3);
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1', 'call_10', 'call_23', 'call_2']), new Map([
+    ['call_10', `${live}/task-3`],
+    ['call_1', `${live}/task-2`],
+  ]));
+  db.exec('UPDATE steps SET status = 3 WHERE idx = 3');
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1']), new Map());
+});
+
+test('rejects duplicate live call ids and duplicate task handles', async t => {
+  const { home, insert } = fixture(t);
+  insert(2, 'call_1', `${live}/task-2`);
+  insert(3, 'call_1', `${live}/task-3`);
+  insert(4, 'call_2', `${live}/task-4`);
+  insert(5, 'call_3', `${live}/task-4`);
+  insert(6, 'call_4', `${live}/task-6`);
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1', 'call_2', 'call_3', 'call_4']), new Map([
+    ['call_4', `${live}/task-6`],
+  ]));
+});
+
+test('opens only the selected provider conversation and confirms database ownership', async t => {
+  const { home, db, insert } = fixture(t, stale);
+  insert(2, 'call_1', `${stale}/task-2`);
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1']), new Map());
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, `../conversations/${stale}`, ['call_1']), new Map());
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, ` ${stale}`, ['call_1']), new Map());
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, stale, [' call_1', 'call_1\n']), new Map());
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, stale, ['call_1']), new Map([['call_1', `${stale}/task-2`]]));
+  db.prepare('UPDATE trajectory_meta SET cascade_id = ?').run(live);
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, stale, ['call_1']), new Map());
+});
+
+test('fails closed for unsupported schema, malformed blobs and foreign task handles', async t => {
+  const { home, db, insert } = fixture(t);
+  insert(2, 'call_1', `${stale}/task-2`);
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1']), new Map());
+  db.prepare('UPDATE steps SET task_details = ?').run(Buffer.from([0x0a, 0x7f]));
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1']), new Map());
+  db.exec('DROP TABLE steps; CREATE TABLE steps (idx INTEGER PRIMARY KEY)');
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1']), new Map());
+});
+
+test('withholds all handles if the live rows exceed the bounded lookup', async t => {
+  const { home, insert } = fixture(t);
+  for (let index = 1; index <= 129; index++) insert(index, `call_${index}`, `${live}/task-${index}`);
+  assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1']), new Map());
+});

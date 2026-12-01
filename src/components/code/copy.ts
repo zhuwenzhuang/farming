@@ -103,6 +103,8 @@ export interface CodeCopy {
   stopCurrentTurn: string
   backgroundTurnStopScope: string
   backgroundTaskDetails: string
+  backgroundStopRequested: string
+  requestBackgroundTaskStop: (name: string) => string
   stopBackgroundTask: (name: string) => string
   detachedCommandActivity: (count: number) => string
   backgroundCommandActivity: (count: number) => string
@@ -922,6 +924,8 @@ const EN_COPY: CodeCopy = {
   stopCurrentTurn: 'Stop current turn',
   backgroundTurnStopScope: 'Some commands can only be interrupted with the current turn.',
   backgroundTaskDetails: 'Background task details',
+  backgroundStopRequested: 'Stop requested',
+  requestBackgroundTaskStop: name => `Ask agent to stop ${name}`,
   stopBackgroundTask: name => `Stop ${name}`,
   detachedCommandActivity: count => `${count} independent background task${count === 1 ? '' : 's'} running`,
   backgroundCommandActivity: count => count ? `Waiting for ${count} background command${count === 1 ? '' : 's'}` : 'Waiting for the agent’s follow-up',
@@ -1780,6 +1784,8 @@ const ZH_COPY: CodeCopy = {
   stopCurrentTurn: '停止当前轮次',
   backgroundTurnStopScope: '本轮等待的部分命令只能随整个轮次一起中断。',
   backgroundTaskDetails: '后台任务详情',
+  backgroundStopRequested: '已请求停止',
+  requestBackgroundTaskStop: name => `请 Agent 停止 ${name}`,
   stopBackgroundTask: name => `停止 ${name}`,
   detachedCommandActivity: count => `${count} 个独立后台任务运行中`,
   backgroundCommandActivity: count => count ? `等待 ${count} 个后台命令` : '等待 Agent 继续回复',

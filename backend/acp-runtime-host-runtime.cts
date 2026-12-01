@@ -661,7 +661,9 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
   }
 
   cancelBackgroundTask(agentId: string, taskId: string, expectedEpoch: string): Promise<unknown> {
-    return this.client.request('cancelBackgroundTask', { agentId, taskId, expectedEpoch });
+    // The Host bounds identity verification and provider confirmation. Allow its
+    // explicit outcome to reach the client before the transport deadline.
+    return this.client.request('cancelBackgroundTask', { agentId, taskId, expectedEpoch }, { timeoutMs: 45_000 });
   }
 
   cancelSubagent(agentId: string, sessionId: string): Promise<unknown> {

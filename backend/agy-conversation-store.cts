@@ -3,6 +3,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
+import { Worker } from 'node:worker_threads';
+import type { AgyBackgroundTaskReaderInput } from './agy-background-task-reader.cjs';
 
 interface SqliteStatementSync {
   run(...params: unknown[]): unknown;
@@ -30,6 +32,44 @@ function loadNodeSqlite(): NodeSqliteModule | null {
     return require('node:sqlite') as NodeSqliteModule;
   } catch {
     return null;
+  }
+}
+
+let activeAgyTaskReads = 0;
+
+/** Resolve live command handles in the exact native conversation database. */
+export async function readAgyBackgroundTaskIds(
+  home: string,
+  sessionId: string,
+  toolCallIds: readonly string[],
+): Promise<Map<string, string>> {
+  if (typeof home !== 'string' || !home || typeof sessionId !== 'string'
+    || !SAFE_CONVERSATION_ID_RE.test(sessionId) || !Array.isArray(toolCallIds) || !toolCallIds.length || toolCallIds.length > 128) return new Map();
+  const callIds = toolCallIds.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 256);
+  if (!callIds.length || activeAgyTaskReads >= 4) return new Map();
+  activeAgyTaskReads++;
+  try {
+    return await new Promise<Map<string, string>>(resolve => {
+      const workerFile = (('pkg' in process && process.pkg) || process.env.FARMING_PACKAGED_RUNTIME === '1')
+        ? 'agy-background-task-reader.pkg.js' : 'agy-background-task-reader.cjs';
+      const workerData: AgyBackgroundTaskReaderInput = { home, sessionId, toolCallIds: callIds };
+      const worker = new Worker(path.join(__dirname, workerFile), { execArgv: [], workerData });
+      let result = new Map<string, string>();
+      const timer = setTimeout(() => {
+        void worker.terminate();
+        resolve(new Map());
+      }, 750);
+      worker.once('message', (message: Map<string, string>) => { result = message; });
+      worker.once('error', () => resolve(new Map()));
+      worker.once('exit', code => {
+        activeAgyTaskReads--;
+        clearTimeout(timer);
+        resolve(code === 0 ? result : new Map());
+      });
+    });
+  } catch {
+    activeAgyTaskReads--;
+    return new Map();
   }
 }
 

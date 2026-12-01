@@ -582,6 +582,39 @@ class FakeAgent {
   }
 
   async prompt(params: PromptRequest): Promise<PromptResponse> {
+    const agyTaskStop = process.env.FARMING_TEST_AGY_TASK_STOP;
+    if (agyTaskStop) {
+      const detached = agyTaskStop === 'detached';
+      const text = params.prompt.filter(block => block.type === 'text').map(block => block.text).join('\n');
+      const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });
+      if (text === 'Start identical Antigravity commands') {
+        for (const number of [1, 2, 3]) {
+          await update({ sessionUpdate: 'tool_call', kind: 'execute', title: 'Run check', toolCallId: `agy-check-${number}`,
+            status: 'in_progress', rawInput: { CommandLine: 'make check', WaitMsBeforeAsync: 1, ...(detached ? { IsDaemon: true } : {}) } });
+        }
+        return { stopReason: 'end_turn' };
+      }
+      if (text.includes('manage_task')) {
+        const targets = [1, 2, 3].filter(number => text.includes(`"${params.sessionId}/task-${number}"`));
+        const [number] = targets;
+        if (targets.length !== 1 || (number === 3 && !detached) || !text.includes('"kill"') || text.includes('make check')) {
+          throw new Error('Stop must request a kill for one exact native task ID');
+        }
+        fs.appendFileSync(path.join(process.cwd(), '.agy-stop-requests'), `${number}\n`);
+        await update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+        await update({ sessionUpdate: 'tool_call', kind: 'other', title: 'manage_task', toolCallId: `agy-kill-${number}`,
+          status: 'in_progress', rawInput: { Action: 'kill', TaskId: `${params.sessionId}/task-${number}` } });
+        if (number === 1 || number === 3) {
+          await update({ sessionUpdate: 'tool_call_update', toolCallId: `agy-check-${number}`, status: 'failed' });
+        }
+        if (number !== 3) {
+          await update({ sessionUpdate: 'tool_call_update', toolCallId: `agy-kill-${number}`, status: number === 1 || detached ? 'completed' : 'failed' });
+        }
+        await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Task stopped.' } });
+        await update({ sessionUpdate: 'usage_update', used: 42, size: 1000 });
+        return { stopReason: 'end_turn' };
+      }
+    }
     if (params.prompt.some(block => block.type === 'text' && block.text === 'Verify native background wake')) {
       const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });
       const task = { sessionId: params.sessionId, turnId: 'wake-1', taskId: 'job-1', kind: 'shell', startedAt: Date.now(), source: 'background_notification' };

@@ -143,6 +143,13 @@ async function main(): Promise<void> {
   });
   await esbuild.build({
     ...commonOptions,
+    target: 'node22',
+    entryPoints: [path.join(projectRoot, 'backend', 'agy-background-task-reader.cts')],
+    outfile: process.env.FARMING_CLI_BUNDLE_AGY_TASK_READER || path.join(projectRoot, 'backend', 'agy-background-task-reader.pkg.js'),
+    external: ['node:sqlite'],
+  });
+  await esbuild.build({
+    ...commonOptions,
     entryPoints: [path.join(projectRoot, 'backend', 'farming-app-cli.cts')],
     outfile: entryOutfile,
     plugins: [expressViewDynamicRequirePlugin, packagedAcpPlugin],

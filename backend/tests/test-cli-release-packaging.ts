@@ -137,12 +137,14 @@ function run() {
   const previousWorkerEntry = process.env.FARMING_PKG_WORKER_ENTRY;
   const previousUsageWorkerEntry = process.env.FARMING_PKG_USAGE_WORKER_ENTRY;
   const previousWorkspaceWorkerEntry = process.env.FARMING_PKG_WORKSPACE_WORKER_ENTRY;
+  const previousAgyTaskReaderEntry = process.env.FARMING_PKG_AGY_TASK_READER_ENTRY;
 
   try {
     process.env.FARMING_PKG_ENTRY = 'backend/farming-app-cli.pkg.js';
     process.env.FARMING_PKG_WORKER_ENTRY = 'backend/terminal-screen-worker-thread.pkg.js';
     process.env.FARMING_PKG_USAGE_WORKER_ENTRY = 'backend/usage-history-worker.pkg.js';
     process.env.FARMING_PKG_WORKSPACE_WORKER_ENTRY = 'backend/workspace-tree-index-worker.pkg.js';
+    process.env.FARMING_PKG_AGY_TASK_READER_ENTRY = 'backend/agy-background-task-reader.pkg.js';
     delete require.cache[require.resolve(configPath)];
     const config = require(configPath);
 
@@ -150,6 +152,7 @@ function run() {
     assert(config.pkg.scripts.includes('backend/terminal-screen-worker-thread.pkg.js'));
     assert(config.pkg.scripts.includes('backend/usage-history-worker.pkg.js'));
     assert(config.pkg.scripts.includes('backend/workspace-tree-index-worker.pkg.js'));
+    assert(config.pkg.scripts.includes('backend/agy-background-task-reader.pkg.js'));
     assert(config.pkg.assets.includes('backend/cua-tools.json'));
     assert(config.pkg.assets.includes('backend/farming-agent-bootstrap.md'));
     assert(config.pkg.assets.includes('dist/**/*'));
@@ -165,6 +168,8 @@ function run() {
     else process.env.FARMING_PKG_USAGE_WORKER_ENTRY = previousUsageWorkerEntry;
     if (previousWorkspaceWorkerEntry === undefined) delete process.env.FARMING_PKG_WORKSPACE_WORKER_ENTRY;
     else process.env.FARMING_PKG_WORKSPACE_WORKER_ENTRY = previousWorkspaceWorkerEntry;
+    if (previousAgyTaskReaderEntry === undefined) delete process.env.FARMING_PKG_AGY_TASK_READER_ENTRY;
+    else process.env.FARMING_PKG_AGY_TASK_READER_ENTRY = previousAgyTaskReaderEntry;
     delete require.cache[require.resolve(configPath)];
   }
 
@@ -215,6 +220,7 @@ function run() {
           FARMING_CLI_BUNDLE_USAGE_WORKER: path.join(bundleOutputRoot, 'usage-history-worker.pkg.js'),
           FARMING_CLI_BUNDLE_DOCUMENT_WORKER: path.join(bundleOutputRoot, 'document-extraction-worker.pkg.js'),
           FARMING_CLI_BUNDLE_WORKSPACE_WORKER: path.join(bundleOutputRoot, 'workspace-tree-index-worker.pkg.js'),
+          FARMING_CLI_BUNDLE_AGY_TASK_READER: path.join(bundleOutputRoot, 'agy-background-task-reader.pkg.js'),
         },
         stdio: 'pipe',
       },
@@ -225,6 +231,7 @@ function run() {
     assert.equal(filesSmoke.entries, 65);
     assert(filesSmoke.pages > 1);
     assert.equal(filesSmoke.snapshotStable, true);
+    assert(fs.statSync(path.join(bundleOutputRoot, 'agy-background-task-reader.pkg.js')).size > 0);
   } finally {
     fs.rmSync(bundleOutputRoot, { recursive: true, force: true });
   }

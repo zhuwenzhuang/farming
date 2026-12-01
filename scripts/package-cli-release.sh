@@ -20,6 +20,7 @@ BUNDLE_WORKER="${PROJECT_ROOT}/backend/terminal-screen-worker-thread.pkg.js"
 BUNDLE_DOCUMENT_WORKER="${PROJECT_ROOT}/backend/document-extraction-worker.pkg.js"
 BUNDLE_USAGE_WORKER="${PROJECT_ROOT}/backend/usage-history-worker.pkg.js"
 BUNDLE_WORKSPACE_WORKER="${PROJECT_ROOT}/backend/workspace-tree-index-worker.pkg.js"
+BUNDLE_AGY_TASK_READER="${PROJECT_ROOT}/backend/agy-background-task-reader.pkg.js"
 BUNDLE_COMPUTER_TOOLS="${PROJECT_ROOT}/backend/cua-tools.json"
 SOURCE_COMPUTER_TOOLS="${PROJECT_ROOT}/extensions/computer/backend/cua-tools.json"
 GIT_SHA="$(cd "${PROJECT_ROOT}" && git rev-parse HEAD)"
@@ -109,7 +110,7 @@ MODERN_PKG_BIN="${PROJECT_ROOT}/node_modules/@yao-pkg/pkg/lib-es5/bin.js"
 BUNDLE_CLI_RUNTIME="${PROJECT_ROOT}/scripts/bundle-cli-runtime.ts"
 
 cleanup() {
-  rm -f "${BUNDLE_ENTRY}" "${BUNDLE_WORKER}" "${BUNDLE_USAGE_WORKER}" "${BUNDLE_DOCUMENT_WORKER}" "${BUNDLE_WORKSPACE_WORKER}" "${BUNDLE_COMPUTER_TOOLS}" "${ASSET_MANIFEST_TMP}"
+  rm -f "${BUNDLE_ENTRY}" "${BUNDLE_WORKER}" "${BUNDLE_USAGE_WORKER}" "${BUNDLE_DOCUMENT_WORKER}" "${BUNDLE_WORKSPACE_WORKER}" "${BUNDLE_AGY_TASK_READER}" "${BUNDLE_COMPUTER_TOOLS}" "${ASSET_MANIFEST_TMP}"
   if [ "${#PKG_LOGS[@]}" -gt 0 ]; then
     rm -f "${PKG_LOGS[@]}"
   fi
@@ -147,6 +148,7 @@ cp "${SOURCE_COMPUTER_TOOLS}" "${BUNDLE_COMPUTER_TOOLS}"
   FARMING_CLI_BUNDLE_USAGE_WORKER="${BUNDLE_USAGE_WORKER}" \
   FARMING_CLI_BUNDLE_DOCUMENT_WORKER="${BUNDLE_DOCUMENT_WORKER}" \
   FARMING_CLI_BUNDLE_WORKSPACE_WORKER="${BUNDLE_WORKSPACE_WORKER}" \
+  FARMING_CLI_BUNDLE_AGY_TASK_READER="${BUNDLE_AGY_TASK_READER}" \
     node --import tsx "${BUNDLE_CLI_RUNTIME}" >&2
 )
 
@@ -184,6 +186,7 @@ for target in "${TARGET_ARRAY[@]}"; do
     FARMING_PKG_USAGE_WORKER_ENTRY="backend/usage-history-worker.pkg.js" \
     FARMING_PKG_DOCUMENT_WORKER_ENTRY="backend/document-extraction-worker.pkg.js" \
     FARMING_PKG_WORKSPACE_WORKER_ENTRY="backend/workspace-tree-index-worker.pkg.js" \
+    FARMING_PKG_AGY_TASK_READER_ENTRY="backend/agy-background-task-reader.pkg.js" \
       node "${MODERN_PKG_BIN}" \
       -c pkg.config.cjs \
       -t "${target}" \

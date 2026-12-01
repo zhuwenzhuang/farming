@@ -155,6 +155,8 @@ interface AgentBackgroundTask {
   title: string
   command: string
   canStop: boolean
+  stopMode?: 'agent'
+  taskReference?: string
 }
 
 export interface AgentTranscript {
@@ -929,7 +931,8 @@ function finishTurn(turn: MutableTurn | null, keepTailAsProgress: boolean, parti
 
 function projectBackgroundTasks(value: unknown) {
   return list(value).map(record).filter(task => typeof task.id === 'string' && typeof task.title === 'string')
-    .map(task => ({ id: stringValue(task.id), title: stringValue(task.title), command: stringValue(task.command), canStop: task.canStop === true }))
+    .map(task => ({ id: stringValue(task.id), title: stringValue(task.title), command: stringValue(task.command), canStop: task.canStop === true,
+      ...(task.stopMode === 'agent' ? { stopMode: 'agent' as const, taskReference: stringValue(task.taskReference) } : {}) }))
 }
 
 export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?: number } = {}): AgentTranscript {

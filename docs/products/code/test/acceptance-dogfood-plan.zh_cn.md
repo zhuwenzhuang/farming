@@ -217,6 +217,8 @@ Chat Marker、Composer State、Drawer State、Touch Target，以及所有会改�
 
 ## Real-provider Smoke 规则
 
+使用已登录的 agy CLI 和 Playwright Chromium 时，将 `FARMING_E2E_AGY_AUTH_SOURCE` 设为已登录的提供方主目录，并运行 `FARMING_E2E_REAL_AGY=1 npm run test:e2e:playwright`。该隔离浏览器用例验证选中的原生任务退出，同时另一条命令持续输出。
+
 构建完成后，显式运行 `FARMING_REAL_ARCHIVE=1 node scripts/validate-real-codex-archive.mjs`
 可用真实 `gpt-5.6-luna` / `low` Turn 验证 Codex Archive。脚本隔离 Config、Provider Home
 和 Workspace，覆盖浏览器操作、重启与恢复，并核对 Lifecycle Journal 和 Provider History。

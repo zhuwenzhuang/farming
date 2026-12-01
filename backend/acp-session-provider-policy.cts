@@ -18,6 +18,7 @@ interface AcpSessionProviderPolicy {
   backgroundReplyEndsWithUsage?: boolean;
   cancelStopsDetachedCommands?: boolean;
   hasPendingWake?: (home: string, sessionId: string) => Promise<boolean>;
+  agentTaskControl?: boolean;
   asyncTaskEvents?: boolean;
   backgroundTurnRequest?: string;
   backgroundNotificationId?: (update: AcpEntry) => string | null;
@@ -484,6 +485,7 @@ const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderP
     isTransformedPromptEcho: isAgyTransformedPromptEcho,
     backgroundReplyEndsWithUsage: true,
     cancelStopsDetachedCommands: true,
+    agentTaskControl: true,
     hasPendingWake: hasAgyPendingWake,
     commandOwnership: entry => entry._meta?.is_mcp_tool_call === true ? null
       : entry.kind === 'execute' && dataRecord(entry.rawInput)?.IsDaemon === true ? 'detached' : commandOwnership(entry),

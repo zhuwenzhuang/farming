@@ -3,6 +3,7 @@ const workerEntry = process.env.FARMING_PKG_WORKER_ENTRY || '';
 const documentWorkerEntry = process.env.FARMING_PKG_DOCUMENT_WORKER_ENTRY || '';
 const usageWorkerEntry = process.env.FARMING_PKG_USAGE_WORKER_ENTRY || '';
 const workspaceWorkerEntry = process.env.FARMING_PKG_WORKSPACE_WORKER_ENTRY || '';
+const agyTaskReaderEntry = process.env.FARMING_PKG_AGY_TASK_READER_ENTRY || '';
 
 module.exports = {
   name: 'farming-code',
@@ -14,6 +15,7 @@ module.exports = {
       ...(workerEntry ? [workerEntry] : []),
       ...(usageWorkerEntry ? [usageWorkerEntry] : []),
       ...(workspaceWorkerEntry ? [workspaceWorkerEntry] : []),
+      ...(agyTaskReaderEntry ? [agyTaskReaderEntry] : []),
       'extensions/browser/backend/openclaw-relay/*.cjs',
     ],
     assets: [

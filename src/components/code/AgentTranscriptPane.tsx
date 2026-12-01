@@ -2776,7 +2776,8 @@ function AgentTranscriptTurnView({
   const liveActivityRecency = turn.status === 'inProgress'
     ? activityRecencyLabel(liveToolActivity?.lastActivityAt || recentActivity?.lastActivityAt, copy, progressClock)
     : ''
-  const foregroundActivity = backgroundCommands !== undefined ? copy.backgroundCommandActivity(backgroundCommands)
+  const waitingCount = backgroundCommands ?? (awaitedTasks?.length || undefined)
+  const foregroundActivity = waitingCount !== undefined ? copy.backgroundCommandActivity(waitingCount)
     : liveActivityRecency ? `${liveActivityLabel} · ${liveActivityRecency}` : liveActivityLabel
   const independentActivity = detachedCommands ? copy.detachedCommandActivity(detachedCommands) : ''
   const liveActivityText = [showLiveActivity && foregroundActivity, independentActivity].filter(Boolean).join(' · ')
@@ -3413,12 +3414,15 @@ function AgentTranscriptTurnView({
             <div key={task.id} className="code-agent-transcript-terminal">
               <header>
                 <code>{task.command || task.title}</code>
+                {task.taskReference && <span>{task.taskReference}</span>}
                 {Boolean(awaitedTasks?.length && detachedTasks?.length) && (
                   <span>{detachedTasks?.includes(task) ? copy.independentTask : copy.awaitedCommand}</span>
                 )}
+                {task.stopMode === 'agent' && !task.canStop && <span>{copy.backgroundStopRequested}</span>}
                 {task.canStop && onStopBackgroundTask && (
                   <button type="button" className="code-agent-transcript-terminal-stop" disabled={Boolean(stoppingBackgroundTask)}
-                    aria-label={copy.stopBackgroundTask(task.title)} title={copy.stopBackgroundTask(task.title)}
+                    aria-label={(task.stopMode === 'agent' ? copy.requestBackgroundTaskStop(`${task.title} (${task.taskReference})`) : copy.stopBackgroundTask(task.title))}
+                    title={(task.stopMode === 'agent' ? copy.requestBackgroundTaskStop(`${task.title} (${task.taskReference})`) : copy.stopBackgroundTask(task.title))}
                     onClick={() => {
                       setStoppingBackgroundTask(task.id)
                       setBackgroundStopError('')
@@ -3431,7 +3435,7 @@ function AgentTranscriptTurnView({
               </header>
             </div>
           ))}
-          {Boolean(awaitedTasks?.some(task => !task.canStop)) && (
+          {Boolean(awaitedTasks?.some(task => !task.canStop && task.stopMode !== 'agent')) && (
             <p className="code-agent-transcript-background-stop-scope">{copy.backgroundTurnStopScope}
               {onInterruptTurn && <button type="button" onClick={onInterruptTurn}>{copy.stopCurrentTurn}</button>}
             </p>

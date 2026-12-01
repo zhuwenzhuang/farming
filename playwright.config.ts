@@ -8,6 +8,8 @@ const port = Number(process.env.FARMING_PLAYWRIGHT_PORT || 4173)
 const baseURL = `http://127.0.0.1:${port}`
 const includeInternalTests = process.env.FARMING_PLAYWRIGHT_INTERNAL === '1'
 const useRealCodex = process.env.FARMING_E2E_REAL_CODEX === '1'
+const useRealAgy = process.env.FARMING_E2E_REAL_AGY === '1'
+const useFakeProviders = !useRealCodex && !useRealAgy
 const useMobileAuth = process.env.FARMING_PLAYWRIGHT_AUTH === '1'
 const headed = process.env.FARMING_PLAYWRIGHT_HEADED === '1'
 const disableRetries = process.env.FARMING_PLAYWRIGHT_RETRIES === '0'
@@ -50,6 +52,13 @@ const chromiumLaunchOptions = {
     '--proxy-bypass-list=*',
   ],
 }
+const chromiumProject = {
+  name: 'chromium',
+  use: {
+    ...devices['Desktop Chrome'],
+    launchOptions: chromiumLaunchOptions,
+  },
+}
 const playwrightServerEnv = {
   ...process.env,
   PORT: String(port),
@@ -58,8 +67,8 @@ const playwrightServerEnv = {
   ...(useMobileAuth ? { FARMING_TOKEN: 'mobile-auth-owner-fixture-token' } : {}),
   FARMING_NATIVE_PTY_HOST_PERSIST: '0',
   FARMING_E2E_REAL_CODEX: useRealCodex ? '1' : '0',
-  FARMING_E2E_FAKE_EXECUTABLES: useRealCodex ? '0' : '1',
-  FARMING_E2E_FAKE_ACP_AGENT: useRealCodex ? '0' : '1',
+  FARMING_E2E_FAKE_EXECUTABLES: useFakeProviders ? '1' : '0',
+  FARMING_E2E_FAKE_ACP_AGENT: useFakeProviders ? '1' : '0',
   FARMING_ANONYMIZE_SHELL_PROMPT: '1',
   FARMING_BROWSER_EXECUTABLE: browserResourceExecutablePath,
   ...(managedAgentBrowserPath ? { FARMING_AGENT_BROWSER_BIN: managedAgentBrowserPath } : {}),
@@ -69,12 +78,13 @@ const playwrightServerEnv = {
 
 export default defineConfig({
   testDir: './tests/e2e',
+  ...(useRealAgy ? { testMatch: '**/internal/real-agy-background-stop.spec.ts' } : {}),
   ...(outputDir ? { outputDir } : {}),
-  testIgnore: includeInternalTests ? [] : ['**/internal/**'],
+  testIgnore: includeInternalTests || useRealAgy ? [] : ['**/internal/**'],
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
-  retries: disableRetries ? 0 : process.env.CI ? 2 : 0,
+  retries: disableRetries || useRealAgy ? 0 : process.env.CI ? 2 : 0,
   timeout: 60_000,
   expect: {
     timeout: 15_000,
@@ -95,14 +105,8 @@ export default defineConfig({
     video: process.env.CI ? 'retain-on-failure' : 'off',
     viewport: { width: 1440, height: 900 },
   },
-  projects: [
-    {
-      name: 'chromium',
-      use: {
-        ...devices['Desktop Chrome'],
-        launchOptions: chromiumLaunchOptions,
-      },
-    },
+  projects: useRealAgy ? [chromiumProject] : [
+    chromiumProject,
     {
       name: 'iphone-webkit',
       testMatch: /(mobile-interaction|navigation-highlight|highlight-protocol|file-touch-selection|iphone-mobile-layout|mobile-composer|mobile-unread-navigation|composer-formatting|quoted-side-flow|global-file-search|sidebar-surface-appearance|sidebar-spacing|ui-design-protocol|file-tree-scroll|file-header-context|file-editor-reveal|markdown-math-layout|markdown-code-copy|rich-content-viewer|review-responsive|acp-peer-messages|acp-citations)\.spec\.ts/,
@@ -153,6 +157,7 @@ export default defineConfig({
     url: `${baseURL}/farming/`,
     reuseExistingServer: false,
     timeout: 90_000,
+    ...(useRealAgy ? { gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 } } : {}),
     env: playwrightServerEnv,
   },
 })

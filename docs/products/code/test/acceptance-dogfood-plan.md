@@ -278,6 +278,8 @@ A missing login or capability may produce a clear blocked result; it must not
 fall back to a different Agent, model, permission mode, or runtime without an
 explicit product contract.
 
+With a signed-in Antigravity CLI and Playwright Chromium, set `FARMING_E2E_AGY_AUTH_SOURCE` to the signed-in provider home and run `FARMING_E2E_REAL_AGY=1 npm run test:e2e:playwright`. The isolated browser case verifies the selected native task exits while its sibling continues producing output.
+
 After building, `FARMING_REAL_ARCHIVE=1 node scripts/validate-real-codex-archive.mjs`
 runs the opt-in Codex Archive matrix with real `gpt-5.6-luna` / `low` turns.
 It isolates Config, Provider Home and workspace, exercises the browser and
