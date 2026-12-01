@@ -226,7 +226,7 @@
     "material-icon-theme": "^5.36.1",
     "node-pty": "^1.2.0-beta.12",
     "saxes": "6.0.0",
-    "tar": "7.5.22",
+    "tar": "8.0.4",
     "unpdf": "1.8.1",
     "vscode-jsonrpc": "9.0.1",
     "vscode-languageserver-protocol": "3.18.2",

@@ -54,7 +54,7 @@ are preserved in `dist/frontend-licenses.txt` during the frontend build.
 | `remark-math` | 6.0.0 | MIT | Markdown math syntax support |
 | `remark-parse` | 11.0.0 | MIT | Markdown syntax tree parsing for virtual preview sections |
 | `saxes` | 6.0.0 | ISC | Bounded Office document XML text parsing |
-| `tar` | 7.5.22 | BlueOak-1.0.0 | Safe extraction of version-locked startup dependency archives |
+| `tar` | 8.0.4 | BlueOak-1.0.0 | Safe extraction of version-locked startup dependency archives |
 | `unpdf` | 1.8.1 | MIT (includes Apache-2.0 PDF.js) | PDF document text extraction |
 | `unified` | 11.0.5 | MIT | Markdown parser pipeline for virtual preview sections |
 | `vscode-jsonrpc` | 9.0.1 | MIT | Language Server JSON-RPC stream transport |

@@ -46,6 +46,11 @@ Session、Credential、Profile 或 Private Endpoint。
 Viewer 输入。连接断开或上游失败时，只关闭该客户端对应的一对 Socket；停止所属 Desktop
 会终止全部 Relay 连接。
 
+隔离 Container 内的 Managed Chromium 显式使用 ANGLE 与随 Runtime 提供的 SwiftShader
+OpenGL ES Driver，在没有 Host GPU 时通过 CPU 提供 WebGL2；该软件 JIT 仅运行于 Desktop
+现有的隔离、鉴权与控制边界内，不改变 System Browser，也不启用自动 WebGL 或 Terminal
+Renderer Fallback。
+
 Chat/Terminal Replacement 会改变 Runtime Agent Identity。Lifecycle Owner 会在 Live Agent
 Record 暂时不存在期间 Hold 旧 Agent 的 Browser 与 Computer Resource，并在 Switch 结束前把
 这些精确 Resource 转移给已注册的 Replacement。若请求的 Replacement 与原 Runtime 都无法恢复，

@@ -1059,6 +1059,66 @@ async function testIsolatedBrowserCapabilityFollowsComputerState() {
   }
 }
 
+async function testIsolatedBrowserStartsSoftwareWebgl() {
+  let browserReady = false;
+  const viewer = http.createServer((request, response) => {
+    response.statusCode = request.url === '/json/version' && !browserReady ? 503 : 200;
+    response.end('ready');
+  });
+  const viewerPort = await listen(viewer);
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-computer-software-webgl-'));
+  const fake = new FakeDocker(viewerPort);
+  const dockerRunner = async (args: string[], options: { timeoutMs?: number; maxBuffer?: number } = {}) => {
+    const result = await fake.run(args, options);
+    if (args[0] === 'exec' && args.includes('--remote-debugging-port=9222')) browserReady = true;
+    if (args[0] === 'stop') browserReady = false;
+    if (args[0] === 'exec' && args.some(argument => argument.includes('urllib.request.urlopen')) && !browserReady) {
+      throw new Error('The isolated Chromium endpoint is not ready');
+    }
+    return result;
+  };
+  const manager = new ComputerResourceManager({
+    configDir: tempDir, isEnabled: () => true,
+    getSettings: () => ({ computerImage: COMPUTER_IMAGE, computerCompatibilityMode: false }),
+    dockerRunner, driverRuntime: fakeDriverRuntime(fake),
+  });
+  manager.store.init();
+  try {
+    const workspace = path.join(tempDir, 'workspace');
+    fs.mkdirSync(workspace);
+    const executablePath = path.join(storageLayout.managedChromiumRootDir(manager.configDir), 'fixture', 'chrome');
+    fs.mkdirSync(path.dirname(executablePath), { recursive: true });
+    fs.writeFileSync(executablePath, '#!/bin/sh\n', { mode: 0o700 });
+    const owner = { ownerAgentId: 'software-owner', projectRootId: 'software-root', workspace, executablePath };
+    const resource = manager.create(owner);
+    const firstLease = await manager.acquireBrowser(owner);
+    const launches = () => fake.calls.filter(args => args.includes('--remote-debugging-port=9222'));
+    const expectedLaunch = [
+      'exec', '-d', '-u', 'cua', '-e', 'HOME=/home/cua', '-e', 'DISPLAY=:1', CONTAINER_ID,
+      '/opt/farming/chromium/fixture/chrome', '--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader',
+      '--remote-debugging-port=9222', '--user-data-dir=/home/cua/.farming-browser',
+      '--no-first-run', '--no-default-browser-check', 'about:blank',
+    ];
+    assert.deepStrictEqual(launches(), [expectedLaunch], 'the isolated Browser must select the bundled software OpenGL ES driver');
+    const secondLease = await manager.acquireBrowser(owner);
+    assert.strictEqual(launches().length, 1, 'an existing owned endpoint must not launch another Chromium');
+    assert.strictEqual(firstLease.leaseKey, resource.id);
+    assert.strictEqual(secondLease.leaseKey, resource.id);
+    await manager.releaseBrowser(firstLease.leaseKey);
+    await manager.releaseBrowser(secondLease.leaseKey);
+    await manager.stop(resource.id);
+    await manager.acquireBrowser(owner);
+    assert.deepStrictEqual(launches(), [expectedLaunch, expectedLaunch], 'a fresh Desktop start must preserve the software driver contract');
+    await manager.releaseBrowser(resource.id);
+    await manager.delete(resource.id);
+    assert.strictEqual(fake.running, false);
+    assert.strictEqual(fake.removed, true);
+  } finally {
+    await close(viewer);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
 async function testBrowserLeaseCannotOutlivePendingStop() {
   for (const operation of ['stop', 'delete'] as const) {
     let releaseProbe!: () => void;
@@ -1116,6 +1176,7 @@ async function testBrowserLeaseCannotOutlivePendingStop() {
 }
 
 async function run() {
+  await testIsolatedBrowserStartsSoftwareWebgl();
   await testBrowserLeaseCannotOutlivePendingStop();
   testComputerResourceRevisionOrdering();
   await testComputerViewerProxyPaths();

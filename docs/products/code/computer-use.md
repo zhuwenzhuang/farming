@@ -53,6 +53,12 @@ concurrent connections, so an existing automation connection cannot block
 Viewer input. Disconnect or upstream failure closes only that client's pair of
 sockets. Stopping the owning Desktop ends every relay connection.
 
+The isolated container's managed Chromium explicitly uses ANGLE with the bundled
+SwiftShader OpenGL ES driver for CPU-backed WebGL2 without a host GPU; this
+software JIT stays inside the Desktop's existing isolation, authentication and
+control boundaries and does not change system Browsers or enable an automatic
+WebGL or terminal-renderer fallback.
+
 Chat/Terminal replacement changes the runtime Agent identity. The lifecycle
 owner holds the old Agent's Browser and Computer Resources while no live Agent
 record exists, then transfers those exact Resources to the registered

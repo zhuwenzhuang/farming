@@ -24,7 +24,7 @@
 .kanban-surface :is(.kanban-id, .kanban-readout) {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
-.kanban-detail { display: grid; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
+.kanban-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; overflow-wrap: anywhere; }
 .kanban-properties { font-size: 13px; overflow-wrap: anywhere; }
 .kanban-properties :is(dl, ul) { margin: 10px 0 0; padding: 0; }
 .kanban-properties dl div { display: grid; grid-template-columns: minmax(58px, 32%) 1fr; gap: 8px; margin-top: 7px; }

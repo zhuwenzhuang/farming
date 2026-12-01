@@ -632,10 +632,21 @@ test('native Kanban metadata, evidence, links, lifecycle and revision controls r
   const properties = page.locator('.kanban-properties').filter({ has: page.getByRole('heading', { name: 'Properties', exact: true }) })
   await expect(properties.getByText('Deferred', { exact: true })).toBeVisible()
   await expect(properties.getByText('Retain evidence for the follow-up', { exact: true })).toBeVisible()
-  for (const layout of ['desktop', 'compact']) {
-    await page.setViewportSize(layout === 'compact' ? { width: 393, height: 852 } : { width: 1440, height: 900 })
+  for (const layout of ['desktop', 'narrow', 'compact']) {
+    await page.setViewportSize(layout === 'compact' ? { width: 393, height: 852 } : layout === 'narrow' ? { width: 620, height: 820 } : { width: 1440, height: 900 })
     for (const theme of ['light', 'dark', 'paper']) {
       await page.locator('body').evaluate((body, appearance) => { body.dataset.appearance = appearance }, theme)
+      await expect.poll(() => page.locator('.kanban-surface').evaluate(element => {
+        const bounds = element.getBoundingClientRect()
+        const controls = Array.from(element.querySelectorAll('.kanban-action-row button, .kb-tl-tab'))
+        return {
+          fitsWidth: element.scrollWidth <= element.clientWidth,
+          controlsFit: controls.every(control => {
+            const controlBounds = control.getBoundingClientRect()
+            return controlBounds.left >= bounds.left - 1 && controlBounds.right <= bounds.right + 1
+          }),
+        }
+      })).toEqual({ fitsWidth: true, controlsFit: true })
       await properties.scrollIntoViewIfNeeded()
       await expect(properties.getByText('Deferred', { exact: true })).toBeVisible()
       await properties.screenshot({ path: info.outputPath('native-outcome-' + layout + '-' + theme + '.png'), animations: 'disabled' })

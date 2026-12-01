@@ -151,6 +151,8 @@ and permissions. The migration does not synchronize two writable boards.
     (`Card <ID> · <Stage>`).
   - Sidebar Agent rows display a restrained secondary tag with their bound card
     ID so users can distinguish parallel sessions in the same repository.
+  - Narrow card layouts constrain their content tracks and wrap action and
+    activity controls within the card; stage content must not widen the page.
 
 ---
 

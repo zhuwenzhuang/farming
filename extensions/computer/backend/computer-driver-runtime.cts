@@ -123,8 +123,8 @@ async function extractComputerDriverArchive(archive: string, directory: string, 
   let targetCount = 0;
   let expandedBytes = 0;
   let invalid = false;
-  await tar.t({ file: archive, gzip: true, strict: true, maxMetaEntrySize: 1024 * 1024, maxDecompressionRatio: 10,
-    onReadEntry: entry => {
+  await tar.t({ file: archive, strict: true, maxMetaEntrySize: 1024 * 1024, maxDecompressionRatio: 10,
+    onEntry: entry => {
       const parts = entry.path.replace(/\/$/, '').split('/');
       expandedBytes += entry.size;
       if (entry.path.startsWith('/') || entry.path.includes('\\') || parts.some(part => !part || part === '.' || part === '..')
@@ -137,7 +137,7 @@ async function extractComputerDriverArchive(archive: string, directory: string, 
     },
   });
   if (invalid || targetCount !== 1) throw new Error('Computer Driver archive must contain one safe regular root executable');
-  await tar.x({ cwd: directory, file: archive, gzip: true, strict: true, preserveOwner: false,
+  await tar.x({ cwd: directory, file: archive, strict: true, preserveOwner: false,
     filter: name => name === 'cua-driver', maxDecompressionRatio: 10 });
   const executable = path.join(directory, 'cua-driver');
   const stat = await regularFile(executable, MAX_BINARY_BYTES);

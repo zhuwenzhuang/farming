@@ -666,6 +666,8 @@ class ComputerResourceManager extends EventEmitter {
             current.containerId,
             executablePath,
             '--no-sandbox',
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
             '--remote-debugging-port=9222',
             '--user-data-dir=/home/cua/.farming-browser',
             '--no-first-run',

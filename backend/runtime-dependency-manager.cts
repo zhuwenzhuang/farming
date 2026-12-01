@@ -827,7 +827,6 @@ async function extractArtifact(
     await tar.x({
       cwd: extractionDir,
       file: archivePath,
-      gzip: true,
       preserveOwner: false,
       strict: true,
       strip: archiveEntry.split('/').length - 1,
@@ -850,7 +849,6 @@ async function extractArtifact(
   await tar.x({
     cwd: stagingDir,
     file: archivePath,
-    gzip: true,
     preserveOwner: false,
     strict: true,
     strip: prefix.split('/').length,

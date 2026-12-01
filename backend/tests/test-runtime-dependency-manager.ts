@@ -466,6 +466,32 @@ async function run() {
   }, selectiveArchive, selectiveStaging);
   assert.strictEqual(fs.readFileSync(extracted, 'utf8'), 'selected');
   assert(!fs.existsSync(path.join(selectiveStaging, 'agent-browser-other')));
+  assert(!fs.existsSync(path.join(selectiveStaging, '.artifact')));
+  assert(!fs.existsSync(selectiveArchive));
+
+  const prefixArchive = path.join(root, 'runtime-prefix.tgz');
+  const prefixStaging = path.join(root, 'prefix-staging');
+  fs.mkdirSync(prefixStaging);
+  fs.writeFileSync(path.join(archiveFixture, 'outside-prefix'), 'excluded');
+  await tar.c({ cwd: archiveFixture, file: prefixArchive, gzip: true }, ['package', 'outside-prefix']);
+  const prefixExtracted = await extractArtifact({
+    archive: 'tgz',
+    archivePrefix: 'package',
+    entry: 'bin/agent-browser-platform',
+  }, prefixArchive, prefixStaging);
+  assert.strictEqual(fs.readFileSync(prefixExtracted, 'utf8'), 'selected');
+  assert.strictEqual(fs.readFileSync(path.join(path.dirname(prefixExtracted), 'agent-browser-other'), 'utf8'), 'excluded');
+  assert(!fs.existsSync(path.join(prefixStaging, 'outside-prefix')));
+  assert(!fs.existsSync(prefixArchive));
+
+  for (const selector of [{ archiveEntry: 'package/bin/agent-browser-platform' }, { archivePrefix: 'package' }]) {
+    const malformedArchive = path.join(root, 'malformed-runtime.tgz');
+    const malformedStaging = fs.mkdtempSync(path.join(root, 'malformed-staging-'));
+    fs.writeFileSync(malformedArchive, 'not a tar archive\n');
+    await assert.rejects(extractArtifact({ archive: 'tgz', entry: 'agent-browser', ...selector },
+      malformedArchive, malformedStaging));
+    assert(!fs.existsSync(path.join(malformedStaging, 'agent-browser')));
+  }
 
   const binDir = path.join(root, 'bin');
   fs.mkdirSync(binDir);

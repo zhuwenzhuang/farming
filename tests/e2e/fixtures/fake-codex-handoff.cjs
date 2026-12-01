@@ -2,7 +2,15 @@
 // Enter admits one prompt and materializes the history needed for runtime switching.
 const fs = require('node:fs');
 const path = require('node:path');
-const { sessionId } = JSON.parse(fs.readFileSync('.farming-handoff-fixture.json', 'utf8'));
+const { sessionId: fixtureSessionId } = JSON.parse(fs.readFileSync('.farming-handoff-fixture.json', 'utf8'));
+const resumeIndex = process.argv.indexOf('resume', 2);
+const resumeSessionIds = resumeIndex < 0 ? [] : process.argv.slice(resumeIndex + 1).filter(argument => (
+  /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(argument)
+));
+if (resumeIndex >= 0 && resumeSessionIds.length !== 1) {
+  throw new Error('The handoff fixture requires exactly one resume Session UUID');
+}
+const sessionId = resumeSessionIds[0] || fixtureSessionId;
 const pasteStart = '\x1b[200~';
 const pasteEnd = '\x1b[201~';
 let input = '';
