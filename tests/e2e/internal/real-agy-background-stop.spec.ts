@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, openFarming, test } from '../fixtures'
 
 const LIVE_MODEL = 'gemini-4-hydrogen'
@@ -29,6 +29,18 @@ async function pinLiveModel(page: Page, agentId: string) {
     const options = await readOptions()
     return ['model', 'thought_level'].map(id => options.find(option => option.id === id)?.currentValue)
   }, { message: 'Antigravity must confirm the fixed model and reasoning before prompting' }).toEqual([LIVE_MODEL, LIVE_REASONING])
+}
+
+async function captureTaskList(page: Page, details: Locator, path: string) {
+  await details.scrollIntoViewIfNeeded()
+  const box = await details.boundingBox()
+  const viewport = page.viewportSize()
+  if (!box || !viewport) throw new Error('Background command list is outside the viewport')
+  const x = Math.max(0, Math.floor(box.x) - 16)
+  const y = Math.max(0, Math.floor(box.y) - 12)
+  const width = Math.min(viewport.width, Math.ceil(box.x + box.width) + 16) - x
+  const height = Math.min(viewport.height, Math.ceil(box.y + box.height) + 12) - y
+  await page.screenshot({ path, animations: 'disabled', clip: { x, y, width, height } })
 }
 
 // FARMING_E2E_REAL_AGY=1 FARMING_E2E_AGY_AUTH_SOURCE=/path/to/signed-in-antigravity-home \
@@ -110,7 +122,9 @@ test('real agy stops only the selected command from the waiting details', async 
         document.documentElement.dataset.appearance = name
       }, appearance)
       await page.evaluate(() => document.fonts.ready)
-      await details.screenshot({ path: info.outputPath(`agy-waiting-details-${appearance}.png`), animations: 'disabled' })
+      const rowColor = await targetRow.evaluate(row => getComputedStyle(row).color)
+      await expect(stopTarget).toHaveCSS('color', rowColor)
+      await captureTaskList(page, details, info.outputPath(`agy-waiting-details-${appearance}.png`))
     }
     const [stopped] = await Promise.all([
       page.waitForResponse(response => response.request().method() === 'POST'
@@ -126,7 +140,7 @@ test('real agy stops only the selected command from the waiting details', async 
     await expect.poll(async () => Number(await readHeartbeat(sibling))).toBeGreaterThanOrEqual(siblingHeartbeat + 2)
     expect(await readHeartbeat(target)).toBe(stoppedHeartbeat)
     await expect(waiting).toContainText('等待 1 个后台命令')
-    await details.screenshot({ path: info.outputPath('agy-after-stop-paper.png'), animations: 'disabled' })
+    await captureTaskList(page, details, info.outputPath('agy-after-stop-paper.png'))
   } finally {
     await fs.writeFile(releaseFile, '')
     await page.request.delete(`/farming/api/control/agents/${agentId}`)

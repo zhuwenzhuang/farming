@@ -1567,10 +1567,6 @@ button.code-agent-transcript-message-source {
   height: 13px;
 }
 
-.code-agent-transcript-terminal-stop {
-  color: var(--code-danger);
-}
-
 .code-agent-transcript-terminal-stop:disabled {
   cursor: wait;
   opacity: 0.55;
@@ -3709,6 +3705,21 @@ body.code-mode:not(.code-compact-layout) .code-agent-work-pane.has-chat-width-to
     border-right: 0;
     border-bottom: 1px solid var(--code-border);
   }
+}
+
+.code-agent-transcript-background-work {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.code-agent-transcript-background-work > .code-agent-transcript-terminal {
+  margin-top: 4px;
+}
+
+.code-agent-transcript-background-work > .code-agent-transcript-terminal > header {
+  padding: 3px 6px;
+  gap: 6px;
+  border-bottom: 0;
 }
 
 .code-agent-transcript-background-work > summary > .code-agent-transcript-live-activity-icon {
