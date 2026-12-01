@@ -58,6 +58,7 @@ import {
   ChatFailureGlyph,
   ChecklistGlyph,
   ChevronRightGlyph,
+  CircleStopGlyph,
   CloseGlyph,
   CloudDownloadGlyph,
   CopyGlyph,
@@ -1048,8 +1049,7 @@ function AgentTranscriptTerminals({
                         .finally(() => setStoppingTerminalId(''))
                     }}
                   >
-                    {stoppingTerminalId === terminal.terminalId && <span className="code-permission-switching-spinner" />}
-                    {copy.stopCommand}
+                    {stoppingTerminalId === terminal.terminalId ? <span className="code-permission-switching-spinner" /> : <CircleStopGlyph />}
                   </button>
                 ) : null}
                 {output ? (
@@ -3433,8 +3433,7 @@ function AgentTranscriptTurnView({
                       void onStopBackgroundTask(task.id).catch((error: unknown) => setBackgroundStopError(String(error)))
                         .finally(() => setStoppingBackgroundTask(''))
                     }}>
-                    {stoppingBackgroundTask === task.id && <span className="code-permission-switching-spinner" />}
-                    {copy.stopCommand}
+                    {stoppingBackgroundTask === task.id ? <span className="code-permission-switching-spinner" /> : <CircleStopGlyph />}
                   </button>
                 )}
               </header>

@@ -583,6 +583,15 @@ export function ForkGlyph(props: IconGlyphProps) {
   )
 }
 
+export function CircleStopGlyph(props: IconGlyphProps) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" focusable="false" {...props}>
+      <circle cx="9" cy="9" r="7.25" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="6" y="6" width="6" height="6" rx="0.75" fill="currentColor" />
+    </svg>
+  )
+}
+
 export function SquareGlyph(props: IconGlyphProps) {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false" {...props}>

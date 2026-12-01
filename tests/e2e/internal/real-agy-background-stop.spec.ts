@@ -98,8 +98,11 @@ test('real agy stops only the selected command from the waiting details', async 
     const stopSibling = siblingRow.getByRole('button', { name: /^请 Agent 终止 /u })
     await expect(stopTarget).toHaveAccessibleName(new RegExp(`\\(${selectedReference}\\)$`, 'u'))
     await expect(stopSibling).toHaveAccessibleName(new RegExp(`\\(${otherReference}\\)$`, 'u'))
-    await expect(stopTarget).toHaveText('终止')
-    await expect(stopSibling).toHaveText('终止')
+    for (const button of [stopTarget, stopSibling]) {
+      await expect(button.locator('svg circle[stroke="currentColor"]')).toBeVisible()
+      await expect(button.locator('svg rect[fill="currentColor"]')).toBeVisible()
+      await expect(button).toHaveText('')
+    }
     await expect(stopTarget).toBeEnabled()
     for (const appearance of ['light', 'dark', 'paper']) {
       await page.evaluate(name => {

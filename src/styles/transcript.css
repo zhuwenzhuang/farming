@@ -1562,22 +1562,12 @@ button.code-agent-transcript-message-source {
   background: var(--code-bg-hover);
 }
 
-.code-agent-transcript-terminal-copy svg,
-.code-agent-transcript-terminal-stop svg {
+.code-agent-transcript-terminal-copy svg {
   width: 13px;
   height: 13px;
 }
 
 .code-agent-transcript-terminal-stop {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: auto;
-  padding-inline: 7px;
-  border: 1px solid var(--code-border);
-  font: inherit;
-  white-space: nowrap;
   color: var(--code-danger);
 }
 
