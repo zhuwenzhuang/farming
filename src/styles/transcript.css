@@ -1767,7 +1767,7 @@ button.code-agent-transcript-message-source {
   white-space: nowrap;
 }
 
-:is(.code-agent-transcript-subagent-action, .code-agent-transcript-context) > summary svg {
+:is(.code-agent-transcript-subagent-action, .code-agent-transcript-context) > summary > svg {
   width: 12px;
   height: 12px;
   transition: transform 140ms ease;
@@ -2522,7 +2522,7 @@ button.code-agent-transcript-result-summary:focus-visible {
 .code-agent-transcript-plan-driver-chevron,
 .code-agent-transcript-result-chevron,
 .code-agent-transcript-result-file-chevron,
-.code-agent-transcript-subagent-action > summary svg {
+.code-agent-transcript-subagent-action > summary > svg {
   opacity: 0;
   transition-property: transform, opacity;
   color: var(--code-text-subtle);
@@ -2536,7 +2536,7 @@ button.code-agent-transcript-result-summary:focus-visible {
   .code-agent-transcript-plan-driver-summary:is(:hover, :focus-visible) .code-agent-transcript-plan-driver-chevron,
   button.code-agent-transcript-result-summary:is(:hover, :focus-visible) .code-agent-transcript-result-chevron,
   .code-agent-transcript-result-file > summary:is(:hover, :focus-visible) .code-agent-transcript-result-file-chevron,
-  :is(.code-agent-transcript-subagent-action, .code-agent-transcript-context) > summary:is(:hover, :focus-visible) svg {
+  :is(.code-agent-transcript-subagent-action, .code-agent-transcript-context) > summary:is(:hover, :focus-visible) > svg {
     opacity: 0.9;
   }
 }
@@ -2548,7 +2548,7 @@ button.code-agent-transcript-result-summary:focus-visible {
 .code-agent-transcript-plan-driver-summary:is(:focus-visible) .code-agent-transcript-plan-driver-chevron,
 button.code-agent-transcript-result-summary:is(:focus-visible) .code-agent-transcript-result-chevron,
 .code-agent-transcript-result-file > summary:is(:focus-visible) .code-agent-transcript-result-file-chevron,
-:is(.code-agent-transcript-subagent-action, .code-agent-transcript-context) > summary:is(:focus-visible) svg {
+:is(.code-agent-transcript-subagent-action, .code-agent-transcript-context) > summary:is(:focus-visible) > svg {
   opacity: 0.9;
 }
 
@@ -2558,8 +2558,8 @@ button.code-agent-transcript-result-summary:is(:focus-visible) .code-agent-trans
   .code-agent-transcript-plan-driver-chevron,
   .code-agent-transcript-result-chevron,
   .code-agent-transcript-result-file-chevron,
-  .code-agent-transcript-subagent-action > summary svg,
-  .code-agent-transcript-context > summary svg {
+  .code-agent-transcript-subagent-action > summary > svg,
+  .code-agent-transcript-context > summary > svg {
     opacity: 0.9;
   }
 }
@@ -3712,21 +3712,35 @@ body.code-mode:not(.code-compact-layout) .code-agent-work-pane.has-chat-width-to
   max-width: 100%;
 }
 
-.code-agent-transcript-background-work > .code-agent-transcript-terminal {
-  margin-top: 4px;
-}
-
-.code-agent-transcript-background-work > .code-agent-transcript-terminal > header {
-  padding: 3px 6px;
-  gap: 6px;
-  border-bottom: 0;
+.code-agent-transcript-background-work > summary {
+  width: fit-content;
+  max-width: 100%;
 }
 
 .code-agent-transcript-background-work > summary > .code-agent-transcript-live-activity-icon {
   flex: none;
 }
 
-.code-agent-transcript-background-work > .code-agent-transcript-terminal > header code {
+.code-agent-transcript-background-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  padding-inline-start: 25px;
+}
+
+.code-agent-transcript-background-list > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  color: var(--code-text-subtle);
+  font-size: 12px;
+}
+
+.code-agent-transcript-background-list code {
+  flex: 1;
+  min-width: 0;
+  color: var(--code-text-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

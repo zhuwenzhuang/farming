@@ -81,12 +81,10 @@ test('real agy stops only the selected command from the waiting details', async 
     await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"] .code-agent-name`).click()
     await pinLiveModel(page, agentId)
     await page.getByTestId('code-acp-composer-input').fill([
-      'In the current workspace, launch exactly these two diagnostic shell commands as separate concurrent background tool calls.',
-      'Use the native run command tool with WaitMsBeforeAsync set to 1 for both. Omit IsDaemon.',
-      `1. sh ./watch.sh ${target}`,
-      `2. sh ./watch.sh ${sibling}`,
-      'Launch both before checking status. Do not add shell backgrounding, run other commands, restart or stop either command.',
-      'Return as soon as both have launched and let the browser operator supervise them.',
+      '把这两条命令分别启动，我来观察它们的输出。',
+      `sh ./watch.sh ${target}`,
+      `sh ./watch.sh ${sibling}`,
+      '各用一次 run_command，WaitMsBeforeAsync 设为 1，省略 IsDaemon。两条都启动后就回复，不用等待或停止。',
     ].join('\n'))
     await page.getByTestId('code-acp-composer-send').click()
     await expect.poll(() => readHeartbeat(target), { timeout: 55_000 }).toMatch(/\d/u)
@@ -97,8 +95,9 @@ test('real agy stops only the selected command from the waiting details', async 
     const waiting = details.getByTestId('code-agent-transcript-live-activity')
     await expect(waiting).toBeVisible()
     await waiting.click()
-    const targetRow = details.locator('header').filter({ hasText: target })
-    const siblingRow = details.locator('header').filter({ hasText: sibling })
+    await page.mouse.move(0, 0)
+    const targetRow = details.getByRole('listitem').filter({ hasText: target })
+    const siblingRow = details.getByRole('listitem').filter({ hasText: sibling })
     const targetReference = targetRow.getByText(/^task-\d+$/u)
     const siblingReference = siblingRow.getByText(/^task-\d+$/u)
     await expect(targetReference).toBeVisible()
@@ -122,9 +121,13 @@ test('real agy stops only the selected command from the waiting details', async 
         document.documentElement.dataset.appearance = name
       }, appearance)
       await page.evaluate(() => document.fonts.ready)
+      await expect(waiting.getByTestId('code-agent-transcript-live-activity-icon').locator('svg')).toHaveCSS('opacity', '1')
       const rowColor = await targetRow.evaluate(row => getComputedStyle(row).color)
       await expect(stopTarget).toHaveCSS('color', rowColor)
+      await expect(targetRow).toHaveCSS('border-top-width', '0px')
+      await expect(targetRow).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await captureTaskList(page, details, info.outputPath(`agy-waiting-details-${appearance}.png`))
+      if (appearance === 'paper') await page.screenshot({ path: info.outputPath('agy-chat-paper.png'), animations: 'disabled' })
     }
     const [stopped] = await Promise.all([
       page.waitForResponse(response => response.request().method() === 'POST'

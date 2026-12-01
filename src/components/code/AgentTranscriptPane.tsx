@@ -3414,9 +3414,9 @@ function AgentTranscriptTurnView({
             <AgentTranscriptLiveActivityIcon kind={liveActivityKind} />
             <span aria-live="polite">{liveActivityText || copy.backgroundTaskDetails}</span><ChevronRightGlyph />
           </summary>
-          {[...(awaitedTasks || []), ...(detachedTasks || [])].map(task => (
-            <div key={task.id} className="code-agent-transcript-terminal">
-              <header>
+          <ul className="code-agent-transcript-background-list">
+            {[...(awaitedTasks || []), ...(detachedTasks || [])].map(task => (
+              <li key={task.id}>
                 <code>{task.command || task.title}</code>
                 {task.taskReference && <span>{task.taskReference}</span>}
                 {Boolean(awaitedTasks?.length && detachedTasks?.length) && (
@@ -3436,9 +3436,9 @@ function AgentTranscriptTurnView({
                     {stoppingBackgroundTask === task.id ? <span className="code-permission-switching-spinner" /> : <CircleStopGlyph />}
                   </button>
                 )}
-              </header>
-            </div>
-          ))}
+              </li>
+            ))}
+          </ul>
           {Boolean(awaitedTasks?.some(task => !task.canStop && task.stopMode !== 'agent')) && (
             <p className="code-agent-transcript-background-stop-scope">{copy.backgroundTurnStopScope}
               {onInterruptTurn && <button type="button" onClick={onInterruptTurn}>{copy.stopCurrentTurn}</button>}
