@@ -1,4 +1,5 @@
 import { agentShortName, beeSvg, honeyPotSvg, humanIconSvg } from './agent-bee.mjs';
+import { compactStageLabel } from './stage-rail.mjs';
 import { fmtCompactDuration } from './replay-element.mjs';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -192,7 +193,7 @@ export function replayFlowBoard(snap, {stations, rp, renderCard, renderCompanion
       ? `<span class="kb-st-honey-ico">${honeyPotSvg(15)}</span><span>${esc(cleanName)}</span>`
       : (st.key === 'review'
         ? `<span class="kb-st-rev-ico">${humanIconSvg(14)}</span><span>${esc(cleanName)}</span>`
-        : esc(cleanName));
+        : esc(st.group === 'pipe' && st.label === st.fullLabel ? compactStageLabel(cleanName) : cleanName));
     return `<div class="kb-station is-${esc(st.group)}${st.key === 'done' ? ' is-honey-station' : ''}${st.key === 'review' ? ' is-review-station' : ''}${isBottleneck ? ' is-bottleneck' : ''}${isEmpty ? ' is-empty-st' : ' has-items'}${hasFocused ? ' has-focused-card' : ''}" data-station="${esc(st.key)}">
       <div class="kb-st-head" title="${esc(st.fullLabel)}">
         <div class="kb-st-top">

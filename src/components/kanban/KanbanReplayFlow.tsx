@@ -8,7 +8,7 @@ export function KanbanReplayFlow({ cards, zh, open }: {
   cards: KanbanReplay['baseline']; zh: boolean; open: (id: string) => void
 }) {
   const html = useMemo(() => {
-    const station = (key: string, label: string, group: string) => ({ key, label, fullLabel: label, group })
+    const station = (key: string, fullLabel: string, group: string, label = fullLabel) => ({ key, label, fullLabel, group })
     const stages: (ReturnType<typeof station> & { stageKey: string })[] = []
     const occurrences = new Map<string, number>()
     let unassigned = false
@@ -28,7 +28,7 @@ export function KanbanReplayFlow({ cards, zh, open }: {
           const ordinal = (occurrences.get(stage.key) || 0) + 1
           occurrences.set(stage.key, ordinal)
           const stationKey = ordinal === 1 ? 'stage:' + stage.key : 'repeat:' + ordinal + ':' + stage.key
-          stages.splice(position, 0, { ...station(stationKey, stage.label, 'pipe'), stageKey: stage.key })
+          stages.splice(position, 0, { ...station(stationKey, stage.label, 'pipe', stage.short_label || stage.label), stageKey: stage.key })
         }
         cursor = position + 1
         if (card.column === 'doing' && stage.key === budget?.current_stage) key = stages[position]!.key

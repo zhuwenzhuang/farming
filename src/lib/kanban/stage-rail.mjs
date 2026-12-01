@@ -2,6 +2,18 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
+const compactStageLabels = new Map([
+  ['specification', 'Spec'],
+  ['implementation', 'Impl'],
+  ['verification', 'Verify'],
+  ['documentation', 'Docs'],
+  ['configuration', 'Config'],
+]);
+
+export function compactStageLabel(label) {
+  return compactStageLabels.get(String(label ?? '').trim().toLowerCase()) ?? label;
+}
+
 export function fmtCompactTokens(tokens) {
   if (tokens === null || tokens === undefined) return '';
   const n = Number(tokens);
@@ -83,6 +95,7 @@ export function renderStageRail(it, options = {}) {
       targetStageObj && Array.isArray(targetStageObj.substeps) && targetStageObj.substeps.length > 0
     );
     let readout = '';
+    let fullReadout = '';
     let readoutTone = isExceeded ? 'is-exceeded' : '';
     const doneCnt = Number(sb.done_count || 0);
     const totalTurns = Number(sb.total_turns || 0);
@@ -91,7 +104,9 @@ export function renderStageRail(it, options = {}) {
     const verifySt = stagesArr[0] || null;
     if (it.column === 'doing') {
       const current = stagesArr.find(s => s.key === sb.current_stage) || stagesArr.find(s => s.status === 'current');
-      const stName = sb.current_label || it.stage_label || current?.label || '';
+      const fullName = sb.current_label || it.stage_label || current?.label || '';
+      const shortName = current && fullName === current.label && (current.short_label || options.shortLabels?.[current.key]);
+      const stName = shortName || compactStageLabel(fullName);
       const limit = sb.budget_turns ?? current?.budget_turns;
       const used = sb.current_turns ?? current?.turns ?? 0;
       const progress = sb.current_progress ?? current?.progress;
@@ -110,6 +125,7 @@ export function renderStageRail(it, options = {}) {
       } else if (turnsTxt) {
         readout = turnsTxt;
       }
+      if (stName && stName !== fullName) fullReadout = fullName + readout.slice(stName.length);
     } else if (it.column === 'review') {
       if (rd && rd.has_any && !rd.all_done && !showStageSubTray) {
         const base = rd.has_gap ? (zh ? '复审有缺口' : 'Review gap') : (zh ? '子阶段待补' : 'Incomplete substeps');
@@ -130,12 +146,12 @@ export function renderStageRail(it, options = {}) {
     }
     miniStagesHtml = `<div class="kb-mini-stages" title="${esc(buildStageBudgetTooltip(sb))}">
       <div class="kb-node-track">${nodesHtml}</div>
-      ${readout ? `<span class="kb-mini-readout ${readoutTone}">${esc(readout)}</span>` : ''}
+      ${readout ? `<span class="kb-mini-readout ${readoutTone}"${fullReadout ? ` title="${esc(fullReadout)}"` : ''}>${esc(readout)}</span>` : ''}
     </div>`;
 
     if (showStageSubTray) {
       const subList = targetStageObj.substeps;
-      const shortLabel = targetStageObj.short_label || options.shortLabels?.[targetStageObj.key] || targetStageObj.label;
+      const shortLabel = targetStageObj.short_label || options.shortLabels?.[targetStageObj.key] || compactStageLabel(targetStageObj.label);
       const trayCls = targetStageObj.substeps_has_gap
         ? 'has-gap'
         : ((it.column === 'doing' && sb.current_stage === targetStageObj.key) ? 'is-active' : '');
@@ -143,8 +159,9 @@ export function renderStageRail(it, options = {}) {
         const ico = rs.status === 'done' ? '✓' : (rs.status === 'na' ? '–' : (rs.status === 'current' ? '◉' : (rs.status === 'gap' ? '!' : '○')));
         const cls = rs.status === 'done' ? 'is-done' : (rs.status === 'na' ? 'is-na' : (rs.status === 'current' ? 'is-cur' : (rs.status === 'gap' ? 'is-gap' : 'is-pending')));
         const stHint = options.stepHint?.(rs) || '';
-        const tip = `${rs.index}. ${rs.label}（${rs.owner_label || ''}${stHint} · ${rs.description || ''}）${rs.note ? '\n' + rs.note : ''}`;
-        const itemHtml = `<span class="kb-rstep-inline ${cls}" title="${esc(tip)}">${ico}${esc(rs.label)}</span>`;
+        const detail = [`${rs.owner_label || ''}${stHint}`, rs.description].filter(Boolean).join(' · ');
+        const tip = `${rs.index == null ? '' : rs.index + '. '}${rs.label}${detail ? ' · ' + detail : ''}${rs.note ? '\n' + rs.note : ''}`;
+        const itemHtml = `<span class="kb-rstep-inline ${cls}" title="${esc(tip)}">${ico}${esc(compactStageLabel(rs.label))}</span>`;
         if (rIdx >= subList.length - 1) return itemHtml;
         const sep = rs.join === '∥' ? '∥' : '›';
         return `${itemHtml}<span class="kb-rstep-arrow${rs.join === '∥' ? ' is-parallel' : ''}" aria-hidden="true">${sep}</span>`;
@@ -152,8 +169,8 @@ export function renderStageRail(it, options = {}) {
       const closePeekBtn = peekStageKey
         ? `<button type="button" class="kb-subtray-close" data-peek-close="${esc(it.id)}" aria-label="${zh ? '收起子阶段' : 'Close substeps'}" title="${zh ? '收起临时预览' : 'Close substeps'}" >×</button>`
         : '';
-      refineTrayHtml = `<div class="kb-refine-tray ${trayCls}" data-stage-subtray="${esc(targetStageObj.key)}" aria-label="${esc(targetStageObj.label)}子阶段">
-        <span class="kb-refine-tray-label">↳ ${esc(shortLabel)}</span>
+      refineTrayHtml = `<div class="kb-refine-tray ${trayCls}" data-stage-subtray="${esc(targetStageObj.key)}" aria-label="${esc(targetStageObj.label)}${zh ? '子阶段' : ' substeps'}">
+        <span class="kb-refine-tray-label" title="${esc(targetStageObj.label)}">↳ ${esc(shortLabel)}</span>
         <div class="kb-refine-tray-steps">${stepsInline}</div>
         ${closePeekBtn}
       </div>`;
