@@ -406,10 +406,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
     sendNative(startWake);
     await waitFor(() => wakeEvents().length >= 9, 'autonomous execution before Pi subprocess exit');
-    sendNative({ type: 'fixture_exit' });
-    await waitFor(() => wakeEvents().length >= 10, 'one failed autonomous settlement after Pi subprocess exit');
-    assert.deepStrictEqual(wakeEvents().slice(8).map(event => event.status), ['started', 'failed']);
-    assert.match(wakeEvents()[9]?.error || '', /pi process exited \(code=19,/i);
+    sendNative(settleWake, startWake, { type: 'fixture_exit' });
+    await waitFor(() => wakeEvents().length >= 12, 'confirmed and interrupted autonomous settlements at Pi subprocess exit');
+    assert.deepStrictEqual(wakeEvents().slice(8).map(event => event.status), ['started', 'completed', 'started', 'failed']);
+    assert.match(wakeEvents()[11]?.error || '', /pi process exited \(code=19,/i);
     const events = wakeEvents();
     assert.deepStrictEqual(events.map(event => event.sequence), events.map((_, index) => index + 1));
     for (let index = 0; index < events.length; index += 2) {
