@@ -124,6 +124,24 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
    },10);
    return;
   }
+  if(p.prompt[0].text==='autonomous wake') {
+   const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Scheduled follow-up'}});
+   send({id:req.id,result:{stopReason:'end_turn'}});
+   const flags=['wake-tool','wake-done','wake-reply'];
+   const timer=setInterval(()=>{
+    const flag=flags[0]; if(!fs.existsSync(path.join(home,flag))) return;
+    flags.shift();
+    if(flag==='wake-tool') update({sessionUpdate:'tool_call',toolCallId:'auto-check',title:'Run command',kind:'execute',status:'in_progress',rawInput:{CommandLine:'make check'}});
+    else if(flag==='wake-done') update({sessionUpdate:'tool_call_update',toolCallId:'auto-check',status:'completed'});
+    else {
+     clearInterval(timer);
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Autonomous check complete'}});
+     update({sessionUpdate:'usage_update',used:130,size:1000});
+    }
+   },10);
+   return;
+  }
   if(p.prompt[0].text==='wait') {pending.set(p.sessionId,req.id);send({method:'session/update',params:{sessionId:p.sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'waiting'}}}});return;}
   send({method:'session/update',params:{sessionId:p.sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'native '+sessions.get(p.sessionId).model}}}});result={stopReason:'end_turn'};
  } else if(req.method==='session/cancel') {
@@ -205,6 +223,18 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     assert.equal(runtime.getSession('agy-0').providerTurnId, 'background:report-daemon');
     fs.writeFileSync(path.join(homes[0], 'daemon-reply'), '');
     await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);
+    await runtime.setSessionMode('agy-0', 'bypassPermissions');
+    await runtime.prompt('agy-0', [{ type: 'text', text: 'autonomous wake' }]);
+    assert.equal(runtime.getSession('agy-0').state, 'idle');
+    fs.writeFileSync(path.join(homes[0], 'wake-tool'), '');
+    await waitFor(() => runtime.getSession('agy-0').state === 'working' && runtime.getSession('agy-0').providerTurnId === 'background:auto-check');
+    assert.equal(isChatTurnState(runtime.getSession('agy-0').chatTurn) && runtime.getSession('agy-0').chatTurn.backgroundCommands, 1);
+    fs.writeFileSync(path.join(homes[0], 'wake-done'), '');
+    await waitFor(() => isChatTurnState(runtime.getSession('agy-0').chatTurn) && runtime.getSession('agy-0').chatTurn.backgroundCommands === 0);
+    assert.equal(runtime.getSession('agy-0').state, 'working', 'autonomous wake remains working until its reply settles');
+    fs.writeFileSync(path.join(homes[0], 'wake-reply'), '');
+    await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);
+    await runtime.setSessionMode('agy-0', 'default');
     for (const mode of ['default', 'auto', 'accept-edits', 'plan']) {
       await runtime.setSessionMode('agy-0', mode);
       const turn = runtime.prompt('agy-0', [{ type: 'text', text: 'permission' }]);

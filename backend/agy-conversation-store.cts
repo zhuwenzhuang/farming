@@ -77,6 +77,93 @@ export function isSafeAgyConversationId(value: unknown): value is string {
   return typeof value === 'string' && SAFE_CONVERSATION_ID_RE.test(value.trim());
 }
 
+function readProtobufLengthDelimitedField(value: Uint8Array, field: number): Uint8Array | null {
+  let cursor = 0;
+  let found: Uint8Array | null = null;
+  function varint(maxBytes: number): number {
+    let result = 0;
+    for (let offset = 0; cursor < value.length && offset < maxBytes; offset++) {
+      const byte = value[cursor++];
+      result += (byte & 0x7f) * 2 ** (7 * offset);
+      if ((byte & 0x80) === 0) return result;
+    }
+    throw new Error('Invalid protobuf varint');
+  }
+  while (cursor < value.length) {
+    const tag = varint(5);
+    const number = tag >>> 3;
+    const wire = tag & 7;
+    if (!number || tag > 0xffffffff) throw new Error('Invalid protobuf tag');
+    if (number === field && (wire !== 2 || found)) throw new Error('Ambiguous protobuf field');
+    if (wire === 0) {
+      varint(10);
+      continue;
+    }
+    const size = wire === 2 ? varint(5) : wire === 1 ? 8 : wire === 5 ? 4 : -1;
+    const end = cursor + size;
+    if (size < 0 || end > value.length) throw new Error('Invalid protobuf field');
+    if (number === field) found = value.subarray(cursor, end);
+    cursor = end;
+  }
+  return found;
+}
+
+function readAgyNativeActiveState(
+  root: string,
+  sessionId: string,
+  options: { plannerOnly?: boolean; detachedToolCallIds?: ReadonlySet<string> } = {},
+): boolean {
+  const sqlite = loadNodeSqlite();
+  if (!sqlite) return false;
+  const dbPath = path.join(root, 'conversations', `${sessionId}.db`);
+  if (!fs.existsSync(dbPath)) return false;
+  let db: SqliteDatabaseSync | null = null;
+  try {
+    if (fs.realpathSync(dbPath) !== dbPath || !fs.lstatSync(dbPath).isFile()) return false;
+    db = new sqlite.DatabaseSync(dbPath, { readOnly: true, timeout: 200 });
+    db.exec('PRAGMA query_only = ON; BEGIN');
+    if (db.prepare('SELECT cascade_id FROM trajectory_meta WHERE cascade_id = ? LIMIT 1').get(sessionId)?.cascade_id !== sessionId) {
+      return false;
+    }
+    if (options.plannerOnly) {
+      return Boolean(db.prepare('SELECT 1 FROM steps WHERE step_type = 15 AND status IN (1, 2, 8) LIMIT 1').get());
+    }
+    // agy step statuses: 1=PENDING, 2=RUNNING, 8=GENERATING (e.g. long PLANNER_RESPONSE).
+    // Exclude explicitly detached daemon commands and passive schedule sleep timers.
+    const rows = db.prepare(`
+      SELECT step_type, status,
+             CASE WHEN length(metadata) <= 32768 THEN metadata END AS metadata
+      FROM steps
+      WHERE status IN (1, 2, 8)
+      LIMIT 129
+    `).all();
+    const detached = options.detachedToolCallIds;
+    for (const row of rows) {
+      const stepType = typeof row.step_type === 'number' ? row.step_type : 0;
+      if (stepType !== 132) return true;
+      if (row.metadata instanceof Uint8Array) {
+        try {
+          const call = readProtobufLengthDelimitedField(row.metadata, 4);
+          const id = call && readProtobufLengthDelimitedField(call, 1);
+          const name = call && readProtobufLengthDelimitedField(call, 2);
+          const toolName = name ? Buffer.from(name).toString() : '';
+          const callId = id ? Buffer.from(id).toString() : '';
+          if (toolName === 'schedule') continue;
+          if (callId && detached?.has(callId)) continue;
+        } catch {
+          // Malformed metadata cannot exclude an active step from silence verification.
+        }
+      }
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    try { db?.close(); } catch { /* Ignore close errors. */ }
+  }
+}
+
 // An ACP command may finish before end_turn, with its result still queued
 // for the planner. Only the owning profile's native inbox records prove this.
 export async function hasAgyPendingWake(home: string, sessionId: string): Promise<boolean> {
@@ -108,29 +195,57 @@ export async function hasAgyPendingWake(home: string, sessionId: string): Promis
         && step.content.includes('MESSAGE_PRIORITY_HIGH')) return true;
     }
     const inbox = path.join(directory, 'messages');
-    if (await fs.promises.realpath(inbox) !== inbox) return false;
-    const receiptFile = path.join(inbox, 'read.json');
-    const receipts = JSON.parse(await read(receiptFile).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return '{}';
-      throw error;
-    }));
-    const entries = await fs.promises.opendir(inbox);
-    let examined = 0;
-    let unread = 0;
-    for await (const entry of entries) {
-      if (++examined > 8192) throw new Error('Inbox is too large to verify');
-      if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name === 'read.json') continue;
-      const id = entry.name.slice(0, -5);
-      if (receipts[id] === true) continue;
-      if (++unread > 256) throw new Error('Unread inbox is too large to verify');
-      const message = JSON.parse(await read(path.join(inbox, entry.name)));
-      if (message.priority === 'MESSAGE_PRIORITY_HIGH' && receipts[message.id || id] !== true) return true;
-    }
-    return false;
+    const hasUnreadInbox = await (async () => {
+      try {
+        if (await fs.promises.realpath(inbox) !== inbox) return false;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+      }
+      const receiptFile = path.join(inbox, 'read.json');
+      const receipts = JSON.parse(await read(receiptFile).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return '{}';
+        throw error;
+      }));
+      const entries = await fs.promises.opendir(inbox);
+      let examined = 0;
+      let unread = 0;
+      for await (const entry of entries) {
+        if (++examined > 8192) throw new Error('Inbox is too large to verify');
+        if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name === 'read.json') continue;
+        const id = entry.name.slice(0, -5);
+        if (receipts[id] === true) continue;
+        if (++unread > 256) throw new Error('Unread inbox is too large to verify');
+        const message = JSON.parse(await read(path.join(inbox, entry.name)));
+        if (message.priority === 'MESSAGE_PRIORITY_HIGH' && receipts[message.id || id] !== true) return true;
+      }
+      return false;
+    })();
+    if (hasUnreadInbox) return true;
+    return readAgyNativeActiveState(root, sessionId, { plannerOnly: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw new Error('Could not confirm the Antigravity background notification state', { cause: error });
   }
+}
+
+/** Verify whether the native Antigravity session still has live awaited work or model generation. */
+export async function hasAgyActiveWork(
+  home: string,
+  sessionId: string,
+  detachedToolCallIds: ReadonlySet<string> = new Set(),
+): Promise<boolean> {
+  if (!home || !isSafeAgyConversationId(sessionId)) return false;
+  try {
+    const root = await fs.promises.realpath(home);
+    if (readAgyNativeActiveState(root, sessionId, { detachedToolCallIds })) return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new Error('Could not confirm the Antigravity active work state', { cause: error });
+    }
+    return false;
+  }
+  return hasAgyPendingWake(home, sessionId);
 }
 
 function encodeVarint(value: number): Buffer {

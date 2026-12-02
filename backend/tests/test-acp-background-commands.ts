@@ -174,6 +174,47 @@ async function verifyWaitBoundaries() {
     mock.timers.tick(120_000);
     await unknown;
   } finally { missingReply.close(); mock.timers.reset(); }
+
+  // Live native work holds both long background commands (>30m) and long follow-up generation (>2m).
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let nativeCommandActive = true;
+  const longCommand = new AcpBackgroundCommands([job], true, () => false, async () => false, async () => nativeCommandActive);
+  try {
+    let settled = false;
+    let rejected = false;
+    void longCommand.completion.then(() => { settled = true; }, () => { rejected = true; });
+    mock.timers.tick(30 * 60_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(rejected, false, 'live native command must not time out at 30 minutes');
+    assert.equal(settled, false);
+    // Live thought during open work also refreshes the silence timer.
+    longCommand.observe('agent_thought_chunk', undefined, false, false);
+    mock.timers.tick(30 * 60_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(rejected, false, 'repeated verified active checks keep long commands open');
+    // Command ends, then model spends >2 minutes generating before emitting the follow-up reply.
+    longCommand.observe('tool_call_update', { ...job, status: 'completed' }, true, false);
+    mock.timers.tick(120_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(rejected, false, 'generating follow-up planner step must not time out at 2 minutes');
+    nativeCommandActive = false;
+    longCommand.observe('agent_message_chunk', undefined, false, false);
+    longCommand.observe('usage_update', undefined, false, false);
+    mock.timers.tick(3_000);
+    assert.equal(await longCommand.completion, 'end_turn');
+  } finally { longCommand.close(); mock.timers.reset(); }
+
+  // When native activity is genuinely gone, the silence boundary still rejects honestly.
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const staleReply = new AcpBackgroundCommands([], true, () => false, async () => false, async () => false);
+  try {
+    const unknown = assert.rejects(staleReply.completion, /without a confirmed follow-up/);
+    mock.timers.tick(120_000);
+    await unknown;
+  } finally { staleReply.close(); mock.timers.reset(); }
 }
 
 async function verifyAgyTaskStop(mode: 'awaited' | 'detached') {

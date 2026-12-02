@@ -2636,13 +2636,15 @@ class AcpRuntime extends EventEmitter {
   }
 
   observeBackgroundWork(binding: AcpBinding, update: TranscriptEntry, toolId: string, entry: TranscriptEntry | undefined, previousStatus: unknown) {
-    const turn = binding.activeTurn;
+    let turn = binding.activeTurn;
     const policy = acpSessionProviderPolicy(binding.provider);
     const previousDetached = binding.detachedCommands.size;
     const kind = String(update.sessionUpdate);
+    const canStartAutonomousReply = !turn && !binding.sessionMutation && binding.state === 'idle' && binding.stopReason !== 'cancelled';
     if (!turn && !binding.sessionMutation && binding.state === 'idle') {
       const taskId = policy.backgroundNotificationId?.(update);
       if (taskId) this.applyBackgroundTurn(binding, 'notification:' + taskId, 'started');
+      turn = binding.activeTurn;
     }
     let followupTool = false;
     if (entry && (kind === 'tool_call' || kind === 'tool_call_update')) {
@@ -2653,11 +2655,14 @@ class AcpRuntime extends EventEmitter {
         if (!turn || turn.providerInitiated && turn.nativeTurnId === toolId) {
           const status = entry.status === 'in_progress' ? 'started' : entry.status;
           this.applyBackgroundTurn(binding, toolId, String(status));
+          turn = binding.activeTurn;
         }
       } else {
         const ownership = airTask ? 'detached' : policy.commandOwnership(entry);
-        followupTool = Boolean(turn?.background && !ownership && kind === 'tool_call'
-          && previousStatus === undefined && !entry._meta?.subagent_session_info && !entry._meta?.farming?.nativeSubagent);
+        const isRootTool = !entry._meta?.subagent_session_info && !entry._meta?.farming?.nativeSubagent;
+        const isPassiveScheduleTool = policy.backgroundReplyEndsWithUsage === true && entry.kind !== 'execute'
+          && (typeof input.DurationSeconds === 'number' || typeof input.CronExpression === 'string'
+            || String(entry.title || '').trim() === 'Run schedule');
         if (airTask && typeof input.sourceToolCallId === 'string') {
           binding.detachedCommands.delete(input.sourceToolCallId);
           turn?.commandIds?.delete(input.sourceToolCallId);
@@ -2666,15 +2671,28 @@ class AcpRuntime extends EventEmitter {
         if (ownership === 'detached' && ['pending', 'in_progress'].includes(String(entry.status))) {
           turn?.background?.release(toolId);
           binding.detachedCommands.set(toolId, entry);
-        } else if (binding.detachedCommands.delete(toolId) && !turn && binding.state === 'idle' && policy.backgroundReplyEndsWithUsage
-          && !binding.sessionMutation && (entry.status === 'completed' || entry.status === 'failed')) {
+        } else if (binding.detachedCommands.delete(toolId) && canStartAutonomousReply && policy.backgroundReplyEndsWithUsage
+          && (entry.status === 'completed' || entry.status === 'failed')) {
           this.startBackgroundReply(binding, 'background:' + toolId);
+          turn = binding.activeTurn;
+        } else if (canStartAutonomousReply && policy.backgroundReplyEndsWithUsage && isRootTool && !isPassiveScheduleTool && (
+          (ownership === 'awaited' && previousStatus === 'in_progress' && (entry.status === 'completed' || entry.status === 'failed'))
+          || (kind === 'tool_call' && previousStatus === undefined && ownership !== 'detached' && ['pending', 'in_progress'].includes(String(entry.status)))
+        )) {
+          this.startBackgroundReply(binding, 'background:' + toolId);
+          turn = binding.activeTurn;
         }
+        followupTool = Boolean(turn?.background && !isPassiveScheduleTool && (!ownership || (ownership === 'awaited' && entry.status === 'pending'))
+          && kind === 'tool_call' && previousStatus === undefined && isRootTool);
         if (turn && ownership === 'awaited' && entry.status === 'in_progress'
           && (previousStatus === undefined || previousStatus === 'pending' || turn.commandIds?.has(toolId))) {
           (turn.commandIds ??= new Set()).add(toolId);
         }
       }
+    } else if (canStartAutonomousReply && policy.backgroundReplyEndsWithUsage
+      && (kind === 'agent_thought_chunk' || kind === 'agent_message_chunk')) {
+      this.startBackgroundReply(binding, 'background:wake:' + ((binding.nativeTurnSequence || 0) + 1));
+      turn = binding.activeTurn;
     }
     if (binding.detachedCommands.size !== previousDetached) this.emitRuntime(binding);
     if (turn?.background) {
@@ -2703,10 +2721,12 @@ class AcpRuntime extends EventEmitter {
   backgroundCommands(binding: AcpBinding, running: TranscriptEntry[]) {
     const policy = acpSessionProviderPolicy(binding.provider);
     const pendingWake = policy.hasPendingWake;
+    const hasActiveWork = policy.hasActiveWork;
     return new AcpBackgroundCommands(running, policy.backgroundReplyEndsWithUsage === true,
       () => binding.pendingPermissions.size > 0 || binding.pendingElicitations.size > 0
         || Boolean(binding.activeTurn?.concurrentSteers?.some(request => !request.settled)),
-      pendingWake ? () => pendingWake(binding.providerHomePath, binding.sessionId) : undefined);
+      pendingWake ? () => pendingWake(binding.providerHomePath, binding.sessionId) : undefined,
+      hasActiveWork ? () => hasActiveWork(binding.providerHomePath, binding.sessionId, new Set(binding.detachedCommands.keys())) : undefined);
   }
 
   applyBackgroundTurn(binding: AcpBinding, id: string, status: string, error?: string) {

@@ -4,7 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureAgyConversationDatabase, readAgyBackgroundTaskIds } from '../agy-conversation-store.cjs';
+import {
+  ensureAgyConversationDatabase,
+  hasAgyActiveWork,
+  hasAgyPendingWake,
+  readAgyBackgroundTaskIds,
+} from '../agy-conversation-store.cjs';
 
 const live = 'live-native-session';
 const stale = 'stale-native-session';
@@ -86,4 +91,26 @@ test('withholds all handles if the live rows exceed the bounded lookup', async t
   const { home, insert } = fixture(t);
   for (let index = 1; index <= 129; index++) insert(index, `call_${index}`, `${live}/task-${index}`);
   assert.deepEqual(await readAgyBackgroundTaskIds(home, live, ['call_1']), new Map());
+});
+
+test('hasAgyActiveWork detects live commands and generating planner steps while excluding detached daemons and schedule timers', async t => {
+  const { home, db, insert } = fixture(t);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0');
+  assert.equal(await hasAgyActiveWork(home, live), false);
+
+  // Detached daemon and passive schedule timer do not count as active foreground work.
+  insert(2, 'call_daemon', `${live}/task-2`, 2, 'run_command');
+  insert(3, 'call_timer', `${live}/task-3`, 2, 'schedule');
+  assert.equal(await hasAgyActiveWork(home, live, new Set(['call_daemon'])), false);
+  assert.equal(await hasAgyActiveWork(home, live), true, 'without detached exclusion, running run_command is active');
+
+  // Generating PLANNER_RESPONSE (step_type=15, status=8) keeps both active-work and pending-wake true.
+  db.prepare('INSERT INTO steps (idx, step_type, status) VALUES (4, 15, 8)').run();
+  assert.equal(await hasAgyActiveWork(home, live, new Set(['call_daemon'])), true);
+  assert.equal(await hasAgyPendingWake(home, live), true);
+
+  // Settling the planner step to DONE (status=3) clears active foreground work.
+  db.exec('UPDATE steps SET status = 3 WHERE idx = 4');
+  assert.equal(await hasAgyActiveWork(home, live, new Set(['call_daemon'])), false);
+  assert.equal(await hasAgyPendingWake(home, live), false);
 });

@@ -1,4 +1,4 @@
-import { hasAgyPendingWake } from './agy-conversation-store.cjs';
+import { hasAgyActiveWork, hasAgyPendingWake } from './agy-conversation-store.cjs';
 import { isUnavailableAcpPeerReceipt } from '../shared/acp-peer-message';
 import { composerDocumentFromContent } from '../shared/composer-document.js';
 import { visibleUserMessageText } from './codex-transcript.cjs';
@@ -18,6 +18,7 @@ interface AcpSessionProviderPolicy {
   backgroundReplyEndsWithUsage?: boolean;
   cancelStopsDetachedCommands?: boolean;
   hasPendingWake?: (home: string, sessionId: string) => Promise<boolean>;
+  hasActiveWork?: (home: string, sessionId: string, detachedToolCallIds: ReadonlySet<string>) => Promise<boolean>;
   agentTaskControl?: boolean;
   asyncTaskEvents?: boolean;
   backgroundTurnRequest?: string;
@@ -487,6 +488,7 @@ const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderP
     cancelStopsDetachedCommands: true,
     agentTaskControl: true,
     hasPendingWake: hasAgyPendingWake,
+    hasActiveWork: hasAgyActiveWork,
     commandOwnership: entry => entry._meta?.is_mcp_tool_call === true ? null
       : entry.kind === 'execute' && dataRecord(entry.rawInput)?.IsDaemon === true ? 'detached' : commandOwnership(entry),
   },

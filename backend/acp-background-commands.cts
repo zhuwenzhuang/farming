@@ -14,6 +14,7 @@ export class AcpBackgroundCommands {
   private closed = false;
   private revision = 0;
   private readonly pendingWake?: () => Promise<boolean>;
+  private readonly hasActiveWork?: () => Promise<boolean>;
   private timer?: NodeJS.Timeout;
   private resolve!: (reason: StopReason) => void;
   private reject!: (error: Error) => void;
@@ -25,8 +26,15 @@ export class AcpBackgroundCommands {
   private readonly needsReply: boolean;
   private readonly awaitingInput: () => boolean;
 
-  constructor(entries: AcpEntry[], needsReply: boolean, awaitingInput: () => boolean, pendingWake?: () => Promise<boolean>) {
+  constructor(
+    entries: AcpEntry[],
+    needsReply: boolean,
+    awaitingInput: () => boolean,
+    pendingWake?: () => Promise<boolean>,
+    hasActiveWork?: () => Promise<boolean>,
+  ) {
     this.pendingWake = pendingWake;
+    this.hasActiveWork = hasActiveWork;
     this.needsReply = needsReply;
     this.awaitingInput = awaitingInput;
     this.running = new Set(entries.map(entry => String(entry.id)));
@@ -61,10 +69,21 @@ export class AcpBackgroundCommands {
         if (this.closed || this.revision !== revision) return;
         if (pending) { this.replyEnded = this.sawReply = false; this.arm(); }
         else this.resolve('end_turn');
+      } else {
+        if (this.hasActiveWork) {
+          let active = false;
+          try { active = await this.hasActiveWork(); }
+          catch (error) {
+            if (!this.closed && this.revision === revision) this.reject(error instanceof Error ? error : new Error(String(error)));
+            return;
+          }
+          if (this.closed || this.revision !== revision) return;
+          if (active) { this.arm(); return; }
+        }
+        this.reject(new Error(this.hasOpenWork
+          ? 'Background command stopped reporting progress; its outcome is unknown'
+          : 'Background commands ended without a confirmed follow-up reply'));
       }
-      else this.reject(new Error(this.hasOpenWork
-        ? 'Background command stopped reporting progress; its outcome is unknown'
-        : 'Background commands ended without a confirmed follow-up reply'));
     }, ready ? WAKE_SETTLE_MS : this.hasOpenWork ? COMMAND_SILENCE_MS : REPLY_SILENCE_MS);
     this.timer.unref();
   }
@@ -84,9 +103,11 @@ export class AcpBackgroundCommands {
       } else return;
       this.sawReply = this.replyEnded = false;
       if (cancelling && !this.hasOpenWork) this.resolve('cancelled');
-    } else if ((kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') && !this.hasOpenWork) {
-      this.replyEnded = false;
-      if (kind === 'agent_message_chunk') this.sawReply = true;
+    } else if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
+      if (!this.hasOpenWork) {
+        this.replyEnded = false;
+        if (kind === 'agent_message_chunk') this.sawReply = true;
+      }
     } else if (kind === 'usage_update' && !this.hasOpenWork && this.sawReply) {
       this.replyEnded = true;
     } else return;
