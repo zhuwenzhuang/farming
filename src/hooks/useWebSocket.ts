@@ -280,11 +280,12 @@ export function useWebSocket() {
     message = '',
     definitive = true,
     errorKind: WebSocketState['errorKind'] = 'error',
+    serverUnknown = false,
   ) => {
     const pending = composerRequestResolversRef.current.get(requestId)
     const requestKey = composerRequestKeysRef.current.get(requestId)
     const observer = composerOutcomeObserversRef.current.get(requestId)
-    observer?.(accepted ? 'accepted' : definitive ? 'rejected' : 'unknown')
+    observer?.(accepted ? 'accepted' : definitive ? 'rejected' : serverUnknown ? 'unconfirmed' : 'unknown')
     if (definitive) composerOutcomeObserversRef.current.delete(requestId)
     if (!pending && accepted && requestKey && !observer) {
       // Keep a bounded receipt for callers that reconcile without an observer.
@@ -1283,7 +1284,16 @@ export function useWebSocket() {
               if (!composerRequestResolversRef.current.has(msg.requestId) && !composerOutcomeObserversRef.current.has(msg.requestId)) break
               updateComposerSubmission(msg.agentId, msg.requestId, msg)
               if (msg.phase === 'submitted') latestHandlersRef.current.settleComposerRequest(msg.requestId, true)
-              else if (msg.phase === 'failed' || msg.phase === 'unknown') latestHandlersRef.current.settleComposerRequest(msg.requestId, false, msg.message || 'Chat submission could not be confirmed. Your message is preserved.', msg.phase === 'failed')
+              else if (msg.phase === 'failed' || msg.phase === 'unknown') {
+                latestHandlersRef.current.settleComposerRequest(
+                  msg.requestId,
+                  false,
+                  msg.message || 'Chat submission could not be confirmed. Your message is preserved.',
+                  msg.phase === 'failed',
+                  'error',
+                  msg.phase === 'unknown',
+                )
+              }
               break
             }
             case 'composer-input-result':

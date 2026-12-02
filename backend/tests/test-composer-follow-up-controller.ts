@@ -7,6 +7,7 @@ const {
   stageComposerFollowUp,
 } = require('../../src/components/code/useComposerFollowUpController.ts');
 const {
+  canDiscardComposerSubmission,
   createDefaultAgentComposerState,
 } = require('../../src/components/code/composer-state.ts');
 
@@ -197,6 +198,35 @@ async function run() {
   state = settleComposerSubmissionState(state, directFailure.id, true, directFailure.text);
   assert.strictEqual(state.submissions, undefined);
   assert.deepStrictEqual(state.history.entries, ['record after retry']);
+
+  const unknownHead = {
+    ...message('unconfirmed-prompt', '?'),
+    status: 'unknown',
+    delivery: 'prompt',
+  };
+  state = {
+    ...createDefaultAgentComposerState(),
+    submissions: [unknownHead],
+  };
+  assert.strictEqual(
+    canDiscardComposerSubmission(state.submissions[0]),
+    false,
+    'an unreconciled unknown submission must not be discardable before checking server status',
+  );
+  state = settleComposerSubmissionState(state, unknownHead.id, false, undefined, 'unconfirmed');
+  assert.deepStrictEqual(state.submissions[0], {
+    ...unknownHead,
+    status: 'unknown',
+    reconciledUnknown: true,
+  });
+  assert.strictEqual(
+    canDiscardComposerSubmission(state.submissions[0]),
+    true,
+    'an explicit server-confirmed unknown submission unlocks manual discard without replay',
+  );
+  state = settleComposerSubmissionState(state, unknownHead.id, false, undefined, 'unknown');
+  assert.deepStrictEqual(state.submissions[0], unknownHead);
+  assert.strictEqual(canDiscardComposerSubmission(state.submissions[0]), false);
 
   console.log('test-composer-follow-up-controller passed');
 }

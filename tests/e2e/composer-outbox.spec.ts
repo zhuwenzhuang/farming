@@ -131,10 +131,19 @@ test(`uncertain delivery pauses later messages and recovers through ${reload ? '
     expect(sends).toHaveLength(1)
     // Missing records are not proof of zero effect: even a formerly queued item
     // is only queried after reload, never blindly admitted under an old ID.
+    await expect(page.getByTestId('code-acp-submission-discard')).toHaveCount(0)
     await page.getByTestId('code-acp-submission-retry').first().click()
     await expect(page.getByTestId('code-acp-submission')).toHaveAttribute('data-status', 'unknown')
     expect(statusRequests).toHaveLength(2)
     expect(sends).toHaveLength(1)
+    await expect(page.getByTestId('code-acp-submission-discard')).toHaveCount(1)
+    await page.getByTestId('code-acp-submission-discard').click()
+    await expect(page.getByTestId('code-acp-submission')).toHaveCount(0)
+    expect(sends).toHaveLength(1)
+    await input.fill('image attachment fresh message after discarding unconfirmed head')
+    await page.getByTestId('code-acp-composer-send').click()
+    await expect.poll(() => sends.length).toBe(2)
+    expect(sends[1].message).toBe('image attachment fresh message after discarding unconfirmed head')
     await expect(page.locator('.code-agent-transcript-turn').filter({ hasText: 'image attachment uncertain original message' })).toHaveCount(1)
   } finally {
     await page.request.delete(`/farming/api/control/agents/${agentId}?recordHistory=0`)

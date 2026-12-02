@@ -120,6 +120,12 @@ export class AcpBackgroundCommands {
     this.arm();
   }
 
+  promptEnded() {
+    if (this.closed || this.hasOpenWork) return;
+    this.sawReply = this.replyEnded = true;
+    this.arm();
+  }
+
   cancelled() { this.resolve('cancelled'); }
   close() { this.closed = true; clearTimeout(this.timer); }
 }

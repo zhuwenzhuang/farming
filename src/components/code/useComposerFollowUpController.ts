@@ -8,6 +8,7 @@ import {
 import { isAgentTurnActive, isCodexAgentWorking } from './capabilities'
 import { acpComposerStateKeyForAgent } from './acp/acp-composer-state'
 import {
+  canDiscardComposerSubmission,
   composerStateKeyForAgent,
   createPendingFollowUpMessage,
   MAX_COMPOSER_SUBMISSIONS,
@@ -214,9 +215,15 @@ export function settleComposerSubmissionState(
     } : {}),
     submissions: accepted
       ? removeComposerSubmission(state.submissions, messageId)
-      : state.submissions?.map(candidate => (
-        candidate.id === messageId ? { ...candidate, status: outcome === 'rejected' ? 'failed' as const : 'unknown' as const } : candidate
-      )),
+      : state.submissions?.map(candidate => {
+        if (candidate.id !== messageId) return candidate
+        const { reconciledUnknown: _ignored, ...rest } = candidate
+        return outcome === 'rejected'
+          ? { ...rest, status: 'failed' as const }
+          : outcome === 'unconfirmed'
+            ? { ...rest, status: 'unknown' as const, reconciledUnknown: true as const }
+            : { ...rest, status: 'unknown' as const }
+      }),
   }
 }
 
@@ -255,16 +262,25 @@ export function useComposerFollowUpController({
     if (!admissionsRef.current.beginPending(composerKey, submission.id)) return
     updateComposerState(composerKey, state => ({
       ...state,
-      submissions: state.submissions?.map(candidate => candidate.id === submission.id ? { ...candidate, status: 'submitting' as const } : candidate),
+      submissions: state.submissions?.map(candidate => {
+        if (candidate.id !== submission.id) return candidate
+        const { reconciledUnknown: _ignored, ...rest } = candidate
+        return { ...rest, status: 'submitting' as const }
+      }),
     }))
     const revisionBeforePrompt = Number(agent.runtimeBinding.kind === 'acp' ? agent.runtimeBinding.sessionRevision : 0) || 0
     let outcome: ComposerDeliveryOutcome = 'unknown'
     const settle = (accepted: boolean) => {
       if (accepted && !reconcile && submission.delivery === 'prompt') promptStartFencesRef.current[agent.id] = revisionBeforePrompt
+      const settledOutcome: ComposerDeliveryOutcome = accepted
+        ? 'accepted'
+        : outcome === 'unconfirmed' && !reconcile
+          ? 'unknown'
+          : outcome
       updateExistingComposerState(composerKey, state => settleComposerSubmissionState(
         state, submission.id, accepted,
         submission.historyRecorded ? undefined : (submission.editableText ?? submission.text),
-        accepted ? 'accepted' : outcome,
+        settledOutcome,
         !reconcile,
       ))
       admissionsRef.current.finishPending(composerKey, submission.id)
@@ -333,8 +349,11 @@ export function useComposerFollowUpController({
   useLayoutEffect(() => { if (flushQueues) flushSubmissions(agents) }, [agents, composerByAgentKey, flushQueues, flushSubmissions])
 
   const discardAcpSubmission = useCallback((messageId: string) => {
+    const submission = activeComposerKey
+      ? composerByAgentKey[activeComposerKey]?.submissions?.find(message => message.id === messageId)
+      : undefined
     if (!activeComposerKey || !admissionsRef.current.canDiscardOrEdit(activeComposerKey, messageId)
-      || composerByAgentKey[activeComposerKey]?.submissions?.find(message => message.id === messageId)?.status !== 'failed') return
+      || !canDiscardComposerSubmission(submission)) return
     updateComposerState(activeComposerKey, state => ({
       ...state,
       submissions: removeComposerSubmission(state.submissions, messageId),

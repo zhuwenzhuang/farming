@@ -2,7 +2,13 @@ import { useEffect, useMemo } from 'react'
 import { CloseGlyph, PencilGlyph, ReplyGlyph } from '@/components/IconGlyphs'
 import { ComposerDocumentContent } from '../ComposerDocumentContent'
 import type { CodeCopy } from '../copy'
-import { MAX_COMPOSER_SUBMISSIONS, type AgentComposerPendingFollowUp, type AgentComposerPendingFollowUpMessage, type AgentComposerSubmission } from '../composer-state'
+import {
+  canDiscardComposerSubmission,
+  MAX_COMPOSER_SUBMISSIONS,
+  type AgentComposerPendingFollowUp,
+  type AgentComposerPendingFollowUpMessage,
+  type AgentComposerSubmission,
+} from '../composer-state'
 import type { AgentTranscriptTurn } from './acp-entry-projection'
 
 export interface TranscriptOutboxProps {
@@ -79,14 +85,20 @@ export function TranscriptOutbox({ outbox, turns, copy }: {
           {!projectedIds.has(message.id) && <MessageBody message={message} />}
           <div className="code-pending-followup-actions">
             <span className="code-acp-submission-status">
-              {message.status === 'queued' ? copy.messageQueuedForDelivery : message.status === 'unknown' ? copy.messageOutcomeUnknown : message.status === 'submitting' ? copy.messageAwaitingAcceptance : copy.messageNotAccepted}
+              {message.status === 'queued'
+                ? copy.messageQueuedForDelivery
+                : message.status === 'unknown'
+                  ? (message.reconciledUnknown ? copy.messageOutcomeUnconfirmed : copy.messageOutcomeUnknown)
+                  : message.status === 'submitting'
+                    ? copy.messageAwaitingAcceptance
+                    : copy.messageNotAccepted}
             </span>
             {message.status === 'failed' || message.status === 'unknown' ? (
               <>
                 <button type="button" data-testid="code-acp-submission-retry" disabled={index !== 0} onClick={() => onRetrySubmission(message.id)}>
                   {message.status === 'unknown' ? copy.checkSubmission : copy.retry}
                 </button>
-                {message.status === 'failed' ? <button type="button" className="icon" data-testid="code-acp-submission-discard" aria-label={copy.discardQueuedMessage} onClick={() => onDiscardSubmission(message.id)}>
+                {canDiscardComposerSubmission(message) ? <button type="button" className="icon" data-testid="code-acp-submission-discard" aria-label={message.status === 'unknown' ? copy.discardUnconfirmedMessage : copy.discardQueuedMessage} title={message.status === 'unknown' ? copy.discardUnconfirmedMessage : copy.discardQueuedMessage} onClick={() => onDiscardSubmission(message.id)}>
                   <CloseGlyph />
                 </button> : null}
               </>

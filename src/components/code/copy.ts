@@ -399,11 +399,13 @@ export interface CodeCopy {
   sendQueuedMessage: string
   steerQueuedMessage: string
   discardQueuedMessage: string
+  discardUnconfirmedMessage: string
   editQueuedMessage: string
   messageAwaitingAcceptance: string
   messageNotAccepted: string
   messageQueuedForDelivery: string
   messageOutcomeUnknown: string
+  messageOutcomeUnconfirmed: string
   checkSubmission: string
   submissionQueueFull: string
   addContext: string
@@ -1269,11 +1271,13 @@ const EN_COPY: CodeCopy = {
   sendQueuedMessage: 'Send next',
   steerQueuedMessage: 'Steer',
   discardQueuedMessage: 'Discard queued message',
+  discardUnconfirmedMessage: 'Discard unconfirmed message',
   editQueuedMessage: 'Remove from queue and edit',
   messageAwaitingAcceptance: 'Waiting for Agent',
   messageNotAccepted: 'Not accepted',
   messageQueuedForDelivery: 'Queued for delivery',
   messageOutcomeUnknown: 'Delivery outcome unknown',
+  messageOutcomeUnconfirmed: 'Still unconfirmed',
   checkSubmission: 'Check status',
   submissionQueueFull: 'Message queue is full. Resolve pending messages before sending more.',
   addContext: 'Add context',
@@ -2176,11 +2180,13 @@ const ZH_COPY: CodeCopy = {
   sendQueuedMessage: '当前轮后发送',
   steerQueuedMessage: 'Steer',
   discardQueuedMessage: '丢弃排队消息',
+  discardUnconfirmedMessage: '清除未确认消息',
   editQueuedMessage: '移出队列并编辑',
   messageAwaitingAcceptance: '等待 Agent 接收',
   messageNotAccepted: '未被接收',
   messageQueuedForDelivery: '排队等待发送',
   messageOutcomeUnknown: '发送结果待确认',
+  messageOutcomeUnconfirmed: '仍未确认发送',
   checkSubmission: '核对状态',
   submissionQueueFull: '消息队列已满，请先处理待确认消息。',
   addContext: '添加上下文',

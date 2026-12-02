@@ -4267,6 +4267,10 @@ class AcpRuntime extends EventEmitter {
       }
       return;
     }
+    if (turn.background && handedOver && turn.originalSettled !== false
+      && (turn.concurrentSteers || []).every(item => item.settled)) {
+      turn.background.promptEnded();
+    }
     if (!turn.background && turn.originalSettled === true && (turn.concurrentSteers || []).every(item => item.settled)) {
       turn.providerSettled = true;
     }
@@ -4290,6 +4294,8 @@ class AcpRuntime extends EventEmitter {
         && (!pending.accepted || (pending.echoedBlocks > 0 && pending.echoedBlocks < pending.content.length)))) {
         throw new Error('Waiting for Antigravity to confirm the previous steer');
       }
+      const hasActivePromptRpc = (!turn.providerInitiated && turn.originalSettled !== true)
+        || Boolean(turn.concurrentSteers?.some(item => !item.settled));
       const state = this.requireSessionState(binding);
       const insertionIndex = state.entries.length;
       const prompt = acpPeerPrompt(content, options.peerMessage);
@@ -4332,6 +4338,11 @@ class AcpRuntime extends EventEmitter {
         }),
       };
       (turn.concurrentSteers ??= []).push(pending);
+      // Without an active predecessor prompt RPC (for example during a
+      // background-command wait or autonomous wake), there is no handover RPC
+      // to settle; confirm dispatch immediately like prompt() while keeping the
+      // echo slot open so older adapters still deduplicate late echoes.
+      if (!hasActivePromptRpc) pending.accept();
     });
     // Do not hold the Turn control lock while waiting for handover/echo/completion:
     // cancellation must still reach the Agent during a long native tool call.

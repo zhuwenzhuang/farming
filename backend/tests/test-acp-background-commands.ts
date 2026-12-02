@@ -64,9 +64,24 @@ async function verify(provider: string, scenario: Scenario) {
     }
     if (provider === 'agy') {
       assert(runtime.canSteer(provider));
+      // Antigravity >= 1.5.11 does not emit live user_message_chunk echoes, and
+      // during a background-command wait no predecessor prompt RPC is in flight
+      // to hand over. Confirm dispatch immediately instead of stalling until
+      // the steer RPC finishes or times out into unknown.
+      const silentSteer = await runtime.submitMessage(provider, [{ type: 'text', text: 'Hold silent steer during background wait' }], {
+        delivery: 'steer',
+        admissionDeadline: Date.now() + 1000,
+      });
+      assert.equal(silentSteer.steered, true);
+      await fs.writeFile(path.join(root, '.release-background-steer'), '');
+      await until(() => JSON.stringify(runtime.getSession(provider).entries).includes('Handled silent steer during background wait.'),
+        'silent steer during background wait did not complete');
       const result = await runtime.submitMessage(provider, [{ type: 'text', text: 'Keep the existing build running' }], { delivery: 'steer' });
       assert.equal(result.steered, true);
       assert.equal(projectAcpTranscript(runtime.getSession(provider)).backgroundCommands, 2);
+      assert.equal(runtime.getSession(provider).entries.filter(entry => entry.role === 'user'
+        && entry.content?.some(block => block.text === 'Keep the existing build running')).length, 1,
+        'echo arriving after immediate background-wait steer acceptance must deduplicate');
     }
     await fs.writeFile(path.join(root, '.finish-background-checks'), '');
     await prompt;

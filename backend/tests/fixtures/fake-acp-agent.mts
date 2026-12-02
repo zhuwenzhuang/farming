@@ -730,6 +730,19 @@ class FakeAgent {
       });
       return { stopReason: 'end_turn' };
     }
+    if (params.prompt.some(block => block.type === 'text' && block.text === 'Hold silent steer during background wait')) {
+      const releaseFile = path.join(process.cwd(), '.release-background-steer');
+      await new Promise<void>(resolve => {
+        const poll = setInterval(() => {
+          if (fs.existsSync(releaseFile)) { clearInterval(poll); resolve(); }
+        }, 10);
+        poll.unref();
+      });
+      await client.notify('session/update', { sessionId: params.sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Handled silent steer during background wait.' },
+      } });
+      return { stopReason: 'end_turn' };
+    }
     if (params.prompt.some(block => block.type === 'text' && block.text === 'Keep the existing build running')) {
       await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'user_message_chunk', content: params.prompt[0] } });
       return { stopReason: 'end_turn' };

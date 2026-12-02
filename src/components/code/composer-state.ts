@@ -30,7 +30,7 @@ export interface AgentComposerPendingFollowUp {
 
 export const MAX_COMPOSER_SUBMISSIONS = 32
 
-export type ComposerDeliveryOutcome = 'accepted' | 'rejected' | 'unknown'
+export type ComposerDeliveryOutcome = 'accepted' | 'rejected' | 'unknown' | 'unconfirmed'
 export interface ComposerDeliveryOptions {
   document?: ComposerDocument
   onOutcome?: (outcome: ComposerDeliveryOutcome) => void
@@ -41,6 +41,13 @@ export interface AgentComposerSubmission extends AgentComposerPendingFollowUpMes
   status: 'queued' | 'submitting' | 'failed' | 'unknown'
   historyRecorded?: boolean
   delivery?: 'prompt' | 'steer'
+  /** Set in-memory after an explicit status check returns unknown from the server. */
+  reconciledUnknown?: boolean
+}
+
+export function canDiscardComposerSubmission(submission: AgentComposerSubmission | null | undefined): boolean {
+  return submission?.status === 'failed'
+    || (submission?.status === 'unknown' && submission.reconciledUnknown === true)
 }
 
 export interface AgentComposerUiState {
