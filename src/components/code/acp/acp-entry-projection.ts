@@ -1,4 +1,4 @@
-import { isChatTurnState } from '../../../../shared/chat-turn-state.js'
+import { isChatTurnState, type ChatTurnState } from '../../../../shared/chat-turn-state.js'
 import { composerDocumentFromContent, type ComposerDocument } from '../../../../shared/composer-document.js'
 import { acpNativeTerminalDisplay, acpNativeTerminalToolFields } from '../../../../shared/acp-native-terminal'
 import { isUnavailableAcpPeerReceipt, normalizeAcpPeerMessage, type AcpPeerMessage } from '../../../../shared/acp-peer-message'
@@ -188,6 +188,7 @@ export interface AgentTranscript {
   envelopeVersion?: number
   agentId?: string
   runtimeEpoch?: string
+  chatTurn?: ChatTurnState
   fromRevision?: number | null
   replace?: boolean
   settled?: boolean
@@ -1142,6 +1143,7 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
     revision: Number(session.revision || 0), delta: session.delta === true,
     replaceFromTurnId: session.delta === true ? stringValue(visibleTurns[0]?.id) : '',
     stopReason: stringValue(session.stopReason),
+    ...(isChatTurnState(session.chatTurn) ? { chatTurn: session.chatTurn } : {}),
     awaitedTasks: projectBackgroundTasks(session.awaitedTasks),
     detachedTasks: projectBackgroundTasks(session.detachedTasks),
     detachedCommands: Number.isSafeInteger(session.detachedCommands) ? Number(session.detachedCommands) : undefined,

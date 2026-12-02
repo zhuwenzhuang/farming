@@ -411,6 +411,7 @@ export function useWebSocket() {
       message,
       agentId,
       ...(options?.delivery ? { delivery: options.delivery } : {}),
+      ...(options?.expectedTurnId ? { expectedTurnId: options.expectedTurnId } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     }
     let resolveRequest: (accepted: boolean) => void = () => {}

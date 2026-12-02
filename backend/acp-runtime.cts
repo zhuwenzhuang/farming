@@ -314,6 +314,7 @@ interface PrepareAgentOptions extends UnknownRecord {
   onTurnAdmitted?: (admission?: { previousState: string }) => Promise<void> | void;
   onTurnSettled?: (settlement: { stopReason: string }) => Promise<void> | void;
   beforePromptDispatch?: () => void;
+  expectedTurnId?: string;
   onSubmitted?: (submission?: { steered: boolean }) => Promise<void> | void; delivery?: string;
 }
 interface ProcessIdentity {
@@ -1034,6 +1035,10 @@ function isSteerUnavailableError(error: unknown) {
     || /expected active turn id .* but found/.test(text)
     || text.includes('cannot steer a review turn')
     || text.includes('cannot steer a compact turn');
+}
+
+function uncertainSteerError(error: unknown) {
+  return Object.assign(new Error(acpErrorMessage(error), { cause: error }), { uncertain: true });
 }
 
 function childHasExited(child: import('child_process').ChildProcessWithoutNullStreams | null | undefined) {
@@ -3882,6 +3887,9 @@ class AcpRuntime extends EventEmitter {
       : 'auto';
     if (delivery === 'steer') {
       this.requireOpenBinding(binding);
+      if (options.expectedTurnId && binding.chatTurn?.turnId !== options.expectedTurnId) {
+        throw new Error('The selected Chat turn has ended. Choose the current turn or send a new prompt.');
+      }
       const turn = binding.activeTurn;
       if (
         turn?.phase !== 'running'
@@ -4159,7 +4167,7 @@ class AcpRuntime extends EventEmitter {
     }
     turn.pendingSteers?.clear();
     for (const pending of turn.concurrentSteers || []) {
-      if (!pending.accepted) pending.reject(new Error('ACP turn ended before steer acceptance; delivery is uncertain'));
+      if (!pending.accepted) pending.reject(uncertainSteerError('ACP turn ended before steer acceptance; delivery is uncertain'));
     }
   }
 
@@ -4329,11 +4337,11 @@ class AcpRuntime extends EventEmitter {
           pending.failed = true;
           pending.settled = true;
           if (!pending.accepted) pending.preHandoverRejected = true;
-          rejectReceipt(error);
           this.settleConcurrentPromptOwner(binding, turn, pendingIndex, false);
           // Only a protocol-level rejection proves no execution. An internal
           // error can arrive after handover but before the first input echo.
           const rejected = error instanceof RequestError && [-32600, -32601, -32602].includes(error.code);
+          rejectReceipt(rejected ? error : uncertainSteerError(error));
           return !pending.accepted && rejected ? null : { ok: false, error };
         }),
       };
@@ -4383,40 +4391,52 @@ class AcpRuntime extends EventEmitter {
       const insertionIndex = sessionState.entries.length;
       if (options.admissionDeadline !== undefined) this.admissionRemaining(options);
       this.submissionPhase(binding, options, 'dispatching');
-      const response = await withTimeout(
-        binding.connection.request(method, {
-          sessionId: binding.sessionId,
-          prompt: acpPeerPrompt(content, options.peerMessage),
-          clientMessageId,
-          ...(method === SESSION_STEERING_METHOD
-            ? { _meta: { steering: { idleBehavior: 'promptRequired' } } }
-            : {}),
-        }),
-        this.requestTimeoutMs,
-        'ACP steer',
-      );
-      if ((response as UnknownRecord | null)?.outcome === 'promptRequired') {
-        throw new Error('No active ACP turn to steer');
+      const sessionId = binding.sessionId;
+      const receipt = binding.connection.request(method, {
+        sessionId, prompt: acpPeerPrompt(content, options.peerMessage), clientMessageId,
+        ...(method === SESSION_STEERING_METHOD
+          ? { _meta: { steering: { idleBehavior: 'promptRequired',
+            ...(options.expectedTurnId && turn.nativeTurnId ? { expectedTurnId: turn.nativeTurnId } : {}) } } }
+          : {}),
+      }).then(response => {
+        const accepted = response as UnknownRecord | null;
+        if (accepted?.outcome === 'promptRequired') {
+          throw new Error('No active ACP turn to steer');
+        }
+        const turnId = typeof accepted?.turnId === 'string' ? accepted.turnId : '';
+        if (accepted?.outcome !== 'injected' && !(accepted?.outcome === undefined && turnId)) {
+          throw uncertainSteerError('The provider did not confirm steering delivery');
+        }
+        if (this.isCurrentTurn(binding, turn) && sessionState.recordAcceptedSteer(content, {
+          composerRequestId: options.clientPromptId, noticeIds, messageId: clientMessageId,
+          peerMessage: options.peerMessage, turnId, insertionIndex,
+        })) this.emitSession(binding);
+        return { sessionId, turnId, clientMessageId };
+      }, async (error: unknown) => {
+        const { RequestError } = await loadAcpSdk();
+        if (isSteerUnavailableError(error) || (error instanceof RequestError && [-32600, -32601, -32602].includes(error.code))) throw error;
+        throw uncertainSteerError(error);
+      });
+      // Release the control lock at its deadline so cancellation can proceed.
+      // A tracked submission still owns its RPC receipt after the client times out.
+      const timeout = Symbol('steer observation deadline');
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const observed = await Promise.race([receipt, new Promise<typeof timeout>(resolve => {
+          timer = setTimeout(() => resolve(timeout), this.requestTimeoutMs);
+          timer.unref?.();
+        })]);
+        if (observed !== timeout) return { receipt: Promise.resolve(observed) };
+        if (!options.clientPromptId) throw uncertainSteerError('ACP steer confirmation timed out');
+        return { receipt: Promise.race([receipt, turn.completion.then(() => {
+          throw uncertainSteerError('ACP turn ended before its steering receipt arrived');
+        })]) };
+      } finally {
+        clearTimeout(timer);
       }
-      this.requireCurrentTurn(binding, turn, ['running']);
-      const turnId = String((response as UnknownRecord | null)?.turnId || '');
-      if (sessionState.recordAcceptedSteer(content, {
-        composerRequestId: options.clientPromptId,
-        noticeIds,
-        messageId: clientMessageId,
-        peerMessage: options.peerMessage,
-        turnId,
-        insertionIndex,
-      })) {
-        this.emitSession(binding);
-      }
-      return {
-        sessionId: binding.sessionId,
-        turnId,
-        clientMessageId,
-      };
     };
-    return this.enqueueTurnControl(turn, operation);
+    const dispatched = await this.enqueueTurnControl(turn, operation);
+    return dispatched.receipt;
   }
 
   async cancelBackgroundTask(agentId: string, taskId: string, expectedEpoch: string) {

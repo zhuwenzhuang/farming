@@ -12,6 +12,7 @@ const { createControlRouter } = require('../control-api.cjs');
 type HttpServer = import('http').Server;
 
 interface AcpSubmitOptions {
+  expectedTurnId?: string;
   delivery?: 'auto' | 'prompt' | 'steer';
   onSubmitted?: () => void;
 }
@@ -54,6 +55,7 @@ async function run() {
   configManager.init();
   const acpRuntime = new AcpRuntime();
   const acpSubmissions: Array<{
+    expectedTurnId?: string;
     agentId: string;
     delivery?: 'auto' | 'prompt' | 'steer';
     prompt: Array<{ text?: string; type: string }>;
@@ -66,7 +68,7 @@ async function run() {
     prompt: Array<{ text?: string; type: string }>,
     options: AcpSubmitOptions = {},
   ) => {
-    acpSubmissions.push({ agentId, prompt, delivery: options.delivery });
+    acpSubmissions.push({ agentId, prompt, delivery: options.delivery, expectedTurnId: options.expectedTurnId });
     if (rejectAcpUncertainOnce) {
       rejectAcpUncertainOnce = false;
       throw Object.assign(new Error('legacy ACP uncertain rejection'), { uncertain: true });
@@ -341,9 +343,17 @@ async function run() {
       message: 'structured steer',
       requestId: 'acp-message-steer',
       delivery: 'steer',
+      expectedTurnId: 'observed-turn',
     });
     assert.strictEqual(steer.response.status, 202);
     assert.deepStrictEqual(acpSubmissions.map(call => call.delivery), ['prompt', 'steer']);
+    assert.equal(acpSubmissions[1].expectedTurnId, 'observed-turn');
+    for (const [id, phase] of [['acp-message-steer', 'submitted'], ['missing', 'unknown']]) {
+      const status = await fetch(baseUrl + acpMessagePath + '/' + id);
+      assert.equal(status.status, 200);
+      assert.equal((await status.json()).phase, phase);
+    }
+    assert.equal(acpSubmissions.length, 2);
 
     rejectAcpUncertainOnce = true;
     const rejectedAcp = await postJson(baseUrl, acpMessagePath, {

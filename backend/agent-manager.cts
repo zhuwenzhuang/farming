@@ -379,6 +379,7 @@ interface TerminalInputAdmission {
 }
 
 interface ComposerMessageOptions extends UnknownRecord {
+  expectedTurnId?: string;
   onExecutionSettled?: (outcome: ComposerExecutionOutcome) => void;
   peerMessage?: AcpPeerMessage;
   admissionDeadline?: number;
@@ -1651,6 +1652,7 @@ class AgentManager extends EventEmitter {
         };
       },
       deliver: ({
+        expectedTurnId,
         peerMessage,
         agent,
         assertCurrentOwner,
@@ -1686,6 +1688,7 @@ class AgentManager extends EventEmitter {
         if (!persistentTerminalDelivery) {
           if (delivery === 'steer') {
             return this.sendComposerMessageNow(agent.id, prompt, {
+              expectedTurnId,
               peerMessage,
               assertDeliveryOwner: assertCurrentOwner,
               admissionDeadline,
@@ -6556,6 +6559,7 @@ class AgentManager extends EventEmitter {
       // active uncertain-input fence must not hide its durable outcome. The
       // coordinator still validates the content hash before returning it.
       return this.composerAdmissionCoordinator.request({
+        expectedTurnId: options.expectedTurnId,
         agent,
         delivery: options.delivery,
         message,
@@ -6578,6 +6582,7 @@ class AgentManager extends EventEmitter {
       }
     }
     return this.composerAdmissionCoordinator.request({
+      expectedTurnId: options.expectedTurnId,
       agent,
       delivery: options.delivery,
       message,
@@ -6655,10 +6660,23 @@ class AgentManager extends EventEmitter {
     return { text: result.peerReplyText };
   }
 
-  composerSubmissionStatus(agentId: string, requestId: string) {
+  async composerSubmissionStatus(agentId: string, requestId: string) {
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error('Agent not found');
-    return this.composerAdmissionCoordinator.status(agent, requestId);
+    const status = this.composerAdmissionCoordinator.status(agent, requestId);
+    if (status.phase !== 'unknown' || !isAcpAgent(agent) || !this.acpRuntime.getPromptOperation
+      || !this.acpRuntime.hasBinding(agentId)) return status;
+    const epoch = this.acpRuntime.bindingEpoch(agentId);
+    const receipt = await this.acpRuntime.getPromptOperation(agentId, requestId);
+    if (this.agents.get(agentId) !== agent || !this.acpRuntime.hasBinding(agentId)
+      || this.acpRuntime.bindingEpoch(agentId) !== epoch || !receipt || receipt.bindingEpoch !== epoch
+      || receipt.agentId !== agentId || receipt.clientPromptId !== requestId
+      || typeof receipt.contentHash !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.contentHash)) return status;
+    // Execution may have failed after admission. Only positive submission
+    // evidence can repair an older or missing Server checkpoint.
+    const submittedAt = receipt.submittedAt ?? (['provider-owned', 'settled'].includes(String(receipt.status)) ? receipt.updatedAt : null);
+    if (typeof submittedAt !== 'number' || !Number.isSafeInteger(submittedAt) || submittedAt <= 0) return status;
+    return this.composerAdmissionCoordinator.recoverSubmitted(agent, requestId, receipt.contentHash, submittedAt);
   }
 
   async sendComposerMessage(
@@ -6681,7 +6699,7 @@ class AgentManager extends EventEmitter {
     const agent = this.agents.get(agentId);
     if (agent && isAcpAgent(agent)) {
       if (options.delivery === 'steer') {
-        return this.sendComposerMessageNow(agentId, message, { delivery: 'steer' });
+        return this.sendComposerMessageNow(agentId, message, { delivery: 'steer', expectedTurnId: options.expectedTurnId });
       }
       return this.enqueueInputOperationUntilReleased(
         agentId,
@@ -7057,6 +7075,7 @@ class AgentManager extends EventEmitter {
       this.assertProjectInputAvailable(agentId);
       this.requireLiveAcpAgent(agentId);
       const result = await this.acpRuntime.submitMessage(agentId, prompt, {
+        expectedTurnId: options.expectedTurnId,
         delivery: options.delivery,
         clientPromptId: options.requestId,
         peerMessage: options.peerMessage,

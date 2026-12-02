@@ -26,6 +26,7 @@ interface PromptOperation extends Record<string, unknown> {
   clientPromptId: string;
   contentHash: string;
   kind: 'pending' | 'turn' | 'steer';
+  submittedAt?: number;
   error: string;
   errorEvidence: Record<string, unknown>;
   result: unknown;
@@ -372,6 +373,7 @@ class AcpRuntimeHostState extends EventEmitter {
       }
       if (
         existing.status === 'failed'
+        && !existing.submittedAt
         && request.retryDefinitiveFailure === true
         && existing.errorEvidence.uncertain !== true
       ) {
@@ -432,6 +434,7 @@ class AcpRuntimeHostState extends EventEmitter {
         }
         operation.status = 'provider-owned';
         operation.updatedAt = Date.now();
+        operation.submittedAt = operation.updatedAt;
         this.publish('prompt-operation', operation);
       }));
     } catch (error) {

@@ -106,7 +106,8 @@ async function waitForProviderResumeGate() {
 
 async function resultFor(method, params) {
   if (method === 'initialize') {
-    return { userAgent: 'fake-codex-app-server/0.0.0' };
+    return { userAgent: 'fake-codex-app-server/0.0.0',
+      ...(process.env.FARMING_TEST_RETRY_DIAGNOSTIC ? { codexHome: process.env.CODEX_HOME } : {}) };
   }
   if (method === 'account/read') {
     const gateFile = process.env.FARMING_TEST_ACCOUNT_READ_GATE_FILE;
@@ -494,7 +495,7 @@ async function run() {
         ]) await enqueueResponse({ method: 'item/completed', params: { threadId, turnId, item } });
         const inputGate = process.env.FARMING_TEST_INPUT_COMPLETION_GATE;
         if (inputGate && !request.params.outputSchema) {
-          const deadline = Date.now() + 10000;
+          const deadline = Date.now() + (process.env.FARMING_TEST_RETRY_DIAGNOSTIC ? 45_000 : 10_000);
           while (!fs.existsSync(inputGate)) {
             if (Date.now() >= deadline) throw new Error('Input completion gate timed out');
             await new Promise(resolve => setTimeout(resolve, 10));

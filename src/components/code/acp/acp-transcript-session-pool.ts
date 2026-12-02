@@ -655,6 +655,15 @@ export function getAcpTranscriptSessionSnapshot(agentId: string) {
   return recordFor(agentId).snapshot
 }
 
+export function observedComposerTurn(agentId: string, sessionId?: string) {
+  const record = records.get(agentId)
+  const transcript = record?.snapshot.transcript
+  if (!record || !transcript || transcript.envelopeVersion !== 1 || transcript.includesLatest === false
+    || record.snapshot.error || transcript.agentId !== agentId || transcript.runtimeEpoch !== record.latestRuntimeEpoch
+    || transcript.sessionId !== record.latestSessionId || (sessionId && transcript.sessionId !== sessionId)) return undefined
+  return transcript.chatTurn
+}
+
 export function refreshAcpTranscriptSession(agentId: string, checkpoint = false) {
   const record = recordFor(agentId)
   if (!checkpoint && record.snapshot.transcript?.includesLatest === false) return

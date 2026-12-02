@@ -24,6 +24,7 @@ interface ComposerSubmissionResult extends Record<string, unknown> {
 }
 
 interface ComposerDeliveryRequest {
+  expectedTurnId?: string;
   peerMessage?: AcpPeerMessage;
   agent: AgentRecord;
   assertCurrentOwner(): void;
@@ -66,6 +67,7 @@ export interface AgentComposerAdmissionPorts {
 export type ComposerExecutionOutcome = { result: unknown; error?: never } | { result?: never; error: unknown };
 
 export interface AgentComposerAdmissionRequest {
+  expectedTurnId?: string;
   /** Observes exact execution settlement separately from input admission. */
   onExecutionSettled?: (outcome: ComposerExecutionOutcome) => void;
   /** Server-authenticated provenance, never copied from prompt metadata. */
@@ -174,6 +176,7 @@ export function normalizedComposerCommands(commands: unknown): ComposerCommandRe
 
 interface ComposerAdmissionEntry {
   contentHash: string;
+  confirmFromHost?: () => void;
   status: ComposerSubmissionStatus;
   observer?: (status: ComposerSubmissionStatus) => void;
   completion: Promise<void>;
@@ -191,6 +194,7 @@ export class AgentComposerAdmissionCoordinator {
   request({
     agent,
     delivery: requestedDelivery,
+    expectedTurnId,
     message,
     requestId,
     terminalAdmission,
@@ -214,7 +218,10 @@ export class AgentComposerAdmissionCoordinator {
       return Promise.reject(new Error('Peer messages require structured Chat input'));
     }
     const source = normalizedSource ? deepFreeze(normalizedSource) : undefined;
-    const contentHash = composerCommandHash({ prompt, delivery, ...(source ? { peerMessage: source } : {}) });
+    if (expectedTurnId !== undefined && (delivery !== 'steer' || typeof expectedTurnId !== 'string' || !expectedTurnId || expectedTurnId.length > 512)) {
+      return Promise.reject(new Error('Invalid steering target'));
+    }
+    const contentHash = composerCommandHash({ prompt, delivery, ...(expectedTurnId ? { expectedTurnId } : {}), ...(source ? { peerMessage: source } : {}) });
     const commands = normalizedComposerCommands(agent.composerCommands);
     const existing = commands
       .find(command => command.requestId === requestId);
@@ -251,7 +258,7 @@ export class AgentComposerAdmissionCoordinator {
     for (const id of this.#admissions.get(agent.id)?.keys() || []) unresolvedRequestIds.add(id);
     if (unresolvedRequestIds.size >= MAX_UNRESOLVED_COMPOSER_COMMANDS) {
       return Promise.reject(new Error(
-        'Too many unresolved Composer requests; reconcile an existing request before submitting another',
+        'Too many unresolved Composer requests. Check their original request IDs. If the receipts are permanently unavailable, continue in a new Agent.',
       ));
     }
 
@@ -326,6 +333,7 @@ export class AgentComposerAdmissionCoordinator {
     };
 
     const onSubmitted = (result?: unknown) => { confirmation = confirmSubmitted(result); };
+    entry.confirmFromHost = () => onSubmitted();
     void Promise.resolve()
       .then(async () => {
         assertAdmission();
@@ -338,6 +346,7 @@ export class AgentComposerAdmissionCoordinator {
           onPhase: phase => this.phase(agent.id, requestId, phase),
           delivery,
           onSubmitted,
+          expectedTurnId,
           prompt,
           requestId,
           retryDefinitiveFailure: existing?.state === 'failed',
@@ -405,6 +414,23 @@ export class AgentComposerAdmissionCoordinator {
       waited = true;
       await Promise.all([...entries.values()].map(entry => entry.completion));
     }
+  }
+
+  recoverSubmitted(agent: AgentRecord, requestId: string, contentHash: string, submittedAt: number): ComposerSubmissionStatus {
+    const current = this.status(agent, requestId);
+    if (current.phase !== 'unknown') return current;
+    const active = this.#admissions.get(agent.id)?.get(requestId);
+    if (active) {
+      if (active.contentHash === contentHash) active.confirmFromHost?.();
+      return this.status(agent, requestId);
+    }
+    const saved = normalizedComposerCommands(agent.composerCommands).find(command => command.requestId === requestId);
+    if (saved && saved.contentHash !== contentHash) return current;
+    this.#remember(agent, {
+      requestId, contentHash, state: 'accepted', result: { kind: 'acp' }, error: '',
+      createdAt: saved?.createdAt ?? submittedAt, updatedAt: submittedAt,
+    });
+    return this.status(agent, requestId);
   }
 
   #remember(agent: AgentRecord, command: ComposerCommandRecord) {

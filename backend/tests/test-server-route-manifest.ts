@@ -578,6 +578,7 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'MIDDLEWARE /api/control [express.json(limit=1mb)]',
   'GET /api/control/agents',
   'POST /api/control/agents',
+  'GET /api/control/agents/:agentId/messages/:requestId',
   'POST /api/control/agents/:agentId/messages',
   'POST /api/control/agents/:agentId/input',
   'POST /api/control/agents/:agentId/title',

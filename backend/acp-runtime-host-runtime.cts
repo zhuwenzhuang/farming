@@ -53,7 +53,7 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
   readonly clientOptions: ConstructorParameters<typeof AcpRuntimeHostClient>[0];
   readonly bindings: Map<string, AcpBindingContract>;
   readonly sessions: Map<string, UnknownRecord>;
-  readonly submissionCallbacks: Map<string, () => Promise<void> | void>;
+  readonly submissionCallbacks: Map<string, { bindingEpoch: string; contentHash: string; confirm: () => Promise<void> | void }>;
   readonly forkCheckpoints: Map<string, AcpBindingCheckpoint>;
   readonly bindingCallbackTokens: Map<string, string>;
   readonly bindingCallbackHandlers: Map<string, BindingCallbackHandlers>;
@@ -214,13 +214,7 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
     if (event.type === 'prompt-operation') {
       const agentId = String(payload.agentId || '');
       const clientPromptId = String(payload.clientPromptId || '');
-      if (payload.status === 'provider-owned' || payload.status === 'settled') {
-        const callback = this.submissionCallbacks.get(operationKey(agentId, clientPromptId));
-        if (callback) {
-          this.submissionCallbacks.delete(operationKey(agentId, clientPromptId));
-          void Promise.resolve(callback()).catch(() => {});
-        }
-      }
+      this.confirmPromptReceipt(operationKey(agentId, clientPromptId), payload);
     }
   }
 
@@ -339,6 +333,14 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
     return this.client.request('createSessionIdentity', { options }, { timeoutMs: 0 });
   }
 
+  private confirmPromptReceipt(key: string, receipt: UnknownRecord) {
+    const callback = this.submissionCallbacks.get(key);
+    if (!callback || callback.bindingEpoch !== receipt.bindingEpoch || callback.contentHash !== receipt.contentHash
+      || !(receipt.status === 'provider-owned' || receipt.status === 'settled' || Number(receipt.submittedAt) > 0)) return;
+    this.submissionCallbacks.delete(key);
+    void Promise.resolve(callback.confirm()).catch(() => {});
+  }
+
   async submitMessage(
     agentId: string,
     prompt: AcpPromptBlock[],
@@ -347,19 +349,19 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
     await this.initialize();
     const clientPromptId = String(options.clientPromptId || crypto.randomUUID());
     const key = operationKey(agentId, clientPromptId);
-    if (options.onSubmitted) this.submissionCallbacks.set(key, options.onSubmitted);
+    const bindingEpoch = this.bindingEpoch(agentId);
+    const contentHash = promptContentHash(prompt, options.delivery, options.peerMessage, options.expectedTurnId);
+    const callback = options.onSubmitted && { bindingEpoch, contentHash, confirm: options.onSubmitted };
+    if (callback) this.submissionCallbacks.set(key, callback);
     const existing = this.client.promptOperations.get(key);
-    if (existing && ['provider-owned', 'settled'].includes(String(existing.status || ''))) {
-      const callback = this.submissionCallbacks.get(key);
-      this.submissionCallbacks.delete(key);
-      await callback?.();
-    }
+    if (existing) this.confirmPromptReceipt(key, existing);
     try {
       return await this.client.request<AcpSubmitResult>('submitPrompt', {
         agentId,
-        bindingEpoch: this.bindingEpoch(agentId),
+        bindingEpoch,
         clientPromptId,
-        contentHash: promptContentHash(prompt, options.delivery, options.peerMessage),
+        contentHash,
+        expectedTurnId: options.expectedTurnId,
         prompt,
         peerMessage: options.peerMessage,
         delivery: options.delivery,
@@ -367,7 +369,7 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
         retryDefinitiveFailure: options.retryDefinitiveFailure,
       }, { timeoutMs: 0 });
     } finally {
-      this.submissionCallbacks.delete(key);
+      if (callback && this.submissionCallbacks.get(key) === callback) this.submissionCallbacks.delete(key);
     }
   }
 

@@ -234,9 +234,13 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     assert.equal(runtime.getSession('agy-0').state, 'idle');
     fs.writeFileSync(path.join(homes[0], 'wake-tool'), '');
     await waitFor(() => runtime.getSession('agy-0').state === 'working' && runtime.getSession('agy-0').providerTurnId === 'background:auto-check');
-    assert.equal(isChatTurnState(runtime.getSession('agy-0').chatTurn) && runtime.getSession('agy-0').chatTurn.backgroundCommands, 1);
+    const backgroundCommands = () => {
+      const turn = runtime.getSession('agy-0').chatTurn;
+      return isChatTurnState(turn) ? turn.backgroundCommands : undefined;
+    };
+    assert.equal(backgroundCommands(), 1);
     fs.writeFileSync(path.join(homes[0], 'wake-done'), '');
-    await waitFor(() => isChatTurnState(runtime.getSession('agy-0').chatTurn) && runtime.getSession('agy-0').chatTurn.backgroundCommands === 0);
+    await waitFor(() => backgroundCommands() === 0);
     assert.equal(runtime.getSession('agy-0').state, 'working', 'autonomous wake remains working until its reply settles');
     fs.writeFileSync(path.join(homes[0], 'wake-reply'), '');
     await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);

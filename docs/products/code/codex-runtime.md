@@ -8,6 +8,12 @@ configuration, transcript and recovery follow [ACP Runtime](acp-runtime.md),
 [Provider Session identity](provider-session-identity.md). This document records
 only Codex-specific boundaries.
 
+During a model retry, Chat shows the native retry reason and any available next
+attempt time. For a silent first HTTP 429 retry, the adapter can read the pinned
+runtime's local diagnostic for the active Home, thread and Turn. Missing
+evidence leaves the status unchanged. New output or Turn completion closes
+the retry status. The native runtime owns its retry schedule.
+
 ## Executable And Process Ownership
 
 Chat uses Farming-owned pinned adapter/runtime artifacts for the exact Agent

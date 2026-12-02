@@ -16,7 +16,7 @@ import { attachPastedText, prepareComposerPaste, restorePastedText } from './com
 import { composerContextReferenceId } from './composer-message'
 import { AcpComposer } from './acp/AcpComposer'
 import { acpComposerStateKeyForAgent } from './acp/acp-composer-state'
-import { isAcpComposerAvailable, respondToAcpElicitation, respondToAcpPermission, resolveAcpFollowUpBehavior, submitAcpDraft } from './acp/acp-composer-behavior'
+import { agentForComposerInput, canTargetComposerTurn, isAcpComposerAvailable, respondToAcpElicitation, respondToAcpPermission, resolveAcpFollowUpBehavior, submitAcpDraft } from './acp/acp-composer-behavior'
 import { createDefaultAgentComposerState, type AgentComposerState } from './composer-state'
 import { canUseComposerHistoryNavigation, navigateComposerHistory } from './composer-history'
 import { clipboardAttachmentFiles, composerAttachmentsCanSubmit, revokeComposerAttachmentPreview } from './composer-message'
@@ -114,14 +114,15 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, r
   }
   const submit = (text?: string, options?: { oppositeFollowUpBehavior?: boolean }) => {
     if (agent.subagentParentSessionKey) attachSubagent(agent.subagentParentSessionKey)
+    const observedAgent = agentForComposerInput(agent)
     const result = submitAcpDraft({
-      agent, composerKey: key, draft: text ?? textareaRef.current?.value ?? state.draft,
+      agent: observedAgent, composerKey: key, draft: text ?? textareaRef.current?.value ?? state.draft,
       draftDocument: state.draftDocument,
       attachments: state.attachments, composerMode: state.mode,
       contextReferences: references, contextValid: unavailableReferenceIds.length === 0,
-      turnActive: followUps.activeAgentTurnActive,
+      turnActive: followUps.activeAgentTurnActive || observedAgent?.chatTurn?.status === 'active',
       followUpBehavior: resolveAcpFollowUpBehavior(controller.followUpBehavior,
-        options?.oppositeFollowUpBehavior === true, runtime?.canSteer === true),
+        options?.oppositeFollowUpBehavior === true, canTargetComposerTurn(observedAgent)),
       updateComposerState: controller.update,
     })
     if (result) setFollowLatestSignal(value => value + 1)
@@ -130,7 +131,7 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, r
   const outbox: TranscriptOutboxProps = {
     pendingFollowUp: state.pendingFollowUp ?? null, submissions: state.submissions ?? [],
     awaitingTranscript: state.awaitingTranscript, onTranscriptMessages: followUps.onTranscriptMessages,
-    canSteerPendingFollowUp: followUps.activeAgentTurnActive && runtime?.canSteer === true,
+    canSteerPendingFollowUp: followUps.activeAgentTurnActive && canTargetComposerTurn(agent),
     onRetrySubmission: followUps.retryAcpSubmission, onDiscardSubmission: followUps.discardAcpSubmission,
     onDiscardPendingFollowUp: followUps.discardPendingFollowUp, onEditPendingFollowUp: followUps.editPendingFollowUp,
     onSteerPendingFollowUp: followUps.steerPendingFollowUp,

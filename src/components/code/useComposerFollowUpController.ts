@@ -6,6 +6,7 @@ import {
   subscribeAgentRuntimeBindingEvents,
 } from '@/lib/agent-live-state'
 import { isAgentTurnActive, isCodexAgentWorking } from './capabilities'
+import { canTargetComposerTurn } from './acp/acp-composer-behavior'
 import { acpComposerStateKeyForAgent } from './acp/acp-composer-state'
 import {
   canDiscardComposerSubmission,
@@ -163,6 +164,7 @@ export function stageComposerFollowUp(
   state: AgentComposerState,
   messageId: string,
   delivery: 'prompt' | 'steer' = 'steer',
+  expectedTurnId?: string,
 ) {
   const message = state.pendingFollowUp?.messages.find(candidate => candidate.id === messageId)
   if (!message || (state.submissions?.length || 0) >= MAX_COMPOSER_SUBMISSIONS) return state
@@ -176,6 +178,7 @@ export function stageComposerFollowUp(
         status: 'queued' as const,
         historyRecorded: true,
         delivery,
+        ...(expectedTurnId ? { expectedTurnId } : {}),
       },
     ],
   }
@@ -290,6 +293,7 @@ export function useComposerFollowUpController({
         submission.delivery || 'prompt', submission.contextReferences, {
           reconcile,
           document: submission.document,
+          expectedTurnId: submission.expectedTurnId,
           onOutcome: value => {
             outcome = value
             // Also reconcile a late definitive result after the outer deadline.
@@ -327,9 +331,9 @@ export function useComposerFollowUpController({
 
   const steerPendingFollowUp = useCallback((messageId: string) => {
     if (!activeAgent || !activeComposerKey || !activeAgentTurnActive || !isAcpRuntime(activeAgent)
-      || activeAgent.runtimeBinding.canSteer !== true
+      || !canTargetComposerTurn(activeAgent)
       || !admissionsRef.current.canDiscardOrEdit(activeComposerKey, messageId)) return
-    updateComposerState(activeComposerKey, state => stageComposerFollowUp(state, messageId))
+    updateComposerState(activeComposerKey, state => stageComposerFollowUp(state, messageId, 'steer', activeAgent.chatTurn?.turnId))
   }, [activeAgent, activeComposerKey, activeAgentTurnActive, updateComposerState])
 
   // One in-flight request per composer, shared by main and side panes. Unknown

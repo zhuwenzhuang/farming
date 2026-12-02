@@ -157,4 +157,13 @@ assert.match(projectAcpTranscript(state.snapshot()).turns[0].processItems.find(i
 const other = new AcpSessionState({ provider: 'qwen', sessionId: 'session' });
 other.apply({ sessionId: 'session', update: { sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': { attempt: 1, error: { message: 'Wrong provider' } } } } });
 assert.equal(other.entries.length, 0);
+const codex = new AcpSessionState({ provider: 'codex', sessionId: 'codex-session' });
+codex.beginPrompt('Work');
+codex.apply({ sessionId: 'codex-session', update: { sessionUpdate: 'session_info_update', _meta: { codex: {
+  error: { willRetry: true, message: 'HTTP 429', additionalDetails: 'Next attempt: tomorrow' },
+} } } });
+assert.equal(codex.entries.at(-1)?.status, 'in_progress');
+assert.equal(codex.entries.at(-1)?.description, 'Next attempt: tomorrow');
+codex.apply({ sessionId: 'codex-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered' } } });
+assert.equal(codex.entries.find(entry => entry.type === 'status')?.status, 'completed');
 console.log('test-acp-provider-status passed');

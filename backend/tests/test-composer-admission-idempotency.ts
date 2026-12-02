@@ -190,6 +190,17 @@ async function run() {
       error => error?.uncertain === true,
     );
     assert.strictEqual(submitCount, submitCountAfterHostCrash, 'Host transport UNKNOWN must never replay the ACP prompt');
+    const priorEpoch = runtime.bindingEpoch;
+    runtime.bindingEpoch = () => 'receipt-epoch';
+    const hostReceipt = { clientPromptId: hostCrashUnknown.requestId, contentHash: hostCrashUnknown.contentHash,
+      agentId: agent.id, bindingEpoch: 'obsolete-epoch', submittedAt: Date.now(), status: 'failed' };
+    runtime.getPromptOperation = async () => hostReceipt;
+    assert.equal((await manager.composerSubmissionStatus(agent.id, hostCrashUnknown.requestId)).phase, 'unknown');
+    hostReceipt.bindingEpoch = 'receipt-epoch';
+    assert.equal((await manager.composerSubmissionStatus(agent.id, hostCrashUnknown.requestId)).phase, 'submitted');
+    assert.equal(submitCount, submitCountAfterHostCrash);
+    delete runtime.getPromptOperation;
+    runtime.bindingEpoch = priorEpoch;
     rejectUncertainBeforeSubmission = false;
 
     rejectBeforeSubmission = true;

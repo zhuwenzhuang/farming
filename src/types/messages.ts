@@ -71,6 +71,7 @@ export interface InputMessage {
 }
 
 export interface ComposerInputMessage {
+  expectedTurnId?: string
   document?: ComposerDocument
   type: 'composer-input'
   message: string

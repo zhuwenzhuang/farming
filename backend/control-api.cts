@@ -1,4 +1,5 @@
 import { terminalInputReady } from './terminal-status.cjs';
+import type { ComposerSubmissionStatus } from '../shared/composer-submission.js';
 import { prepareAgentHandoff } from './agent-handoff.cjs';
 import type { LifecycleOperationResult } from './agent-manager-lifecycle-types.js';
 import type { TerminalInput } from './agent-manager-engine-types.js';
@@ -142,6 +143,7 @@ interface ComposerMessageOptions {
 }
 
 interface AgentManager {
+  composerSubmissionStatus?(agentId: string, requestId: string): Promise<ComposerSubmissionStatus>;
   archiveAgent(
     agentId: string,
     options: {
@@ -666,6 +668,24 @@ function createControlRouter(
     });
   });
 
+  router.get('/agents/:agentId/messages/:requestId', async (req, res) => {
+    const { agentId, requestId } = req.params;
+    if (!findAgent(agentManager.getState(), agentId)) {
+      res.status(404).json({ error: 'agent not found' });
+      return;
+    }
+    if (!/^[A-Za-z0-9._:-]{1,160}$/.test(requestId)) {
+      res.status(400).json({ error: 'invalid requestId' });
+      return;
+    }
+    try {
+      const status = await agentManager.composerSubmissionStatus?.(agentId, requestId);
+      res.json({ agentId, requestId, ...(status ?? { phase: 'unknown', updatedAt: Date.now() }) });
+    } catch {
+      res.status(503).json({ agentId, requestId, phase: 'unknown', error: 'Message receipt lookup unavailable' });
+    }
+  });
+
   router.post('/agents/:agentId/messages', async (req, res) => {
     const agentId = req.params.agentId;
     if (!findAgent(agentManager.getState(), agentId)) {
@@ -692,10 +712,16 @@ function createControlRouter(
     const delivery = req.body.delivery === 'prompt' || req.body.delivery === 'steer'
       ? req.body.delivery
       : undefined;
+    const expectedTurnId = req.body.expectedTurnId;
+    if (expectedTurnId !== undefined && (delivery !== 'steer' || typeof expectedTurnId !== 'string' || !expectedTurnId.trim() || expectedTurnId.length > 512)) {
+      res.status(400).json({ error: 'expectedTurnId requires a valid steering target' });
+      return;
+    }
     try {
       const result = await agentManager.sendComposerMessage(agentId, message, {
         requestId,
         ...(delivery ? { delivery } : {}),
+        ...(expectedTurnId ? { expectedTurnId } : {}),
       });
       res.status(202).json({ accepted: true, agentId, requestId, result });
     } catch (error) {

@@ -33,6 +33,12 @@ head blocks later messages. Prompt delivery also waits for the current Turn to
 finish. Each attempt keeps its request ID, payload and delivery mode. Retrying a
 definite zero-effect failure creates a fresh ID so late frames cannot settle the
 new attempt; an unknown outcome must keep its original ID.
+An explicit steer captures the observed Turn ID when available. A newer
+Turn from the visible, identity-checked transcript can arrive ahead of the
+Agent state update and identifies the same target for the Composer. Queuing and
+reconnecting preserve that target. When the Turn changes before dispatch,
+the request fails before delivery. A lost steering reply leaves the outcome
+unknown until the original receipt can confirm submission.
 Acceptance removes only that item and records its input history. A definite
 failure restores the snapshot only when no successors are waiting and the editor
 is empty with no newer media, references or mode; otherwise the failed row remains available for retry or
@@ -41,8 +47,11 @@ new editable copy that could accidentally be sent twice.
 
 Reloaded outbox items require explicit reconciliation, including items formerly
 shown as queued: a checkpoint may predate dispatch. Reconciliation only queries the
-original request ID. An accepted request returns its known result; recovered intent,
-unknown effects and missing records remain unresolved and are never replayed.
+original request ID. The Server can recover acceptance from a surviving Runtime
+Host by Agent, binding epoch and request ID. Any locally retained content hash
+must also match. HTTP
+clients can query `GET /api/control/agents/:agentId/messages/:requestId`.
+Without positive evidence, recovered intent and missing receipts remain unknown.
 Completed admission records have bounded retention, so absence is not proof of
 zero effect. Restored follow-up queues use the same conservative recovery rule. Late definitive acknowledgements reconcile the
 exact retained item without touching newer drafts. Runtime changes, shared

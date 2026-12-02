@@ -710,6 +710,27 @@ async function run() {
     await originalSteer(codexAgentId, 'release turn after ambiguous failure');
     await ambiguousTurn;
 
+    const delayedTurn = codexManager.sendComposerMessage(codexAgentId, 'hold for steer steers delayed');
+    while (!codexRuntime.canSteer(codexAgentId)) await new Promise(resolve => setTimeout(resolve, 10));
+    const target = codexManager.getAcpSession(codexAgentId).chatTurn;
+    assert(target && typeof target.turnId === 'string');
+    await assert.rejects(codexManager.sendComposerMessage(codexAgentId, 'stale steer', {
+      delivery: 'steer', requestId: 'stale-steer-target', expectedTurnId: 'previous-turn',
+    }), /selected Chat turn has ended/);
+    const previousTimeout = codexRuntime.requestTimeoutMs;
+    try {
+      codexRuntime.requestTimeoutMs = 80; // The provider fixture replies after 300 ms.
+      await codexManager.sendComposerMessage(codexAgentId, 'slow steer', {
+        delivery: 'steer', requestId: 'slow-steer-receipt', expectedTurnId: target.turnId,
+      });
+      await delayedTurn;
+      assert.equal((await codexManager.composerSubmissionStatus(codexAgentId, 'slow-steer-receipt')).phase, 'submitted');
+      assert.equal(codexManager.getAcpSession(codexAgentId).entries.filter(entry =>
+        entry.role === 'assistant' && entry.content?.some(block => block.text === 'Steer accepted: slow steer')).length, 1);
+    } finally {
+      codexRuntime.requestTimeoutMs = previousTimeout;
+    }
+
     const interruptedTurn = codexManager.sendComposerMessage(codexAgentId, 'mobile interrupt');
     while (!codexRuntime.canSteer(codexAgentId)) {
       await new Promise(resolve => setTimeout(resolve, 10));

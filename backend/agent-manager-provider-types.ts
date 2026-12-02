@@ -325,6 +325,7 @@ export type DeleteProviderSessionIdentityContract = (
 ) => Promise<void>;
 
 export interface AcpSubmitOptions extends Record<string, unknown> {
+  expectedTurnId?: string;
   peerMessage?: AcpPeerMessage;
   clientPromptId?: string;
   retryDefinitiveFailure?: boolean;

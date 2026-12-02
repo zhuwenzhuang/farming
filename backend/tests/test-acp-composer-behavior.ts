@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { submitAcpDraft, resolveAcpFollowUpBehavior } = require('../../src/components/code/acp/acp-composer-behavior.ts');
+const { canTargetComposerTurn, submitAcpDraft, resolveAcpFollowUpBehavior } = require('../../src/components/code/acp/acp-composer-behavior.ts');
 const { createDefaultAgentComposerState, MAX_COMPOSER_SUBMISSIONS, restorePendingFollowUpMessageForEdit } = require('../../src/components/code/composer-state.ts');
 const { settleComposerSubmissionState } = require('../../src/components/code/useComposerFollowUpController.ts');
 const { projectFilesWorkspaceId } = require('../../src/lib/project-workspaces.ts');
@@ -101,4 +101,11 @@ assert.strictEqual(resolveAcpFollowUpBehavior('queue', false, true), 'queue');
 assert.strictEqual(resolveAcpFollowUpBehavior('queue', true, true), 'steer');
 assert.strictEqual(resolveAcpFollowUpBehavior('steer', true, true), 'queue');
 assert.strictEqual(resolveAcpFollowUpBehavior('steer', false, false), 'queue');
+const negotiated = { ...agent, runtimeBinding: { kind: 'acp', supportsSteer: true, canSteer: false },
+  chatTurn: { status: 'active', turnId: 'current' } };
+assert.equal(canTargetComposerTurn(negotiated), true);
+assert.equal(canTargetComposerTurn({ ...negotiated, chatTurn: { status: 'completed' } }), false);
+reset('steer the observed turn');
+stage({ agent: negotiated, turnActive: true, followUpBehavior: 'steer' });
+assert.equal(state.submissions[0].expectedTurnId, 'current');
 console.log('PASS ACP local staging, exact settlement, recovery, bounds, and newer-draft fencing');

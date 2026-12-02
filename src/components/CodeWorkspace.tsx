@@ -112,6 +112,8 @@ import { isOverlayShortcutTarget, isTerminalShortcutTarget, isTextEditingShortcu
 import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { CodeMainArea } from './code/CodeMainArea'
 import {
+  agentForComposerInput,
+  canTargetComposerTurn,
   isAcpComposerAvailable,
   respondToAcpElicitation,
   respondToAcpPermission,
@@ -2649,8 +2651,9 @@ export function CodeWorkspace({
       activeAgent
       && activePromptStartFenced
     )
+    const observedAgent = agentForComposerInput(activeAgent)
     const submitted = submitAcpComposerDraft({
-      agent: activeAgent,
+      agent: observedAgent,
       composerKey: activeComposerKey,
       draft: latestDraft,
       draftDocument: activeComposerState.draftDocument,
@@ -2658,11 +2661,11 @@ export function CodeWorkspace({
       contextReferences: composerContextReferences,
       contextValid: composerContextSendable,
       composerMode,
-      turnActive: activeAgentTurnActive || promptStartFenced,
+      turnActive: activeAgentTurnActive || promptStartFenced || observedAgent?.chatTurn?.status === 'active',
       followUpBehavior: resolveAcpFollowUpBehavior(
         uiPreferences.composerFollowUpBehavior,
         options?.oppositeFollowUpBehavior === true,
-        activeAcpRuntime?.canSteer === true,
+        canTargetComposerTurn(observedAgent),
       ),
       updateComposerState: updateComposerStateForKey,
     })
@@ -2671,7 +2674,7 @@ export function CodeWorkspace({
       focusComposerTextarea()
     }
     return submitted
-  }, [activeAcpRuntime, activeAgent, activeAgentTurnActive, activeComposerKey, activeComposerState.draftDocument, activePromptStartFenced, composerAttachments, composerContextReferences, composerContextSendable, composerMode, draft, focusComposerTextarea, uiPreferences.composerFollowUpBehavior, updateComposerStateForKey])
+  }, [activeAgent, activeAgentTurnActive, activeComposerKey, activeComposerState.draftDocument, activePromptStartFenced, composerAttachments, composerContextReferences, composerContextSendable, composerMode, draft, focusComposerTextarea, uiPreferences.composerFollowUpBehavior, updateComposerStateForKey])
 
   const reconnectActiveAcpAgent = useCallback(() => {
     if (!activeAgent || !isAcpRuntime(activeAgent)) return
@@ -6327,7 +6330,7 @@ export function CodeWorkspace({
           awaitingTranscript: activeComposerState.awaitingTranscript,
           onTranscriptMessages: composerFollowUps.onTranscriptMessages,
           canSteerPendingFollowUp: activeAgentTurnActive
-            && activeAcpRuntime?.canSteer === true,
+            && canTargetComposerTurn(activeAgent),
           submitAction: acpComposerSubmitAction,
           textareaRef: composerTextareaRef,
           attachmentInputRef,

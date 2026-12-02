@@ -148,6 +148,17 @@ async function main() {
   });
   assert.strictEqual(definitiveRetry.stopReason, 'end_turn');
   assert.strictEqual(definitiveRetryCalls, 1);
+  const admitted = { agentId: 'agent-retry', bindingEpoch: 'retry-2', clientPromptId: 'post-admission',
+    contentHash: 'same', retryDefinitiveFailure: true };
+  let executions = 0;
+  const modelFailure = (_turn: unknown, accepted: () => void) => {
+    executions++;
+    accepted();
+    throw new Error('model execution failed');
+  };
+  await assert.rejects(host.submitPrompt(secondController, admitted, modelFailure), /model execution failed/);
+  await assert.rejects(host.submitPrompt(secondController, admitted, modelFailure), /model execution failed/);
+  assert.equal(executions, 1);
 
   host.upsertBinding({ agentId: 'agent-unknown', bindingEpoch: 'unknown-1', state: 'idle' });
   const uncertainError = Object.assign(new Error('uncertain pre-admission failure'), { uncertain: true });

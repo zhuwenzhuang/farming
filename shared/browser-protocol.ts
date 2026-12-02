@@ -79,6 +79,7 @@ export interface InputMessage extends ExtensibleMessage {
 }
 
 export interface ComposerInputMessage extends ExtensibleMessage {
+  expectedTurnId?: string
   document?: ComposerDocument
   type: 'composer-input'
   message: string
@@ -1012,6 +1013,7 @@ export function validateClientMessage(value: unknown): ValidationResult<ClientMe
         && stringField(value, 'agentId', true)
         && stringField(value, 'requestId', true)
         && (!Object.prototype.hasOwnProperty.call(value, 'delivery') || value.delivery === 'prompt' || value.delivery === 'steer')
+        && (value.expectedTurnId === undefined || (value.delivery === 'steer' && typeof value.expectedTurnId === 'string' && value.expectedTurnId.length > 0 && value.expectedTurnId.length <= 512))
       break
     case 'acp-permission-response':
       valid = stringField(value, 'agentId')

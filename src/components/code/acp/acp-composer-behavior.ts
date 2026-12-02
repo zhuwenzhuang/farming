@@ -17,6 +17,7 @@ import {
 } from '../composer-message'
 import type { ComposerMode } from '../types'
 import type { ComposerFollowUpBehavior } from '@/lib/ui-preferences'
+import { observedComposerTurn } from './acp-transcript-session-pool'
 
 interface SubmitAcpDraftInput {
   agent: Agent | null
@@ -42,6 +43,21 @@ export function isAcpComposerAvailable(agent: Agent | null) {
     && agent.status === 'running'
     && agent.requiresProcessExitAcknowledgement !== true
   )
+}
+
+export function canTargetComposerTurn(agent: Agent | null) {
+  const binding = agent?.runtimeBinding
+  return binding?.kind === 'acp' && (binding.canSteer === true
+    || (binding.supportsSteer && agent?.chatTurn?.status === 'active'))
+}
+
+// The visible transcript may already identify the turn while the Agent update
+// is still in transit. Preserve that exact target when the user acts.
+export function agentForComposerInput(agent: Agent | null) {
+  if (!agent || agent.runtimeBinding.kind !== 'acp') return agent
+  const turn = observedComposerTurn(agent.id, agent.providerSessionId)
+  if (turn?.status !== 'active' || (agent.chatTurn && agent.chatTurn.updatedAt >= turn.updatedAt)) return agent
+  return { ...agent, chatTurn: turn }
 }
 
 export function resolveAcpFollowUpBehavior(
@@ -150,6 +166,7 @@ export function submitAcpDraft({
         ...message,
         status: 'queued',
         delivery: turnActive ? 'steer' : 'prompt',
+        ...(turnActive && agent?.chatTurn?.turnId ? { expectedTurnId: agent.chatTurn.turnId } : {}),
       }],
     }
   })

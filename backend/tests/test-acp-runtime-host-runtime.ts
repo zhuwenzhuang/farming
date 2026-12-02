@@ -324,6 +324,11 @@ async function main() {
     runtime.promptCompletion({ stopReason: 'end_turn' });
     assert.strictEqual((await joined).stopReason, 'end_turn');
     assert.strictEqual(runtime.promptCalls, 1);
+    let conflictingReceipts = 0;
+    await assert.rejects(second.submitMessage('agent-1', [{ type: 'text', text: 'conflicting content' }], {
+      clientPromptId: 'request-1', onSubmitted: () => { conflictingReceipts++; },
+    }), /different content/);
+    assert.equal(conflictingReceipts, 0);
 
     await second.reconnectAgent('agent-1', {
       onProcessStopped: () => { recoveredProcessStopped += 1; },

@@ -254,8 +254,14 @@ test('blocks ACP submission when an image upload fails', async ({ page, workspac
 
 test('queues a follow-up and explicitly sends negotiated Codex ACP steer', async ({ page, workspaceRoot }) => {
   const sessionRevisionMessages: Array<{ agentId?: string; revision?: number }> = []
+  const steeringTargets: string[] = []
   page.on('websocket', socket => {
     if (!/\/farming\/ws(?:\?|$)/.test(socket.url())) return
+    socket.on('framesent', event => {
+      if (typeof event.payload !== 'string' || !event.payload.startsWith('{')) return
+      const frame = JSON.parse(event.payload)
+      if (frame.type === 'composer-input' && frame.delivery === 'steer') steeringTargets.push(frame.expectedTurnId || '')
+    })
     socket.on('framereceived', event => {
       if (typeof event.payload !== 'string') return
       try {
@@ -386,6 +392,7 @@ test('queues a follow-up and explicitly sends negotiated Codex ACP steer', async
 
   const steer = page.getByTestId('code-agent-transcript-steer')
   await expect(steer).toContainText('focus on the attached image after editing')
+  expect(steeringTargets).toEqual([expect.stringMatching(/.+/)])
   await expect(steer.getByTestId('code-agent-transcript-steer-label')).toHaveText('Steer')
   await expect(page.locator('.code-agent-transcript-turn > .code-agent-transcript-user').getByTestId('code-agent-transcript-steer-label')).toHaveCount(0)
   await expect(steer.getByTestId('code-agent-transcript-user-images').locator('img')).toHaveCount(1)
@@ -703,6 +710,19 @@ test('send button uses Steer selected in settings during an active turn', async 
 
 for (const appearance of ['light', 'dark', 'paper'] as const) {
   test(`reloads history after a Steer splits one reasoning identity in ${appearance}`, async ({ page, workspaceRoot }, testInfo) => {
+    // The transcript can expose the current Turn before the Agent delta reaches the Composer.
+    const delayedRuntimeFrames: Array<() => void> = []
+    let holdActiveTurn = appearance === 'light'
+    if (holdActiveTurn) await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
+      const server = socket.connectToServer()
+      server.onMessage(data => {
+        const frame = typeof data === 'string' && data.startsWith('{') ? JSON.parse(data) : null
+        if (holdActiveTurn && frame?.type === 'agent-update'
+          && (frame.update?.patch?.runtimeBinding?.canSteer || frame.update?.patch?.chatTurn?.status === 'active')) {
+          delayedRuntimeFrames.push(() => socket.send(data))
+        } else socket.send(data)
+      })
+    })
     const workspace = path.join(workspaceRoot, 'steer-identity')
     fs.mkdirSync(workspace, { recursive: true })
     await page.request.post('/farming/api/settings', { data: { appearance, composerFollowUpBehavior: 'steer' } })
@@ -719,6 +739,11 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       await expect(page.getByText('Waiting for steering.', { exact: true })).toBeVisible()
       await input.fill('Continue with the simpler design')
       await page.getByTestId('code-acp-composer-send').click()
+      if (holdActiveTurn) {
+        expect(delayedRuntimeFrames.length).toBeGreaterThan(0)
+        holdActiveTurn = false
+        delayedRuntimeFrames.splice(0).forEach(release => release())
+      }
       await expect(page.getByTestId('code-acp-pending-followup-row')).toHaveCount(0)
       await expect(page.getByText('Implementation continued successfully.', { exact: true })).toBeVisible()
       await page.reload()

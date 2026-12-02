@@ -43,9 +43,9 @@ interface WebSocketAcpPorts {
   sendComposerMessage(
     agentId: string,
     content: unknown[],
-    options: { requestId: string; delivery: 'auto' | 'prompt' | 'steer'; onPhase?: (status: ComposerSubmissionStatus) => void },
+    options: { requestId: string; delivery: 'auto' | 'prompt' | 'steer'; expectedTurnId?: string; onPhase?: (status: ComposerSubmissionStatus) => void },
   ): Promise<unknown>;
-  composerSubmissionStatus?(agentId: string, requestId: string): ComposerSubmissionStatus;
+  composerSubmissionStatus?(agentId: string, requestId: string): ComposerSubmissionStatus | Promise<ComposerSubmissionStatus>;
   respondToAcpPermission(
     agentId: string,
     requestId: string,
@@ -174,7 +174,9 @@ function createWebSocketAcpHandlers<Client extends WebSocketAcpClient>(ports: We
       }
 
       try {
-        await ports.sendComposerMessage(targetAgentId, content, { requestId, delivery, onPhase: status => sendJson(client, { type: 'composer-input-status', agentId: targetAgentId, requestId, ...status }, ports.openState) });
+        await ports.sendComposerMessage(targetAgentId, content, { requestId, delivery,
+          ...(message.expectedTurnId ? { expectedTurnId: message.expectedTurnId } : {}),
+          onPhase: status => sendJson(client, { type: 'composer-input-status', agentId: targetAgentId, requestId, ...status }, ports.openState) });
         respond(true);
       } catch (error) {
         const normalized = caughtError(error);
@@ -215,11 +217,11 @@ function createWebSocketAcpHandlers<Client extends WebSocketAcpClient>(ports: We
     }
   };
 
-  const composerStatus = (client: Client, message: ComposerStatusRequestMessage) => {
+  const composerStatus = async (client: Client, message: ComposerStatusRequestMessage) => {
     if (!/^[A-Za-z0-9._:-]{1,160}$/.test(message.requestId)) return;
     let status: ComposerSubmissionStatus;
     try {
-      status = ports.composerSubmissionStatus?.(message.agentId, message.requestId) || { phase: 'unknown', updatedAt: Date.now() };
+      status = await ports.composerSubmissionStatus?.(message.agentId, message.requestId) || { phase: 'unknown', updatedAt: Date.now() };
     } catch {
       status = { phase: 'unknown', updatedAt: Date.now() };
     }

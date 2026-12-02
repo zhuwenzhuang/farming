@@ -64,6 +64,7 @@ interface PersistedSubmission extends PersistedPendingMessage {
   status: AgentComposerSubmission['status']
   historyRecorded?: boolean
   delivery?: 'prompt' | 'steer'
+  expectedTurnId?: string
 }
 
 interface PersistedComposerState {
@@ -321,7 +322,7 @@ function serializeState(state: AgentComposerState, updatedAt: number): Persisted
       status: submission.status,
       ...(submission.historyRecorded === true ? { historyRecorded: true } : {}),
       ...(submission.delivery === 'prompt' || submission.delivery === 'steer'
-        ? { delivery: submission.delivery }
+        ? { delivery: submission.delivery, ...(submission.expectedTurnId ? { expectedTurnId: submission.expectedTurnId } : {}) }
         : {}),
     } satisfies PersistedSubmission
   })
@@ -360,7 +361,7 @@ function restoreState(value: unknown): AgentComposerState | null {
       status: 'unknown' as const,
       ...(rawSubmission.historyRecorded === true ? { historyRecorded: true } : {}),
       ...(rawSubmission.delivery === 'prompt' || rawSubmission.delivery === 'steer'
-        ? { delivery: rawSubmission.delivery }
+        ? { delivery: rawSubmission.delivery, ...(typeof rawSubmission.expectedTurnId === 'string' ? { expectedTurnId: rawSubmission.expectedTurnId } : {}) }
         : {}),
     } satisfies AgentComposerSubmission
   })

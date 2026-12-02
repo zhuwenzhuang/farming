@@ -14,7 +14,7 @@ import { integrateCodexQuestions } from './vendor/codex-question-integration';
 const projectRoot = path.join(__dirname, '..');
 const expectedVersion = '2.12.1';
 const expectedUpstreamSha256 = 'df41d2b8fc9d1247c035adcaf73d639c610b579ed84dbe5e6e98f51cc2940827';
-const expectedBundleSha256 = '26e7552373769b9af34fed8a0cdd528ee6c60da336bbd505ea16d675782ac5c9';
+const expectedBundleSha256 = '0449c43f5f51dadebe327b661703e7feb43cfa08a66c5b9073d5f5a0590a1270';
 const expectedPatchedSha256 = 'b80e7ee676ecbfe2614ffe6da3f6dfbbb689de5c31e4392bbe6c45336682a705';
 const packageRoot = path.dirname(require.resolve('@agentclientprotocol/codex-acp/package.json'));
 const packageJsonPath = path.join(packageRoot, 'package.json');
@@ -70,6 +70,7 @@ async function prepareCodexAcpVendor({ copy = false } = {}): Promise<void> {
         stdin: {
           contents: `import { farmingCodexPeerUpdate, farmingCodexPeerHistory, farmingMergePeerHistory, farmingSyncCodexPeerReceipts } from './scripts/vendor/codex-peer-messages.mjs';\n`
             + `import { farmingReadRelatedHistory } from './scripts/vendor/codex-related-history.mjs';\n`
+            + `import { watchCodexQuotaRetry } from './scripts/vendor/codex-retry-observation.mjs';\n`
             + integrateCodexNotices(integrateCodexQuestions(integrateCodexModelConfig(integrateCodexSubagentTurns(integrateCodexRelatedHistory(integrateCodexPeerMessages(fs.readFileSync(sourceEntry, 'utf8'))))))),
           resolveDir: projectRoot, sourcefile: 'farming-codex-acp.js', loader: 'js',
         },

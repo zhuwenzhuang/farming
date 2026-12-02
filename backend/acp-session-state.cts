@@ -329,6 +329,7 @@ class AcpSessionState {
   // Only live admissions own content-based echo matching; checkpoints cannot rearm it.
   private promptEchoBlocks = new WeakMap<AcpEntry, number>();
   private promptNoticeIds = new WeakMap<AcpEntry, string[]>();
+  private retryUntilProgress: AcpEntry | null = null;
   provider: string;
   sessionId: string;
   cwd: string;
@@ -778,6 +779,7 @@ class AcpSessionState {
   }
 
   completePrompt(stopReason = 'end_turn', independent?: ReadonlyMap<string, AcpEntry>): void {
+    this.retryUntilProgress = null;
     const interrupted = ['cancelled', 'canceled', 'stopped', 'error', 'failed', 'cancel_error'].includes(stopReason);
     const policy = acpSessionProviderPolicy(this.provider);
     const start = this.entries.findLastIndex(entry => policy.transcriptTurnStart(entry));
@@ -880,6 +882,11 @@ class AcpSessionState {
     }
 
     const kind = update.sessionUpdate;
+    if (this.retryUntilProgress && (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk' || kind === 'tool_call')) {
+      this.retryUntilProgress.status = 'completed';
+      this.touchEntry(this.retryUntilProgress);
+      this.retryUntilProgress = null;
+    }
     const receivedAt = options.receivedAt === null
       ? null
       : Number.isFinite(Number(options.receivedAt)) && Number(options.receivedAt) > 0
@@ -1225,13 +1232,16 @@ class AcpSessionState {
     const entry = this.entries.findLast(item => item.type === 'status'
       && item.statusId === update.statusId && item.status === 'in_progress');
     if (update.active === false) {
+      if (entry === this.retryUntilProgress) this.retryUntilProgress = null;
       if (entry) { entry.status = 'completed'; this.touchEntry(entry); }
       return;
     }
     if (update.active !== true || typeof update.title !== 'string' || !update.title.trim()) return;
     const value = { title: update.title, description: typeof update.description === 'string' ? update.description : '' };
+    const status = entry ?? { id: this.nextEntryId('status'), type: 'status', statusId: update.statusId, status: 'in_progress', ...value };
     if (entry) { Object.assign(entry, value); this.touchEntry(entry); }
-    else this.pushEntry({ id: this.nextEntryId('status'), type: 'status', statusId: update.statusId, status: 'in_progress', ...value });
+    else this.pushEntry(status);
+    if (update.clearOnProgress === true) this.retryUntilProgress = status;
   }
 
   completeContextCompactionTool(summary: unknown = ''): boolean {

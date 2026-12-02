@@ -26,11 +26,12 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
-function promptContentHash(prompt: UnknownRecord[], delivery?: string, peerMessage?: AcpPeerMessage): string {
+function promptContentHash(prompt: UnknownRecord[], delivery?: string, peerMessage?: AcpPeerMessage, expectedTurnId?: string): string {
   return crypto.createHash('sha256').update(canonicalJson({
     delivery: delivery === 'prompt' || delivery === 'steer' ? delivery : 'auto',
     prompt,
     ...(peerMessage ? { peerMessage } : {}),
+    ...(expectedTurnId ? { expectedTurnId } : {}),
   })).digest('hex');
 }
 
@@ -47,6 +48,7 @@ interface HostPromptRequest extends UnknownRecord {
   contentHash: string;
   prompt: UnknownRecord[];
   delivery?: string;
+  expectedTurnId?: string;
 }
 
 interface HostCancelRequest extends UnknownRecord {
@@ -159,7 +161,7 @@ class AcpRuntimeHostService extends EventEmitter {
   }
 
   submitPrompt(controller: ControllerIdentity, request: HostPromptRequest): Promise<unknown> {
-    const contentHash = promptContentHash(request.prompt, request.delivery, request.peerMessage);
+    const contentHash = promptContentHash(request.prompt, request.delivery, request.peerMessage, request.expectedTurnId);
     if (request.contentHash && request.contentHash !== contentHash) {
       return Promise.reject(new Error('ACP runtime host prompt content hash does not match content'));
     }
@@ -168,6 +170,7 @@ class AcpRuntimeHostService extends EventEmitter {
     const completion = this.state.submitPrompt(controller, { ...request, contentHash }, (onTurnAdmitted, onSubmitted) => (
       this.runtime.submitMessage(request.agentId, request.prompt, {
         delivery: request.delivery,
+        expectedTurnId: request.expectedTurnId,
         peerMessage: request.peerMessage,
         clientPromptId: request.clientPromptId,
         admissionDeadline: request.admissionDeadline,

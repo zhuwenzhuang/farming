@@ -571,6 +571,18 @@ test('unavailable persistence does not delay delivery or same-request reconcilia
   assert.equal(harness.deliverCount, 1);
 });
 
+test('an exact surviving Host receipt repairs recovered intent without executing it', async () => {
+  const harness = new ComposerAdmissionHarness();
+  await harness.request(harness.coordinator(), 'accepted');
+  const coordinator = harness.coordinator();
+  const saved = harness.agent.composerCommands![0];
+  saved.state = 'intent';
+  assert.equal(coordinator.recoverSubmitted(harness.agent, saved.requestId, 'wrong-hash', 123).phase, 'unknown');
+  assert.equal(coordinator.recoverSubmitted(harness.agent, saved.requestId, saved.contentHash, 123).phase, 'submitted');
+  await harness.request(coordinator, 'accepted');
+  assert.equal(harness.deliverCount, 1);
+});
+
 test('peer admission binds immutable source to request identity and queues as a prompt', async () => {
   const harness = new ComposerAdmissionHarness();
   const coordinator = harness.coordinator();

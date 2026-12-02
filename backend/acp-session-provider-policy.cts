@@ -129,6 +129,17 @@ function normalizeAirUpdate(update: AcpUpdate): AcpUpdate {
 }
 
 function normalizeCodexUpdate(update: AcpUpdate): AcpUpdate {
+  if (update.sessionUpdate === 'session_info_update') {
+    const error = dataRecord(dataRecord(update._meta?.codex)?.error);
+    if (error?.willRetry === true) {
+      const title = error.message;
+      const description = error.additionalDetails;
+      if (typeof title === 'string' && title.trim()) return {
+        sessionUpdate: 'status_update', statusId: 'provider-retry', active: true, clearOnProgress: true,
+        title: title.slice(0, 1024), description: typeof description === 'string' ? description.slice(0, 2000) : '',
+      };
+    }
+  }
   const normalized = normalizeCodexToolMetadata(normalizeAirUpdate(update));
   const phase = readAirMetadata(update)?.phase;
   if (phase !== 'commentary' && phase !== 'final_answer') return normalized;

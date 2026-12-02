@@ -32,12 +32,14 @@ export const MAX_COMPOSER_SUBMISSIONS = 32
 
 export type ComposerDeliveryOutcome = 'accepted' | 'rejected' | 'unknown' | 'unconfirmed'
 export interface ComposerDeliveryOptions {
+  expectedTurnId?: string
   document?: ComposerDocument
   onOutcome?: (outcome: ComposerDeliveryOutcome) => void
   reconcile?: boolean
 }
 
 export interface AgentComposerSubmission extends AgentComposerPendingFollowUpMessage {
+  expectedTurnId?: string
   status: 'queued' | 'submitting' | 'failed' | 'unknown'
   historyRecorded?: boolean
   delivery?: 'prompt' | 'steer'

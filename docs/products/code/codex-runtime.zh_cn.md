@@ -6,6 +6,8 @@ Codex Chat 使用 ACP，Terminal 使用原生 PTY。通用执行、配置、Tran
 [ACP Runtime](acp-runtime.zh_cn.md)、[Terminal 状态](terminal-state-protocol.zh_cn.md)及
 [Provider Session 身份](provider-session-identity.zh_cn.md)。本篇只记录 Codex 特有边界。
 
+模型等待重试时，Chat 显示原生重试原因和可取得的下次尝试时间。首次 HTTP 429 重试没有通知时，Adapter 可读取当前 Home、线程和 Turn 对应的固定版本原生诊断记录。缺少证据时维持原状态；新输出或 Turn 结束会关闭重试提示。重试时间由原生 Runtime 决定。
+
 ## Executable 与进程所有权
 
 Chat 使用 Farming 固定版本的 Adapter/Runtime，绑定确切 Agent Home；已有 Session 保留

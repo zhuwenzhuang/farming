@@ -7,6 +7,35 @@ export function integrateCodexNotices(source: string): string {
     }
     source = source.replace(from, to);
   };
+  replace('    const idleBehavior = steering?.["idleBehavior"];', `    const expectedTurnId = steering?.expectedTurnId;
+    if (expectedTurnId !== undefined && (typeof expectedTurnId !== "string" || !expectedTurnId || expectedTurnId.length > 512)) throw RequestError.invalidParams();
+    const idleBehavior = steering?.["idleBehavior"];`);
+  replace('_meta: { steering: { idleBehavior } }', '_meta: { steering: { idleBehavior, expectedTurnId } }');
+  replace('    const turnId = mustWait ? null : await this.getSteerableTurnId(sessionState);', `    const turnId = mustWait ? null : await this.getSteerableTurnId(sessionState);
+    if (params._meta?.steering?.expectedTurnId && params._meta.steering.expectedTurnId !== turnId)
+      return { outcome: "promptRequired", reason: "selectedTurnEnded" };`);
+  replace('    let promptNotificationsActive = true;', `    let promptNotificationsActive = true;
+    const retryMonitor = watchCodexQuotaRetry(() => {
+      const turn = activePrompt.currentTurn;
+      if (!promptNotificationsActive || appServerLost.signal.aborted || !turn
+        || turn.threadId !== params.sessionId || turn.turnId !== sessionState.currentTurnId) return null;
+      return { ...turn, home: promptClient.getHomePath() };
+    }, error => new ACPSessionConnection(this.connection, params.sessionId).update({
+      sessionUpdate: "session_info_update", _meta: { codex: { error } }
+    }));`);
+  replace('      eventHandler = promptEventHandler;', `      eventHandler = promptEventHandler;
+      promptEventHandler.farmingRetryMonitor = retryMonitor;`);
+  replace('    if (params.turnId !== this.sessionState.currentTurnId) {\n      if (this.supportsTypedSessionFailures)', `    if (params.turnId !== this.sessionState.currentTurnId) {
+      if (params.willRetry) return null;
+      if (this.supportsTypedSessionFailures)`);
+  replace('        return this.createSessionFailureUpdate(this.recordRetryWarning(params));', `        const update = this.createSessionFailureUpdate(this.recordRetryWarning(params));
+        update._meta.codex = { error: { ...params.error, turnId: params.turnId, willRetry: true } };
+        return update;`);
+  replace('  completeRetryIncidentOnTurnProgress(threadId) {', `  completeRetryIncidentOnTurnProgress(threadId) {
+    if (threadId === this.sessionState.sessionId) this.farmingRetryMonitor?.progress();`);
+  replace('    } finally {\n      promptNotificationsActive = false;', `    } finally {
+      promptNotificationsActive = false;
+      retryMonitor.close();`);
   replace(
     '    this.threadSettings.delete(threadId);\n  }',
     '    this.threadSettings.delete(threadId);\n    this.pendingDiagnosticNotices.delete(threadId);\n  }',

@@ -432,7 +432,8 @@ function validateClientMessage(value) {
             valid = stringField(value, 'message')
                 && stringField(value, 'agentId', true)
                 && stringField(value, 'requestId', true)
-                && (!Object.prototype.hasOwnProperty.call(value, 'delivery') || value.delivery === 'prompt' || value.delivery === 'steer');
+                && (!Object.prototype.hasOwnProperty.call(value, 'delivery') || value.delivery === 'prompt' || value.delivery === 'steer')
+                && (value.expectedTurnId === undefined || (value.delivery === 'steer' && typeof value.expectedTurnId === 'string' && value.expectedTurnId.length > 0 && value.expectedTurnId.length <= 512));
             break;
         case 'acp-permission-response':
             valid = stringField(value, 'agentId')
