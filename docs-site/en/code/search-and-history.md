@@ -21,7 +21,7 @@ an explicit incomplete or failed state with Retry instead of loading forever.
 
 ## History
 
-History can filter earlier work by title, command, Provider, or Workspace.
+Search earlier work by title, Resume ID, command, Provider, Workspace, or indexed conversation text. An exact Resume ID comes first, followed by titles containing all search terms. Other matches follow. Within each group, the most recently updated items appear first.
 
 <ThemeImage light="/cn/assets/history.png" dark="/cn/assets/history-dark.png" paper="/cn/assets/history-paper.png" alt="Search History" />
 

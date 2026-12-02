@@ -50,7 +50,7 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
       type: 'event_msg',
       payload: {
         type: 'agent_message',
-        message: 'Confirmed sapphire_fts5_e2e_marker inside columnar serialize buffer.',
+        message: 'Confirmed sapphire_fts5_e2e_marker inside the columnar serialize buffer on the ftsfixture storage volume.',
       },
     }),
   ].join('\n') + '\n')
@@ -64,6 +64,15 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
       workspace: sessionWorkspace,
     }) + '\n',
   )
+
+  const olderTitle = 'Investigate JdbcStorageHandler in ftsfixture'
+  fs.appendFileSync(path.join(isolatedCodexHome, 'session_index.jsonl'), JSON.stringify({
+    id: 'aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff',
+    thread_name: olderTitle,
+    updated_at: '2026-11-25T10:00:00.000Z',
+    cwd: sessionWorkspace,
+    workspace: sessionWorkspace,
+  }) + '\n')
 
   await openFarming(page)
 
@@ -157,6 +166,11 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
         await page.screenshot({ path: path.join(captureDir, `history-fts5-${appearance}.png`) })
       }
     }
+
+    await historySearchInput.fill('storage ftsfixture')
+    await expect(historyCards).toHaveCount(2)
+    await expect(historyCards.first().locator('.code-history-card-title')).toHaveText(olderTitle)
+    await expect(historyCards.nth(1).getByTestId('code-history-session-snippet')).toContainText('storage')
   } finally {
     await page.request.post('/farming/api/settings', {
       data: { agentHomes: originalAgentHomes },

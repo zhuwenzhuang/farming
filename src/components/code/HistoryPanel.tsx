@@ -329,42 +329,45 @@ export function filterHistoryAgentItems(
   if (!normalizedQuery) return items
   const tokens = normalizedQuery.split(/\s+/).filter(Boolean)
 
-  return items.filter(item => {
-    const resumeId = historyItemSourceSession(item)?.sessionId
-    if (item.kind === 'run') {
-      const haystack = normalizeHistorySearchValue([
-        historyRunTitle(item.entry),
-        historyRunMeta(item.entry),
-        item.entry.command,
-        item.entry.task,
-        resumeId,
-      ].join('\n'))
-      return tokens.every(token => haystack.includes(token))
+  const matches = (value: string) => {
+    const text = normalizeHistorySearchValue(value)
+    return tokens.every(token => text.includes(token))
+  }
+  const exactResumeMatches: HistoryAgentItem[] = []
+  const titleMatches: HistoryAgentItem[] = []
+  const otherMatches: HistoryAgentItem[] = []
+
+  for (const item of items) {
+    const source = historyItemSourceSession(item)
+    const resumeId = source?.sessionId
+    if (!source?.forked && normalizeHistorySearchValue(resumeId) === normalizedQuery) {
+      exactResumeMatches.push(item)
+      continue
     }
 
-    if (item.kind === 'agent') {
-      const haystack = normalizeHistorySearchValue([
-        agentTitle(item.agent),
-        historyAgentMeta(item.agent),
-        item.agent.command,
-        resumeId,
-      ].join('\n'))
-      return tokens.every(token => haystack.includes(token))
+    const title = item.kind === 'run' ? historyRunTitle(item.entry)
+      : item.kind === 'agent' ? agentTitle(item.agent) : item.session.title || ''
+    if (matches(title)) {
+      titleMatches.push(item)
+      continue
     }
 
-    if (matchedSessionIds.has(agentSessionId(item.session)) || item.session.searchMatchSource === 'content') {
-      return true
+    if (item.kind === 'session' && (
+      matchedSessionIds.has(item.historyKey) || item.session.searchMatchSource === 'content'
+    )) {
+      otherMatches.push(item)
+      continue
     }
 
-    const haystack = normalizeHistorySearchValue([
-      item.session.title,
-      historySessionMeta(item.session),
-      item.session.provider,
-      item.session.searchSnippet,
-      resumeId,
-    ].join('\n'))
-    return tokens.every(token => haystack.includes(token))
-  })
+    const details = item.kind === 'run'
+      ? [historyRunMeta(item.entry), item.entry.command, item.entry.task]
+      : item.kind === 'agent'
+        ? [historyAgentMeta(item.agent), item.agent.command]
+        : [historySessionMeta(item.session), item.session.provider, item.session.searchSnippet]
+    if (matches([title, ...details, resumeId].join('\n'))) otherMatches.push(item)
+  }
+
+  return [...exactResumeMatches, ...titleMatches, ...otherMatches]
 }
 
 export function getHistoryAgentPage(items: HistoryAgentItem[], page: number, pageSize = HISTORY_PAGE_SIZE) {

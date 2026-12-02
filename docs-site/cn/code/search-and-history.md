@@ -17,7 +17,7 @@
 
 ## History
 
-History 可以按标题、命令、Provider 或 Workspace 查找历史任务。
+History 可以按标题、Resume ID、命令、Provider、Workspace 或已索引的对话正文查找历史任务。完整 Resume ID 命中排在最前，其次是标题包含全部搜索词的记录，再往后是其余匹配。每组内按最近更新时间排序。
 
 <ThemeImage light="/cn/assets/history.png" dark="/cn/assets/history-dark.png" paper="/cn/assets/history-paper.png" alt="搜索 History" />
 

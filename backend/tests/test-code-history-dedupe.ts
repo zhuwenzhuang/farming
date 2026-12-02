@@ -221,6 +221,30 @@ function run() {
     'History should merge full search results beyond the loaded page without duplicating sessions'
   );
 
+  const titleSession = session({ id: 'old-title', title: 'Fix JdbcStorageHandler' });
+  const newerBodyHits = Array.from({ length: 14 }, (_, i) => session({
+    id: `body-${i}`,
+    title: 'Weekly triage',
+    updatedAt: new Date(10_000 + i).toISOString(),
+    searchMatchSource: 'content',
+    searchSnippet: 'Storage retries',
+  }));
+  const runs = [historyEntry({ title: 'Storage alerts', archivedAt: 4_000 })];
+  const agents = [archivedAgent({ customTitle: 'Storage metrics', archivedAt: 3_000 })];
+  const searchPage = sessions => getHistoryAgentPage(filterHistoryAgentItems(
+    buildHistoryAgentItems(runs, agents, sessions), 'storage'
+  ), 0);
+  const beforeSearch = searchPage([titleSession]);
+  const afterSearch = searchPage(mergeHistoryAgentSessions([titleSession], newerBodyHits));
+  assert.deepStrictEqual(beforeSearch.items.map(item => item.kind), ['run', 'agent', 'session']);
+  assert.deepStrictEqual(afterSearch.items.slice(0, 3), beforeSearch.items,
+    'Even a full page of newer body hits must leave title matches first, in recency order');
+  assert.strictEqual(afterSearch.items[3].session.id, 'body-13');
+  assert.strictEqual(afterSearch.totalItems, 17);
+  const exactId = session({ id: 'storage', title: 'Other task' });
+  assert.strictEqual(searchPage([titleSession, exactId]).items[0].session.id, 'storage',
+    'Looking up a complete Resume ID should lead directly to its session');
+
   const pagedItems = buildHistoryAgentItems([], [], Array.from({ length: 25 }, (_, index) => session({
     id: `page-session-${index}`,
     updatedAt: new Date(25_000 - index).toISOString(),
