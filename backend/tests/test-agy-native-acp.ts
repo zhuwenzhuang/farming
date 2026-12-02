@@ -37,6 +37,12 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
   const state=p.sessionId?JSON.parse(fs.readFileSync(path.join(home,id+'.json'))):{model:models[0],effort:'provider-effort',mode:'default'};
   if(p._meta?.antigravity?.systemPrompt?.append!=='native bootstrap') throw Error('missing native system metadata');
   sessions.set(id,state);fs.writeFileSync(path.join(home,id+'.json'),JSON.stringify(state));
+  if(req.method==='session/load' && fs.existsSync(path.join(home,'late-replay'))) {
+   setTimeout(()=>{
+    send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Historical thought'}}}});
+    send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Historical final reply'}}}});
+   },30);
+  }
   result={sessionId:id,configOptions:config(state),modes:{currentModeId:state.mode,availableModes:modeOptions.map(x=>({id:x.value,name:x.name}))}};
  } else if(req.method==='session/set_config_option') {
   fs.appendFileSync(path.join(home,'requests.jsonl'),JSON.stringify(p)+'\\n');
@@ -341,6 +347,16 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     assert.deepEqual(runtime.bindings.get('agy-0')!.restartOptions.configOverrides,
       [{ configId: 'thought_level', value: 'provider-effort' }], 'the canonical setting wins regardless of alias order');
     assert.deepEqual(runtime.getSession('agy-0').configOverrideWarnings, []);
+    // Late session/load replay updates on a freshly connected session must never open a live background turn.
+    fs.writeFileSync(path.join(homes[0], 'late-replay'), '');
+    await runtime.unregisterAgentAndWait('agy-0');
+    await runtime.prepareAgent({ agentId: 'agy-0', provider: 'agy', executable, providerHomePath: homes[0], cwd: root,
+      configDir: path.join(root, 'config'), approvalMode: 'approve', farmingSystemPrompt: 'native bootstrap',
+      sessionId: sessions[0].sessionId, historyMode: 'load' });
+    await waitFor(() => JSON.stringify(runtime.getSession('agy-0').entries).includes('Historical final reply'));
+    assert.equal(runtime.getSession('agy-0').state, 'idle', 'late history replay must not activate a live turn');
+    assert.equal(runtime.getSession('agy-0').providerTurnId || '', '');
+    fs.unlinkSync(path.join(homes[0], 'late-replay'));
     fs.writeFileSync(path.join(homes[1], 'omit-default'), '');
     await assert.rejects(prepare('unsupported', homes[1]), /did not advertise permission mode bypassPermissions/);
     console.log('Native Antigravity ACP lifecycle and dynamic catalog tests passed');

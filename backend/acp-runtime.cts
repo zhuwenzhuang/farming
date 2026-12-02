@@ -2640,7 +2640,7 @@ class AcpRuntime extends EventEmitter {
     const policy = acpSessionProviderPolicy(binding.provider);
     const previousDetached = binding.detachedCommands.size;
     const kind = String(update.sessionUpdate);
-    const canStartAutonomousReply = !turn && !binding.sessionMutation && binding.state === 'idle' && binding.stopReason !== 'cancelled';
+    const canStartAutonomousReply = !turn && !binding.sessionMutation && binding.state === 'idle' && binding.stopReason === 'end_turn';
     if (!turn && !binding.sessionMutation && binding.state === 'idle') {
       const taskId = policy.backgroundNotificationId?.(update);
       if (taskId) this.applyBackgroundTurn(binding, 'notification:' + taskId, 'started');
