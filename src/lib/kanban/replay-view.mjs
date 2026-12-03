@@ -164,6 +164,7 @@ export function createReplayView(kbApi, {
         }
         const shouldFold = Boolean(
           rp.activeOnly
+          && colKey !== 'done'
           && !(rp.expandedIdleCols && rp.expandedIdleCols.has(colKey))
           && idleList.length > 4
         );
@@ -176,7 +177,7 @@ export function createReplayView(kbApi, {
       const colsHtml = boardColumns.map(col => {
         const list = columns[col.key] || [];
         const activeCnt = list.filter(it => it.id === focusedId || it._replayTouched || it._replayFloatRank <= 1).length;
-        const cntHint = (rp.activeOnly && activeCnt < list.length && (list.length - activeCnt) > 4)
+        const cntHint = (rp.activeOnly && col.key !== 'done' && activeCnt < list.length && (list.length - activeCnt) > 4)
           ? `${activeCnt}/${list.length}`
           : String(list.length);
         return `

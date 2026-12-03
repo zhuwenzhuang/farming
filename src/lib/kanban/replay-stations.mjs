@@ -145,7 +145,7 @@ export function replayFlowBoard(snap, {stations, rp, renderCard, renderCompanion
     }
     const shouldFold = Boolean(
       rp.activeOnly
-      && (stKey === 'backlog' || stKey === 'done')
+      && stKey === 'backlog'
       && !(rp.expandedIdleCols && rp.expandedIdleCols.has(stKey))
       && idleList.length > 4
     );
@@ -183,7 +183,7 @@ export function replayFlowBoard(snap, {stations, rp, renderCard, renderCompanion
     }
 
     const activeCnt = list.filter(it => it.id === focusedId || it._replayTouched || it._replayFloatRank <= 1).length;
-    const wipLabel = (rp.activeOnly && (st.key === 'backlog' || st.key === 'done') && activeCnt < list.length && (list.length - activeCnt) > 4)
+    const wipLabel = (rp.activeOnly && st.key === 'backlog' && activeCnt < list.length && (list.length - activeCnt) > 4)
       ? `${activeCnt}/${list.length}`
       : String(list.length);
 
