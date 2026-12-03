@@ -183,9 +183,22 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
   });
   router.get('/replay', async (_req, res) => { res.json((await readStore()).replay); });
   router.get('/agents', async (req, res) => {
-    const query = z.object({ id: z.string().min(1).optional(), after: z.string().optional() }).safeParse(req.query);
+    const query = z.object({
+      id: z.string().min(1).optional(),
+      after: z.string().optional(),
+      status: z.string().optional(),
+      q: z.string().optional(),
+      limit: z.coerce.number().int().min(1).max(500).optional(),
+      offset: z.coerce.number().int().min(0).optional(),
+    }).safeParse(req.query);
     if (!query.success) { res.status(400).json({ error: 'Invalid agent directory query' }); return; }
-    const result = kanbanDirectory(await read(), query.data.id, query.data.after);
+    const result = kanbanDirectory(await read(), query.data.id, {
+      after: query.data.after,
+      status: query.data.status,
+      q: query.data.q,
+      limit: query.data.limit,
+      offset: query.data.offset,
+    });
     if (!result) res.status(404).json({ error: 'Kanban agent not found' });
     else res.json(result);
   });

@@ -1,7 +1,7 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.agentDirectory = exports.directoryAgent = exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanItemRevision = exports.kanbanRelation = exports.kanbanRecord = exports.kanbanSummaryRevision = exports.kanbanDocumentRevision = exports.kanbanColumn = exports.cardBadges = exports.kanbanArtifactLink = exports.kanbanLinkWarning = exports.kanbanArtifactCheck = void 0;
+exports.agentDirectory = exports.directoryAgent = exports.directoryAgentCounts = exports.directoryActiveIssue = exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanItemRevision = exports.kanbanRelation = exports.kanbanRecord = exports.kanbanSummaryRevision = exports.kanbanDocumentRevision = exports.kanbanColumn = exports.cardBadges = exports.kanbanArtifactLink = exports.kanbanLinkWarning = exports.kanbanArtifactCheck = void 0;
 const zod_1 = require("zod");
 const optionalText = zod_1.z.string().nullish();
 exports.kanbanArtifactCheck = zod_1.z.object({
@@ -118,9 +118,35 @@ exports.kanbanReplay = zod_1.z.object({
         card: exports.replayCard.optional(),
     })),
 });
+exports.directoryActiveIssue = zod_1.z.object({
+    issue_id: zod_1.z.string(),
+    role: optionalText,
+    mode: optionalText,
+    focus: optionalText,
+    worktree: optionalText,
+    updated_at: optionalText,
+});
+exports.directoryAgentCounts = zod_1.z.object({
+    total: zod_1.z.number().int().nonnegative(),
+    online: zod_1.z.number().int().nonnegative(),
+    working: zod_1.z.number().int().nonnegative(),
+    resting: zod_1.z.number().int().nonnegative(),
+    matched: zod_1.z.number().int().nonnegative(),
+});
 exports.directoryAgent = agent.extend({
+    owner: optionalText,
     alive: zod_1.z.boolean(), issue_ids: zod_1.z.array(zod_1.z.string()), record_count: zod_1.z.number().int().nonnegative(),
     last_contribution_at: optionalText,
+    last_activity_at: optionalText,
+    active_issues: zod_1.z.array(exports.directoryActiveIssue).optional(),
+    active_resources: zod_1.z.array(zod_1.z.object({
+        resource_type: zod_1.z.string(), resource_id: zod_1.z.string(), purpose: optionalText,
+        machine_count: zod_1.z.number().nullish(),
+    })).optional(),
     records: zod_1.z.array(zod_1.z.object({ record_id: zod_1.z.string(), item_id: zod_1.z.string(), body_md: zod_1.z.string(), created_at: optionalText })).optional(),
 });
-exports.agentDirectory = zod_1.z.object({ agents: zod_1.z.array(exports.directoryAgent), next_after: optionalText });
+exports.agentDirectory = zod_1.z.object({
+    agents: zod_1.z.array(exports.directoryAgent),
+    next_after: optionalText,
+    counts: exports.directoryAgentCounts.optional(),
+});

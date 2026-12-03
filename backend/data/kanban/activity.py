@@ -68,18 +68,174 @@ class PostgresActivity:
             )
         return col_key
 
-    def list_agents(self, idx, *, agent_id=None, limit=100, after=None):
+    def list_agents(self, idx, *, agent_id=None, limit=100, after=None, status=None, q=None, offset=0):
         aid = self.contributions.short_id(agent_id, 'agent') if agent_id else None
-        cursor = self.contributions.short_id(after, 'agent') if after else 0
         limit = max(1, min(int(limit), 500))
+        eff_offset = max(0, int(offset or 0))
+        legacy_after_id = 0
+        raw_after = str(after or '').strip()
+        if raw_after:
+            if raw_after.startswith('offset:') and raw_after[7:].isdigit():
+                eff_offset = max(0, int(raw_after[7:]))
+            elif raw_after.isdigit():
+                eff_offset = max(0, int(raw_after))
+            else:
+                legacy_after_id = self.contributions.short_id(raw_after, 'agent')
+
+        st_filter = str(status or '').strip().lower()
+        if st_filter in ('', 'all'):
+            st_filter = 'all'
+        elif st_filter in ('online', 'alive', 'active'):
+            st_filter = 'online'
+        elif st_filter == 'working':
+            st_filter = 'working'
+        elif st_filter == 'resting':
+            st_filter = 'resting'
+        elif st_filter in ('historical', 'offline'):
+            st_filter = 'historical'
+        else:
+            st_filter = 'all'
+
+        q_text = str(q or '').strip()
+        q_pattern = ''
+        if q_text:
+            escaped_q = q_text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            q_pattern = f'%{escaped_q}%'
+
+        cte_sql = """
+            WITH rec AS (
+                SELECT agent_id,
+                       COUNT(*)::int AS record_count,
+                       MAX(created_at) AS last_contribution_at,
+                       ARRAY_AGG(DISTINCT item_id ORDER BY item_id) AS rec_issue_ids
+                FROM kanban_records
+                WHERE (%s::bigint IS NULL OR agent_id = %s)
+                GROUP BY agent_id
+            ),
+            st AS (
+                SELECT agent_id,
+                       MIN(
+                           CASE
+                               WHEN active = true AND updated_at >= NOW() - (%s * INTERVAL '1 second') THEN
+                                   CASE WHEN mode = 'resting' OR updated_at < NOW() - (%s * INTERVAL '1 second') THEN 1 ELSE 0 END
+                               ELSE 2
+                           END
+                       )::int AS live_rank,
+                       MAX(updated_at) FILTER (
+                           WHERE active = true AND updated_at >= NOW() - (%s * INTERVAL '1 second')
+                       ) AS live_updated_at,
+                       MAX(updated_at) AS last_status_at,
+                       ARRAY_AGG(DISTINCT item_id ORDER BY item_id) AS status_issue_ids,
+                       STRING_AGG(DISTINCT NULLIF(focus, ''), ' ') FILTER (
+                           WHERE active = true AND updated_at >= NOW() - (%s * INTERVAL '1 second')
+                       ) AS live_focus_text,
+                       STRING_AGG(DISTINCT NULLIF(worktree, ''), ' ') AS worktree_text
+                FROM kanban_agent_status
+                WHERE (%s::bigint IS NULL OR agent_id = %s)
+                GROUP BY agent_id
+            ),
+            base AS (
+                SELECT a.id, a.owner, a.provider, a.session_id, a.display_name, a.created_at, a.model,
+                       COALESCE(rec.record_count, 0) AS record_count,
+                       rec.last_contribution_at,
+                       ARRAY(
+                           SELECT DISTINCT x FROM UNNEST(
+                               COALESCE(rec.rec_issue_ids, ARRAY[]::text[]) || COALESCE(st.status_issue_ids, ARRAY[]::text[])
+                           ) AS x
+                           WHERE x IS NOT NULL AND x <> ''
+                           ORDER BY x
+                       ) AS issue_ids,
+                       COALESCE(st.live_rank, 2) AS live_rank,
+                       GREATEST(a.created_at, rec.last_contribution_at, st.live_updated_at, st.last_status_at) AS last_activity_at,
+                       COALESCE(st.live_focus_text, '') AS live_focus_text,
+                       COALESCE(st.worktree_text, '') AS worktree_text
+                FROM kanban_agents a
+                LEFT JOIN rec ON rec.agent_id = a.id
+                LEFT JOIN st ON st.agent_id = a.id
+                WHERE (%s::bigint IS NULL OR a.id = %s)
+            )
+        """
+        cte_params = (
+            aid, aid,
+            ACTIVE_TTL_SECONDS, WORKING_TTL_SECONDS,
+            ACTIVE_TTL_SECONDS, ACTIVE_TTL_SECONDS,
+            aid, aid,
+            aid, aid,
+        )
+
+        search_clause = 'TRUE'
+        search_params: list = []
+        if q_pattern:
+            search_clause = """(
+                ('agent-' || id::text) ILIKE %s ESCAPE '\\'
+                OR display_name ILIKE %s ESCAPE '\\'
+                OR provider ILIKE %s ESCAPE '\\'
+                OR model ILIKE %s ESCAPE '\\'
+                OR owner ILIKE %s ESCAPE '\\'
+                OR session_id ILIKE %s ESCAPE '\\'
+                OR worktree_text ILIKE %s ESCAPE '\\'
+                OR live_focus_text ILIKE %s ESCAPE '\\'
+                OR ARRAY_TO_STRING(issue_ids, ' ') ILIKE %s ESCAPE '\\'
+            )"""
+            search_params = [q_pattern] * 9
+
+        status_clause = {
+            'online': 'live_rank < 2',
+            'working': 'live_rank = 0',
+            'resting': 'live_rank = 1',
+            'historical': 'live_rank = 2',
+        }.get(st_filter, 'TRUE')
+
         with self.repository.transaction(idx, read_only=True) as conn:
             self.repository.ensure_schema(conn)
             with conn.cursor() as cur:
-                cur.execute('''SELECT a.id,a.owner,a.provider,a.session_id,a.display_name,a.created_at,a.model,
-                    count(r.id),max(r.created_at),array_agg(DISTINCT r.item_id) FILTER(WHERE r.item_id IS NOT NULL)
-                    FROM kanban_agents a LEFT JOIN kanban_records r ON r.agent_id=a.id
-                    WHERE (%s::bigint IS NULL OR a.id=%s) AND a.id>%s
-                    GROUP BY a.id ORDER BY a.id LIMIT %s''', (aid, aid, cursor, limit + 1))
+                counts = None
+                if aid is None:
+                    cur.execute(
+                        f"""{cte_sql}
+                        SELECT COUNT(*)::int,
+                               COUNT(*) FILTER (WHERE live_rank < 2)::int,
+                               COUNT(*) FILTER (WHERE live_rank = 0)::int,
+                               COUNT(*) FILTER (WHERE live_rank = 1)::int,
+                               COUNT(*) FILTER (WHERE {status_clause})::int
+                        FROM base
+                        WHERE {search_clause}
+                        """,
+                        (*cte_params, *search_params),
+                    )
+                    cnt_row = cur.fetchone() or (0, 0, 0, 0, 0)
+                    counts = {
+                        'total': int(cnt_row[0] or 0),
+                        'online': int(cnt_row[1] or 0),
+                        'working': int(cnt_row[2] or 0),
+                        'resting': int(cnt_row[3] or 0),
+                        'matched': int(cnt_row[4] or 0),
+                    }
+
+                if legacy_after_id and aid is None and st_filter == 'all' and not q_pattern:
+                    cur.execute(
+                        f"""{cte_sql}
+                        SELECT id, owner, provider, session_id, display_name, created_at, model,
+                               record_count, last_contribution_at, issue_ids, last_activity_at
+                        FROM base
+                        WHERE id > %s
+                        ORDER BY id ASC
+                        LIMIT %s
+                        """,
+                        (*cte_params, legacy_after_id, limit + 1),
+                    )
+                else:
+                    cur.execute(
+                        f"""{cte_sql}
+                        SELECT id, owner, provider, session_id, display_name, created_at, model,
+                               record_count, last_contribution_at, issue_ids, last_activity_at
+                        FROM base
+                        WHERE {search_clause} AND {status_clause}
+                        ORDER BY live_rank ASC, last_activity_at DESC NULLS LAST, id DESC
+                        LIMIT %s OFFSET %s
+                        """,
+                        (*cte_params, *search_params, limit + 1, eff_offset),
+                    )
                 rows = cur.fetchall()
                 found_ids = [r[0] for r in rows[:limit]]
                 live_by_agent: dict[int, list[dict]] = {}
@@ -142,6 +298,7 @@ class PostgresActivity:
                     item.update(
                         record_count=row[7],
                         last_contribution_at=self.repository.format_time(row[8]) if row[8] else None,
+                        last_activity_at=self.repository.format_time(row[10]) if row[10] else None,
                         issue_ids=row[9] or [],
                         alive=bool(live_items),
                         role=live_items[0]['role'] if live_items else 'author',
@@ -159,7 +316,11 @@ class PostgresActivity:
                         FROM kanban_records r JOIN kanban_agents a ON a.id=r.agent_id WHERE r.agent_id=%s ORDER BY r.id DESC LIMIT 50''', (aid,))
                     agents[0]['records'] = [self.contributions._record(r) for r in cur.fetchall()]
                     return agents[0]
-                return {'agents': agents, 'next_after': agents[-1]['agent_id'] if len(rows) > limit else None}
+                if legacy_after_id and st_filter == 'all' and not q_pattern:
+                    next_after = agents[-1]['agent_id'] if len(rows) > limit else None
+                else:
+                    next_after = f'offset:{eff_offset + limit}' if len(rows) > limit else None
+                return {'agents': agents, 'next_after': next_after, 'counts': counts}
 
     def fetch_active_agents_by_item(
         self,

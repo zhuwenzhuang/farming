@@ -221,11 +221,22 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
 
     renderAgentsModal() {
       if (!this.agentsModalOpen) return '';
-      const { heading, body } = directoryContents({ agents: this.agents, selected: this.selectedAgent,
-        next: this.agentsNext, formatModel, renderBeeResourceBadges });
-      const records = (this.selectedAgent?.records || []).map(record => this.renderRecord(record)).join('');
-      return `<div class="kb-modal-backdrop"><div class="kb-modal kb-agent-dialog" role="dialog" aria-label="Agent 贡献">
-        <div class="kb-modal-head">${heading}</div>${body}${records}</div></div>`;
+      const { heading, toolbar, body } = directoryContents({
+        agents: this.agents,
+        selected: this.selectedAgent,
+        next: this.agentsNext,
+        counts: this.agentsCounts || null,
+        filter: this.agentsFilter || 'all',
+        query: this.agentsQuery || '',
+        loading: Boolean(this.agentsLoading),
+        formatModel,
+        renderBeeResourceBadges,
+      });
+      const records = this.selectedAgent && (this.selectedAgent.records || []).length
+        ? `<div class="kb-agent-records">${this.selectedAgent.records.map(record => this.renderRecord(record, { showItem: true })).join('')}</div>`
+        : '';
+      return `<div class="kb-modal-backdrop" data-agents-bg><div class="kb-modal kb-agent-dialog" role="dialog" aria-modal="true" aria-label="Agent 目录与贡献">
+        <div class="kb-modal-head">${heading}</div>${toolbar}<div class="kb-agent-scroll">${body}${records}</div></div></div>`;
     }
 
     get selectedGuideSlug() {
@@ -408,20 +419,10 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
     }
 
     bindAgentDirectory(q, qa) {
-      const loadAgents = async (after) => {
-        try {
-          const data = await kbApi('/agents' + (after ? '?after=' + encodeURIComponent(after) : ''));
-          this.agents = after ? [...(this.agents || []), ...data.agents] : data.agents;
-          this.agentsNext = data.next_after;
-          this.selectedAgent = null;
-          this.agentsModalOpen = true;
-          this.render();
-        } catch (err) { this.error = err.message; this.render(); }
-      };
-      qa('[data-open-agents]').forEach(b => { b.onclick = () => loadAgents(); });
-      qa('[data-more-agents]').forEach(b => { b.onclick = () => loadAgents(b.dataset.moreAgents); });
-      qa('[data-close-agents]').forEach(b => { b.onclick = () => {
+      const closeAgents = () => {
+        clearTimeout(this._agentsSearchTimer);
         this.agentsModalOpen = false;
+        this.agentsLoading = false;
         try {
           const u = new URL(globalThis.location.href);
           if (u.searchParams.has('agent')) {
@@ -430,17 +431,150 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
           }
         } catch {}
         this.render();
-      }; });
+      };
+      this._closeAgentsModal = closeAgents;
+
+      const loadAgents = async (opts = {}) => {
+        const after = typeof opts === 'string' ? opts : (opts.after || '');
+        const nextFilter = (typeof opts === 'object' && opts.filter !== undefined)
+          ? (opts.filter === 'online' ? 'online' : 'all')
+          : (this.agentsFilter || 'all');
+        const nextQuery = (typeof opts === 'object' && opts.query !== undefined)
+          ? String(opts.query || '')
+          : (this.agentsQuery || '');
+        const keepSearchFocus = Boolean(typeof opts === 'object' && opts.keepSearchFocus);
+        const searchEl = q('[data-agents-search]');
+        const selStart = keepSearchFocus && searchEl ? searchEl.selectionStart : null;
+        const selEnd = keepSearchFocus && searchEl ? searchEl.selectionEnd : null;
+        const prevScrollTop = after ? (q('.kb-agent-scroll')?.scrollTop || 0) : 0;
+
+        this.agentsFilter = nextFilter;
+        this.agentsQuery = nextQuery;
+        this.selectedAgent = null;
+        this.agentsModalOpen = true;
+        this.agentsLoading = true;
+        const reqSeq = (this._agentsReqSeq = (this._agentsReqSeq || 0) + 1);
+        if (!after && !keepSearchFocus) this.render();
+
+        try {
+          const params = new URLSearchParams();
+          params.set('limit', '50');
+          if (after) params.set('after', after);
+          if (nextFilter === 'online') params.set('status', 'online');
+          if (nextQuery.trim()) params.set('q', nextQuery.trim());
+          const data = await kbApi('/agents?' + params.toString());
+          if (this._agentsReqSeq !== reqSeq) return;
+          this.agents = after ? [...(this.agents || []), ...(data.agents || [])] : (data.agents || []);
+          this.agentsNext = data.next_after || null;
+          this.agentsCounts = data.counts || null;
+          this.agentsLoading = false;
+          this.render();
+          if (prevScrollTop) {
+            const sc = this.shadowRoot?.querySelector('.kb-agent-scroll');
+            if (sc) sc.scrollTop = prevScrollTop;
+          }
+          if (keepSearchFocus) {
+            const nextInp = this.shadowRoot?.querySelector('[data-agents-search]');
+            if (nextInp) {
+              nextInp.focus();
+              if (selStart !== null && selEnd !== null) {
+                try { nextInp.setSelectionRange(selStart, selEnd); } catch {}
+              }
+            }
+          }
+        } catch (err) {
+          if (this._agentsReqSeq !== reqSeq) return;
+          this.agentsLoading = false;
+          this.error = err.message;
+          this.render();
+        }
+      };
+
+      const openAgentProfile = async (agentId) => {
+        if (!agentId) return;
+        this.agentsLoading = true;
+        try {
+          this.selectedAgent = await kbApi('/agents/' + encodeURIComponent(agentId));
+          this.agentsModalOpen = true;
+          this.agentsLoading = false;
+          this.render();
+          const sc = this.shadowRoot?.querySelector('.kb-agent-scroll');
+          if (sc) sc.scrollTop = 0;
+        } catch (err) {
+          this.agentsLoading = false;
+          this.error = err.message;
+          this.render();
+        }
+      };
+
+      qa('[data-open-agents]').forEach(b => {
+        b.onclick = () => {
+          const mode = b.dataset.openAgents === 'online' ? 'online' : 'all';
+          loadAgents({ filter: mode, query: '' });
+        };
+      });
+      qa('[data-back-agents]').forEach(b => {
+        b.onclick = () => {
+          if (Array.isArray(this.agents) && this.agents.length) {
+            this.selectedAgent = null;
+            this.render();
+          } else {
+            loadAgents({ filter: this.agentsFilter || 'all', query: this.agentsQuery || '' });
+          }
+        };
+      });
+      qa('[data-refresh-agents]').forEach(b => {
+        b.onclick = () => loadAgents({ filter: this.agentsFilter || 'all', query: this.agentsQuery || '' });
+      });
+      qa('[data-agents-filter]').forEach(b => {
+        b.onclick = () => loadAgents({ filter: b.dataset.agentsFilter || 'all', query: this.agentsQuery || '' });
+      });
+      qa('[data-clear-agents-search]').forEach(b => {
+        b.onclick = () => loadAgents({ filter: this.agentsFilter || 'all', query: '', keepSearchFocus: true });
+      });
+      const searchInput = q('[data-agents-search]');
+      if (searchInput) {
+        searchInput.oninput = () => {
+          this.agentsQuery = searchInput.value;
+          clearTimeout(this._agentsSearchTimer);
+          this._agentsSearchTimer = setTimeout(() => {
+            loadAgents({ filter: this.agentsFilter || 'all', query: this.agentsQuery, keepSearchFocus: true });
+          }, 180);
+        };
+        searchInput.onkeydown = e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            clearTimeout(this._agentsSearchTimer);
+            loadAgents({ filter: this.agentsFilter || 'all', query: searchInput.value, keepSearchFocus: true });
+          }
+        };
+      }
+      qa('[data-more-agents]').forEach(b => { b.onclick = () => loadAgents({ after: b.dataset.moreAgents }); });
+      qa('[data-close-agents]').forEach(b => { b.onclick = closeAgents; });
+      const bg = q('[data-agents-bg]');
+      if (bg) {
+        bg.onclick = e => { if (e.target === bg) closeAgents(); };
+      }
       qa('[data-nav-href]').forEach(b => { b.onclick = e => {
         e.preventDefault();
         e.stopPropagation();
         const target = b.dataset.navHref;
         if (target) globalThis.location.href = target;
       }; });
-      qa('[data-agent-id]').forEach(b => { b.onclick = async () => {
-        try { this.selectedAgent = await kbApi('/agents/' + encodeURIComponent(b.dataset.agentId)); this.agentsModalOpen = true; this.render(); }
-        catch (err) { this.error = err.message; this.render(); }
-      }; });
+      qa('[data-agent-id]').forEach(b => {
+        b.onclick = e => {
+          if (e.target instanceof Element && e.target !== b && e.target.closest('a, button')) return;
+          openAgentProfile(b.dataset.agentId);
+        };
+        if (b.tagName !== 'BUTTON') {
+          b.onkeydown = e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openAgentProfile(b.dataset.agentId);
+            }
+          };
+        }
+      });
       qa('[data-more-records]').forEach(b => { b.onclick = async () => {
         try {
           const data = await kbApi('/items/' + encodeURIComponent(this.activeItemId) + '/records?after=' + encodeURIComponent(b.dataset.moreRecords));
@@ -661,6 +795,7 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
           const id = el.getAttribute('data-open-item') || el.getAttribute('data-jump-item');
           if (!id) return;
           if (this.replay?.active) {
+            this.agentsModalOpen = false;
             this._openReplayDetail(id);
             return;
           }
@@ -1770,8 +1905,11 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
       </div>`;
     }
 
-    renderRecord(r) {
-      return `<div class="kb-comment-card" id="${esc(r.record_id)}"><div class="kb-comment-meta"><span><strong>${esc(r.record_id)}</strong> · <button class="kb-agent-link" data-agent-id="${esc(r.agent_id)}">${esc(r.agent_id)}${r.display_name ? ' · ' + esc(r.display_name) : ''}</button></span><span>${esc(fmtShortTime(r.created_at))}</span></div>${r.references?.length ? `<div class="kb-contribution-meta">引用 ${r.references.map(esc).join('、')}</div>` : ''}<div class="kb-md">${renderMarkdown(r.body_md)}</div></div>`;
+    renderRecord(r, opts = {}) {
+      const itemTag = opts.showItem && r.item_id
+        ? `<a class="kb-agent-issue-pill" href="?id=${encodeURIComponent(r.item_id)}" data-open-item="${esc(r.item_id)}">${esc(r.item_id)}</a> `
+        : '';
+      return `<div class="kb-comment-card" id="${esc(r.record_id)}"><div class="kb-comment-meta"><span>${itemTag}<strong>${esc(r.record_id)}</strong>${opts.showItem ? '' : ` · <button class="kb-agent-link" data-agent-id="${esc(r.agent_id)}">${esc(r.agent_id)}${r.display_name ? ' · ' + esc(r.display_name) : ''}</button>`}</span><span>${esc(fmtShortTime(r.created_at))}</span></div>${r.references?.length ? `<div class="kb-contribution-meta">引用 ${r.references.map(esc).join('、')}</div>` : ''}<div class="kb-md">${renderMarkdown(r.body_md)}</div></div>`;
     }
 
     async loadGuidePage() {

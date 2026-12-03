@@ -29,11 +29,18 @@ export const kanbanRecords = z.object({ records: z.array(kanbanRecord), next_aft
 export const kanbanViewer = z.object({ assignee: z.string().min(1), read_only: z.boolean() })
 export type KanbanViewer = z.output<typeof kanbanViewer>
 
+export interface KanbanAgentDirectoryQuery {
+  after?: string
+  status?: 'all' | 'online' | 'working' | 'resting' | 'historical'
+  q?: string
+  limit?: number
+}
+
 export interface KanbanDataAdapter {
   columns(signal: AbortSignal): Promise<KanbanColumn[]>
   item(id: string, signal: AbortSignal): Promise<KanbanDetail>
   replay?(signal: AbortSignal): Promise<KanbanReplay>
-  agents?(signal: AbortSignal, after?: string): Promise<z.output<typeof agentDirectory>>
+  agents?(signal: AbortSignal, afterOrQuery?: string | KanbanAgentDirectoryQuery): Promise<z.output<typeof agentDirectory>>
   agent?(id: string, signal: AbortSignal): Promise<z.output<typeof directoryAgent>>
   saveDocument?(item: KanbanDetail, type: DocumentKind, body: string): Promise<KanbanDetail>
   create?(item: KanbanDetail): Promise<void>
@@ -98,8 +105,18 @@ export function kanbanHttpAdapter(path: string, { readOnly = false }: { readOnly
   }
   return {
     ...(base === appPath('/api/kanban') && {
-      async agents(signal: AbortSignal, after?: string) {
-        return agentDirectory.parse(await read('/agents' + (after ? '?' + new URLSearchParams({ after }) : ''), signal))
+      async agents(signal: AbortSignal, afterOrQuery?: string | { after?: string; status?: string; q?: string; limit?: number }) {
+        const params = new URLSearchParams()
+        if (typeof afterOrQuery === 'string') {
+          if (afterOrQuery) params.set('after', afterOrQuery)
+        } else if (afterOrQuery) {
+          if (afterOrQuery.after) params.set('after', afterOrQuery.after)
+          if (afterOrQuery.status && afterOrQuery.status !== 'all') params.set('status', afterOrQuery.status)
+          if (afterOrQuery.q) params.set('q', afterOrQuery.q)
+          if (afterOrQuery.limit) params.set('limit', String(afterOrQuery.limit))
+        }
+        const qs = params.toString()
+        return agentDirectory.parse(await read('/agents' + (qs ? '?' + qs : ''), signal))
       },
       async agent(id: string, signal: AbortSignal) {
         const result = directoryAgent.parse(await read('/agents?' + new URLSearchParams({ id }), signal))

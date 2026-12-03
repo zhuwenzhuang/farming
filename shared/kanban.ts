@@ -128,10 +128,37 @@ export const kanbanReplay = z.object({
 })
 export type KanbanReplay = z.output<typeof kanbanReplay>
 
+export const directoryActiveIssue = z.object({
+  issue_id: z.string(),
+  role: optionalText,
+  mode: optionalText,
+  focus: optionalText,
+  worktree: optionalText,
+  updated_at: optionalText,
+})
+export const directoryAgentCounts = z.object({
+  total: z.number().int().nonnegative(),
+  online: z.number().int().nonnegative(),
+  working: z.number().int().nonnegative(),
+  resting: z.number().int().nonnegative(),
+  matched: z.number().int().nonnegative(),
+})
 export const directoryAgent = agent.extend({
+  owner: optionalText,
   alive: z.boolean(), issue_ids: z.array(z.string()), record_count: z.number().int().nonnegative(),
   last_contribution_at: optionalText,
+  last_activity_at: optionalText,
+  active_issues: z.array(directoryActiveIssue).optional(),
+  active_resources: z.array(z.object({
+    resource_type: z.string(), resource_id: z.string(), purpose: optionalText,
+    machine_count: z.number().nullish(),
+  })).optional(),
   records: z.array(z.object({ record_id: z.string(), item_id: z.string(), body_md: z.string(), created_at: optionalText })).optional(),
 })
-export const agentDirectory = z.object({ agents: z.array(directoryAgent), next_after: optionalText })
+export const agentDirectory = z.object({
+  agents: z.array(directoryAgent),
+  next_after: optionalText,
+  counts: directoryAgentCounts.optional(),
+})
 export type DirectoryAgent = z.output<typeof directoryAgent>
+export type DirectoryAgentCounts = z.output<typeof directoryAgentCounts>
