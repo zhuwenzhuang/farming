@@ -1907,8 +1907,9 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
     }
 
     renderRecord(r, opts = {}) {
-      const itemTag = opts.showItem && r.item_id
-        ? `<a class="kb-agent-issue-pill" href="?id=${encodeURIComponent(r.item_id)}" data-open-item="${esc(r.item_id)}">${esc(r.item_id)}</a> `
+      const recItemId = r.item_id || r.issue_id || '';
+      const itemTag = opts.showItem && recItemId
+        ? `<a class="kb-agent-issue-pill" href="?id=${encodeURIComponent(recItemId)}" data-open-item="${esc(recItemId)}">${esc(recItemId)}</a> `
         : '';
       return `<div class="kb-comment-card" id="${esc(r.record_id)}"><div class="kb-comment-meta"><span>${itemTag}<strong>${esc(r.record_id)}</strong>${opts.showItem ? '' : ` · <button class="kb-agent-link" data-agent-id="${esc(r.agent_id)}">${esc(r.agent_id)}${r.display_name ? ' · ' + esc(r.display_name) : ''}</button>`}</span><span>${esc(fmtShortTime(r.created_at))}</span></div>${r.references?.length ? `<div class="kb-contribution-meta">引用 ${r.references.map(esc).join('、')}</div>` : ''}<div class="kb-md">${renderMarkdown(r.body_md)}</div></div>`;
     }
