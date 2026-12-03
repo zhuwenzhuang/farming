@@ -252,6 +252,6 @@ def finish_replay_events(events, is_review_verdict):
         'doc': sum(1 for e in events if e['kind'] == 'doc'),
         'resource': sum(1 for e in events if e['kind'] == 'resource' and (e.get('resource') or {}).get('action') == 'acquired'),
         'to_review': sum(1 for e in events if e['kind'] == 'moved' and e.get('to_column') == 'review'),
-        'resolved': sum(1 for e in events if e['kind'] == 'moved' and e.get('to_column') == 'done' and (e.get('patch') or {}).get('outcome', {}).get('to') == 'resolved'),
-        'stopped': sum(1 for e in events if e['kind'] == 'moved' and e.get('to_column') == 'done' and (e.get('patch') or {}).get('outcome', {}).get('to') in ('invalid', 'duplicate', 'parked')),
+        'resolved': sum(1 for e in events if e['kind'] == 'moved' and e.get('to_column') == 'done' and ((e.get('patch') or {}).get('outcome', {}).get('to') or 'resolved') == 'resolved'),
+        'stopped': sum(1 for e in events if e['kind'] == 'moved' and e.get('to_column') == 'done' and ((e.get('patch') or {}).get('outcome', {}).get('to') or 'resolved') != 'resolved'),
     }

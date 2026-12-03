@@ -89,6 +89,7 @@ export function replayPipeCard(it, {minimal = false, focusedId, hit, effort, for
   const refinePips = substeps?.steps?.length ? `<span class="kb-pc-rpips" title="${esc(substeps.label)}">${substeps.steps.map(s =>
     `<span class="kb-rpip is-${esc(s.status || 'pending')}" title="${esc(s.label)}"></span>`).join('')}</span>` : '';
   const isResolvedDone = it.column === 'done' && (it.outcome === 'resolved' || !it.outcome);
+  const showScore = score != null && !(it.column === 'done' && !isResolvedDone);
   const outPill = (it.column === 'done' && it.outcome_label)
     ? `<span class="kb-pc-out is-${esc(it.outcome || 'resolved')}">${isResolvedDone ? `<span class="kb-out-honey">${honeyPotSvg(11)}</span>` : ''}${esc(it.outcome_label)}</span>`
     : '';
@@ -101,10 +102,10 @@ export function replayPipeCard(it, {minimal = false, focusedId, hit, effort, for
     : '';
 
   const cls = `kb-card kb-pipe-card kb-val-${esc(prio)}${it.archived ? ' is-archived-card' : ''}${bees.some(b => b.mode === 'working') ? ' has-working-bee' : ''}${primaryHuman ? ' has-human-actor' : ''}${hitCls}${isFocused ? ' kb-replay-focus' : ''}`;
-  return `<a class="${cls}" href="${esc(location.pathname)}?id=${encodeURIComponent(it.id)}" data-open-item="${esc(it.id)}" aria-label="${esc(it.id + ' · ' + it.title)}" title="${esc(`${zh ? '点击暂停回放并查看' : 'Pause and open'} ${it.id}\n${it.id} (${score ?? '-'}${zh ? '分' : ' points'}) · ${it.title}${it.impact_metric ? '\n' + it.impact_metric : ''}`)}">
+  return `<a class="${cls}" href="${esc(location.pathname)}?id=${encodeURIComponent(it.id)}" data-open-item="${esc(it.id)}" aria-label="${esc(it.id + ' · ' + it.title)}" title="${esc(`${zh ? '点击暂停回放并查看' : 'Pause and open'} ${it.id}\n${it.id}${showScore ? ` (${score}${zh ? '分' : ' points'})` : ''} · ${it.title}${it.impact_metric ? '\n' + it.impact_metric : ''}`)}">
     <div class="kb-pc-head">
       <span class="kb-pc-id" title="${esc(it.id)}">${esc(it.id)}</span>
-      ${score != null ? `<span class="kb-pc-score kb-prio-${esc(prio)}">${score}</span>` : ''}
+      ${showScore ? `<span class="kb-pc-score kb-prio-${esc(prio)}">${score}</span>` : ''}
       ${outPill}
       ${(!outPill && it._replayRewinds) ? `<span class="kb-ft-rewind" title="${zh ? '回退返工' : 'Rewinds'} ${Number(it._replayRewinds)}">↺${it._replayRewinds}</span>` : ''}
       ${(!outPill && dwellTxt) ? `<span class="kb-pc-dwell">${esc(dwellTxt)}</span>` : ''}
@@ -125,9 +126,11 @@ export function replayFlowBoard(snap, {stations, rp, renderCard, renderCompanion
     (buckets[it._replayStation] || buckets.backlog).push(it);
   }
   for (const key of Object.keys(buckets)) {
+    const doneOutcomeRank = it => (key === 'done' && it.outcome && it.outcome !== 'resolved') ? 1 : 0;
     buckets[key].sort((a, b) =>
       ((a.id === focusedId ? -1 : 0) - (b.id === focusedId ? -1 : 0))
       || (a._replayFloatRank - b._replayFloatRank)
+      || (doneOutcomeRank(a) - doneOutcomeRank(b))
       || (Boolean(a.is_blocked) - Boolean(b.is_blocked))
       || ((Number(b.value_score) || 0) - (Number(a.value_score) || 0))
       || String(a.id).localeCompare(String(b.id))
@@ -179,11 +182,12 @@ export function replayFlowBoard(snap, {stations, rp, renderCard, renderCompanion
     } else if (st.key === 'done' && snap.counters) {
       const resN = snap.counters.resolved || 0;
       const stopN = snap.counters.stopped || 0;
-      metaHtml = `<div class="kb-st-meta"><span class="kb-fd-pass is-honey-pass ${resN ? '' : 'is-zero'}${d.resolved ? ' is-pop' : ''}">${honeyPotSvg(11)}${resN}${d.resolved ? `<em class="kb-bump-delta is-tiny">+${d.resolved}</em>` : ''}</span>${stopN ? `<span class="kb-fd-stop">×${stopN}</span>` : ''}${snap.counters.deliveredScore ? `<span class="kb-st-val">+${snap.counters.deliveredScore}分</span>` : ''}</div>`;
+      metaHtml = `<div class="kb-st-meta"><span class="kb-fd-pass is-honey-pass ${resN ? '' : 'is-zero'}${d.resolved ? ' is-pop' : ''}" title="${zh ? '本窗口新增已解决产出' : 'Resolved in window'}">${honeyPotSvg(11)}${resN}${d.resolved ? `<em class="kb-bump-delta is-tiny">+${d.resolved}</em>` : ''}</span>${stopN ? `<span class="kb-fd-stop" title="${zh ? '本窗口新增止损（不成立 / 重复 / 暂缓）' : 'Stopped in window'}">×${stopN}</span>` : ''}</div>`;
     }
 
     const activeCnt = list.filter(it => it.id === focusedId || it._replayTouched || it._replayFloatRank <= 1).length;
-    const wipLabel = (rp.activeOnly && st.key === 'backlog' && activeCnt < list.length && (list.length - activeCnt) > 4)
+    const isExpandedIdle = Boolean(rp.expandedIdleCols && rp.expandedIdleCols.has(st.key));
+    const wipLabel = (rp.activeOnly && st.key === 'backlog' && !isExpandedIdle && activeCnt < list.length && (list.length - activeCnt) > 4)
       ? `${activeCnt}/${list.length}`
       : String(list.length);
 

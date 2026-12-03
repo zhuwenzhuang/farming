@@ -144,9 +144,11 @@ export function createReplayView(kbApi, {
         (columns[it.column] || columns.backlog).push(it);
       }
       for (const key of Object.keys(columns)) {
+        const doneOutcomeRank = it => (key === 'done' && it.outcome && it.outcome !== 'resolved') ? 1 : 0;
         columns[key].sort((a, b) =>
           ((a.id === focusedId ? -1 : 0) - (b.id === focusedId ? -1 : 0))
           || (a._replayFloatRank - b._replayFloatRank)
+          || (doneOutcomeRank(a) - doneOutcomeRank(b))
           || (Boolean(a.is_blocked) - Boolean(b.is_blocked))
           || ((Number(b.value_score) || 0) - (Number(a.value_score) || 0))
           || String(a.id).localeCompare(String(b.id))
@@ -177,7 +179,8 @@ export function createReplayView(kbApi, {
       const colsHtml = boardColumns.map(col => {
         const list = columns[col.key] || [];
         const activeCnt = list.filter(it => it.id === focusedId || it._replayTouched || it._replayFloatRank <= 1).length;
-        const cntHint = (rp.activeOnly && col.key !== 'done' && activeCnt < list.length && (list.length - activeCnt) > 4)
+        const isExpandedIdle = Boolean(rp.expandedIdleCols && rp.expandedIdleCols.has(col.key));
+        const cntHint = (rp.activeOnly && col.key !== 'done' && !isExpandedIdle && activeCnt < list.length && (list.length - activeCnt) > 4)
           ? `${activeCnt}/${list.length}`
           : String(list.length);
         return `
@@ -471,7 +474,7 @@ export function createReplayView(kbApi, {
       const agentLatest = new Map();
       const itemStates = new Map();
 
-      const initItemState = (it, atMs) => {
+      const initItemState = (it, atMs, {known = false} = {}) => {
         const doneStages = new Set();
         const idx = stageOrder.indexOf(it.stage);
         if (it.column === 'review' || (it.column === 'done' && it.outcome === 'resolved')) {
@@ -484,6 +487,8 @@ export function createReplayView(kbApi, {
           stageRewinds: new Map(),
           stageEnteredMs: atMs,
           columnEnteredMs: atMs,
+          stageEnteredKnown: known,
+          columnEnteredKnown: known,
           rewinds: 0,
           refineSteps: {},
         };
@@ -584,7 +589,7 @@ export function createReplayView(kbApi, {
       const counters = {
         created: 0, moved: 0, stage: 0, review: 0, instruction: 0, human: 0,
         evidence: 0, locked: 0, cr: 0, doc: 0, resource: 0,
-        to_review: 0, resolved: 0, stopped: 0, deliveredScore: 0,
+        to_review: 0, resolved: 0, stopped: 0,
       };
       const stageStats = Object.fromEntries(
         stageOrder.map(k => [k, {passed: 0, stopped: 0, dwellSamples: []}])
@@ -610,7 +615,7 @@ export function createReplayView(kbApi, {
         if (it) {
           it._replayLastTouchMs = evMs;
           if (!itemStates.has(it.id)) {
-            itemStates.set(it.id, initItemState(it, evMs));
+            itemStates.set(it.id, initItemState(it, evMs, {known: true}));
           }
           const stState = itemStates.get(it.id);
           const wm = ensureWindowMeta(it.id, ev.kind === 'created' ? (ev.item_snapshot?.links || []) : []);
@@ -634,15 +639,15 @@ export function createReplayView(kbApi, {
           const nextStage = it.stage || '';
           if (prevCol && prevCol !== nextCol) {
             if (prevCol === 'doing' && prevStage && stageStats[prevStage]) {
-              const dwell = Math.max(0, evMs - stState.stageEnteredMs);
+              const dwell = stState.stageEnteredKnown ? Math.max(0, evMs - stState.stageEnteredMs) : null;
               if (nextCol === 'review' || (nextCol === 'done' && it.outcome === 'resolved')) {
                 stageStats[prevStage].passed += 1;
-                stageStats[prevStage].dwellSamples.push(dwell);
+                if (dwell !== null) stageStats[prevStage].dwellSamples.push(dwell);
                 stState.doneStages.add(prevStage);
                 if (isRecent) justDoneByItem.set(it.id, prevStage);
               } else if (nextCol === 'done' || nextCol === 'backlog') {
                 stageStats[prevStage].stopped += 1;
-                stageStats[prevStage].dwellSamples.push(dwell);
+                if (dwell !== null) stageStats[prevStage].dwellSamples.push(dwell);
                 if (nextCol === 'backlog') stState.rewinds += 1;
               }
             }
@@ -651,20 +656,22 @@ export function createReplayView(kbApi, {
             }
             if (nextCol === 'doing') {
               stState.stageEnteredMs = evMs;
+              stState.stageEnteredKnown = true;
             }
             stState.columnEnteredMs = evMs;
+            stState.columnEnteredKnown = true;
           } else if (prevStage !== nextStage && nextStage) {
             const prevIdx = stageOrder.indexOf(prevStage);
             const nextIdx = stageOrder.indexOf(nextStage);
             if (prevStage && stageStats[prevStage]) {
-              const dwell = Math.max(0, evMs - stState.stageEnteredMs);
+              const dwell = stState.stageEnteredKnown ? Math.max(0, evMs - stState.stageEnteredMs) : null;
               if (nextIdx > prevIdx) {
                 for (let j = Math.max(0, prevIdx); j < nextIdx; j += 1) {
                   const dk = stageOrder[j];
                   stState.doneStages.add(dk);
                   stageStats[dk].passed += 1;
                 }
-                stageStats[prevStage].dwellSamples.push(dwell);
+                if (dwell !== null) stageStats[prevStage].dwellSamples.push(dwell);
                 if (isRecent) justDoneByItem.set(it.id, prevStage);
               } else if (nextIdx >= 0 && prevIdx >= 0 && nextIdx < prevIdx) {
                 stState.rewinds += 1;
@@ -672,6 +679,7 @@ export function createReplayView(kbApi, {
               }
             }
             stState.stageEnteredMs = evMs;
+            stState.stageEnteredKnown = true;
           }
 
           if (ev.refine_patch && typeof ev.refine_patch === 'object') {
@@ -699,13 +707,11 @@ export function createReplayView(kbApi, {
         }
         if (ev.kind === 'moved' && ev.to_column === 'review') {
           counters.to_review += 1;
-          counters.deliveredScore += Math.max(0, Number(it?.value_score) || 0);
         }
         if (ev.kind === 'moved' && ev.to_column === 'done') {
-          const out = it?.outcome || ev.patch?.outcome?.to || '';
-          if (out === 'resolved' || !out) {
+          const out = ev.patch?.outcome?.to || it?.outcome || 'resolved';
+          if (out === 'resolved') {
             counters.resolved += 1;
-            counters.deliveredScore += Math.max(0, Number(it?.value_score) || 0);
           } else {
             counters.stopped += 1;
           }
@@ -916,7 +922,10 @@ export function createReplayView(kbApi, {
         it._replayHumans = humans;
 
         it._replayResources = leasesForItem;
-        it._replayDwellMs = Math.max(0, clockMs - (it.column === 'doing' ? stState.stageEnteredMs : stState.columnEnteredMs));
+        const dwellKnown = it.column === 'doing' ? stState.stageEnteredKnown : stState.columnEnteredKnown;
+        it._replayDwellMs = dwellKnown
+          ? Math.max(0, clockMs - (it.column === 'doing' ? stState.stageEnteredMs : stState.columnEnteredMs))
+          : 0;
         it._replayRewinds = stState.rewinds;
         it._replayTouched = touchedIds.has(it.id);
         it._replayStation = this._replayItemStation(it);
@@ -947,7 +956,9 @@ export function createReplayView(kbApi, {
         if (it.column === 'doing' && stageOrder.length) {
           const stKey = stageOrder.includes(it.stage) ? it.stage : firstStage;
           stageWip[stKey] += 1;
-          stageActiveDwell[stKey].push(Math.max(0, clockMs - stState.stageEnteredMs));
+          if (stState.stageEnteredKnown) {
+            stageActiveDwell[stKey].push(Math.max(0, clockMs - stState.stageEnteredMs));
+          }
         }
 
         const hasWorkingBee = bees.some(b => b.mode === 'working');
@@ -1150,7 +1161,13 @@ export function createReplayView(kbApi, {
         const bumpCls = delta ? ` is-bump is-bump-${tone}` : '';
         return `<span class="kb-rc-quiet${bumpCls}" data-stat-key="${esc(key)}">${iconHtml}${esc(label)} <strong class="kb-rc-num">${curVal}</strong>${totVal ? `<span class="kb-rs-tot">/${totVal}</span>` : ''}${delta ? `<em class="kb-bump-delta">+${delta}</em>` : ''}</span>`;
       };
-      const visTotal = this._replayVisibleIndices().length;
+      const visIndices = this._replayVisibleIndices();
+      const visTotal = visIndices.length;
+      const visPos = rp.milestonesOnly ? visIndices.filter(idx => idx < rp.frame).length : rp.frame;
+      const stepLabel = rp.milestonesOnly ? `${visPos}/${visTotal}` : `${rp.frame}/${events.length}`;
+      const stepTitle = rp.milestonesOnly
+        ? `关键节点 ${visPos}/${visTotal}（全部事件 ${rp.frame}/${events.length}）`
+        : `全部 ${events.length} 条事件`;
       const activeBees = snap?.activeBeeCount || 0;
       const beeDelta = d.bees || 0;
       const humanStatHtml = (c.human || stats.human)
@@ -1177,7 +1194,7 @@ export function createReplayView(kbApi, {
             <span class="kb-replay-clock">${esc(clockText)}</span>
             ${rp.skipNote
               ? `<span class="kb-warp-pill">${esc(rp.skipNote)}</span>`
-              : `<span class="kb-replay-step" title="${rp.milestonesOnly ? `已筛选 ${visTotal} 条关键节点 / 共 ${events.length} 条事件` : `全部 ${events.length} 条事件`}">${rp.frame}/${events.length}</span>`}
+              : `<span class="kb-replay-step" title="${esc(stepTitle)}">${stepLabel}</span>`}
           </div>
         </div>
         <div class="kb-deck-sub">
