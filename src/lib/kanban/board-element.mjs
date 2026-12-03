@@ -563,7 +563,8 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
       }; });
       qa('[data-agent-id]').forEach(b => {
         b.onclick = e => {
-          if (e.target instanceof Element && e.target !== b && e.target.closest('a, button')) return;
+          const inner = e.target instanceof Element ? e.target.closest('a, button') : null;
+          if (inner && inner !== b) return;
           openAgentProfile(b.dataset.agentId);
         };
         if (b.tagName !== 'BUTTON') {
