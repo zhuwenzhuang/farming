@@ -163,7 +163,7 @@ async function smokeClaudeAcp(options: SmokeOptions): Promise<void> {
     if (response.result?.agentCapabilities?.sessionCapabilities?.fork == null) {
       throw new Error('Claude ACP initialize omitted session/fork');
     }
-    if (response.result?.agentInfo?.version !== '0.113.0') {
+    if (response.result?.agentInfo?.version !== '0.114.0') {
       throw new Error(`Claude ACP selected unexpected version: ${response.result?.agentInfo?.version}`);
     }
     if (response.result?._meta?.steering?.supported !== true) {
@@ -193,7 +193,10 @@ async function smokeClaudeAcp(options: SmokeOptions): Promise<void> {
     if (fs.readFileSync(transcriptPath(siblingSessionId), 'utf8') !== siblingBefore) {
       throw new Error('Claude ACP cleanup changed an unrelated transcript');
     }
-    const missing = await request('session/delete', { sessionId: cleanupSessionId });
+    // The SDK remembers recent deletions so it can finish removing child transcripts.
+    const repeated = await request('session/delete', { sessionId: cleanupSessionId });
+    if (repeated.error) throw new Error('Claude ACP could not finish a previously observed deletion');
+    const missing = await request('session/delete', { sessionId: randomUUID() });
     if (!missing.error) {
       throw new Error('Claude ACP cleanup hid an SDK deletion failure');
     }

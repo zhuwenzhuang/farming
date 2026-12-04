@@ -139,8 +139,8 @@ if [ ! -x "${RIPGREP_BIN}" ] || ! "${RIPGREP_BIN}" --version | grep -q '^ripgrep
   echo "npm package omitted or corrupted Farming managed ripgrep: ${RIPGREP_BIN}" >&2
   exit 1
 fi
-CODEX_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/codex-acp-2.12.1.mjs"
-CLAUDE_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/claude-agent-acp-0.113.0.mjs"
+CODEX_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/codex-acp-2.13.0.mjs"
+CLAUDE_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/claude-agent-acp-0.114.0.mjs"
 PI_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/pi-acp-0.0.35.mjs"
 for packaged_ui_file in \
   frontend/agent-state-bridge.js \
@@ -291,8 +291,8 @@ const path = require('path');
 
 const [packageRoot, codexVendorEntry, claudeVendorEntry, piVendorEntry] = process.argv.slice(2);
 const sha256 = filePath => crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-const expectedCodexVendor = '0449c43f5f51dadebe327b661703e7feb43cfa08a66c5b9073d5f5a0590a1270';
-const expectedClaudeVendor = 'afaab66cb0f6e9a08fe0c94d5acd039211cb9d0de98905198d64222b71b5b084';
+const expectedCodexVendor = '653e43f0c85c66fa57d82c3f8fb2298d847d3d74d08648b2c9c5c96d02cd8235';
+const expectedClaudeVendor = 'e26a3074fa37be8d0b3378f740beeeb7f29d504f81855599a99c29e6c737f1b0';
 const expectedPiVendor = 'aafdd1ef08a66ec034ea58a8c2a7a34b66fe810b4d5bd8606da839010581e6cd';
 if (sha256(codexVendorEntry) !== expectedCodexVendor) {
   throw new Error('Packed Codex ACP runtime failed its SHA-256 verification');

@@ -29,11 +29,11 @@ export function integrateCodexPeerMessages(source: string): string {
             receipt => promptEventHandler.handleNotification(receipt));
           await promptEventHandler.handleNotification(event);`);
   replace(
-    '      this.protocolVersion === 2 ? withoutReviewerPrompts(entryPages, cursors) : itemsOfEntries(entryPages, cursors),',
-    '      farmingMergePeerHistory(this.protocolVersion === 2 ? withoutReviewerPrompts(entryPages, cursors) : itemsOfEntries(entryPages, cursors), await farmingCodexPeerHistory(thread)),',
+    'untilSessionClose(historyEntries(entryPages, cursors, this.protocolVersion === 2), checkOpen)',
+    'untilSessionClose(farmingMergePeerHistory(historyEntries(entryPages, cursors, this.protocolVersion === 2), await farmingCodexPeerHistory(thread), true), checkOpen)',
   );
-  replace('return turn ? oneItemPage(turn.items) : null;', 'return turn ? farmingMergePeerHistory(oneItemPage(turn.items), await farmingCodexPeerHistory(legacy.thread, new Set([turn.id]))) : null;');
-  replace('if (turn) return this.codexClient.threadItemPages(sessionId, { turnId: turn.id });', 'if (turn) return farmingMergePeerHistory(this.codexClient.threadItemPages(sessionId, { turnId: turn.id }), await farmingCodexPeerHistory(metadata.thread, new Set([turn.id])));');
+  replace('return turn ? turnItemsForReplay(legacyHistoryEntries([turn])) : null;', 'return turn ? farmingMergePeerHistory(turnItemsForReplay(legacyHistoryEntries([turn])), await farmingCodexPeerHistory(legacy.thread, new Set([turn.id]))) : null;');
+  replace('if (turn) return turnItemsForReplay(this.codexClient.threadItemEntryPages(sessionId, { turnId: turn.id }));', 'if (turn) return farmingMergePeerHistory(turnItemsForReplay(this.codexClient.threadItemEntryPages(sessionId, { turnId: turn.id })), await farmingCodexPeerHistory(metadata.thread, new Set([turn.id])));');
   replace('  async createHistoryUpdates(item, sessionState) {\n', '  async createHistoryUpdates(item, sessionState) {\n    if (item.type === "farmingPeerMessage") return [item.update];\n');
   return source;
 }

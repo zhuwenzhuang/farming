@@ -38,7 +38,7 @@ test('packaged Codex adapter surfaces a silent native 429 on the active turn', {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-silent-quota-'));
   const gate = path.join(root, 'complete');
   const runtime = new AcpRuntime({ resolveLaunch: () => ({ command: process.execPath,
-    args: [path.resolve('dist/acp/codex-acp-2.12.1.mjs')], version: 'test' }) });
+    args: [path.resolve('dist/acp/codex-acp-2.13.0.mjs')], version: 'test' }) });
   const waitFor = async (predicate: () => boolean, timeout: number) => {
     const until = Date.now() + timeout;
     while (!predicate()) {

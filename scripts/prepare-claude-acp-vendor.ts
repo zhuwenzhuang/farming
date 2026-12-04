@@ -5,9 +5,9 @@ import path from 'node:path';
 import * as esbuild from 'esbuild';
 
 const projectRoot = path.join(__dirname, '..');
-const expectedVersion = '0.113.0';
-const expectedSdkVersion = '0.3.331';
-const expectedBundleSha256 = 'afaab66cb0f6e9a08fe0c94d5acd039211cb9d0de98905198d64222b71b5b084';
+const expectedVersion = '0.114.0';
+const expectedSdkVersion = '0.3.333';
+const expectedBundleSha256 = 'e26a3074fa37be8d0b3378f740beeeb7f29d504f81855599a99c29e6c737f1b0';
 const packageRoot = path.dirname(require.resolve('@agentclientprotocol/claude-agent-acp/package.json'));
 const packageJsonPath = path.join(packageRoot, 'package.json');
 // Pinned ACP SDK 2 resolves its stable entry under dist/v1/stable.
@@ -30,7 +30,7 @@ const executableFunctionStart = 'export async function claudeCliPath() {';
 const executableFunctionEnd = '/** Whether the client\'s `extraArgs` name `sdk-url`: a remote session. */';
 const upstreamDeleteMethod = [
   '    async deleteSession(params) {',
-  '        return this.sessionIndex.deleteSession(params);',
+  '        return this.sessionReads.transition(params.sessionId, "close", () => this.sessionIndex.deleteSession(params));',
   '    }',
 ].join('\n');
 
@@ -97,8 +97,9 @@ function farmingClaudePlugin(): esbuild.Plugin {
             '            const peerUpdate = farmingClaudePeerUpdate(message);',
             '            if (peerUpdate) {',
             '                const parent = parentToolUseIdOf(message);',
-            '                const target = nativeReplayEnabled && parent ? await announceReplayChild(parent) : sessionId;',
-            '                await this.client.sessionUpdate({ sessionId: target, update: peerUpdate });',
+            '                if (rfdReplay && !child && parent) return;',
+            '                const target = child?.sessionId ?? (nativeReplayEnabled && parent ? await announceReplayChild(parent) : sessionId);',
+            '                await publish({ sessionId: target, update: peerUpdate });',
             '                return;',
             '            }',
             replayAnchor,
@@ -114,11 +115,13 @@ function farmingClaudePlugin(): esbuild.Plugin {
               + `import { farmingClaudePeerUpdate } from ${JSON.stringify(path.join(projectRoot, 'scripts/vendor/claude-peer-messages.mjs'))};\n`
               + executableSource.replace(upstreamDeleteMethod, [
                 '    async deleteSession(params) {',
-                '        if (this.sessions[params.sessionId]) {',
-                '            await this.teardownSession(params.sessionId);',
-                '        }',
-                '        await farmingDeleteSession(params.sessionId);',
-                '        return {};',
+                '        return this.sessionReads.transition(params.sessionId, "close", async () => {',
+                '            if (this.sessions[params.sessionId]) {',
+                '                await this.teardownSession(params.sessionId);',
+                '            }',
+                '            await farmingDeleteSession(params.sessionId);',
+                '            return {};',
+                '        });',
                 '    }',
               ].join('\n')),
             loader: 'js',

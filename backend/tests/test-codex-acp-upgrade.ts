@@ -12,7 +12,7 @@ async function scenario(kind: 'writer' | 'air' | 'air-native' | 'standard' | 'as
   const resultFile = path.join(tmp, 'answer.json');
   const requestLog = path.join(tmp, 'requests.jsonl');
   const accountReadGate = path.join(tmp, 'account-read-gate');
-  const child = spawn(process.execPath, [path.join(root, 'dist/acp/codex-acp-2.12.1.mjs')], {
+  const child = spawn(process.execPath, [path.join(root, 'dist/acp/codex-acp-2.13.0.mjs')], {
     cwd: root, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, CODEX_HOME: tmp, CODEX_PATH: path.join(__dirname, 'fixtures/fake-codex-app-server.ts'),
       FARMING_TEST_ACTIVE_WRITER: kind === 'writer' ? '1' : '0',
@@ -83,7 +83,12 @@ async function scenario(kind: 'writer' | 'air' | 'air-native' | 'standard' | 'as
     await request('initialize', { protocolVersion: 1, clientInfo: { name: 'farming-upgrade-test', version: '1' },
       clientCapabilities: { elicitation: { form: {} }, ...(kind === 'air' || kind === 'air-native' ? { _meta: { jetbrains: { air: { version: 1, capabilities: [kind === 'air' ? 'customAnswer' : 'nativeSubagentSessions'] } } } } : {}) } });
     if (kind === 'writer') {
-      await assert.rejects(request('session/load', { sessionId: '019f0000-0000-7000-8000-000000000999', cwd: tmp, mcpServers: [] }),
+      const sessionId = '019f0000-0000-7000-8000-000000000999';
+      await request('_session/read', { sessionId, cwd: tmp });
+      const methods = fs.readFileSync(requestLog, 'utf8').trim().split('\n').map(line => JSON.parse(line).method);
+      assert.ok(methods.includes('thread/read'));
+      assert.ok(!methods.includes('thread/resume'), 'detached history reads must not acquire the writer');
+      await assert.rejects(request('session/load', { sessionId, cwd: tmp, mcpServers: [] }),
         (error: Error & { data?: { reason: string; threadId: string }; code?: number }) => {
           assert.equal(error.code, -32600);
           assert.equal(error.data?.reason, 'thread_active_writer');

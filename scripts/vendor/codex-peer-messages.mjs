@@ -170,18 +170,19 @@ export async function farmingCodexPeerHistory(thread, turnIds) {
   } finally { await handle.close(); }
 }
 
-export async function* farmingMergePeerHistory(pages, peers) {
+export async function* farmingMergePeerHistory(pages, peers, wrapEntries = false) {
   const byAnchor = new Map();
   for (const peer of peers) {
     const group = byAnchor.get(peer.beforeId) || [];
-    group.push(peer);
+    group.push(wrapEntries ? { item: peer, turnId: peer.turnId, startedAtMs: null, completedAtMs: null } : peer);
     byAnchor.set(peer.beforeId, group);
   }
   for await (const page of pages) {
     const result = [];
     for (const item of page) {
-      const incoming = byAnchor.get(item.id);
-      if (incoming) { result.push(...incoming); byAnchor.delete(item.id); }
+      const id = wrapEntries ? item.item.id : item.id;
+      const incoming = byAnchor.get(id);
+      if (incoming) { result.push(...incoming); byAnchor.delete(id); }
       result.push(item);
     }
     yield result;

@@ -180,6 +180,13 @@ async function run() {
     const merged = [];
     for await (const page of farmingMergePeerHistory(pages(), peers)) merged.push(...page);
     assert.deepEqual(merged.map(item => item.id), ['human', 'native-one', 'answer']);
+    const answerEntry = { item: { id: 'answer' }, turnId: 'native-turn', completedAtMs: 42 };
+    const entries = [];
+    for await (const page of farmingMergePeerHistory([[answerEntry]], peers, true)) entries.push(...page);
+    assert.deepEqual(entries, [
+      { item: peers[0], turnId: peers[0].turnId, startedAtMs: null, completedAtMs: null },
+      answerEntry,
+    ]);
     assert.deepEqual(await farmingCodexPeerHistory({ id: 'receiver', path: file }, new Set(['other-turn'])), []);
     await assert.rejects(farmingCodexPeerHistory({ id: 'someone-else', path: file }), /identity mismatch/);
     const outside = path.join(home, 'outside.jsonl');

@@ -8,16 +8,12 @@ export function integrateCodexQuestions(source: string): string {
   replace('_meta: { codex: { delivery: "async" } }', '_meta: { codex: { delivery: "async" }, farming: { answerMessageId, messageIsInstructions: true } }');
   replace('this.answer(message, questions, response)', 'this.answer(message, questions, response, answerMessageId)');
   replace('async answer(message, questions, response)', 'async answer(message, questions, response, answerMessageId)');
-  replace('this.client.sendReply(formatAsyncQuestionReply(replies))', 'this.client.sendReply(formatAsyncQuestionReply(replies), answerMessageId)');
-  replace(`  async sendReply(text) {
+  replace('this.client.sendReply(formatAsyncQuestionReply(replies), response.action === "accept")', 'this.client.sendReply(formatAsyncQuestionReply(replies), response.action === "accept", answerMessageId)');
+  replace(`  async sendReply(text, startTurnWhenIdle) {
+    const response = await this.steering.executeOrQueueSteeringRequest({
+      sessionId: this.sessionId,`, `  async sendReply(text, startTurnWhenIdle, answerMessageId) {
     const response = await this.steering.executeOrQueueSteeringRequest({
       sessionId: this.sessionId,
-      prompt: [{ type: "text", text }]
-    });`, `  async sendReply(text, answerMessageId) {
-    const response = await this.steering.executeOrQueueSteeringRequest({
-      sessionId: this.sessionId,
-      prompt: [{ type: "text", text }],
-      clientMessageId: answerMessageId
-    });`);
+      clientMessageId: answerMessageId,`);
   return source;
 }
