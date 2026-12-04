@@ -1717,14 +1717,15 @@ function AgentTranscriptOutgoingMessage({ activity, recipient, open, onToggleDet
 }
 
 function AgentTranscriptCollaborationTimeline({
-  processItems, associationProcessItems = processItems, subagentStates, renderProcessItem, onLoadMessage, copy, disclosureScope, openActivityIds, setOpenActivityIds, openMessageIds, onTogglePreview,
+  processItems, associationProcessItems = processItems, subagentStates, renderProcessItem, openProcessItemIds, onLoadMessage, copy, disclosureScope, openActivityIds, setOpenActivityIds, openMessageIds, onTogglePreview,
 }: {
   openMessageIds: ReadonlySet<string>
   onTogglePreview?: (id: string) => void
   processItems: AgentTranscriptProcessItem[]
   associationProcessItems?: AgentTranscriptProcessItem[]
   subagentStates: AgentTranscriptSubagentState[]
-  renderProcessItem: (processItemId: string) => ReactNode
+  renderProcessItem: (item: AgentTranscriptProcessItem) => ReactNode
+  openProcessItemIds: ReadonlySet<string>
   onLoadMessage?: (itemId: string) => Promise<AgentTranscriptProcessPresentation>
   copy: CodeCopy
   disclosureScope: string
@@ -1737,6 +1738,7 @@ function AgentTranscriptCollaborationTimeline({
   const [visibleCount, setVisibleCount] = useState(8)
   const [visibleEvidenceCounts, setVisibleEvidenceCounts] = useState<Record<string, number>>({})
   const activities = useMemo(() => acpCollaborationActivityFeed(processItems), [processItems])
+  const itemsById = useMemo(() => new Map(processItems.map(item => [item.id, item])), [processItems])
   const agentLinks = useAgentLinkIndex()
   if (!activities.length) return null
   const visibleActivities = activities.filter((activity, index) => {
@@ -1761,7 +1763,10 @@ function AgentTranscriptCollaborationTimeline({
       const open = openActivityIds.has(disclosureId)
       const messageOpen = !onTogglePreview || openMessageIds.has(disclosureId)
       const evidenceCount = visibleEvidenceCounts[activity.id] || 8
-      const hiddenEvidence = Math.max(0, activity.processItemIds.length - evidenceCount)
+      const visibleEvidence = open && (!activity.outgoingMessage || messageOpen) ? activity.processItemIds.filter(
+        (id, index) => index >= activity.processItemIds.length - evidenceCount || openProcessItemIds.has(id),
+      ) : []
+      const hiddenEvidence = activity.processItemIds.length - visibleEvidence.length
       const toggleDetails = (event: ReactMouseEvent<HTMLButtonElement>) => {
         event.stopPropagation()
         toggleTranscriptDisclosureWithStableAnchor(event.currentTarget, () => setOpenActivityIds(current => {
@@ -1810,7 +1815,7 @@ function AgentTranscriptCollaborationTimeline({
             onClick={() => setVisibleEvidenceCounts(current => ({ ...current, [activity.id]: evidenceCount + 20 }))}>
             {copy.agentTranscriptCollaborationEarlierEvidence(Math.min(20, hiddenEvidence))}
           </button> : null}
-          {activity.processItemIds.slice(-evidenceCount).map(renderProcessItem)}
+          {visibleEvidence.map(id => renderProcessItem(itemsById.get(id)!))}
         </div> : null}
       </div>
     })}
@@ -2056,135 +2061,6 @@ function SafeAgentTranscriptProcessItemView(
         <AgentTranscriptProcessItemView {...props} />
       </LocalRenderFault>
     </LocalErrorBoundary>
-  )
-}
-
-function AgentTranscriptCollaborationSpace({
-  openMessageIds,
-  onTogglePreview,
-  processItems,
-  associationProcessItems = processItems,
-  subagentStates,
-  copy,
-  disclosureScope,
-  openActivityIds,
-  setOpenActivityIds,
-  onLoadProcessItemDetail,
-  onStopTerminal,
-  onInputTerminal,
-  onResizeTerminal,
-  onStopSubagent,
-}: {
-  openMessageIds: ReadonlySet<string>
-  onTogglePreview?: (id: string) => void
-  processItems: AgentTranscriptProcessItem[]
-  associationProcessItems?: AgentTranscriptProcessItem[]
-  subagentStates: AgentTranscriptSubagentState[]
-  copy: CodeCopy
-  disclosureScope: string
-  openActivityIds: Set<string>
-  setOpenActivityIds: Dispatch<SetStateAction<Set<string>>>
-  onLoadProcessItemDetail?: (itemId: string) => Promise<AgentTranscriptProcessPresentation>
-  onStopTerminal?: (terminalId: string) => Promise<void>
-  onInputTerminal?: (terminalId: string, input: string) => Promise<void>
-  onResizeTerminal?: (terminalId: string, cols: number, rows: number) => Promise<void>
-  onStopSubagent?: (sessionId: string) => Promise<void>
-}) {
-  const [loadedDetails, setLoadedDetails] = useState<Record<string, AgentTranscriptProcessPresentation>>({})
-  const [openItemIds, setOpenItemIds] = useState<Set<string>>(() => new Set())
-  const [copiedItemId, setCopiedItemId] = useState('')
-  const resolvedItems = useMemo(() => processItems.map(item => (
-    Object.prototype.hasOwnProperty.call(loadedDetails, item.id)
-      ? {
-          ...item,
-          detail: loadedDetails[item.id]?.detail || '',
-          terminals: loadedDetails[item.id]?.terminals,
-          subagentTranscript: loadedDetails[item.id]?.subagentTranscript,
-          detailTruncated: false,
-        }
-      : item
-  )), [loadedDetails, processItems])
-  const itemById = useMemo(
-    () => new Map(resolvedItems.map(item => [item.id, item])),
-    [resolvedItems],
-  )
-  const loadItem = useCallback(async (itemId: string) => {
-    if (!onLoadProcessItemDetail) return
-    const detail = await onLoadProcessItemDetail(itemId)
-    setLoadedDetails(current => ({ ...current, [itemId]: detail }))
-  }, [onLoadProcessItemDetail])
-  const toggleItem = useCallback((itemId: string) => {
-    const opening = !openItemIds.has(itemId)
-    const item = itemById.get(itemId)
-    if (opening && item && (item.detailTruncated || item.terminalIds?.length || item.subagentSessionId)) {
-      void loadItem(itemId).catch(() => {})
-    }
-    setOpenItemIds(current => {
-      const next = new Set(current)
-      if (next.has(itemId)) next.delete(itemId)
-      else next.add(itemId)
-      return next
-    })
-  }, [itemById, loadItem, openItemIds])
-  const copyItem = useCallback((item: AgentTranscriptProcessItem) => {
-    const load = item.detailTruncated && onLoadProcessItemDetail
-      ? onLoadProcessItemDetail(item.id)
-      : Promise.resolve({ detail: item.detail || '' })
-    void load.then(presentation => writeClipboardText(
-      [item.title, presentation.detail, transcriptLocationsCopyText(item.locations)]
-        .filter(Boolean)
-        .join('\n\n'),
-    )).then(copied => {
-      if (!copied) return
-      setCopiedItemId(item.id)
-      window.setTimeout(() => setCopiedItemId(current => (current === item.id ? '' : current)), 1200)
-    }).catch(() => {})
-  }, [onLoadProcessItemDetail])
-  const stopTerminal = useCallback(async (itemId: string, terminalId: string) => {
-    if (!onStopTerminal) return
-    await onStopTerminal(terminalId)
-    await loadItem(itemId)
-  }, [loadItem, onStopTerminal])
-  const inputTerminal = useCallback(async (itemId: string, terminalId: string, input: string) => {
-    if (!onInputTerminal) return
-    await onInputTerminal(terminalId, input)
-    await loadItem(itemId)
-  }, [loadItem, onInputTerminal])
-  const resizeTerminal = useCallback(async (_itemId: string, terminalId: string, cols: number, rows: number) => {
-    await onResizeTerminal?.(terminalId, cols, rows)
-  }, [onResizeTerminal])
-  return (
-    <AgentTranscriptCollaborationTimeline
-      openMessageIds={openMessageIds}
-      onTogglePreview={onTogglePreview}
-      processItems={resolvedItems}
-      associationProcessItems={associationProcessItems}
-      subagentStates={subagentStates}
-      disclosureScope={disclosureScope}
-      openActivityIds={openActivityIds}
-      setOpenActivityIds={setOpenActivityIds}
-      onLoadMessage={onLoadProcessItemDetail}
-      renderProcessItem={processItemId => {
-        const item = itemById.get(processItemId)
-        if (!item) return null
-        return (
-          <SafeAgentTranscriptProcessItemView
-            key={item.id}
-            item={item}
-            copy={copy}
-            copied={copiedItemId === item.id}
-            detailOpen={openItemIds.has(item.id)}
-            onToggle={toggleItem}
-            onCopy={copyItem}
-            onStopTerminal={stopTerminal}
-            onInputTerminal={inputTerminal}
-            onResizeTerminal={resizeTerminal}
-            onStopSubagent={onStopSubagent}
-          />
-        )
-      }}
-      copy={copy}
-    />
   )
 }
 
@@ -3108,6 +2984,14 @@ function AgentTranscriptTurnView({
     },
   }), [agentId, copy, onOpenFile, turn.id, workspaceRoot])
 
+  const renderProcessItem = (item: AgentTranscriptProcessItem) => (
+    <SafeAgentTranscriptProcessItemView key={item.id} item={item} copy={copy}
+      copied={copiedItemId === item.id} detailOpen={openProcessItemIds.has(item.id)}
+      onToggle={handleToggleProcessItem} onCopy={handleCopyItem}
+      onStopTerminal={handleStopTerminal} onInputTerminal={handleInputTerminal} onResizeTerminal={handleResizeTerminal}
+      terminalOutcomeSyncFailed={terminalOutcomeSyncFailedItemIds.has(item.id)} onRetryTerminalOutcome={handleRetryTerminalOutcome}
+      onStopSubagent={onStopSubagent} />
+  )
   const inputMessage = (
     <AgentTranscriptIncomingMessage copy={copy} turn={turn} continued={peerContinued} hasNext={peerHasNext}>
       <div className="code-agent-transcript-user" data-process-item-id={`${turn.id}-user`}>
@@ -3233,12 +3117,11 @@ function AgentTranscriptTurnView({
             <div className="code-agent-transcript-process-list">
               {expandedProcessEntries.map(entry => {
                 if (entry.kind === 'receipts') return <AgentTranscriptPeerReceipts key={entry.id} items={entry.items} copy={copy} />
-                if (entry.kind === 'collaboration') return <AgentTranscriptCollaborationSpace
+                if (entry.kind === 'collaboration') return <AgentTranscriptCollaborationTimeline
                   key={entry.id} openMessageIds={openMessageIds} processItems={entry.items} associationProcessItems={turn.processItems} subagentStates={subagentStates}
                   copy={copy} disclosureScope={turn.id} openActivityIds={openCollaborationActivityIds}
-                  setOpenActivityIds={setOpenCollaborationActivityIds} onLoadProcessItemDetail={onLoadProcessItemDetail}
-                  onStopTerminal={onStopTerminal} onInputTerminal={onInputTerminal} onResizeTerminal={onResizeTerminal}
-                  onStopSubagent={onStopSubagent} />
+                  setOpenActivityIds={setOpenCollaborationActivityIds} onLoadMessage={onLoadProcessItemDetail}
+                  openProcessItemIds={openProcessItemIds} renderProcessItem={renderProcessItem} />
                 if (entry.kind === 'group') {
                   return (
                     <AgentTranscriptProcessGroupView
@@ -3275,28 +3158,12 @@ function AgentTranscriptTurnView({
                     />
                   )
                 }
-                return (
-                  <SafeAgentTranscriptProcessItemView
-                    key={entry.item.id}
-                    item={entry.item}
-                    copy={copy}
-                    copied={copiedItemId === entry.item.id}
-                    detailOpen={openProcessItemIds.has(entry.item.id)}
-                    onToggle={handleToggleProcessItem}
-                    onCopy={handleCopyItem}
-                    onStopTerminal={handleStopTerminal}
-                    onInputTerminal={handleInputTerminal}
-                    onResizeTerminal={handleResizeTerminal}
-                    terminalOutcomeSyncFailed={terminalOutcomeSyncFailedItemIds.has(entry.item.id)}
-                    onRetryTerminalOutcome={handleRetryTerminalOutcome}
-                    onStopSubagent={onStopSubagent}
-                  />
-                )
+                return renderProcessItem(entry.item)
               })}
             </div>
               ) : null}
             {source === 'acp' && !effectiveProcessOpen && !settledResult && collaborationEvents.length > 0 ? (
-              <AgentTranscriptCollaborationSpace
+              <AgentTranscriptCollaborationTimeline
                 openMessageIds={openMessageIds}
                 onTogglePreview={toggleMessage}
                 processItems={resolvedProcessItems}
@@ -3305,11 +3172,9 @@ function AgentTranscriptTurnView({
                 disclosureScope={turn.id}
                 openActivityIds={openCollaborationActivityIds}
                 setOpenActivityIds={setOpenCollaborationActivityIds}
-                onLoadProcessItemDetail={onLoadProcessItemDetail}
-                onStopTerminal={onStopTerminal}
-                onInputTerminal={onInputTerminal}
-                onResizeTerminal={onResizeTerminal}
-                onStopSubagent={onStopSubagent}
+                onLoadMessage={onLoadProcessItemDetail}
+                openProcessItemIds={openProcessItemIds}
+                renderProcessItem={renderProcessItem}
               />
             ) : null}
             </>

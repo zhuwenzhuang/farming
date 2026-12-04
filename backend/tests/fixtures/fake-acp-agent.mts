@@ -1753,6 +1753,11 @@ class FakeAgent {
         'provider_future_action',
       );
       for (let index = 1; index <= 18; index += 1) {
+        if (index === 2 && promptText.includes('streaming evidence')) {
+          const gate = path.join(process.cwd(), '.release-evidence')
+          const deadline = Date.now() + 30_000
+          while (!fs.existsSync(gate) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+        }
         await activity(`collab-browser-updated-${index}`, 'thread-browser-guards', 'Browser guards');
       }
       for (let index = 1; index <= 2; index += 1) {

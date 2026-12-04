@@ -1386,6 +1386,35 @@ test.describe('ACP human-like browser matrix', () => {
     await expect(page.getByTestId('code-agent-outgoing-message')).toHaveCount(3)
   })
 
+  test('keeps expanded evidence visible when a peer activity grows and its parent is folded', async ({ page, workspaceRoot }) => {
+    const workspace = fs.mkdtempSync(path.join(workspaceRoot, 'live-evidence-'))
+    const agentId = await createAcpAgent(page, workspace)
+    await openFarming(page)
+    await agentRow(page, agentId).click()
+    await sendAcpMessage(page, 'codex collaboration streaming evidence')
+    const summary = page.getByTestId('code-agent-transcript-process-summary')
+    const activity = page.getByTestId('code-agent-transcript-collaboration-event').and(page.locator('[data-process-item-id$="collab-browser-updated-1"]'))
+    const evidence = page.getByTestId('code-agent-transcript-collaboration-evidence')
+    const first = evidence.locator('[data-process-item-id$="collab-browser-updated-1"]').getByTestId('code-agent-transcript-process-item-toggle')
+    try {
+      await summary.click()
+      await activity.click()
+      await first.click()
+      await expect(first).toHaveAttribute('aria-expanded', 'true')
+    } finally {
+      fs.writeFileSync(path.join(workspace, '.release-evidence'), '')
+    }
+    await expect(page.getByText('Codex collaboration example complete.', { exact: true })).toBeVisible()
+    await expect(first).toHaveAttribute('aria-expanded', 'true')
+    await summary.click()
+    await summary.click()
+    await expect(first).toHaveAttribute('aria-expanded', 'true')
+    await first.click()
+    await expect(first).toHaveCount(0)
+    await evidence.getByTestId('code-agent-transcript-collaboration-earlier').click()
+    await expect(first).toHaveAttribute('aria-expanded', 'false')
+  })
+
   test('shows chronological Agent activity without duplicating the sidebar inventory', { tag: ['@iphone-human'] }, async ({ page, workspaceRoot, isMobile }, testInfo) => {
     const workspace = path.join(workspaceRoot, 'acp-codex-collaboration')
     fs.mkdirSync(workspace, { recursive: true })
