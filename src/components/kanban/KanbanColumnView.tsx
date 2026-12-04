@@ -1,5 +1,6 @@
 import { boardColumn } from '@/lib/kanban/board-frame'
 import { reactBoardElement } from './board-element'
+import { updateStageDisclosure } from './stage-disclosure'
 import { useEffect, useMemo, useState } from 'react'
 import { renderBoardCard } from '@/lib/kanban/board-card.mjs'
 import { renderCardBees } from '@/lib/kanban/card-bees.mjs'
@@ -28,8 +29,13 @@ function CardButton({ card, column, open, zh, openAgent }: { card: Card; column:
     const control = event.target.closest('button')
     if (!control) { open(card.id); return }
     const key = control.dataset.peekStage
-    if (key) setPeek(key === (peek === undefined ? card.stage_budget?.active_substage_stage : peek) ? null : key)
-    else if (control.hasAttribute('data-peek-close')) setPeek(undefined)
+    const defaultStage = card.stage_budget?.active_substage_stage
+    if (key) {
+      const currentStage = peek === undefined ? defaultStage : peek
+      updateStageDisclosure(event.currentTarget, 'data-peek-stage', key, () => setPeek(key === currentStage ? null : key))
+    } else if (peek && control.hasAttribute('data-peek-close')) {
+      updateStageDisclosure(event.currentTarget, 'data-peek-stage', peek, () => setPeek(peek === defaultStage ? null : undefined))
+    }
   }} dangerouslySetInnerHTML={html} />
 }
 

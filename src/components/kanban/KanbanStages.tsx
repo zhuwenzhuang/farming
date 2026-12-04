@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { KanbanStageBudget } from '@/lib/kanban/adapter'
 import { renderStageDetail } from '@/lib/kanban/stage-detail.mjs'
+import { updateStageDisclosure } from './stage-disclosure'
 import '@/lib/kanban/stage-detail.css'
 
 export function KanbanStages({ budget, column, zh }: {
@@ -16,10 +17,12 @@ export function KanbanStages({ budget, column, zh }: {
     const key = event.target.closest<HTMLElement>('[data-detail-stage]')?.dataset.detailStage
     if (key === undefined) return
     const selected = peek === undefined ? budget.active_substage_stage : peek
-    setPeek(key && key !== selected ? key : null)
+    const triggerStage = key || selected
+    if (triggerStage) updateStageDisclosure(event.currentTarget, 'data-detail-stage', triggerStage, () => setPeek(key && key !== selected ? key : null))
   }} dangerouslySetInnerHTML={{ __html: html }} />
-  if (column === 'review') return <details className="kanban-stage-fold" open={(budget.done_count ?? 0) < stages.length}>
-    <summary>{zh ? '研发流程' : 'Stage progress'} · {budget.done_count ?? stages.filter(s => s.status === 'done').length}/{stages.length} · {budget.total_turns ?? 0}{zh ? '轮' : ' turns'}</summary>{progress}
+  if (column !== 'review') return progress
+  const doneCount = budget.done_count ?? stages.filter(stage => stage.status === 'done').length
+  return <details className="kanban-stage-fold" open={doneCount < stages.length}>
+    <summary>{zh ? '研发流程' : 'Stage progress'} · {doneCount}/{stages.length} · {budget.total_turns ?? 0}{zh ? '轮' : ' turns'}</summary>{progress}
   </details>
-  return progress
 }

@@ -24,7 +24,10 @@ export function renderStageDetail(it, options = {}) {
     let turnTxt = '';
     if (st.status === 'current') turnTxt = `${progS}${st.turns ?? 0}${st.budget_turns == null ? '' : '/' + st.budget_turns}${zh ? '轮' : ' turns'}${tokS ? `·${tokS}` : ''}`;
     else if (st.turns > 0) turnTxt = `${st.turns}${zh ? '轮' : ' turns'}${tokS ? `·${tokS}` : ''}`;
-    const node = `<button type="button" class="kb-step-node is-clickable ${cls}${selCls}" data-detail-stage="${esc(st.key)}" aria-label="${esc(st.label + ' · ' + st.status)}" aria-expanded="${activeDetailKey === st.key}" title="点击展开/收起「${esc(st.label)}」子阶段"><span class="kb-step-circle">${esc(badgeTxt)}</span><span>${esc(st.label)}</span>${turnTxt ? `<span class="kb-step-turns">${esc(turnTxt)}</span>` : ''}</button>`;
+    const content = `<span class="kb-step-circle">${esc(badgeTxt)}</span><span>${esc(st.label)}</span>${turnTxt ? `<span class="kb-step-turns">${esc(turnTxt)}</span>` : ''}`;
+    const node = st.substeps?.length
+      ? `<button type="button" class="kb-step-node is-clickable ${cls}${selCls}" data-detail-stage="${esc(st.key)}" aria-label="${esc(st.label + ' · ' + st.status)}" aria-expanded="${activeDetailKey === st.key}" title="点击展开/收起「${esc(st.label)}」子阶段">${content}</button>`
+      : `<span class="kb-step-node ${cls}">${content}</span>`;
     if (sIdx === sb.stages.length - 1) return node;
     const nextSt = sb.stages[sIdx + 1];
     const connDone = st.status === 'done' && (nextSt.status === 'done' || nextSt.status === 'current');

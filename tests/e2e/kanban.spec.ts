@@ -81,7 +81,7 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     if (url.pathname.endsWith('/board')) return route.fulfill({ json: { columns } })
     expect(url.pathname).toBe('/service/api/v1/kanban/items/PERF-14')
     return route.fulfill({ json: {
-      ...item, column: 'review', stage_budget: { ...item.stage_budget, done_count: stages.length, total_turns: 21 }, summary: 'Run the startup benchmark', docs: { test_report: { body_md: '| Run | Time |\n| --- | --- |\n| Q29/1 | -2.16s |' } },
+      ...item, column: 'review', stage_budget: { ...item.stage_budget, total_turns: 21 }, summary: 'Run the startup benchmark', docs: { test_report: { body_md: '| Run | Time |\n| --- | --- |\n| Q29/1 | -2.16s |' } },
       link_warnings: [{ code: 'review_pending', severity: 'warning', message: 'Source verification requires another review.' }],
       external_links: [{ kind: 'CR', ref: 'main 18', url: 'https://example.org/main/18', check: { status: 'open', status_label: 'Open for review', checked_at: '2026-12-01T10:00:00.000Z', checked_by: 'source-validator', detail: 'Review is pending.' } },
         { kind: 'CR', ref: 'tests 9', url: 'https://example.org/tests/9' }],
@@ -129,6 +129,16 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(building.locator('.kb-rstep-inline')).toHaveText('✓Spec')
   await expect(building.locator('.kb-rstep-inline')).toHaveAttribute('title', 'Specification')
   const initialViewport = page.viewportSize()!
+  const design = building.getByRole('button', { name: /Design · done/ })
+  await design.focus()
+  await page.keyboard.press('Enter')
+  await expect(building.locator('.kb-refine-tray')).toHaveCount(0)
+  await expect(design).toBeFocused()
+  await page.keyboard.press('Space')
+  await building.getByRole('button', { name: 'Close substeps' }).click()
+  await expect(design).toHaveAttribute('aria-expanded', 'false')
+  await expect(design).toBeFocused()
+  await expect(building.locator('.kb-refine-tray')).toHaveCount(0)
   const board = page.getByRole('region', { name: 'Agent Kanban board' })
   for (const [width, columns] of [[1512, 4], [1090, 2], [620, 1]]) {
     await page.setViewportSize({ width, height: initialViewport.height })
@@ -161,13 +171,18 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     await expect(building.locator('.kb-wing-front')).toHaveCSS('animation-name', 'none')
     await page.screenshot({ path: info.outputPath('kanban-' + theme + '.png'), animations: 'disabled' })
     await card.click()
+    await expect(page.locator('.kanban-stage-fold')).not.toHaveAttribute('open')
+    await expect(page.locator('.kanban-stage-fold > summary')).toContainText('6/6')
     await page.locator('.kanban-stage-fold > summary').click()
+    await expect(page.locator('.kb-step-node').filter({ hasText: 'Verification' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Verification · done/ })).toHaveCount(0)
     await expect(page.getByRole('button', { name: /Implementation · done/ })).toContainText('Implementation')
     await page.getByRole('button', { name: /Implementation · done/ }).click()
     await expect(page.locator('.kb-refine-grid')).toContainText('Recheck reconnect behavior')
     await expect(page.locator('.kb-refine-grid')).toContainText('Reviewer')
     await page.getByRole('button', { name: 'Close substeps' }).click()
     await expect(page.locator('.kb-refine-expand')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /Implementation · done/ })).toBeFocused()
     await page.getByRole('tab', { name: 'Test report' }).click()
     await expect(page.getByRole('cell', { name: '-2.16s' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Artifacts (2)' })).toBeVisible()
