@@ -1467,24 +1467,34 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
       }, 380);
     }
 
-    async refreshAll(quiet = false) {
+    async refreshAll(quiet = false, opts = null) {
+      const isPoll = Boolean(opts && opts.poll);
+      if (isPoll && this._refreshInFlight) return;
+      const seq = (this._refreshSeq || 0) + 1;
+      this._refreshSeq = seq;
+      this._refreshInFlight = (this._refreshInFlight || 0) + 1;
       try {
         const q = this.filters.includeArchived ? '?include_archived=1' : '';
         const viewHdr = quiet ? viewHeaders('poll') : undefined;
         const board = await kbApi(`/board${q}`, {headers: viewHdr});
+        if (seq !== this._refreshSeq) return;
         this._ingestLiveMilestones(board, {isInitial: !this._liveBoardBootstrapped});
         this._liveBoardBootstrapped = true;
         this.board = board;
         if (this.activeItemId) {
-          this.detail = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}`, {headers: viewHdr});
+          const detail = await kbApi(`/items/${encodeURIComponent(this.activeItemId)}`, {headers: viewHdr});
+          if (seq !== this._refreshSeq) return;
+          this.detail = detail;
         }
         if (!quiet) this.error = '';
         this.render();
       } catch (e) {
-        if (!quiet) {
+        if (seq === this._refreshSeq && !quiet) {
           this.error = e.message;
           this.render();
         }
+      } finally {
+        this._refreshInFlight = Math.max(0, (this._refreshInFlight || 1) - 1);
       }
     }
 

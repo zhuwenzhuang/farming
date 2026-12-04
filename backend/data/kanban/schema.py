@@ -42,10 +42,6 @@ CREATE TABLE IF NOT EXISTS kanban_items (
     updated_at timestamptz NOT NULL,
     UNIQUE (domain, seq)
 );
-CREATE INDEX IF NOT EXISTS kanban_items_board_idx
-    ON kanban_items(archived, column_key, priority, updated_at DESC, id ASC);
-CREATE INDEX IF NOT EXISTS kanban_items_domain_idx
-    ON kanban_items(domain, seq DESC);
 
 CREATE TABLE IF NOT EXISTS kanban_revisions (
     id bigserial PRIMARY KEY,
@@ -60,8 +56,6 @@ CREATE TABLE IF NOT EXISTS kanban_revisions (
     created_at timestamptz NOT NULL,
     UNIQUE (item_id, rev_no)
 );
-CREATE INDEX IF NOT EXISTS kanban_revisions_item_idx
-    ON kanban_revisions(item_id, rev_no DESC);
 
 CREATE TABLE IF NOT EXISTS kanban_comments (
     id bigserial PRIMARY KEY,
@@ -75,8 +69,6 @@ CREATE TABLE IF NOT EXISTS kanban_comments (
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL
 );
-CREATE INDEX IF NOT EXISTS kanban_comments_item_idx
-    ON kanban_comments(item_id, archived, pinned DESC, created_at ASC, id ASC);
 
 CREATE TABLE IF NOT EXISTS kanban_links (
     src_id text NOT NULL REFERENCES kanban_items(id) ON DELETE CASCADE,
@@ -87,8 +79,6 @@ CREATE TABLE IF NOT EXISTS kanban_links (
     created_at timestamptz NOT NULL,
     PRIMARY KEY (src_id, rel, dst_id)
 );
-CREATE INDEX IF NOT EXISTS kanban_links_dst_idx
-    ON kanban_links(dst_id, rel);
 
 CREATE TABLE IF NOT EXISTS kanban_events (
     id bigserial PRIMARY KEY,
@@ -99,8 +89,6 @@ CREATE TABLE IF NOT EXISTS kanban_events (
     diff jsonb NOT NULL DEFAULT '{}'::jsonb,
     created_at timestamptz NOT NULL
 );
-CREATE INDEX IF NOT EXISTS kanban_events_item_idx
-    ON kanban_events(item_id, created_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS kanban_guides (
     slug text PRIMARY KEY,
@@ -152,8 +140,30 @@ CREATE TABLE IF NOT EXISTS kanban_user_item_prefs (
     updated_at timestamptz NOT NULL,
     PRIMARY KEY (user_key, item_id)
 );
-CREATE INDEX IF NOT EXISTS kanban_user_item_prefs_user_idx
-    ON kanban_user_item_prefs(user_key, muted, updated_at DESC);
+DO $$
+BEGIN
+    IF to_regclass('kanban_items_board_idx') IS NULL THEN
+        CREATE INDEX kanban_items_board_idx ON kanban_items(archived, column_key, priority, updated_at DESC, id ASC);
+    END IF;
+    IF to_regclass('kanban_items_domain_idx') IS NULL THEN
+        CREATE INDEX kanban_items_domain_idx ON kanban_items(domain, seq DESC);
+    END IF;
+    IF to_regclass('kanban_revisions_item_idx') IS NULL THEN
+        CREATE INDEX kanban_revisions_item_idx ON kanban_revisions(item_id, rev_no DESC);
+    END IF;
+    IF to_regclass('kanban_comments_item_idx') IS NULL THEN
+        CREATE INDEX kanban_comments_item_idx ON kanban_comments(item_id, archived, pinned DESC, created_at ASC, id ASC);
+    END IF;
+    IF to_regclass('kanban_links_dst_idx') IS NULL THEN
+        CREATE INDEX kanban_links_dst_idx ON kanban_links(dst_id, rel);
+    END IF;
+    IF to_regclass('kanban_events_item_idx') IS NULL THEN
+        CREATE INDEX kanban_events_item_idx ON kanban_events(item_id, created_at DESC, id DESC);
+    END IF;
+    IF to_regclass('kanban_user_item_prefs_user_idx') IS NULL THEN
+        CREATE INDEX kanban_user_item_prefs_user_idx ON kanban_user_item_prefs(user_key, muted, updated_at DESC);
+    END IF;
+END $$;
 '''
 
 

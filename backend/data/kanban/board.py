@@ -165,8 +165,11 @@ class PostgresBoard:
     watermark_query: str
     priority_rank: dict[str, int]
     parse_time: Callable
+    cache_key: Callable[[object], Any] | None = None
+    has_viewer_prefs: Callable[[tuple[Any, ...]], bool] | None = None
     cache: dict = field(default_factory=dict, init=False)
     lock: Lock = field(default_factory=Lock, init=False)
+    _rebuild_locks: dict = field(default_factory=dict, init=False)
 
     def enrich_detail_in_tx(self, cur, item, *, viewer, contributions, kind_labels, include_events=True, include_revisions=True):
         item_id = item['id']
@@ -350,6 +353,102 @@ class PostgresBoard:
             items.append(it)
         return self._sort_compact_items(items)
 
+    def resolve_cache_key(self, idx: object, *, include_archived: bool = False) -> tuple[Any, bool] | None:
+        ns = self.cache_key(idx) if self.cache_key is not None else (getattr(idx, 'dsn', None) or getattr(idx, 'db_dsn', None))
+        if ns is None:
+            return None
+        return (ns, bool(include_archived))
+
+    def _get_rebuild_lock(self, full_key: Any) -> Lock:
+        with self.lock:
+            lock = self._rebuild_locks.get(full_key)
+            if lock is None:
+                lock = Lock()
+                self._rebuild_locks[full_key] = lock
+            return lock
+
+    def read_base(
+        self,
+        idx: object,
+        *,
+        include_archived: bool = False,
+        use_cache: bool,
+    ) -> tuple[list[dict[str, Any]], int, bool]:
+        if use_cache:
+            full_key = self.resolve_cache_key(idx, include_archived=include_archived)
+            if full_key is not None:
+                # Elect builder before sampling watermark so an older waiter can never overwrite a newer generation.
+                with self._get_rebuild_lock(full_key):
+                    resource_state = self.resource_signature(idx)
+                    time_bucket = int(time.time() // 30)
+                    wm_row = None
+                    with self.repository.transaction(idx, read_only=True) as conn:
+                        self.repository.ensure_schema(conn)
+                        with conn.cursor() as cur:
+                            cur.execute("SET LOCAL statement_timeout = '15s'")
+                            cur.execute(self.watermark_query)
+                            wm_row = cur.fetchone()
+                    if wm_row is not None:
+                        archived_total = int(wm_row[0] or 0)
+                        watermark = (wm_row, resource_state, time_bucket)
+                        may_have_prefs = bool(self.has_viewer_prefs(wm_row)) if self.has_viewer_prefs is not None else True
+                        with self.lock:
+                            cached = self.cache.get(full_key)
+                        if cached is not None and cached[0] == watermark:
+                            return cached[1], cached[2], may_have_prefs
+                        listing = self.list_items(
+                            idx,
+                            include_archived=include_archived,
+                            viewer=None,
+                            include_muted=True,
+                            limit=500,
+                        )
+                        base_items = listing['items']
+                        if include_archived:
+                            archived_total = sum(1 for it in base_items if it.get('archived'))
+                        with self.lock:
+                            if len(self.cache) >= 8 and full_key not in self.cache:
+                                self.cache.pop(next(iter(self.cache)))
+                            self.cache[full_key] = (watermark, base_items, archived_total)
+                        return base_items, archived_total, may_have_prefs
+
+        listing = self.list_items(
+            idx,
+            include_archived=include_archived,
+            viewer=None,
+            include_muted=True,
+            limit=500,
+        )
+        base_items = listing['items']
+        if include_archived:
+            archived_total = sum(1 for it in base_items if it.get('archived'))
+        else:
+            with self.repository.transaction(idx, read_only=True) as conn:
+                self.repository.ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT COUNT(*)::int FROM kanban_items WHERE archived = true")
+                    archived_total = int((cur.fetchone() or [0])[0])
+        return base_items, archived_total, True
+
+    def apply_viewer(
+        self,
+        idx: object,
+        base_items: list[dict[str, Any]],
+        archived_total: int,
+        *,
+        viewer: Any = None,
+        may_have_prefs: bool = True,
+    ) -> dict[str, Any]:
+        viewer_pref_key = self.repository.viewer_key(viewer)
+        prefs_map: dict[str, dict[str, Any]] = {}
+        if viewer_pref_key and base_items and may_have_prefs:
+            with self.repository.transaction(idx, read_only=True) as conn:
+                self.repository.ensure_schema(conn)
+                with conn.cursor() as cur:
+                    prefs_map = self.repository._fetch_user_prefs_map(cur, viewer_pref_key, [it['id'] for it in base_items])
+        items = self._apply_board_viewer_prefs(base_items, prefs_map)
+        return board_view(items, archived_total, self.labels)
+
     def read(
         self,
         idx: object,
@@ -358,74 +457,34 @@ class PostgresBoard:
         viewer: Any = None,
         use_cache: bool,
     ) -> dict[str, Any]:
-        viewer_pref_key = self.repository.viewer_key(viewer)
-        items: list[dict[str, Any]] | None = None
-        archived_total = 0
-
         if use_cache:
-            resource_state = self.resource_signature(idx)
-            cache_key = (getattr(idx, 'dsn', None) or id(idx), bool(include_archived))
-            time_bucket = int(time.time() // 30)
-            watermark: tuple[Any, ...] | None = None
-            prefs_map: dict[str, dict[str, Any]] = {}
-            base_items: list[dict[str, Any]] | None = None
+            base_items, archived_total, may_have_prefs = self.read_base(
+                idx,
+                include_archived=include_archived,
+                use_cache=True,
+            )
+            return self.apply_viewer(
+                idx,
+                base_items,
+                archived_total,
+                viewer=viewer,
+                may_have_prefs=may_have_prefs,
+            )
 
+        listing = self.list_items(
+            idx,
+            include_archived=include_archived,
+            viewer=viewer,
+            include_muted=True,
+            limit=500,
+        )
+        items = listing['items']
+        if include_archived:
+            archived_total = sum(1 for it in items if it.get('archived'))
+        else:
             with self.repository.transaction(idx, read_only=True) as conn:
                 self.repository.ensure_schema(conn)
                 with conn.cursor() as cur:
-                    cur.execute(self.watermark_query)
-                    wm_row = cur.fetchone()
-                    if wm_row is not None:
-                        archived_total = int(wm_row[0] or 0)
-                        watermark = (wm_row, resource_state, time_bucket)
-                        with self.lock:
-                            cached = self.cache.get(cache_key)
-                        if cached is not None and cached[0] == watermark:
-                            base_items = cached[1]
-                            archived_total = cached[2]
-                            if viewer_pref_key and base_items:
-                                prefs_map = self.repository._fetch_user_prefs_map(cur, viewer_pref_key, [it['id'] for it in base_items])
-
-            if base_items is not None:
-                items = self._apply_board_viewer_prefs(base_items, prefs_map)
-            elif watermark is not None:
-                listing = self.list_items(
-                    idx,
-                    include_archived=include_archived,
-                    viewer=None,
-                    include_muted=True,
-                    limit=500,
-                )
-                base_items = listing['items']
-                if include_archived:
-                    archived_total = sum(1 for it in base_items if it.get('archived'))
-                with self.lock:
-                    if len(self.cache) >= 8 and cache_key not in self.cache:
-                        self.cache.pop(next(iter(self.cache)))
-                    self.cache[cache_key] = (watermark, base_items, archived_total)
-                if viewer_pref_key and base_items:
-                    with self.repository.transaction(idx, read_only=True) as conn:
-                        self.repository.ensure_schema(conn)
-                        with conn.cursor() as cur:
-                            prefs_map = self.repository._fetch_user_prefs_map(cur, viewer_pref_key, [it['id'] for it in base_items])
-                items = self._apply_board_viewer_prefs(base_items, prefs_map)
-
-        if items is None:
-            listing = self.list_items(
-                idx,
-                include_archived=include_archived,
-                viewer=viewer,
-                include_muted=True,
-                limit=500,
-            )
-            items = listing['items']
-            if include_archived:
-                archived_total = sum(1 for it in items if it.get('archived'))
-            else:
-                with self.repository.transaction(idx, read_only=True) as conn:
-                    self.repository.ensure_schema(conn)
-                    with conn.cursor() as cur:
-                        cur.execute("SELECT COUNT(*)::int FROM kanban_items WHERE archived = true")
-                        archived_total = int((cur.fetchone() or [0])[0])
-
+                    cur.execute("SELECT COUNT(*)::int FROM kanban_items WHERE archived = true")
+                    archived_total = int((cur.fetchone() or [0])[0])
         return board_view(items, archived_total, self.labels)

@@ -21,6 +21,8 @@ class PostgresListing:
     matches_viewer: Callable
     unassigned: Collection[str]
     extra_search_fields: tuple[str, ...] = ()
+    prepare_projection: Callable | None = None
+    prepare_active_agents_context: Callable[[object], Any] | None = None
 
     def __post_init__(self):
         columns = (*self.extra_search_fields, *self.board.labels.extra_facets.values())
@@ -113,10 +115,18 @@ class PostgresListing:
             or (assignee is not None and assignee.strip() != '')
         )
         sql_limit = 500 if needs_post_filter else eff_limit
+        pre_agents_ctx = (
+            self.prepare_active_agents_context(idx)
+            if self.prepare_active_agents_context is not None
+            else None
+        )
+        proj_ctx: Any = None
+        items: list[dict[str, Any]] | None = None
 
         with self.board.repository.transaction(idx, read_only=True) as conn:
             self.board.repository.ensure_schema(conn)
             with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '15s'")
                 cur.execute(
                     f"""
                     {self.compact_select}
@@ -139,7 +149,10 @@ class PostgresListing:
                 comment_counts = _fetch_comment_counts(cur, ids)
                 cur.execute("SELECT item_id,max(created_at),count(*),array_agg(DISTINCT 'agent-' || agent_id::text) FROM kanban_records WHERE item_id=ANY(%s) GROUP BY item_id", (ids,))
                 activity = {r[0]: {'last_contribution_at': self.board.repository.format_time(r[1]), 'record_count': r[2], 'participant_ids': r[3]} for r in cur.fetchall()}
-                active_agents_map = self.active_agents(cur, idx, ids)
+                if self.prepare_active_agents_context is not None:
+                    active_agents_map = self.active_agents(cur, idx, ids, pre_agents_ctx)
+                else:
+                    active_agents_map = self.active_agents(cur, idx, ids)
                 subtask_counts: dict[str, int] = {}
                 parent_map: dict[str, str] = {}
                 if ids:
@@ -178,7 +191,13 @@ class PostgresListing:
                     )
                     walkthrough_vers = {r[0]: int(r[1]) for r in cur.fetchall()}
                 prefs_map = self.board.repository._fetch_user_prefs_map(cur, viewer_pref_key, ids)
-                items = self.project_rows(cur, rows, ids, blocked_map, comment_counts)
+                if self.prepare_projection is not None:
+                    proj_ctx = self.prepare_projection(cur, rows, ids, blocked_map, comment_counts)
+                else:
+                    items = self.project_rows(cur, rows, ids, blocked_map, comment_counts)
+
+        if items is None:
+            items = self.project_rows(proj_ctx, rows, ids, blocked_map, comment_counts)
 
         for item in items:
             item.update(activity.get(item['id'], {'last_contribution_at': None, 'record_count': 0, 'participant_ids': []}))

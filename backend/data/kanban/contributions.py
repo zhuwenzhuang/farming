@@ -20,7 +20,6 @@ CREATE TABLE IF NOT EXISTS kanban_agents (
     created_at timestamptz NOT NULL DEFAULT NOW(),
     UNIQUE(owner, provider, session_id)
 );
-ALTER TABLE kanban_agents ADD COLUMN IF NOT EXISTS model text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS kanban_records (
     id bigserial PRIMARY KEY,
     item_id text NOT NULL REFERENCES kanban_items(id),
@@ -32,9 +31,6 @@ CREATE TABLE IF NOT EXISTS kanban_records (
     created_at timestamptz NOT NULL DEFAULT NOW(),
     UNIQUE(agent_id, request_key)
 );
-ALTER TABLE kanban_records ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'note';
-CREATE INDEX IF NOT EXISTS kanban_records_item_idx ON kanban_records(item_id, id);
-CREATE INDEX IF NOT EXISTS kanban_records_agent_idx ON kanban_records(agent_id, id);
 CREATE TABLE IF NOT EXISTS kanban_summaries (
     id bigserial PRIMARY KEY,
     item_id text NOT NULL REFERENCES kanban_items(id),
@@ -56,10 +52,6 @@ CREATE TABLE IF NOT EXISTS kanban_agent_status (
     updated_at timestamptz NOT NULL DEFAULT NOW(),
     PRIMARY KEY (agent_id, item_id)
 );
-ALTER TABLE kanban_agent_status ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'author';
-ALTER TABLE kanban_agent_status ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'working';
-ALTER TABLE kanban_agent_status ADD COLUMN IF NOT EXISTS worktree text NOT NULL DEFAULT '';
-CREATE INDEX IF NOT EXISTS kanban_agent_status_item_idx ON kanban_agent_status(item_id, updated_at DESC);
 CREATE TABLE IF NOT EXISTS kanban_docs (
     id bigserial PRIMARY KEY,
     item_id text NOT NULL REFERENCES kanban_items(id) ON DELETE CASCADE,
@@ -71,7 +63,6 @@ CREATE TABLE IF NOT EXISTS kanban_docs (
     created_at timestamptz NOT NULL DEFAULT NOW(),
     UNIQUE(item_id, doc_type, version)
 );
-CREATE INDEX IF NOT EXISTS kanban_docs_item_idx ON kanban_docs(item_id, doc_type, version DESC);
 CREATE TABLE IF NOT EXISTS kanban_resource_leases (
     resource_type text NOT NULL,
     resource_id text NOT NULL,
@@ -84,7 +75,39 @@ CREATE TABLE IF NOT EXISTS kanban_resource_leases (
     expires_at timestamptz NOT NULL DEFAULT (NOW() + INTERVAL '3600 seconds'),
     PRIMARY KEY (resource_type, resource_id)
 );
-CREATE INDEX IF NOT EXISTS kanban_resource_leases_agent_idx ON kanban_resource_leases(agent_id, active);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'kanban_agents'::regclass AND attname = 'model' AND NOT attisdropped) THEN
+        ALTER TABLE kanban_agents ADD COLUMN model text NOT NULL DEFAULT '';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'kanban_records'::regclass AND attname = 'kind' AND NOT attisdropped) THEN
+        ALTER TABLE kanban_records ADD COLUMN kind text NOT NULL DEFAULT 'note';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'kanban_agent_status'::regclass AND attname = 'role' AND NOT attisdropped) THEN
+        ALTER TABLE kanban_agent_status ADD COLUMN role text NOT NULL DEFAULT 'author';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'kanban_agent_status'::regclass AND attname = 'mode' AND NOT attisdropped) THEN
+        ALTER TABLE kanban_agent_status ADD COLUMN mode text NOT NULL DEFAULT 'working';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'kanban_agent_status'::regclass AND attname = 'worktree' AND NOT attisdropped) THEN
+        ALTER TABLE kanban_agent_status ADD COLUMN worktree text NOT NULL DEFAULT '';
+    END IF;
+    IF to_regclass('kanban_records_item_idx') IS NULL THEN
+        CREATE INDEX kanban_records_item_idx ON kanban_records(item_id, id);
+    END IF;
+    IF to_regclass('kanban_records_agent_idx') IS NULL THEN
+        CREATE INDEX kanban_records_agent_idx ON kanban_records(agent_id, id);
+    END IF;
+    IF to_regclass('kanban_agent_status_item_idx') IS NULL THEN
+        CREATE INDEX kanban_agent_status_item_idx ON kanban_agent_status(item_id, updated_at DESC);
+    END IF;
+    IF to_regclass('kanban_docs_item_idx') IS NULL THEN
+        CREATE INDEX kanban_docs_item_idx ON kanban_docs(item_id, doc_type, version DESC);
+    END IF;
+    IF to_regclass('kanban_resource_leases_agent_idx') IS NULL THEN
+        CREATE INDEX kanban_resource_leases_agent_idx ON kanban_resource_leases(agent_id, active);
+    END IF;
+END $$;
 '''
 
 
