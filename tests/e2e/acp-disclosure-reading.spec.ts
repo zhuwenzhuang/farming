@@ -73,7 +73,17 @@ for (const appearance of ['light', 'dark', 'paper']) {
     await summary.click()
     await expect(summary).toHaveAttribute('aria-expanded', 'false')
     await expect.poll(async () => Math.abs(await top(summary) - before)).toBeLessThan(3)
-    await summary.press('Enter')
+    for (const toggle of [summary, group, item]) {
+      await toggle.focus()
+      await page.keyboard.down('Space')
+      await page.keyboard.down('Space')
+      await page.keyboard.up('Space')
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      if (toggle === summary) {
+        // The group was left open before its parent folded.
+        await group.click()
+      }
+    }
     await page.getByTestId('code-agent-transcript-jump-bottom').click()
     await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(3)
   })

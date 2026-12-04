@@ -1682,12 +1682,21 @@ class FakeAgent {
         } });
         return { stopReason: 'end_turn' };
       }
-      const statuses = promptText.includes('single pending') ? ['pending'] as const
+      const streamingFeed = promptText.includes('streaming feed');
+      const statuses = streamingFeed ? Array<ToolCallStatus>(10).fill('completed')
+        : promptText.includes('single pending') ? ['pending'] as const
         : promptText.includes('single') ? ['completed'] as const
         : extended
         ? ['completed', 'completed', 'failed', 'completed', 'in_progress'] as const
         : ['completed', 'completed', 'failed'] as const;
       for (const [index, status] of statuses.entries()) {
+        if (streamingFeed && (index === 1 || index === 9)) {
+          const gate = path.join(process.cwd(), `.release-peer-send-${index}`);
+          const deadline = Date.now() + 30_000;
+          while (!fs.existsSync(gate) && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+        }
         await client.notify('session/update', { sessionId: params.sessionId, update: {
           sessionUpdate: 'tool_call', toolCallId: `peer-send-${index}`, title: 'sendInput', kind: 'other', status,
           rawInput: { senderThreadId: params.sessionId, receiverThreadIds: [peerSessionId],

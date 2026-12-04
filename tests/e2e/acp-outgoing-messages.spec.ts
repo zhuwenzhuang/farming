@@ -1,4 +1,51 @@
 import { expect, openFarming, test } from './fixtures'
+import fs from 'node:fs'
+import path from 'node:path'
+
+test('an open outgoing preview stays readable as newer messages arrive', async ({ page, workspaceRoot }) => {
+  const workspace = fs.mkdtempSync(path.join(workspaceRoot, 'streaming-peer-'))
+  const created = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'codex', workspace, agentRuntimeMode: 'chat' },
+  })
+  expect(created.ok()).toBeTruthy()
+  const { agentId } = await created.json() as { agentId: string }
+  await openFarming(page)
+  await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+  await page.getByTestId('code-acp-composer-input').fill('native peer communication streaming feed')
+  await page.getByTestId('code-acp-composer-send').click()
+  const previews = page.getByTestId('code-agent-outgoing-preview')
+  const earlier = page.getByTestId('code-agent-transcript-collaboration-activities-earlier')
+  try {
+    await expect(previews).toHaveCount(1)
+    await previews.first().click()
+    fs.writeFileSync(path.join(workspace, '.release-peer-send-1'), '')
+    await expect(previews).toHaveCount(9)
+    await expect(previews.first()).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByTestId('code-agent-outgoing-body')).toBeVisible()
+    await expect(earlier).toHaveCount(0)
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+      await page.getByTestId('code-agent-transcript-collaboration').screenshot({
+        path: test.info().outputPath(`open-peer-preview-${theme}.png`),
+      })
+    }
+    const processSummary = page.getByTestId('code-agent-transcript-process-summary')
+    await processSummary.click()
+    await expect(previews).toHaveCount(0)
+    await expect(page.getByTestId('code-agent-outgoing-body')).toHaveCount(9)
+    await processSummary.click()
+    await expect(previews).toHaveCount(9)
+    await expect(previews.first()).toHaveAttribute('aria-expanded', 'true')
+    await previews.first().click()
+    await expect(previews).toHaveCount(8)
+    await earlier.click()
+    await expect(previews).toHaveCount(9)
+    await expect(previews.first()).toHaveAttribute('aria-expanded', 'false')
+  } finally {
+    fs.writeFileSync(path.join(workspace, '.release-peer-send-9'), '')
+  }
+  await expect(page.getByText('Peer communication example complete.', { exact: true })).toBeVisible()
+})
 
 test('peer messages stay readable with bounded expansion, unknown inputs, send outcomes and replay', async ({ page, workspaceRoot }, testInfo) => {
   await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
