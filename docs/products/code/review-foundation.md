@@ -200,11 +200,15 @@ on common and added rows, the base line on deleted rows), omit redundant column
 or raw hunk headers, and retain comments and drafts from both sides at their
 own coordinates.
 
-File paths dim directory prefixes shared with the previous row, display
-untruncated paths at desktop container widths, and abbreviate collapsed rows in
-narrow containers while keeping expanded sticky headers full-width. Current and
-previous paths retain their full tooltip, copy action, and selectable text.
-Dragging a path selects text without expanding its diff.
+The Review header uses the shared toolbar text size for comparison choices, actions,
+progress and column labels. Comparison labels sit beside their values. On narrow
+screens the base and candidate stack, keeping their value columns aligned.
+
+Each file path uses one line. Directory prefixes shared with the previous row
+are dimmed. As the path column narrows, the directory is shortened in the middle
+of the path to preserve the basename. The same rule applies to expanded headers
+and previous paths. Each path has a full tooltip and an adjacent button that
+copies its original value. Dragging to select text keeps the diff in its current state.
 Clicking the space between change counts and the Reviewed switch toggles the file diff.
 
 The page retains one selected file after opening or collapsing its diff, or

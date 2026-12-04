@@ -374,18 +374,38 @@ function basename(path: string) {
   return segments[segments.length - 1] || path
 }
 
-function ReviewPath({ path, previous = false, previousRowPath }: { path: string; previous?: boolean; previousRowPath?: string }) {
+function ReviewPath({ path, previous = false, previousRowPath, copiedPath, onCopy, children }: {
+  path: string
+  previous?: boolean
+  previousRowPath?: string
+  copiedPath: string
+  onCopy: (path: string) => void
+  children?: ReactNode
+}) {
   const { fileName, matchingFolders, newFolders } = reviewDiffFilePaths(path, previous ? undefined : previousRowPath)
   const hasDirectory = Boolean(matchingFolders || newFolders)
   return (
-    <span
-      className={`${previous ? 'review-file-previous-path' : 'review-file-name'}${hasDirectory ? ' review-path-with-directory' : ''}`}
-      title={previous ? `Previous path: ${path}` : path}
-      aria-label={path}
-    >
-      {matchingFolders ? <span className="review-path-directory review-path-matching">{matchingFolders}</span> : null}
-      {newFolders ? <span className="review-path-directory review-path-new">{newFolders}</span> : null}
-      <span className="review-path-basename">{fileName}</span>
+    <span className="review-file-path-line">
+      <span className={previous ? 'review-file-previous-path' : 'review-file-name'} title={previous ? `Previous path: ${path}` : path} aria-label={path}>
+        {hasDirectory && <span className="review-path-directory">
+          <span className="review-path-matching">{newFolders ? matchingFolders : matchingFolders.slice(0, -1)}</span>
+          <span className="review-path-new">{newFolders.slice(0, -1)}</span>
+        </span>}
+        <span className="review-path-tail">
+          {hasDirectory && <span className={newFolders ? 'review-path-new' : 'review-path-matching'}>/</span>}
+          <span className="review-path-basename">{fileName}</span>
+        </span>
+      </span>
+      <button
+        type="button"
+        className={`review-copy-path-btn ${copiedPath === path ? 'copied' : ''}`}
+        aria-label={`Copy path ${path}`}
+        title={copiedPath === path ? 'Copied' : 'Copy file path'}
+        onClick={() => onCopy(path)}
+      >
+        {copiedPath === path ? <CheckGlyph /> : <CopyGlyph />}
+      </button>
+      {children}
     </span>
   )
 }
@@ -3271,7 +3291,6 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                 </div> : null}
               </div>
             )}
-            <span className="review-total-stats"><b>+{totalAdded}</b><i>−{totalRemoved}</i></span>
             {hasEndpointOptions && hasComparisonPresets && endpointRequest ? (
               <div className="review-quick-presets" role="group" aria-label="Quick comparison shortcuts">
                 {props.comparisonPresets!
@@ -3309,13 +3328,14 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             {reviewSessionActive && reviewSessionRevision ? <CodeSelect density="toolbar" disabled={capturePending} ariaLabel="Revision" value={reviewSessionRevision.head}
               options={(sessionRevisions.length ? sessionRevisions : [reviewSessionRevision]).map(revision => ({ value: revision.head, label: `Revision ${revision.number}` }))}
               onChange={head => { const revision = sessionRevisions.find(item => item.head === head); if (revision) setSessionRequest(revision, 'final') }} /> : null}
+            <span className="review-total-stats"><b>+{totalAdded}</b><i>−{totalRemoved}</i></span>
           </div>
           <div className="review-files-actions">
             {reviewSessionActive && reviewSessionRevision ? <>
               {reviewSessionRevision.number > 1 ? <CodeSelect density="toolbar" disabled={capturePending} ariaLabel="Comparison view" value={reviewView}
                 options={[{ value: 'final', label: 'Final change' }, { value: 'fixes', label: 'Fixes since review' }]}
                 onChange={value => selectReviewView(value as 'final' | 'fixes')} /> : null}
-              <button type="button" disabled={capturePending} onClick={refreshCapturedReview}>{capturePending ? 'CAPTURING…' : 'REFRESH'}</button>
+              <button type="button" disabled={capturePending} onClick={refreshCapturedReview}>{capturePending ? t.capturing : t.refresh}</button>
               <span className="review-toolbar-separator" />
             </> : null}
             <button type="button" onClick={() => applyReviewAction({
@@ -3363,20 +3383,22 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
           </details>
         ) : null}
         <div className="review-navigation code-content-toolbar" aria-label="Review navigation">
-          <span>
-            {patchsetState.reviewedLoaded ? t.reviewedCount(patchsetState.reviewedPaths.length, files.length) : t.reviewedUnavailable}
-            {' · '}
-            {commentsLoadState === 'loaded'
-              ? collapseInactiveComments
-                ? t.threadSummary(totalOpenThreadCount, openOutdatedThreadCount, resolvedThreadCount)
-                : t.unresolvedCount(reviewState.comments.filter(comment => !comment.status || comment.status === 'open').length)
-              : commentsLoadState === 'loading' ? t.commentsLoading : t.commentsUnavailable}
-          </span>
-          {collapseInactiveComments && inactiveThreadCount > 0 ? (
-            <button type="button" className="code-content-toolbar-text" onClick={() => setShowInactiveComments(current => !current)}>
-              {showInactiveComments ? t.hideArchived : t.showAll(inactiveThreadCount)}
-            </button>
-          ) : null}
+          <div className="review-progress">
+            <span>
+              {patchsetState.reviewedLoaded ? t.reviewedCount(patchsetState.reviewedPaths.length, files.length) : t.reviewedUnavailable}
+              {' · '}
+              {commentsLoadState === 'loaded'
+                ? collapseInactiveComments
+                  ? t.threadSummary(totalOpenThreadCount, openOutdatedThreadCount, resolvedThreadCount)
+                  : t.unresolvedCount(reviewState.comments.filter(comment => !comment.status || comment.status === 'open').length)
+                : commentsLoadState === 'loading' ? t.commentsLoading : t.commentsUnavailable}
+            </span>
+            {collapseInactiveComments && inactiveThreadCount > 0 ? (
+              <button type="button" className="code-content-toolbar-text" onClick={() => setShowInactiveComments(current => !current)}>
+                {showInactiveComments ? t.hideArchived : t.showAll(inactiveThreadCount)}
+              </button>
+            ) : null}
+          </div>
           <button type="button" className="code-content-toolbar-text" disabled={!previousFile} onClick={() => navigateFile('previous')} title="Previous file ([)">{t.previousFile}</button>
           <button type="button" className="code-content-toolbar-text" disabled={!nextFile} onClick={() => navigateFile('next')} title="Next file (])">{t.nextFile}</button>
           <button type="button" className="code-content-toolbar-text" disabled={!nextUnreviewedFile} onClick={() => navigateFile('next', true)} title={nextUnreviewedFile ? 'Next unreviewed file' : 'All files reviewed'}>{t.nextUnreviewed}</button>
@@ -3583,24 +3605,11 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                         toggleExpanded(file.path, event.currentTarget)
                       }}
                     >
-                      <span className="review-file-path-line">
-                        <ReviewPath path={file.path} previousRowPath={previousRowPath} />
+                      <ReviewPath path={file.path} previousRowPath={previousRowPath} copiedPath={copiedPath} onCopy={copyFilePath}>
                         {file.rebased ? <span className="review-file-rebased" title={t.rebasedFileTitle}>Rebase</span> : null}
-                        <button
-                          type="button"
-                          className={`review-copy-path-btn ${copiedPath === file.path ? 'copied' : ''}`}
-                          aria-label={`Copy path ${file.path}`}
-                          title={copiedPath === file.path ? 'Copied' : 'Copy file path'}
-                          onClick={event => {
-                            event.stopPropagation()
-                            copyFilePath(file.path)
-                          }}
-                        >
-                          {copiedPath === file.path ? <CheckGlyph /> : <CopyGlyph />}
-                        </button>
                         {file.oldMode && file.newMode && file.oldMode !== file.newMode ? <span className="review-file-metadata" title="File mode changed">{file.oldMode} → {file.newMode}</span> : null}
-                      </span>
-                      {file.previousPath ? <ReviewPath path={file.previousPath} previous /> : null}
+                      </ReviewPath>
+                      {file.previousPath ? <ReviewPath path={file.previousPath} previous copiedPath={copiedPath} onCopy={copyFilePath} /> : null}
                     </div>
                     <span className="review-file-comments-col" title={fileComments.length ? (collapseInactiveComments ? `${openCommentsCount} open${openOutdatedThreads.length ? ` (${openOutdatedThreads.length} outdated)` : ''}${fileResolvedCount ? ` · ${fileResolvedCount} resolved` : ''}` : `${openCommentsCount} unresolved · ${fileComments.length} comments`) : undefined}>
                       {fileComments.length ? (

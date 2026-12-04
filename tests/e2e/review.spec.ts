@@ -22,7 +22,7 @@ test('keeps Gerrit-style review controls and independent inline diffs working', 
   await expect(review.getByRole('button', { name: 'Files', exact: true })).toBeVisible()
   await expect(review.getByLabel('Patch set', { exact: true })).toHaveAttribute('data-value', 'Patchset 20')
   await expect(review.getByRole('button', { name: 'DOWNLOAD' })).toHaveCount(0)
-  await expect(review.getByRole('button', { name: 'EXPAND ALL' })).toBeVisible()
+  await expect(review.getByRole('button', { name: 'Expand all' })).toBeVisible()
 
   const firstFile = review.locator('[data-file-path="clis/dataflow.py"]')
   await expect(firstFile.locator('.review-file-status')).toHaveText('M')
@@ -200,10 +200,10 @@ test('keeps existing toolbar controls reflected in the rendered review', async (
   await review.getByRole('button', { name: 'Side-by-side diff' }).click()
   await expect(diagnoseDiff).toHaveClass(/split/)
 
-  await review.getByRole('button', { name: 'EXPAND ALL' }).click()
-  await expect(review.getByRole('button', { name: 'COLLAPSE ALL' })).toBeVisible()
+  await review.getByRole('button', { name: 'Expand all' }).click()
+  await expect(review.getByRole('button', { name: 'Collapse all' })).toBeVisible()
   await expect(review.locator('[aria-label^="Diff for "]')).toHaveCount(12)
-  await review.getByRole('button', { name: 'COLLAPSE ALL' }).click()
+  await review.getByRole('button', { name: 'Collapse all' }).click()
   await expect(review.locator('[aria-label^="Diff for "]')).toHaveCount(0)
 })
 
@@ -287,7 +287,7 @@ test('marks a single opened file reviewed while expand-all does not mark every f
   await page.reload()
   await expect(fetchLogview.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
 
-  await review.getByRole('button', { name: 'EXPAND ALL' }).click()
+  await review.getByRole('button', { name: 'Expand all' }).click()
   await expect(querySls.getByText('Reviewed', { exact: true })).toHaveCount(0)
 })
 
@@ -733,7 +733,7 @@ test('refreshes a review revision without losing inherited state or attaching ou
   await expect(row.getByText('Reviewed', { exact: true })).toBeVisible()
   expect(loadedFileDiff).toBe(false)
 
-  await review.getByRole('button', { name: 'REFRESH' }).click()
+  await review.getByRole('button', { name: 'Refresh' }).click()
   await expect(review.getByText('Revision 2', { exact: true })).toBeVisible()
   await expect(review.getByRole('combobox', { name: 'Comparison view' })).toContainText('Fixes since review')
   await expect(row.getByText('Reviewed', { exact: true })).toHaveCount(0)
@@ -1454,7 +1454,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
 for (const appearance of ['light', 'dark', 'paper'] as const) {
   test(`preserves captured Unstaged identity and readable paths in ${appearance}`, async ({ page, context }, testInfo) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-review-paths-'))
-    const directory = 'modules/worker/src/main/java/org/example/workspace/scheduler'
+    const directory = 'modules/distributed-worker/distributed-worker-scheduler/src/main/java/org/example/workspace/scheduler/metadata'
     const filePath = `${directory}/LocalWorker.java`
     const previousPath = `${directory}/PreviousWorker.java`
     const renamedPath = `${directory}/RenamedWorker.java`
@@ -1491,12 +1491,45 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       await expect(review.getByRole('menuitemradio', { name: 'Captured · Unstaged', exact: true })).toHaveAttribute('aria-checked', 'true')
       await expect(review.getByRole('menuitemradio', { name: 'Unstaged', exact: true })).toHaveAttribute('aria-checked', 'false')
       await page.keyboard.press('Escape')
-      for (const width of [390, 800, 1200]) {
+      const copy = row.getByRole('button', { name: `Copy path ${filePath}`, exact: true })
+      for (const width of [390, 800, 980, 1600]) {
         await page.setViewportSize({ width, height: 844 })
-        const basename = row.locator('.review-path-basename')
-        expect(await basename.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy()
+        await row.hover()
+        const directoryLabel = row.locator('.review-path-directory')
+        const clipped = await directoryLabel.evaluate(el => el.clientWidth < el.scrollWidth)
+        expect(clipped).toBe(width !== 1600)
+        const tail = row.locator('.review-path-tail')
+        expect(await tail.evaluate(el => el.clientWidth >= el.scrollWidth)).toBe(true)
+        const nameBox = await tail.boundingBox()
+        const copyBox = await copy.boundingBox()
+        if (!nameBox || !copyBox) throw new Error('Expected filename and copy button')
+        expect(copyBox.x - (nameBox.x + nameBox.width)).toBeCloseTo(4, 0)
+        expect(copyBox.y + copyBox.height / 2).toBeCloseTo(nameBox.y + nameBox.height / 2, 0)
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
-        await review.screenshot({ path: testInfo.outputPath(`review-paths-${appearance}-${width}.png`), animations: 'disabled' })
+        const headerText = review.locator([
+          '.review-source-trigger strong', '.review-patch-info .code-select-value', '.review-total-stats',
+          '.review-files-actions > button:first-child', '.review-comparison-endpoints .code-select-label',
+          '.review-comparison-endpoints .code-select-value', '.review-commit-message summary',
+          '.review-progress > span', '.review-navigation > button', '.review-file-list-header .review-file-col-path',
+        ].join(', '))
+        const sizes = await headerText.evaluateAll(elements => [...new Set(elements
+          .filter(el => el.getClientRects().length > 0)
+          .map(el => getComputedStyle(el).fontSize))])
+        expect(sizes).toEqual([await source.evaluate(el => getComputedStyle(el).getPropertyValue('--code-menu-font-size').trim())])
+        const totals = await review.locator('.review-files-totals').boundingBox()
+        if (!totals) throw new Error('Expected the file list totals below the header')
+        await page.screenshot({
+          path: testInfo.outputPath(`review-paths-${appearance}-${width}.png`),
+          clip: { x: 0, y: 0, width, height: Math.ceil(totals.y + totals.height) },
+          animations: 'disabled',
+        })
+        if (width === 390) {
+          await copy.click()
+          expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(filePath)
+          await expect(row).not.toHaveClass(/expanded/)
+          await review.getByRole('button', { name: `Copy path ${previousPath}`, exact: true }).click()
+          expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(previousPath)
+        }
       }
       // Drag the actual visible filename, then copy without opening the diff.
       const name = row.locator('.review-path-basename')
@@ -1525,7 +1558,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       await expect(review.getByText('Revision 1', { exact: true })).toBeVisible()
       const firstCapturedHead = new URL(page.url()).searchParams.get('head')!
       fs.writeFileSync(path.join(root, filePath), 'class LocalWorker {\n\tint slots = 4;  \n}\n')
-      await review.getByRole('button', { name: 'REFRESH', exact: true }).click()
+      await review.getByRole('button', { name: 'Refresh', exact: true }).click()
       await expect(review.getByText('Revision 2', { exact: true })).toBeVisible()
       await expect(source).toHaveText('Unstaged')
       expect(new URL(page.url()).searchParams.get('comparison')).toBe('unstaged')
@@ -1656,7 +1689,7 @@ test('shows unavailable review state and recovers it with an explicit reload', a
   await expect(page.getByText(/Comments unavailable/)).toBeVisible()
   unavailable = false
   await page.getByRole('button', { name: 'RELOAD REVIEW STATE' }).click()
-  await expect(page.locator('.review-navigation > span')).toContainText('unresolved')
+  await expect(page.locator('.review-progress > span')).toContainText('unresolved')
   await expect(page.getByText(/Could not load/)).toHaveCount(0)
 })
 
@@ -1682,7 +1715,7 @@ test('does not reconcile an in-flight comment save with an older read', async ({
     await page.getByLabel('Review comment').fill('Concurrent save keeps its own state')
     await page.getByRole('button', { name: 'SAVE COMMENT' }).click()
     releaseRead()
-    await expect(page.locator('.review-navigation > span')).toContainText('unresolved')
+    await expect(page.locator('.review-progress > span')).toContainText('unresolved')
     await expect(page.getByLabel('Review comment')).toBeDisabled()
     releaseSave()
     await expect(page.getByLabel('Review comment')).toHaveCount(0)
