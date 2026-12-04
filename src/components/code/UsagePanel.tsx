@@ -19,6 +19,7 @@ import { appPath } from '@/lib/base-path'
 import { useBackendSystemStats, useHasBackendSystemStats } from '@/lib/backend-live-status'
 import { agentDisplayName, agentTitle } from '@/lib/format'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
+import { useDismissiblePopover } from './useDismissiblePopover'
 import type { AgentLaunchOption } from './agent-launch-options'
 
 function formatUsageWindow(minutes: number | null | undefined) {
@@ -1108,6 +1109,10 @@ export function UsagePanel({
   const providers = visibleUsageProviders(usageSummary)
   const localTokenRate = providerLocalTokenRate(usageSummary)
   const [restartMenuOpen, setRestartMenuOpen] = useState(false)
+  const restartRef = useRef<HTMLButtonElement>(null)
+  const restartMenuRef = useRef<HTMLDivElement>(null)
+  useDismissiblePopover(restartMenuOpen && !collapsed && Boolean(mainAgent), restartMenuRef, restartRef, () => setRestartMenuOpen(false))
+  useEffect(() => { setRestartMenuOpen(false) }, [collapsed, mainAgent?.id])
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const hasLiveSystemStats = useHasBackendSystemStats()
   if (!usageSummary && !usageError && !mainAgent && !hasLiveSystemStats) return null
@@ -1192,6 +1197,8 @@ export function UsagePanel({
                   type="button"
                   className="code-usage-main-agent-restart"
                   data-testid="code-main-agent-restart"
+                  ref={restartRef}
+                  aria-haspopup="menu"
                   aria-expanded={restartMenuOpen}
                   onClick={() => setRestartMenuOpen(open => !open)}
                 >
@@ -1199,7 +1206,7 @@ export function UsagePanel({
                 </button>
               </div>
               {restartMenuOpen && (
-                <div className="code-main-agent-restart-menu" data-testid="code-main-agent-restart-menu" role="menu">
+                <div ref={restartMenuRef} className="code-main-agent-restart-menu" data-testid="code-main-agent-restart-menu" role="menu">
                   {agentLaunchOptions.map(option => (
                     <button
                       key={option.name}
