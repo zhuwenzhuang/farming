@@ -1,6 +1,6 @@
 import { boardColumn } from '@/lib/kanban/board-frame'
 import { reactBoardElement } from './board-element'
-import { updateStageDisclosure } from './stage-disclosure'
+import { updateMarkupControl } from './update-markup-control'
 import { useEffect, useMemo, useState } from 'react'
 import { renderBoardCard } from '@/lib/kanban/board-card.mjs'
 import { renderCardBees } from '@/lib/kanban/card-bees.mjs'
@@ -32,9 +32,9 @@ function CardButton({ card, column, open, zh, openAgent }: { card: Card; column:
     const defaultStage = card.stage_budget?.active_substage_stage
     if (key) {
       const currentStage = peek === undefined ? defaultStage : peek
-      updateStageDisclosure(event.currentTarget, 'data-peek-stage', key, () => setPeek(key === currentStage ? null : key))
+      updateMarkupControl(event.currentTarget, 'data-peek-stage', key, () => setPeek(key === currentStage ? null : key))
     } else if (peek && control.hasAttribute('data-peek-close')) {
-      updateStageDisclosure(event.currentTarget, 'data-peek-stage', peek, () => setPeek(peek === defaultStage ? null : undefined))
+      updateMarkupControl(event.currentTarget, 'data-peek-stage', peek, () => setPeek(peek === defaultStage ? null : undefined))
     }
   }} dangerouslySetInnerHTML={html} />
 }

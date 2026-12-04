@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { KanbanStageBudget } from '@/lib/kanban/adapter'
 import { renderStageDetail } from '@/lib/kanban/stage-detail.mjs'
-import { updateStageDisclosure } from './stage-disclosure'
+import { updateMarkupControl } from './update-markup-control'
 import '@/lib/kanban/stage-detail.css'
 
 export function KanbanStages({ budget, column, zh }: {
@@ -18,7 +18,7 @@ export function KanbanStages({ budget, column, zh }: {
     if (key === undefined) return
     const selected = peek === undefined ? budget.active_substage_stage : peek
     const triggerStage = key || selected
-    if (triggerStage) updateStageDisclosure(event.currentTarget, 'data-detail-stage', triggerStage, () => setPeek(key && key !== selected ? key : null))
+    if (triggerStage) updateMarkupControl(event.currentTarget, 'data-detail-stage', triggerStage, () => setPeek(key && key !== selected ? key : null))
   }} dangerouslySetInnerHTML={{ __html: html }} />
   if (column !== 'review') return progress
   const doneCount = budget.done_count ?? stages.filter(stage => stage.status === 'done').length

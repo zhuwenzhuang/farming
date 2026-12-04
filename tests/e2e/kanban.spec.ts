@@ -70,6 +70,7 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     key: label.toLowerCase(), label, items: items[i],
   }))
   let fail = false
+  let reportRevision = 1
   await page.route('**/service/api/v1/kanban/**', route => {
     const req = route.request()
     expect(req.method()).toBe('GET')
@@ -81,8 +82,10 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     if (url.pathname.endsWith('/board')) return route.fulfill({ json: { columns } })
     expect(url.pathname).toBe('/service/api/v1/kanban/items/PERF-14')
     return route.fulfill({ json: {
-      ...item, column: 'review', stage_budget: { ...item.stage_budget, total_turns: 21 }, summary: 'Run the startup benchmark', docs: { test_report: { body_md: '| Run | Time |\n| --- | --- |\n| Q29/1 | -2.16s |' } },
+      ...item, column: 'review', stage_budget: { ...item.stage_budget, total_turns: 21 }, summary: 'Run the startup benchmark', docs: { test_report: { body_md: `| Run | Time |\n| --- | --- |\n| Q29/1 | -2.16s |\n\nReport revision ${reportRevision}` } },
       link_warnings: [{ code: 'review_pending', severity: 'warning', message: 'Source verification requires another review.' }],
+      timeline: [{ uid: 'review-note', category: 'review', kind: 'review', source: 'record', author: 'Reviewer',
+        body_md: Array.from({ length: 9 }, (_, i) => `Review note ${i + 1}`).join('\n') }],
       external_links: [{ kind: 'CR', ref: 'main 18', url: 'https://example.org/main/18', check: { status: 'open', status_label: 'Open for review', checked_at: '2026-12-01T10:00:00.000Z', checked_by: 'source-validator', detail: 'Review is pending.' } },
         { kind: 'CR', ref: 'tests 9', url: 'https://example.org/tests/9' }],
     } })
@@ -184,6 +187,21 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     await expect(page.locator('.kb-refine-expand')).toHaveCount(0)
     await expect(page.getByRole('button', { name: /Implementation · done/ })).toBeFocused()
     await page.getByRole('tab', { name: 'Test report' }).click()
+    await expect(page.getByRole('tab', { name: 'Test report' })).toBeFocused()
+    const reviewFilter = page.getByRole('tab', { name: 'Reviews (1)', exact: true })
+    await reviewFilter.click()
+    await expect(reviewFilter).toBeFocused()
+    await page.getByRole('button', { name: 'Expand (9 lines)' }).press('Space')
+    await expect(page.getByRole('button', { name: 'Collapse', exact: true })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Expand (9 lines)' })).toBeFocused()
+    if (theme === 'light') {
+      reportRevision++
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+      await expect(page.getByText('Report revision 2', { exact: true })).toBeVisible()
+      await expect(reviewFilter).toHaveAttribute('aria-selected', 'true')
+      await expect(page.locator('.kanban-stage-fold')).toHaveAttribute('open')
+    }
     await expect(page.getByRole('cell', { name: '-2.16s' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Artifacts (2)' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'CR · tests 9' })).toHaveAttribute('href', 'https://example.org/tests/9')
@@ -387,7 +405,14 @@ test('Farming Kanban CLI and browser read the same versioned stages', async ({ p
   await playback.getByTitle('Play / Pause (Space)').click()
   await expect(playback.getByRole('button', { name: /Pause/ })).toBeVisible()
   await expect.poll(() => slider.inputValue()).not.toBe('1')
-  await playback.getByTitle('Play / Pause (Space)').click()
+  await expect(playback.getByRole('button', { name: 'Pause', exact: true })).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(playback.getByRole('button', { name: 'Play', exact: true })).toBeFocused()
+  const pausedFrame = await slider.inputValue()
+  const refreshedReplay = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/kanban/replay') && response.ok())
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await refreshedReplay
+  await expect(slider).toHaveValue(pausedFrame)
   await slider.focus()
   await slider.press('End')
   await slider.blur()

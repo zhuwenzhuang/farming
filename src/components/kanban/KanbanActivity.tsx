@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { updateMarkupControl } from './update-markup-control'
 import type { KanbanDetail } from '@/lib/kanban/adapter'
 import { filterTimeline, renderActivityTabs, timelineParts, type ActivityFilter } from '@/lib/kanban/timeline.mjs'
 
@@ -13,7 +14,9 @@ export function KanbanActivity({ entries, zh, markdown }: { entries: Entries; zh
     <div className="kb-tl-head"><span className="kb-section-title">{zh ? '活动与记录' : 'Activity'}</span>
       <div onClick={e => {
         const key = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-tl-filter]')?.dataset.tlFilter : null
-        if (key === 'core' || key === 'review' || key === 'record' || key === 'system') { select(key); more(10) }
+        if (key === 'core' || key === 'review' || key === 'record' || key === 'system') {
+          updateMarkupControl(e.currentTarget, 'data-tl-filter', key, () => { select(key); more(10) })
+        }
       }} dangerouslySetInnerHTML={{ __html: renderActivityTabs(counts, filter, zh) }} />
     </div>
     <div className="kb-tl-list">{visible.slice(0, limit).map(event => {
@@ -27,7 +30,7 @@ export function KanbanActivity({ entries, zh, markdown }: { entries: Entries; zh
             const next = new Set(expanded)
             if (next.has(event.uid)) next.delete(event.uid)
             else next.add(event.uid)
-            expand(next)
+            updateMarkupControl(e.currentTarget, 'data-toggle-tl', event.uid, () => expand(next))
           }
         }} dangerouslySetInnerHTML={{ __html: parts.toggle }} />}
       </div>
