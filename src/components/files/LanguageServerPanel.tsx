@@ -34,7 +34,7 @@ function LanguageNode({
   copy: CodeCopy
   focusedKey: string
   onFocus: (key: string) => void
-  onToggle: (node: LanguageNavigatorNode) => void
+  onToggle: (node: LanguageNavigatorNode, action?: 'toggle' | 'retry') => void
   onOpen: (node: LanguageNavigatorNode) => void
 }) {
   const kind = symbolKindPresentation(node.kind)
@@ -97,10 +97,10 @@ function LanguageNode({
     {lazyHierarchy && node.loading && expanded ? (
       <div className="code-language-server-node-state" style={{ paddingLeft: statusPadding }}>{copy.hierarchyLoadingChildren}</div>
     ) : null}
-    {lazyHierarchy && node.error ? (
+    {lazyHierarchy && expanded && node.error ? (
       <div className="code-language-server-node-error" style={{ paddingLeft: statusPadding }}>
         <span>{node.error}</span>
-        <button type="button" onClick={() => onToggle(node)}>{copy.retry}</button>
+        <button type="button" onClick={() => onToggle(node, 'retry')}>{copy.retry}</button>
       </div>
     ) : null}
     {lazyHierarchy && !node.loading && !node.error && expanded && loadedEmpty ? (
@@ -137,7 +137,7 @@ export function LanguageServerPanel({
   copy: CodeCopy
   onClose: () => void
   onDirection: (direction: LanguageNavigatorDirection) => void
-  onToggleNode: (node: LanguageNavigatorNode) => void
+  onToggleNode: (node: LanguageNavigatorNode, action?: 'toggle' | 'retry') => void
   onOpenNode: (node: LanguageNavigatorNode) => void
   onSearch: (query: string) => void
 }) {
@@ -208,7 +208,7 @@ export function LanguageServerPanel({
       current.querySelector<HTMLButtonElement>('.code-language-server-location')?.click()
     }
     else if (event.key === ' ' && current.hasAttribute('aria-expanded')) {
-      current.querySelector<HTMLButtonElement>('.code-language-server-expand')?.click()
+      if (!event.repeat) current.querySelector<HTMLButtonElement>('.code-language-server-expand')?.click()
     }
     else return
     event.preventDefault()

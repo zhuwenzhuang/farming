@@ -818,7 +818,7 @@ export function FileEditorPane({
                 copy={copy}
                 onClose={languageServer.closeNavigator}
                 onDirection={languageServer.changeDirection}
-                onToggleNode={node => void languageServer.toggleNode(node)}
+                onToggleNode={languageServer.toggleNode}
                 onOpenNode={languageServer.openNode}
                 onSearch={query => void languageServer.searchWorkspaceSymbols(query)}
               />

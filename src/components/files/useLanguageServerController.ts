@@ -414,7 +414,7 @@ export function useLanguageServerController({
       : current)
   }, [navigator.direction, navigator.source])
 
-  const toggleNode = useCallback(async (node: LanguageNavigatorNode) => {
+  const toggleNode = useCallback(async (node: LanguageNavigatorNode, action: 'toggle' | 'retry' = 'toggle') => {
     if (activeFileRef.current.rootId !== node.source.rootId
       || !sameLanguageNavigatorFile(navigator.source, node.source)) return
     if (navigator.mode === 'document') {
@@ -425,7 +425,8 @@ export function useLanguageServerController({
     if (!node.id || (navigator.mode !== 'call' && navigator.mode !== 'type')) return
     const requestSource = navigator.source
     if (!requestSource) return
-    if (node.loading || node.children !== undefined) {
+    if (action === 'retry' && (node.loading || !node.error)) return
+    if (action === 'toggle' && (node.loading || node.error || node.children !== undefined)) {
       setNavigator(current => ({ ...current, nodes: toggleLanguageNavigatorNode(current.nodes, node.key) }))
       return
     }

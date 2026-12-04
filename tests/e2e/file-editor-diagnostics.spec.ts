@@ -385,6 +385,8 @@ test('shows nested, cached, and retryable call/type hierarchy trees for a saved 
   ].join('\n'))
   const workspaceUri = pathToFileURL(fs.realpathSync(workspaceRoot)).toString()
   const hierarchyRequestCounts = new Map<string, number>()
+  let finishFailedRead!: () => void
+  const failedReadGate = new Promise<void>(resolve => { finishFailedRead = resolve })
   let firstDiagnosticsStartedResolve: (() => void) | null = null
   let releaseFirstDiagnosticsResolve: (() => void) | null = null
   let firstDiagnosticsReturnedResolve: (() => void) | null = null
@@ -438,6 +440,7 @@ test('shows nested, cached, and retryable call/type hierarchy trees for a saved 
           }] }
     }
     if (body.method === 'outgoingCalls' && body.itemId === 'call-root' && hierarchyRequestCounts.get(requestKey) === 1) {
+      await failedReadGate
       return { error: {
         status: 502,
         message: 'Temporary hierarchy failure',
@@ -689,7 +692,16 @@ test('shows nested, cached, and retryable call/type hierarchy trees for a saved 
 
   await panel.getByRole('button', { name: 'Outgoing Calls' }).click()
   await panel.getByRole('button', { name: 'Expand root' }).click()
+  await panel.getByRole('button', { name: 'Collapse root' }).click()
+  finishFailedRead()
+  await expect(rootTreeItem).not.toHaveAttribute('aria-busy', 'true')
+  await expect(panel.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Expand root' }).click()
   await expect(panel.getByText('Temporary hierarchy failure', { exact: true })).toBeVisible()
+  await rootTreeItem.press('ArrowLeft')
+  await expect(panel.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+  await rootTreeItem.press('ArrowRight')
+  expect(hierarchyRequestCounts.get('outgoingCalls:call-root')).toBe(1)
   await panel.getByRole('button', { name: 'Retry' }).click()
   await expect(panel.getByText('calleeA', { exact: true })).toBeVisible()
   expect(hierarchyRequestCounts.get('outgoingCalls:call-root')).toBe(2)
