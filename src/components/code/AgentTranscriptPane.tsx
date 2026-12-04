@@ -2282,9 +2282,10 @@ function AgentTranscriptProcessGroupView({
   summaryLabel,
   copy,
   copiedItemId,
-  detailOpen,
+  groupOpen,
+  expandWhileRunning = false,
   openProcessItemIds,
-  onToggleGroup,
+  onSetGroupOpen,
   onToggleItem,
   onCopy,
   onStopTerminal,
@@ -2299,9 +2300,10 @@ function AgentTranscriptProcessGroupView({
   summaryLabel?: string
   copy: CodeCopy
   copiedItemId: string
-  detailOpen: boolean
+  groupOpen: boolean | undefined
+  expandWhileRunning?: boolean
   openProcessItemIds: Set<string>
-  onToggleGroup: (groupId: string) => void
+  onSetGroupOpen: (groupId: string, open: boolean) => void
   onToggleItem: (itemId: string) => void
   onCopy: (item: AgentTranscriptProcessItem) => void
   onStopTerminal?: (itemId: string, terminalId: string) => Promise<void>
@@ -2312,6 +2314,8 @@ function AgentTranscriptProcessGroupView({
   onStopSubagent?: (sessionId: string) => Promise<void>
 }) {
   const running = items.some(isProcessItemRunning)
+  const detailOpen = groupOpen ?? ((expandWhileRunning && running) || items.some(item => openProcessItemIds.has(item.id)))
+  const toggleGroup = () => onSetGroupOpen(groupId, !detailOpen)
   return (
     <section
       className={`code-agent-transcript-process-group ${running ? 'running' : ''}`}
@@ -2327,13 +2331,13 @@ function AgentTranscriptProcessGroupView({
         onMouseDown={event => event.stopPropagation()}
         onClick={event => {
           event.stopPropagation()
-          toggleTranscriptDisclosureWithStableAnchor(event.currentTarget, () => onToggleGroup(groupId))
+          toggleTranscriptDisclosureWithStableAnchor(event.currentTarget, toggleGroup)
         }}
         onKeyDown={event => {
           if (event.key !== 'Enter' && event.key !== ' ') return
           event.preventDefault()
           event.stopPropagation()
-          toggleTranscriptDisclosureWithStableAnchor(event.currentTarget, () => onToggleGroup(groupId))
+          toggleTranscriptDisclosureWithStableAnchor(event.currentTarget, toggleGroup)
         }}
       >
         <span className="code-agent-transcript-process-title-text">{summaryLabel || processGroupLabel(items)}</span>
@@ -2686,6 +2690,7 @@ function AgentTranscriptTurnView({
   const [forking, setForking] = useState(false)
   const forkingRef = useRef(false)
   const [openProcessItemIds, setOpenProcessItemIds] = useState<Set<string>>(() => new Set())
+  const [processGroupOverrides, setProcessGroupOverrides] = useState<Map<string, boolean>>(() => new Map())
   const [terminalOutcomeSyncFailedItemIds, setTerminalOutcomeSyncFailedItemIds] = useState<Set<string>>(() => new Set())
   const observedRunningTerminalItemIdsRef = useRef(new Set<string>())
   const refreshedTerminalOutcomeItemIdsRef = useRef(new Set<string>())
@@ -2946,6 +2951,9 @@ function AgentTranscriptTurnView({
   const toggleProcessOpen = useCallback(() => {
     onToggleProcess(turn.id)
   }, [onToggleProcess, turn.id])
+  const handleSetGroupOpen = (groupId: string, open: boolean) => {
+    setProcessGroupOverrides(current => new Map(current).set(groupId, open))
+  }
   const handleToggleProcessItem = useCallback((itemId: string) => {
     const opening = !openProcessItemIds.has(itemId)
     if (opening) {
@@ -3155,8 +3163,6 @@ function AgentTranscriptTurnView({
             >
               {compactProcess.entries.map(entry => {
                 if (entry.kind === 'group') {
-                  const groupOpen = openProcessItemIds.has(entry.id)
-                    || entry.items.some(item => openProcessItemIds.has(item.id))
                   return (
                     <AgentTranscriptProcessGroupView
                       key={entry.id}
@@ -3165,9 +3171,9 @@ function AgentTranscriptTurnView({
                       summaryLabel={source === 'acp' ? acpActionGroupLabel(entry.items, copy) : undefined}
                       copy={copy}
                       copiedItemId={copiedItemId}
-                      detailOpen={groupOpen}
+                      groupOpen={processGroupOverrides.get(entry.id)}
                       openProcessItemIds={openProcessItemIds}
-                      onToggleGroup={handleToggleProcessItem}
+                      onSetGroupOpen={handleSetGroupOpen}
                       onToggleItem={handleToggleProcessItem}
                       onCopy={handleCopyItem}
                       onStopTerminal={handleStopTerminal}
@@ -3221,13 +3227,6 @@ function AgentTranscriptTurnView({
                   onStopTerminal={onStopTerminal} onInputTerminal={onInputTerminal} onResizeTerminal={onResizeTerminal}
                   onStopSubagent={onStopSubagent} />
                 if (entry.kind === 'group') {
-                  const groupOpen = openProcessItemIds.has(entry.id)
-                    || entry.items.some(item => openProcessItemIds.has(item.id))
-                    || (
-                    source !== 'acp'
-                    && !compactViewport
-                    && entry.items.some(isProcessItemRunning)
-                  )
                   return (
                     <AgentTranscriptProcessGroupView
                       key={entry.id}
@@ -3236,9 +3235,10 @@ function AgentTranscriptTurnView({
                       summaryLabel={source === 'acp' ? acpActionGroupLabel(entry.items, copy) : undefined}
                       copy={copy}
                       copiedItemId={copiedItemId}
-                      detailOpen={groupOpen}
+                      groupOpen={processGroupOverrides.get(entry.id)}
+                      expandWhileRunning={source !== 'acp' && !compactViewport}
                       openProcessItemIds={openProcessItemIds}
-                      onToggleGroup={handleToggleProcessItem}
+                      onSetGroupOpen={handleSetGroupOpen}
                       onToggleItem={handleToggleProcessItem}
                       onCopy={handleCopyItem}
                       onStopTerminal={handleStopTerminal}
