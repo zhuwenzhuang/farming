@@ -2,13 +2,13 @@
 
 interface TerminalIdentityProbeState {
   runtimeEpoch: string;
-  phase: 'working' | 'ready' | 'attempted';
+  phase: 'submitted' | 'working' | 'ready' | 'attempted';
 }
 
 function terminalIdentityProbeState(value: unknown, runtimeEpoch: string): TerminalIdentityProbeState | null {
   if (!value || typeof value !== 'object' || !runtimeEpoch) return null;
   const state = value as Record<string, unknown>;
-  if (state.runtimeEpoch !== runtimeEpoch || !['working', 'ready', 'attempted'].includes(String(state.phase))) return null;
+  if (state.runtimeEpoch !== runtimeEpoch || !['submitted', 'working', 'ready', 'attempted'].includes(String(state.phase))) return null;
   return value as TerminalIdentityProbeState;
 }
 
@@ -18,7 +18,7 @@ function observeTerminalIdentityReadiness(
   const current = terminalIdentityProbeState(value, runtimeEpoch);
   if (current?.phase === 'ready' || current?.phase === 'attempted') return current;
   if (current?.phase === 'working') return idle ? { runtimeEpoch, phase: 'ready' } : current;
-  return runtimeEpoch && working ? { runtimeEpoch, phase: 'working' } : null;
+  return runtimeEpoch && working ? { runtimeEpoch, phase: 'working' } : current;
 }
 
 class TerminalProviderControlCoordinator {

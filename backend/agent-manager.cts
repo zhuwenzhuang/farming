@@ -6778,10 +6778,12 @@ class AgentManager extends EventEmitter {
     }
     const working = agentAttentionTurnActive({ ...agent, previewText });
     const idle = !working && control.canResolveFromPreview(previewText);
+    const previous = terminalIdentityProbeState(agent.terminalIdentityProbe, runtimeEpoch);
     const readiness = observeTerminalIdentityReadiness(
-      agent.terminalIdentityProbe,
+      previous,
       runtimeEpoch,
-      agent.terminalInputReceived === true && working,
+      agent.terminalInputReceived === true && working
+        && (previous?.phase === 'submitted' || control.showsWorkingTurn(previewText)),
       idle,
     );
     if (readiness !== (agent.terminalIdentityProbe || null)) {
@@ -7843,6 +7845,7 @@ class AgentManager extends EventEmitter {
     if (!engine) return;
 
     const submittedUserInput = markUserInput && hasSubmittedTerminalInput(input);
+    const submittedDraft = submittedUserInput && (agent.terminalDraftInputReceived || hasTerminalDraftInput(input));
     if (
       markUserInput
       && !submittedUserInput
@@ -7864,6 +7867,14 @@ class AgentManager extends EventEmitter {
     try {
       const result = await engine.sendInput(agentId, input, { expectedRuntimeEpoch });
       if (submittedUserInput) {
+        // A bare Enter in the startup trust dialog is user input, but it
+        // cannot arm identity discovery from a subsequently animated title.
+        if (submittedDraft && dispatchedRuntimeEpoch && agent.runtimeEpoch === dispatchedRuntimeEpoch
+          && agent.providerSessionTemporary && providerTerminalIdentityControl(agent.providerSessionProvider)
+          && !terminalIdentityProbeState(agent.terminalIdentityProbe, dispatchedRuntimeEpoch)) {
+          agent.terminalIdentityProbe = { runtimeEpoch: dispatchedRuntimeEpoch, phase: 'submitted' };
+          this.sessionPersistence.scheduleState(agent);
+        }
         agent.terminalDraftInputReceived = false;
         this.providerSessionService.observe(agentId, { force: true });
       }

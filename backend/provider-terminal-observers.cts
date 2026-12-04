@@ -74,6 +74,11 @@ function codexTerminalIdleFooter(previewText: unknown): string {
   return index < 0 ? '' : text.slice(index).split('\n', 1)[0];
 }
 
+function codexWorkingTurnIndex(text: string): number {
+  return lastMatchIndex(text,
+    /(?:^|\n)[^\n]*\bworking\b[^\n]*(?:(?:esc|escape|ctrl\+c|ctrl-c)\s+to\s+interrupt|step\s+\d+\s*\/\s*\d+)/gim);
+}
+
 function codexActiveIndex(text: string): number {
   const activeTextIndex = lastIndexOfAny(text, [
     'pursuing goal',
@@ -83,11 +88,7 @@ function codexActiveIndex(text: string): number {
     'messages to be submitted after next tool call',
     'stream disconnected before completion',
   ]);
-  const workingIndex = lastMatchIndex(
-    text,
-    /(?:^|\n)[^\n]*\bworking\b[^\n]*(?:(?:esc|escape|ctrl\+c|ctrl-c)\s+to\s+interrupt|step\s+\d+\s*\/\s*\d+)/gim,
-  );
-  return Math.max(activeTextIndex, workingIndex);
+  return Math.max(activeTextIndex, codexWorkingTurnIndex(text));
 }
 
 function codexBlockedIndex(text: string): number {
@@ -364,6 +365,7 @@ function providerTerminalInputReady(
 }
 
 export {
+  codexWorkingTurnIndex,
   codexTerminalIdleFooter,
   inferProviderTerminalActivity,
   latestProviderTerminalKindCandidate,

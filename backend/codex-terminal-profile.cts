@@ -281,8 +281,24 @@ function terminalCommand(command: string): TerminalCommand {
   return [{ type: 'paste', text: command }, '\r'];
 }
 
+function codexStatusModal(preview: string): string {
+  const start = preview.lastIndexOf('>_ Session status');
+  if (start < 0) return '';
+  const panel = preview.slice(start).trimEnd();
+  // The final navigation hint proves the modal is still the active surface,
+  // including the compact footer on a narrow terminal.
+  return /^>_ Session status\b[^\n]*\n\s*(?:‹\s*)?(?:Overview|Configuration|Session)\b/.test(panel)
+    && /\n[ \t]*←\/?→[^\n]*\besc(?: close)?$/i.test(panel) ? panel : '';
+}
+
 function codexTerminalSessionIdFromStatus(previewText: unknown): string {
   const text = stripAnsi(previewText).replace(/\r\n?/g, '\n');
+  const modal = codexStatusModal(text);
+  if (modal) {
+    const field = modal.match(/^[ \t›]*Session:[ \t]*([a-f0-9-]*(?:\n[ \t]+[a-f0-9-]+)*)[ \t]*$/im);
+    const id = field?.[1].replace(/\s/g, '') || '';
+    return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) ? id.toLowerCase() : '';
+  }
   const matches = Array.from(text.matchAll(
     /(?:^|\n)\s*(?:[│┃|]\s*)?Directory:\s*[^\n]*\n(?:[^\n]*\n){0,8}?\s*(?:[│┃|]\s*)?Session:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*(?:[│┃|]\s*)?(?:\n|$)/gi
   ));
@@ -291,6 +307,7 @@ function codexTerminalSessionIdFromStatus(previewText: unknown): string {
 
 function isCodexTerminalComposerPreview(previewText: unknown): boolean {
   const preview = String(previewText || '');
+  if (codexStatusModal(preview)) return false;
   // An initial user task may start after a probe is queued. A retained model
   // footer alone does not prove that it is still safe to send local commands.
   const activity = inferProviderTerminalActivity('codex', 'codex', { previewText: preview, title: '' });
@@ -812,7 +829,9 @@ async function resolveCodexTerminalSessionId({
   signal,
 }: ResolveCodexTerminalSessionOptions): Promise<string> {
   const totalTimeoutMs = Math.max(1, Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_TIMEOUT_MS);
-  const deadline = Date.now() + totalTimeoutMs;
+  const totalDeadline = Date.now() + totalTimeoutMs;
+  const deadline = totalDeadline - Math.min(MAX_CLEANUP_RESERVE_MS, Math.floor(totalTimeoutMs / 10));
+  const wait = { deadline, pollIntervalMs, sleep: sleepFn, signal };
   const initialPreview = String(await callWithDeadline(readPreview, {
     deadline,
     signal,
@@ -822,35 +841,40 @@ async function resolveCodexTerminalSessionId({
     throw new Error('Codex Terminal is not at its idle composer');
   }
 
-  let sendError: unknown = null;
+  // A lost write receipt is reconciled from the next rendered state. Never
+  // replay navigation: a second arrow or Escape would target a different UI.
+  let sendError: unknown;
+  const sendOnce = async (input: TerminalInput, options: DeadlineOptions) => {
+    try {
+      await callWithDeadline(() => sendInput(input), options);
+    } catch (error) {
+      sendError = error;
+    }
+  };
+  await sendOnce(terminalCommand('/status'), wait);
   try {
-    await callWithDeadline(() => sendInput(terminalCommand('/status')), {
-      deadline,
-      signal,
-      timeoutMessage: 'Timed out sending /status to Codex Terminal',
-    });
-  } catch (error) {
-    // PTY delivery is an uncertain commit. Reconcile from the rendered status
-    // response instead of replaying a command that may already have arrived.
-    sendError = error;
-  }
-
-  try {
-    const status = await waitForPreview(
-      readPreview,
-      preview => codexTerminalSessionIdFromStatus(preview) || null,
-      {
-        deadline,
-        pollIntervalMs,
-        sleep: sleepFn,
-        signal,
-        timeoutMessage: 'Codex Terminal did not report its Session id after /status',
-      },
-    );
-    return status.result;
+    const status = await waitForPreview(readPreview,
+      preview => codexStatusModal(preview) || codexTerminalSessionIdFromStatus(preview), wait);
+    const id = codexTerminalSessionIdFromStatus(status.preview);
+    if (id) return id;
+    // Codex 0.174 opens Overview. Left wraps once to the Session tab.
+    await sendOnce('\x1b[D', wait);
+    return (await waitForPreview(readPreview, preview => codexTerminalSessionIdFromStatus(preview), {
+      ...wait, timeoutMessage: 'Codex Terminal did not report its Session id after /status',
+    })).result;
   } catch (error) {
     if (sendError) throw sendError;
     throw error;
+  } finally {
+    // Input is serialized for this runtime epoch. Only dismiss the modal we
+    // reached from the idle composer, even on timeout or caller cancellation.
+    const cleanup = { deadline: totalDeadline, pollIntervalMs, sleep: sleepFn };
+    if (codexStatusModal(String(await callWithDeadline(readPreview, cleanup)))) {
+      await sendOnce('\x1b', cleanup);
+      await waitForPreview(readPreview, preview => !codexStatusModal(preview), {
+        ...cleanup, timeoutMessage: 'Codex Terminal did not close its status panel',
+      });
+    }
   }
 }
 

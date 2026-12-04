@@ -99,6 +99,9 @@ async function run() {
   assert.strictEqual(identityControl.source, 'codex-terminal-status');
   assert.strictEqual(identityControl.sessionIdFromPreview(statusPreview), statusSessionId);
   assert.strictEqual(identityControl.canResolveFromPreview(IDLE_55), true);
+  assert.strictEqual(identityControl.showsWorkingTurn('Trust this folder?\n› Trust and continue'), false);
+  assert.strictEqual(identityControl.showsWorkingTurn('To get started, describe a task or try one of these commands:'), false);
+  assert.strictEqual(identityControl.showsWorkingTurn('• Working (2s • esc to interrupt)'), true);
   assert.strictEqual(
     providerTerminalIdentityControl('claude'),
     null,
@@ -198,6 +201,55 @@ async function run() {
     timeoutMs: 1000,
   }), statusSessionId, 'an uncertain PTY write should reconcile from the rendered status response');
   assert.strictEqual(uncertainIdentityInputs.length, 1, 'an uncertain /status write must not be replayed');
+
+  const statusModal = (body: string) => [
+    '>_ Session status                                      v0.174.0',
+    '  Overview   Configuration   Session',
+    body,
+    '  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close',
+  ].join('\n');
+  const overview = statusModal('  Model: GPT-6-Sol');
+  const sessionTab = statusModal('  Collaboration mode: Default\n  Session: ' + statusSessionId);
+  const narrow = ['>_ Session status', '‹ Configuration   Session',
+    '  Session: ' + statusSessionId.slice(0, 16), '           ' + statusSessionId.slice(16),
+    '  ←→ ↑/↓/j/k c all esc'].join('\n');
+  assert.strictEqual(codexTerminalSessionIdFromStatus(narrow), statusSessionId);
+  assert.strictEqual(codexTerminalSessionIdFromStatus(statusPreview + '\n' + overview), '');
+  assert.strictEqual(isCodexTerminalComposerPreview(IDLE_55 + '\n' + overview), false);
+  const modalInputs: unknown[] = [];
+  let modalPreview = IDLE_55;
+  assert.strictEqual(await resolveCodexTerminalSessionId({
+    readPreview: async () => modalPreview,
+    sendInput: async (input: unknown) => {
+      modalInputs.push(input);
+      if (Array.isArray(input)) modalPreview = overview;
+      else if (input === '\x1b[D') modalPreview = sessionTab;
+      else if (input === '\x1b') modalPreview = IDLE_55;
+      throw new Error('lost input receipt');
+    },
+    timeoutMs: 1000,
+  }), statusSessionId);
+  assert.deepStrictEqual(modalInputs, [[{ type: 'paste', text: '/status' }, '\r'], '\x1b[D', '\x1b']);
+  for (const stillInStatus of [true, false]) {
+    const controller = new AbortController();
+    const inputs: unknown[] = [];
+    modalPreview = IDLE_55;
+    await assert.rejects(resolveCodexTerminalSessionId({
+      readPreview: async () => modalPreview,
+      sendInput: async (input: unknown) => {
+        inputs.push(input);
+        if (Array.isArray(input)) modalPreview = overview;
+        else if (input === '\x1b[D') {
+          modalPreview = stillInStatus ? overview : MODEL_MENU;
+          controller.abort(new Error('canceled'));
+        } else if (input === '\x1b') modalPreview = IDLE_55;
+      },
+      signal: controller.signal,
+      timeoutMs: 1000,
+    }), /canceled/);
+    assert.strictEqual(inputs.includes('\x1b'), stillInStatus,
+      'cancellation must only dismiss the status modal opened by this probe');
+  }
 
   await assert.rejects(resolveCodexTerminalSessionId({
     readPreview: async () => MODEL_MENU,

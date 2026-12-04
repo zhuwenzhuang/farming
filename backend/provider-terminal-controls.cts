@@ -7,6 +7,7 @@ import {
   resolveCodexTerminalSessionId,
 } from './codex-terminal-profile.cjs';
 import type { AgentRecord as TypedAgentRecord } from './agent-manager-record-types.js';
+import { codexWorkingTurnIndex } from './provider-terminal-observers.cjs';
 import { applyProviderHomeEnvironment, providerForProgram } from './provider-adapters.cjs';
 import { listCodexModelOptions } from './codex-models.cjs';
 
@@ -20,6 +21,7 @@ interface ResolveProviderTerminalIdentityOptions {
 
 interface ProviderTerminalIdentityControl {
   canResolveFromPreview(previewText: unknown): boolean;
+  showsWorkingTurn(previewText: string): boolean;
   displayName: string;
   provider: string;
   resolve(options: ResolveProviderTerminalIdentityOptions): Promise<string>;
@@ -57,6 +59,7 @@ interface ProviderTerminalProfileControl {
 const PROVIDER_TERMINAL_IDENTITY_CONTROLS: readonly ProviderTerminalIdentityControl[] = [
   {
     canResolveFromPreview: isCodexTerminalComposerPreview,
+    showsWorkingTurn: preview => codexWorkingTurnIndex(preview) >= 0,
     displayName: 'Codex',
     provider: 'codex',
     resolve: options => resolveCodexTerminalSessionId({

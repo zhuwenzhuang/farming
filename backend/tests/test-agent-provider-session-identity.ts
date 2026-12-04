@@ -158,6 +158,12 @@ async function run() {
 
   async function submitCodexTurn(agentId) {
     const agent = manager.agents.get(agentId);
+    await manager.sendInput(agentId, '\r');
+    agent.previewText = codexIdlePreview();
+    manager.engineBridge.emit('session-title', {
+      sessionId: agentId, runtimeEpoch: agent.runtimeEpoch, title: '⠙ Starting Codex',
+    });
+    assert(!agent.terminalIdentityProbe, 'startup confirmation and an animated title do not establish a submitted turn');
     await manager.sendInput(agentId, 'fixture task\r');
     agent.previewText = codexIdlePreview();
     manager.engineBridge.emit('session-title', {
@@ -210,6 +216,8 @@ async function run() {
     assert.strictEqual(await manager.resolveCodexTerminalIdentityFromPreview(codexId, codexIdlePreview()), false,
       'identity probing must preserve an unsubmitted Terminal draft');
     assert.deepStrictEqual(terminalInputs.filter(entry => entry.agentId === codexId), [{
+      agentId: codexId, input: '\r',
+    }, {
       agentId: codexId, input: 'fixture task\r',
     }]);
     outputAgent.terminalDraftInputReceived = false;
@@ -219,6 +227,8 @@ async function run() {
       'an idle Codex Terminal after a submitted turn should resolve its exact identity through /status',
     );
     assert.deepStrictEqual(terminalInputs.filter(entry => entry.agentId === codexId), [{
+      agentId: codexId, input: '\r',
+    }, {
       agentId: codexId, input: 'fixture task\r',
     }, {
       agentId: codexId,

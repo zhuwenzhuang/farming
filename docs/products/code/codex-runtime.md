@@ -34,7 +34,10 @@ The initial composer can appear before Codex has configured its Session. The
 backend therefore admits one bounded `/status` probe only after observing the
 first submitted turn become busy and then return to the idle composer. Its
 epoch-bound readiness and attempted state survive Server reconnection; a new
-runtime epoch starts unready. The structured status panel establishes identity. Arbitrary output, model labels and an
+runtime epoch starts unready. The structured status panel establishes identity.
+On a tabbed status panel the probe reads the Session tab and dismisses the panel
+it opened before releasing Terminal input. Inline status reports need no dismissal.
+Arbitrary output, model labels and an
 unconfirmed write cannot establish identity. Probing preserves unsubmitted drafts
 and never automatically repeats uncertain input.
 

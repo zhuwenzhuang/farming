@@ -39,6 +39,7 @@ type PublicAgent = {
   id: string
   runtimeBinding?: { kind?: string }
   providerSessionId?: string
+  providerSessionSource?: string
   providerSessionTemporary?: boolean
   terminalBusy?: boolean | null
   terminalStatus?: { activity?: string }
@@ -1075,6 +1076,11 @@ test.describe('real Codex pre-release composite case', () => {
       && Boolean(current.providerSessionId)
     ), 30_000)
 
+    // Identity discovery must return control to the actual composer after
+    // reading a tabbed /status panel.
+    expect(liveAgent.providerSessionSource).toBe('codex-terminal-status')
+    await expect.poll(async () => (await codeRows(page, agentId)).join('\n')).not.toMatch(/>_ Session status/)
+    await expectTerminalRunsPrimaryModel(page, agentId, catalog, primaryModelId)
     await testInfo.attach('release-smoke-evidence.json', {
       body: Buffer.from(JSON.stringify({
         agentId,
