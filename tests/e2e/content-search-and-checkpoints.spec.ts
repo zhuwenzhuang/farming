@@ -54,6 +54,13 @@ test('dedicated project content search (Aa / whole word / regex) and per-turn Gi
   const matchRows = page.getByTestId('code-content-search-row')
   await expect(fileGroups).toHaveCount(2)
   await expect(matchRows).toHaveCount(3)
+  await input.press('ArrowUp')
+  const selected = matchRows.last()
+  await expect(selected).toHaveAttribute('aria-selected', 'true')
+  const firstGroup = fileGroups.first().getByRole('button', { expanded: true })
+  await firstGroup.click()
+  await expect(selected).toHaveAttribute('aria-selected', 'true')
+  await fileGroups.first().getByRole('button', { expanded: false }).click()
 
   // Match case (Aa) narrows to exact-case BufferPool (2 hits across 2 files).
   await page.getByTestId('code-content-search-match-case').click()

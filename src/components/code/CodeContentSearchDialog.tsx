@@ -41,7 +41,7 @@ interface ContentSearchFileGroup {
   workspace: string
   rootId: string
   path: string
-  matches: Array<ContentSearchMatchItem & { flatIndex: number }>
+  matches: ContentSearchMatchItem[]
 }
 
 interface CodeContentSearchDialogProps {
@@ -109,7 +109,7 @@ export function CodeContentSearchDialog({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [failedProjectCount, setFailedProjectCount] = useState(0)
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set())
-  const [activeIndex, setActiveIndex] = useState(0)
+  const [activeMatchKey, setActiveMatchKey] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
 
   const searchableProjects = useMemo(() => {
@@ -253,7 +253,7 @@ export function CodeContentSearchDialog({
       setMatches(nextMatches)
       setTruncated(anyTruncated)
       setFailedProjectCount(failedCount)
-      setActiveIndex(0)
+      setActiveMatchKey(null)
       setCollapsedGroups(new Set())
       setLoading(false)
     }, CONTENT_SEARCH_DEBOUNCE_MS)
@@ -267,7 +267,6 @@ export function CodeContentSearchDialog({
 
   const fileGroups = useMemo<ContentSearchFileGroup[]>(() => {
     const groups = new Map<string, ContentSearchFileGroup>()
-    let flatIndex = 0
     for (const item of matches) {
       const groupKey = `${item.rootId}:${item.path}`
       let group = groups.get(groupKey)
@@ -282,8 +281,7 @@ export function CodeContentSearchDialog({
         }
         groups.set(groupKey, group)
       }
-      group.matches.push({ ...item, flatIndex })
-      flatIndex += 1
+      group.matches.push(item)
     }
     return Array.from(groups.values())
   }, [matches])
@@ -292,6 +290,8 @@ export function CodeContentSearchDialog({
     () => fileGroups.flatMap(group => (collapsedGroups.has(group.groupKey) ? [] : group.matches)),
     [collapsedGroups, fileGroups],
   )
+  const activeIndex = Math.max(0, visibleMatches.findIndex(item => item.key === activeMatchKey))
+  const activeMatch = visibleMatches[activeIndex]
 
   const handleOpenItem = useCallback((item: ContentSearchMatchItem) => {
     const firstRange = item.ranges[0]
@@ -312,20 +312,19 @@ export function CodeContentSearchDialog({
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown' && visibleMatches.length > 0) {
       event.preventDefault()
-      setActiveIndex(current => (current + 1) % visibleMatches.length)
+      setActiveMatchKey(visibleMatches[(activeIndex + 1) % visibleMatches.length]!.key)
       return
     }
     if (event.key === 'ArrowUp' && visibleMatches.length > 0) {
       event.preventDefault()
-      setActiveIndex(current => (current - 1 + visibleMatches.length) % visibleMatches.length)
+      setActiveMatchKey(visibleMatches[(activeIndex - 1 + visibleMatches.length) % visibleMatches.length]!.key)
       return
     }
-    if (event.key === 'Enter' && visibleMatches.length > 0) {
+    if (event.key === 'Enter' && activeMatch) {
       event.preventDefault()
-      const selected = visibleMatches[Math.min(activeIndex, visibleMatches.length - 1)]
-      if (selected) handleOpenItem(selected)
+      handleOpenItem(activeMatch)
     }
-  }, [activeIndex, handleOpenItem, visibleMatches])
+  }, [activeIndex, activeMatch, handleOpenItem, visibleMatches])
 
   const toggleGroup = useCallback((groupKey: string) => {
     setCollapsedGroups(current => {
@@ -521,8 +520,7 @@ export function CodeContentSearchDialog({
                       {!collapsed ? (
                         <div className="code-search-content-rows">
                           {group.matches.map(item => {
-                            const visibleIndex = visibleMatches.findIndex(v => v.key === item.key)
-                            const selected = visibleIndex === activeIndex
+                            const selected = activeMatch?.key === item.key
                             return (
                               <button
                                 key={item.key}
@@ -532,7 +530,7 @@ export function CodeContentSearchDialog({
                                 className={`code-search-content-row ${selected ? 'active' : ''}`}
                                 data-testid="code-content-search-row"
                                 onPointerMove={event => {
-                                  if (event.pointerType === 'mouse' && visibleIndex >= 0) setActiveIndex(visibleIndex)
+                                  if (event.pointerType === 'mouse') setActiveMatchKey(item.key)
                                 }}
                                 onClick={() => handleOpenItem(item)}
                               >
