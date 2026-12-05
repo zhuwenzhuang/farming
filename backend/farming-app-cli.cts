@@ -23,6 +23,7 @@ import {
   releasePackageImageUsage,
   resolvePackageInstallationContext,
 } from './package-installation.cjs';
+import { runRemoteCommand, runSessionCommand } from './farming-session-cli.cjs';
 
 const DESKTOP_COMPAT_GLIBC_PATH = 'FARMING_DESKTOP_COMPAT_GLIBC_PATH';
 const DESKTOP_INHERITED_LD_LIBRARY_PATH = 'FARMING_DESKTOP_INHERITED_LD_LIBRARY_PATH';
@@ -1932,6 +1933,8 @@ function usage(): string {
   farming runtime prepare [--config-dir ~/.farming] [--no-activate]
   farming kanban --help
   farming review <git-dir> <old-revision> <new-revision|now> [--branch <branch>] [--no-open]
+  farming remote add|list|default|remove ...
+  farming session list|push|pull|share ...
 
 Start behavior:
   start keeps Farming in the foreground; daemon runs it in the background.
@@ -2065,6 +2068,35 @@ async function run(argv: string[] = process.argv.slice(2)): Promise<number> {
   }
 
   if (argv[0] === 'review') return runReview(parseReviewArgs(argv.slice(1)));
+
+  if (argv[0] === 'remote' || argv[0] === 'session') {
+    const cliCtx = {
+      defaultConfigDir,
+      readLocalServer: (configDir: string) => {
+        const state = readServerState(configDir);
+        const pid = Number(state.pid || 0);
+        const port = Number(state.port || 0);
+        if (!pid || !port) return null;
+        try {
+          process.kill(pid, 0);
+        } catch {
+          return null;
+        }
+        const basePath = String(state.basePath || '/farming').replace(/\/+$/, '');
+        const tokenFile = storageLayout.sessionTokenFile(configDir);
+        let token = '';
+        try {
+          token = fs.readFileSync(tokenFile, 'utf8').trim();
+        } catch {
+          // auth may be disabled
+        }
+        return { baseUrl: `http://127.0.0.1:${port}${basePath}`, token };
+      },
+    };
+    return argv[0] === 'remote'
+      ? runRemoteCommand(argv.slice(1), cliCtx)
+      : runSessionCommand(argv.slice(1), cliCtx);
+  }
 
   const parsed = parseServerArgs(argv);
   if (parsed.command === 'help') {

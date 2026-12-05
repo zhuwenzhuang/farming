@@ -110,6 +110,7 @@ import {
 } from '@/lib/terminal-session-pool'
 import { isOverlayShortcutTarget, isTerminalShortcutTarget, isTextEditingShortcutTarget } from '@/hooks/useKeyboard'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
+import type { HistorySessionPreviewTarget } from './code/HistorySessionPreviewPane'
 import { CodeMainArea } from './code/CodeMainArea'
 import {
   agentForComposerInput,
@@ -950,6 +951,7 @@ export function CodeWorkspace({
     session: AgentSessionHistoryItem
     sessionLabel: string
   } | null>(null)
+  const [previewedHistorySession, setPreviewedHistorySession] = useState<HistorySessionPreviewTarget | null>(null)
   const [historySessionRevealRequest, setHistorySessionRevealRequest] = useState<{
     requestId: number
     sessionHandle: string
@@ -4177,6 +4179,18 @@ export function CodeWorkspace({
       onWorkspaceViewChange('kanban')
       return true
     }
+    if (target.kind === 'session') {
+      closeContextMenu()
+      clearSearch()
+      setPreviewedHistorySession({
+        provider: target.provider,
+        sessionId: target.sessionId,
+        providerHomeId: target.providerHomeId || 'default',
+      })
+      onWorkspaceViewChange('history')
+      closeSidebarForMobile()
+      return true
+    }
     // A partial inventory cannot prove that an absolute file is external.
     // Keep the bounded share-restore attempt pending until both owners settle.
     if (!agentInventoryComplete || (target.kind !== 'agent' && !projectWorkspacesLoaded)) return false
@@ -4319,6 +4333,8 @@ export function CodeWorkspace({
       ? pendingShareTarget.agentId
       : pendingShareTarget.kind === 'kanban'
         ? 'Kanban'
+      : pendingShareTarget.kind === 'session'
+        ? `${pendingShareTarget.provider}:${pendingShareTarget.sessionId}`
       : pendingShareTarget.absolutePath || (pendingShareTarget.kind === 'folder' ? pendingShareTarget.folderPath : pendingShareTarget.filePath)
 
     void restoreWorkspaceShareTargetRef.current(
@@ -6519,6 +6535,18 @@ export function CodeWorkspace({
         onSessionOutput={onSessionOutput}
         onOpenSearchAgent={openTerminalFromWorkspace}
         onOpenSearchSession={session => {
+          if (readOnly) {
+            setPreviewedHistorySession({
+              provider: session.provider,
+              sessionId: session.id,
+              providerHomeId: session.providerHomeId,
+              title: session.title,
+              workspace: session.workspace || session.cwd,
+              session,
+            })
+            openWorkspaceView('history')
+            return
+          }
           resumeAgentSession(session.provider, session.id, session.providerHomeId, '', session)
         }}
         onOpenSearchFile={match => void openGlobalSearchFile(match)}
@@ -6531,6 +6559,18 @@ export function CodeWorkspace({
         onLoadMoreHistoryAgentSessions={loadMoreAgentSessions}
         onSearchHistoryAgentSessions={searchHistoryAgentSessions}
         onResumeHistorySession={(provider, id, home, session) => resumeAgentSession(provider, id, home, '', session)}
+        previewedHistorySession={previewedHistorySession}
+        onPreviewHistorySession={(provider, id, home, session) => {
+          setPreviewedHistorySession({
+            provider,
+            sessionId: id,
+            providerHomeId: home,
+            title: session?.title,
+            workspace: session?.workspace || session?.cwd,
+            session,
+          })
+        }}
+        onCloseHistorySessionPreview={() => setPreviewedHistorySession(null)}
         onContinueArchivedRun={continueArchivedRun}
         onOpenArchivedAgent={openArchivedAgent}
         onRestoreArchivedAgent={restoreArchivedAgent}

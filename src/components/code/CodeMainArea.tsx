@@ -47,6 +47,7 @@ import { canForkAgentConversation } from './capabilities'
 import { AgentOpeningPane } from './AgentOpeningPane'
 import type { AgentOpeningState } from './useAgentOpeningController'
 import { HistoryPanel } from './HistoryPanel'
+import { HistorySessionPreviewPane, type HistorySessionPreviewTarget } from './HistorySessionPreviewPane'
 import { lazy, Suspense } from 'react'
 const KanbanPage = lazy(() => import('../kanban/KanbanPage').then(module => ({ default: module.KanbanPage })))
 import type { ShareNoticeAnchor } from './share-notice'
@@ -361,6 +362,9 @@ interface CodeMainAreaProps {
   onLoadMoreHistoryAgentSessions: () => boolean | Promise<boolean>
   onSearchHistoryAgentSessions: (query: string, signal: AbortSignal) => Promise<AgentSessionHistoryItem[]>
   onResumeHistorySession: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
+  previewedHistorySession?: HistorySessionPreviewTarget | null
+  onPreviewHistorySession?: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
+  onCloseHistorySessionPreview?: () => void
   onContinueArchivedRun: (entry: TaskHistoryEntry) => void
   onOpenArchivedAgent: (agentId: string) => void
   onRestoreArchivedAgent: (agentId: string) => void
@@ -693,6 +697,9 @@ export function CodeMainArea({
   onLoadMoreHistoryAgentSessions,
   onSearchHistoryAgentSessions,
   onResumeHistorySession,
+  previewedHistorySession = null,
+  onPreviewHistorySession,
+  onCloseHistorySessionPreview,
   onContinueArchivedRun,
   onOpenArchivedAgent,
   onRestoreArchivedAgent,
@@ -1246,26 +1253,45 @@ export function CodeMainArea({
               <KanbanPage zh={language === 'zh'} openAgent={openKanbanAgent} readOnly={readOnly} />
             </Suspense>
           ) : sideView === 'history' ? (
-            <HistoryPanel
-              archivedRuns={archivedRuns}
-              archivedAgents={archivedAgents}
-              agentSessions={historyAgentSessions}
-              openSessionKeys={openHistorySessionKeys}
-              loading={historyAgentSessionsLoading}
-              error={historyAgentSessionsError}
-              providerSessionTotal={providerSessionTotal}
-              revealSession={historySessionRevealRequest}
-              now={now}
-              onResumeSession={onResumeHistorySession}
-              onContinueRun={onContinueArchivedRun}
-              onOpenArchivedAgent={onOpenArchivedAgent}
-              onRestoreArchivedAgent={onRestoreArchivedAgent}
-              searchAgentSessions={onSearchHistoryAgentSessions}
-              canLoadMoreAgentSessions={canLoadMoreHistoryAgentSessions}
-              onLoadMoreAgentSessions={onLoadMoreHistoryAgentSessions}
-              onBack={onBackToProjects}
-              copy={copy}
-            />
+            previewedHistorySession ? (
+              <div className="code-history-view">
+                <HistorySessionPreviewPane
+                  target={previewedHistorySession}
+                  readOnly={readOnly}
+                  language={language}
+                  onBack={() => onCloseHistorySessionPreview?.()}
+                  onResumeSession={(provider, sessionId, providerHomeId, session) => {
+                    onCloseHistorySessionPreview?.()
+                    onResumeHistorySession(provider, sessionId, providerHomeId, session)
+                  }}
+                  onCopyReadOnlyShareLink={onCopyReadOnlyShareLink}
+                  copy={copy}
+                />
+              </div>
+            ) : (
+              <HistoryPanel
+                archivedRuns={archivedRuns}
+                archivedAgents={archivedAgents}
+                agentSessions={historyAgentSessions}
+                openSessionKeys={openHistorySessionKeys}
+                loading={historyAgentSessionsLoading}
+                error={historyAgentSessionsError}
+                providerSessionTotal={providerSessionTotal}
+                revealSession={historySessionRevealRequest}
+                now={now}
+                readOnly={readOnly}
+                onResumeSession={onResumeHistorySession}
+                onPreviewSession={onPreviewHistorySession}
+                onContinueRun={onContinueArchivedRun}
+                onOpenArchivedAgent={onOpenArchivedAgent}
+                onRestoreArchivedAgent={onRestoreArchivedAgent}
+                searchAgentSessions={onSearchHistoryAgentSessions}
+                canLoadMoreAgentSessions={canLoadMoreHistoryAgentSessions}
+                onLoadMoreAgentSessions={onLoadMoreHistoryAgentSessions}
+                onBack={onBackToProjects}
+                copy={copy}
+              />
+            )
           ) : sideView === 'plugins' ? (
             <PluginsPanel
               capability={browserController.capability}

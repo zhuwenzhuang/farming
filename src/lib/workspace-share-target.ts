@@ -10,6 +10,7 @@ import {
 
 export type WorkspaceShareTarget =
   | { kind: 'kanban'; query: string }
+  | { kind: 'session'; provider: string; sessionId: string; providerHomeId?: string }
   | { kind: 'agent'; agentId: string; readingSurface?: 'chat' | 'terminal'; readingAnchor?: string }
   | { kind: 'folder'; agentId?: string; folderPath: string; absolutePath?: string; projectLabel?: string }
   | {
@@ -36,7 +37,7 @@ export interface ResolvedWorkspaceSharePath {
 }
 
 const MAX_ABSOLUTE_SHARE_QUERY_LENGTH = 1800
-const SHARE_LOCATION_PARAM_NAMES = ['ftarget', 'agent', 'project', 'folder', 'file', 'path', 'view', 'line', 'column', 'endColumn', 'fra']
+const SHARE_LOCATION_PARAM_NAMES = ['ftarget', 'agent', 'provider', 'session', 'home', 'project', 'folder', 'file', 'path', 'view', 'line', 'column', 'endColumn', 'fra']
 
 function readingAnchorValue(value: string | undefined) {
   const anchor = String(value || '').trim()
@@ -133,6 +134,7 @@ function setPositiveInteger(params: URLSearchParams, name: string, value: number
 export function workspaceShareTargetKey(target: WorkspaceShareTarget | null | undefined) {
   if (!target) return ''
   if (target.kind === 'kanban') return `kanban:${kanbanReaderQuery(target.query)}`
+  if (target.kind === 'session') return `session:${target.provider}:${target.providerHomeId || 'default'}:${target.sessionId}`
   if (target.kind === 'agent') return `agent:${target.agentId}:${target.readingAnchor || ''}`
   if (target.kind === 'folder') return `folder:${target.absolutePath || `${target.agentId || ''}:${target.folderPath}`}`
   return [
@@ -152,6 +154,16 @@ export function workspaceShareTargetSearchParams(target: WorkspaceShareTarget | 
 
   if (target.kind === 'kanban') {
     for (const [key, value] of new URLSearchParams(kanbanReaderQuery(target.query))) params.set(key, value)
+    return params
+  }
+
+  if (target.kind === 'session') {
+    if (!target.provider || !target.sessionId) return new URLSearchParams()
+    params.set('provider', target.provider)
+    params.set('session', target.sessionId)
+    if (target.providerHomeId && target.providerHomeId !== 'default') {
+      params.set('home', target.providerHomeId)
+    }
     return params
   }
 
@@ -194,6 +206,19 @@ export function workspaceShareTargetFromSearch(search: string) {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const kind = params.get('ftarget')
   const agentId = params.get('agent') || ''
+
+  if (kind === 'session') {
+    const provider = (params.get('provider') || '').trim().toLowerCase()
+    const sessionId = (params.get('session') || '').trim()
+    const providerHomeId = (params.get('home') || '').trim()
+    if (!provider || !sessionId) return null
+    return {
+      kind,
+      provider,
+      sessionId,
+      ...(providerHomeId && providerHomeId !== 'default' ? { providerHomeId } : {}),
+    } satisfies WorkspaceShareTarget
+  }
 
   if (kind === 'agent') {
     if (!agentId) return null

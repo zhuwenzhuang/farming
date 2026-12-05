@@ -44,7 +44,9 @@ interface HistoryPanelProps {
   providerSessionTotal: number | null
   revealSession: { requestId: number; sessionHandle: string; sessionId: string } | null
   now: number
+  readOnly?: boolean
   onResumeSession: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
+  onPreviewSession?: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
   onContinueRun: (entry: TaskHistoryEntry) => void
   onOpenArchivedAgent: (agentId: string) => void
   onRestoreArchivedAgent: (agentId: string) => void
@@ -394,7 +396,9 @@ export function HistoryPanel({
   providerSessionTotal,
   revealSession,
   now,
+  readOnly = false,
   onResumeSession,
+  onPreviewSession,
   onContinueRun,
   onOpenArchivedAgent,
   onRestoreArchivedAgent,
@@ -671,6 +675,13 @@ export function HistoryPanel({
 
               const { session } = item
               const sessionTitle = session.title || copy.sessionFallbackTitle(session.providerName)
+              const openPrimary = () => {
+                if (readOnly && onPreviewSession) {
+                  onPreviewSession(session.provider, session.id, session.providerHomeId, session)
+                  return
+                }
+                onResumeSession(session.provider, session.id, session.providerHomeId, session)
+              }
               return (
                 <article
                   key={item.historyKey}
@@ -682,8 +693,8 @@ export function HistoryPanel({
                     type="button"
                     className="code-history-card-primary"
                     data-testid="code-session-history-primary"
-                    aria-label={copy.resumeSessionAria(sessionTitle)}
-                    onClick={() => onResumeSession(session.provider, session.id, session.providerHomeId, session)}
+                    aria-label={readOnly ? `${copy.open} ${sessionTitle}` : copy.resumeSessionAria(sessionTitle)}
+                    onClick={openPrimary}
                   >
                     <span className="code-history-card-copy">
                       <span className="code-history-card-title">{sessionTitle}</span>
@@ -707,14 +718,27 @@ export function HistoryPanel({
                   </button>
                   <div className="code-history-actions">
                     <span>{formatRelativeAge(item.updatedAt, now)}</span>
-                    <button
-                      type="button"
-                      aria-label={copy.resumeSessionAria(sessionTitle)}
-                      title={copy.restore}
-                      onClick={() => onResumeSession(session.provider, session.id, session.providerHomeId, session)}
-                    >
-                      <ArrowRightGlyph />
-                    </button>
+                    {onPreviewSession ? (
+                      <button
+                        type="button"
+                        data-testid="code-session-history-preview"
+                        aria-label={`${copy.open} ${sessionTitle}`}
+                        title={copy.open}
+                        onClick={() => onPreviewSession(session.provider, session.id, session.providerHomeId, session)}
+                      >
+                        <ExternalLinkGlyph />
+                      </button>
+                    ) : null}
+                    {!readOnly ? (
+                      <button
+                        type="button"
+                        aria-label={copy.resumeSessionAria(sessionTitle)}
+                        title={copy.restore}
+                        onClick={() => onResumeSession(session.provider, session.id, session.providerHomeId, session)}
+                      >
+                        <ArrowRightGlyph />
+                      </button>
+                    ) : null}
                   </div>
                 </article>
               )

@@ -14,6 +14,7 @@ import {
 import { isSafeProviderSessionId } from './provider-session-id.cjs';
 import {
   cleanAgyUserInputText,
+  readAgyConversationStepCount,
   readAgyConversationSummaries,
   readAgyConversationWorkspace,
   unquoteAgyScalar,
@@ -1670,6 +1671,37 @@ async function listAgySessions(
     candidateFiles.set(conversationId, { filePath: '', mtimeMs });
   }
 
+  // Also discover standalone conversation DBs with actual steps (e.g. transferred sessions
+  // on a fresh host that have conversations/<id>.db without conversation_summaries.db or brain logs,
+  // while still excluding pre-initialized empty DBs with 0 steps).
+  const conversationsRoot = path.join(agyHome, 'conversations');
+  if (fs.existsSync(conversationsRoot)) {
+    let dbEntries: fs.Dirent[] = [];
+    try {
+      dbEntries = await fsp.readdir(conversationsRoot, { withFileTypes: true });
+    } catch {
+      dbEntries = [];
+    }
+    for (const entry of dbEntries) {
+      if (!entry.isFile() || !entry.name.endsWith('.db')) continue;
+      const conversationId = entry.name.slice(0, -3);
+      if (!isSafeProviderSessionId(conversationId)) continue;
+      if (options.sessionId && conversationId !== options.sessionId) continue;
+      if (candidateFiles.has(conversationId)) continue;
+      const dbPath = path.join(conversationsRoot, entry.name);
+      try {
+        const stat = await fsp.stat(dbPath);
+        if (!stat.isFile() || stat.size <= 0) continue;
+        const stepCount = readAgyConversationStepCount(dbPath);
+        if (stepCount !== null && stepCount > 0) {
+          candidateFiles.set(conversationId, { filePath: '', mtimeMs: stat.mtimeMs });
+        }
+      } catch {
+        // Ignore unreadable conversation db.
+      }
+    }
+  }
+
   const sortedCandidates = [...candidateFiles.entries()]
     .sort((left, right) => right[1].mtimeMs - left[1].mtimeMs)
     .slice(0, scanLimit);
@@ -1680,6 +1712,9 @@ async function listAgySessions(
     const fallbackWorkspace = summary?.cwd || readAgyConversationWorkspace(agyHome, conversationId) || '';
     const summaryCwd = fallbackWorkspace ? normalizePathValue(fallbackWorkspace) : '';
     const effectiveMtimeMs = Math.max(mtimeMs, summary?.updatedAtMs || 0);
+    const standaloneDbPath = !filePath && !summary ? path.join(agyHome, 'conversations', `${conversationId}.db`) : '';
+    const standaloneSteps = standaloneDbPath ? readAgyConversationStepCount(standaloneDbPath) : null;
+    const hasConversationDb = Boolean(standaloneDbPath && standaloneSteps !== null && standaloneSteps > 0);
     const metadata = filePath
       ? await readAgySessionMetadata(conversationId, filePath, summary?.title, summaryCwd)
       : (summary && (summary.stepCount > 0 || summary.title)
@@ -1694,7 +1729,19 @@ async function listAgySessions(
             updatedAt: effectiveMtimeMs > 0 ? new Date(effectiveMtimeMs).toISOString() : '',
             workspace: summaryCwd,
           }
-        : null);
+        : hasConversationDb
+          ? {
+              createdAt: effectiveMtimeMs > 0 ? new Date(effectiveMtimeMs).toISOString() : '',
+              cwd: summaryCwd,
+              filePath: '',
+              firstPrompt: '',
+              id: conversationId,
+              stepCount: 0,
+              title: firstTrimmedString(`Antigravity ${conversationId.slice(0, 8)}`, 'Antigravity session'),
+              updatedAt: effectiveMtimeMs > 0 ? new Date(effectiveMtimeMs).toISOString() : '',
+              workspace: summaryCwd,
+            }
+          : null);
     if (!metadata) continue;
     const mtimeIso = effectiveMtimeMs > 0 ? new Date(effectiveMtimeMs).toISOString() : '';
     const updatedAt = timestampMs(mtimeIso) > timestampMs(metadata.updatedAt)

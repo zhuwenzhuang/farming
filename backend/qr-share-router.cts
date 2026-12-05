@@ -124,6 +124,33 @@ function shareTargetQueryFromBody(body: unknown) {
     return params.toString();
   }
 
+  if (targetRecord.kind === 'session') {
+    const provider = shareTargetString(targetRecord.provider, 64).toLowerCase();
+    const sessionId = shareTargetString(targetRecord.sessionId, 160);
+    const hasHomeField = targetRecord.providerHomeId !== undefined && targetRecord.providerHomeId !== null && String(targetRecord.providerHomeId).trim() !== '';
+    const providerHomeId = shareTargetString(targetRecord.providerHomeId, 64);
+    const supportedSessionPreviewProviders = new Set(['codex', 'agy', 'claude', 'opencode']);
+    if (!supportedSessionPreviewProviders.has(provider)) {
+      throw Object.assign(new Error(`Unsupported session preview provider: ${provider || '(empty)'}`), { status: 400 });
+    }
+    if (!sessionId || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(sessionId)) {
+      throw Object.assign(new Error('Invalid session share target sessionId.'), { status: 400 });
+    }
+    if (hasHomeField) {
+      if (!providerHomeId || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerHomeId) || providerHomeId.includes('..')) {
+        throw Object.assign(new Error('Invalid session share target providerHomeId.'), { status: 400 });
+      }
+    }
+    const params = new URLSearchParams();
+    params.set('ftarget', 'session');
+    params.set('provider', provider);
+    params.set('session', sessionId);
+    if (providerHomeId && providerHomeId !== 'default') {
+      params.set('home', providerHomeId);
+    }
+    return params.toString();
+  }
+
   const kind = targetRecord.kind === 'file'
     ? 'file'
     : targetRecord.kind === 'folder'
@@ -326,8 +353,11 @@ function createQrShareRouter(
           : {}),
       });
     } catch (caught) {
-      const error = caughtError(caught);
-      res.status((error as Error & { status?: number }).status === 503 ? 503 : 500)
+      const error = caughtError(caught) as Error & { status?: number };
+      const status = Number.isInteger(error.status) && ((Number(error.status) >= 400 && Number(error.status) < 500) || Number(error.status) === 503)
+        ? Number(error.status)
+        : 500;
+      res.status(status)
         .json({ error: error.message || 'Failed to create share ticket' });
     }
   });

@@ -310,7 +310,11 @@ import { AgentExtensionInventory } from './agent-extension-inventory.cjs';
 import { createAgentExtensionRouter } from './agent-extension-router.cjs';
 import { createProviderCatalogRouter } from './provider-catalog-router.cjs';
 import { AgentSessionInventory } from './agent-session-inventory.cjs';
+import os from 'node:os';
 import { createAgentSessionRouter } from './agent-session-router.cjs';
+import { createSessionTransferRouter } from './session-transfer-router.cjs';
+import { SessionTransferStore } from './session-transfer-store.cjs';
+import { defaultProviderHomePath, type TransferProvider } from './session-transfer-adapters.cjs';
 import { createAgentMutationRouter, type AgentMutationRecord } from './agent-mutation-router.cjs';
 import { createProjectMutationRouter } from './project-mutation-router.cjs';
 import { createSettingsMutationRouter } from './settings-mutation-router.cjs';
@@ -2236,6 +2240,94 @@ app.post(routePath(BASE_PATH, '/api/agent-sessions/:provider/:sessionId/resume')
   const reply = await agentSessionResumeCoordinator.resumeHttp(req.params.provider, req.params.sessionId, req.body);
   res.status(reply.status).json(reply.body);
 });
+
+const resolveTransferProviderHome = (provider: TransferProvider, rawHomeId: string) => {
+  const homeId = String(rawHomeId || 'default').trim() || 'default';
+  const resolved = requestedProviderHome(provider, homeId);
+  if (resolved.home?.path) {
+    return {
+      ok: true,
+      providerHomeId: resolved.home.id || homeId,
+      providerHomePath: configManager.expandWorkspacePath(resolved.home.path),
+    };
+  }
+  if (homeId === 'default') {
+    return {
+      ok: true,
+      providerHomeId: 'default',
+      providerHomePath: defaultProviderHomePath(provider),
+    };
+  }
+  return {
+    ok: false,
+    providerHomeId: homeId,
+    providerHomePath: '',
+    error: resolved.error || `Unknown ${provider} Agent Home: ${homeId}`,
+    status: resolved.status || 404,
+  };
+};
+
+const sessionTransferStore = new SessionTransferStore({
+  configDir: configManager.farmingDir,
+  resolveProviderHome: resolveTransferProviderHome,
+  listKnownWorkspaces: () => {
+    const settings = configManager.getSettings();
+    const configured = Array.isArray(settings.projectWorkspaces) ? settings.projectWorkspaces : [];
+    const fromAgents = agentManager.getState().agents
+      .map(agent => String(agent.projectWorkspace || agent.cwd || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set([...configured, ...fromAgents].filter(Boolean)));
+  },
+  isSessionActive: async (provider, sessionId, providerHomeId) => {
+    const statusReply = agentSessionResumeCoordinator.resumeStatus(provider, sessionId, providerHomeId);
+    const body = statusReply.body as Record<string, unknown> | undefined;
+    const state = String(body?.state || '');
+    if (state === 'pending' || state === 'blocked') {
+      return { active: true, reason: `Session ${provider}:${sessionId} has an in-progress ${state} lifecycle operation.` };
+    }
+    const targetKey = mainPageAgentSessionKey(provider, sessionId, providerHomeId);
+    const claiming = agentManager.getState().agents.find((agent) => {
+      if (agent.archived === true) return false;
+      const agentKey = String(agent.providerSessionKey || '').trim();
+      if (agentKey && agentKey === targetKey) return true;
+      return String(agent.providerSessionProvider || '').toLowerCase() === provider
+        && String(agent.providerSessionId || '') === sessionId
+        && (String(agent.providerHomeId || 'default') === providerHomeId);
+    });
+    if (claiming) {
+      return { active: true, reason: `Session ${provider}:${sessionId} is currently claimed by live Agent ${claiming.id}.` };
+    }
+    return { active: false };
+  },
+  runWithSessionAdmission: async (provider, sessionId, providerHomeId, operation) => {
+    try {
+      await agentManager.recoveryGate.wait();
+    } catch {
+      // Allow transfer when recovery gate is unavailable in isolated server tests.
+    }
+    return agentManager.runProviderSessionResumeAdmission(
+      provider,
+      sessionId,
+      providerHomeId,
+      operation,
+    );
+  },
+  onSessionCommitted: () => {
+    agentSessionInventory.invalidate();
+    agentSessionSearchIndex.invalidateSourceCache();
+  },
+  hostLabel: os.hostname(),
+});
+void sessionTransferStore.init().catch((err: unknown) => {
+  console.warn('Failed to initialize session transfer store:', err);
+});
+server.on('close', () => sessionTransferStore.dispose());
+
+app.use(routePath(BASE_PATH, '/api'), createSessionTransferRouter({
+  authEnabled: () => authEnabled,
+  store: sessionTransferStore,
+  resolveProviderHome: resolveTransferProviderHome,
+}));
 
 app.use(routePath(BASE_PATH, '/api/settings'), createSettingsMutationRouter({
   getSettings: () => configManager.getSettings(),

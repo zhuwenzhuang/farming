@@ -98,7 +98,7 @@ export async function listAgyDescendants(home: string, root: string) {
   return result;
 }
 
-function projectRecord(entry: Record<string, unknown>, offset: number): AcpUpdate[] {
+export function projectAgyTranscriptRecord(entry: Record<string, unknown>, offset: number): AcpUpdate[] {
   const id = `agy-history-${offset}`;
   const text = typeof entry.content === 'string' ? entry.content : '';
   if (entry.type === 'USER_INPUT') {
@@ -172,7 +172,7 @@ export async function readAgyRelatedHistory(home: string, parent: string, child:
       if (rows[i].entry.type === 'USER_INPUT' && ++count === turns) { begin = i; break; }
     }
     const offset = rows[begin]?.offset ?? start + first;
-    const updates = rows.slice(begin).flatMap(row => projectRecord(row.entry, row.offset));
+    const updates = rows.slice(begin).flatMap(row => projectAgyTranscriptRecord(row.entry, row.offset));
     if (updates.length > 4000 || Buffer.byteLength(JSON.stringify(updates)) > 2 * PAGE_BYTES) {
       throw new Error('Antigravity projected history exceeds its limit');
     }

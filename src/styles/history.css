@@ -262,3 +262,168 @@ body.code-mode .code-history-agent-icon .agent-launch-icon,
 .code-history-view {
   color: var(--code-text);
 }
+
+.code-history-preview {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 100%);
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 12px;
+}
+
+.code-history-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--code-border);
+}
+
+.code-history-preview-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.code-history-preview-back,
+.code-history-preview-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--code-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--code-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.code-history-preview-back {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.code-history-preview-back svg,
+.code-history-preview-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.code-history-preview-btn.primary {
+  background: var(--code-bg-hover);
+  font-weight: 500;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .code-history-preview-back:hover,
+  .code-history-preview-btn:hover:not(:disabled) {
+    background: var(--code-bg-hover);
+  }
+}
+
+.code-history-preview-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.code-history-preview-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.code-history-preview-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.code-history-preview-title-row strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--code-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.code-history-preview-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--code-border);
+  color: var(--code-text-muted);
+}
+
+.code-history-preview-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--code-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.code-history-preview-subtitle code {
+  font-size: 11px;
+}
+
+.code-history-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.code-history-preview-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+}
+
+.code-history-preview-load-more {
+  display: flex;
+  justify-content: center;
+}
+
+.code-history-preview-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 16px;
+  font-size: 13px;
+  color: var(--code-text-muted);
+}
+
+.code-history-preview-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--code-danger-soft);
+  color: var(--code-danger);
+  font-size: 12px;
+}
