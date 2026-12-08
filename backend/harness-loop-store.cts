@@ -464,14 +464,22 @@ export class HarnessLoopStore {
         ? await runSandboxArm(selectedCases, candidateBundle, runnerConfig)
         : undefined;
       const delta = candidate ? compareSandboxArms(baseline, candidate) : undefined;
+      const allResults = [...baseline.results, ...(candidate ? candidate.results : [])];
+      const runnerErrors = allResults.map(r => r.error).filter((e): e is string => Boolean(e));
+      const allFailedDueToRunner = allResults.length > 0 && runnerErrors.length === allResults.length;
+      const runStatus = allFailedDueToRunner ? 'failed' : 'completed';
+      const topError = runnerErrors.length > 0
+        ? (runnerErrors.length === 1 ? runnerErrors[0] : `${runnerErrors.length}/${allResults.length} sandbox runs failed: ${runnerErrors[0]}`)
+        : undefined;
 
       const completed: SandboxEvalRun = sandboxEvalRunSchema.parse({
         ...initialRun,
-        status: 'completed',
+        status: runStatus,
         completedAt: Date.now(),
         baseline,
         ...(candidate ? { candidate } : {}),
         ...(delta ? { delta } : {}),
+        ...(topError ? { error: topError } : {}),
       });
 
       await this.enqueue(async () => {
@@ -483,7 +491,7 @@ export class HarnessLoopStore {
           const propFile = await this.readProposalsFile();
           const currentProp = propFile.proposals[proposal.id];
           if (currentProp) {
-            const nextStatus = currentProp.status === 'draft' && delta?.verdict === 'improved'
+            const nextStatus = currentProp.status === 'draft' && runStatus === 'completed' && delta?.verdict === 'improved'
               ? 'verified'
               : currentProp.status;
             propFile.proposals[proposal.id] = {

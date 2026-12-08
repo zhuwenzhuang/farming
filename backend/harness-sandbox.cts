@@ -179,10 +179,26 @@ async function prepareIsolatedHome(sandboxHome: string, runner: SandboxRunnerCon
     const isolatedCodexHome = path.join(sandboxHome, '.codex');
     await fsp.mkdir(isolatedCodexHome, { recursive: true, mode: 0o700 });
     // Copy ONLY auth/config — NEVER copy sessions/, memories/, or state_*.sqlite!
-    for (const fileName of ['auth.json', 'config.toml']) {
+    const extraAuthFiles = String(process.env.FARMING_SANDBOX_CODEX_AUTH_FILES || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .filter(name => (
+        !name.includes('/')
+        && !name.includes('\\')
+        && !name.includes('..')
+        && !/sessions|memories|sqlite|jsonl|history/i.test(name)
+      ));
+    const authFiles = [...new Set(['auth.json', 'config.toml', ...extraAuthFiles])];
+    for (const fileName of authFiles) {
       const src = path.join(hostCodexHome, fileName);
       if (fs.existsSync(src)) {
-        await fsp.copyFile(src, path.join(isolatedCodexHome, fileName));
+        const st = await fsp.stat(src).catch(() => null);
+        if (st && st.isFile()) {
+          const dest = path.join(isolatedCodexHome, fileName);
+          await fsp.copyFile(src, dest);
+          await fsp.chmod(dest, 0o600).catch(() => {});
+        }
       }
     }
     env.CODEX_HOME = isolatedCodexHome;
@@ -201,6 +217,7 @@ function parseCodexJsonlOutput(stdout: string): {
   cachedTokens?: number;
   outputTokens?: number;
   turnCount?: number;
+  errorMessages: string[];
 } {
   let inputTokens = 0;
   let cachedTokens = 0;
@@ -208,6 +225,7 @@ function parseCodexJsonlOutput(stdout: string): {
   let hasUsage = false;
   let turnCount = 0;
   const messages: string[] = [];
+  const errorMessages: string[] = [];
 
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -218,7 +236,9 @@ function parseCodexJsonlOutput(stdout: string): {
     } catch {
       continue;
     }
-    if (parsed.type === 'turn.completed') {
+    if (parsed.type === 'error' && typeof parsed.message === 'string' && parsed.message.trim()) {
+      errorMessages.push(parsed.message.trim());
+    } else if (parsed.type === 'turn.completed') {
       turnCount += 1;
       const usage = parsed.usage as Record<string, unknown> | undefined;
       if (usage && typeof usage === 'object') {
@@ -231,6 +251,8 @@ function parseCodexJsonlOutput(stdout: string): {
       const item = parsed.item as Record<string, unknown> | undefined;
       if (item && item.type === 'agent_message' && typeof item.text === 'string' && item.text.trim()) {
         messages.push(item.text.trim());
+      } else if (item && item.type === 'error' && typeof item.message === 'string' && item.message.trim()) {
+        errorMessages.push(item.message.trim());
       }
     }
   }
@@ -239,7 +261,36 @@ function parseCodexJsonlOutput(stdout: string): {
     text: messages.length ? messages.join('\n\n') : stdout.trim(),
     ...(hasUsage ? { inputTokens, cachedTokens, outputTokens } : {}),
     ...(turnCount > 0 ? { turnCount } : {}),
+    errorMessages,
   };
+}
+
+function detectRunnerError(params: {
+  runner: SandboxRunnerConfig['runner'];
+  timeoutMs: number;
+  runResult: { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean };
+  turnCount?: number;
+  errorMessages?: string[];
+}): string | undefined {
+  const { runner, timeoutMs, runResult, turnCount, errorMessages = [] } = params;
+  if (runResult.timedOut) {
+    return `Timed out after ${timeoutMs}ms`;
+  }
+  const combinedDiag = [
+    ...errorMessages,
+    runResult.stderr.trim(),
+  ].filter(Boolean).join(' | ');
+  const authOrTransportHit = errorMessages.find(m => /401|403|unauthorized|missing api key|invalid api key|authentication|forbidden|econnrefused|enotfound|reconnecting/i.test(m))
+    || (/401|403|unauthorized|missing api key|invalid api key|authentication/i.test(runResult.stderr) ? runResult.stderr.trim().slice(0, 300) : '');
+
+  if (runResult.exitCode !== 0) {
+    const detail = (authOrTransportHit || combinedDiag || runResult.stdout.trim()).slice(0, 400);
+    return `Runner (${runner}) exited with code ${String(runResult.exitCode)}${detail ? `: ${detail}` : ''}`;
+  }
+  if (runner === 'codex' && !turnCount && authOrTransportHit) {
+    return `Runner (codex) completed 0 turns: ${authOrTransportHit.slice(0, 400)}`;
+  }
+  return undefined;
 }
 
 async function inspectGitDiff(workspaceDir: string): Promise<{ changedFiles: string[]; diffLines: number }> {
@@ -436,6 +487,7 @@ export async function runSandboxCase(
     let cachedTokens: number | undefined;
     let outputTokens: number | undefined;
     let turnCount: number | undefined;
+    let errorMessages: string[] = [];
 
     if (runnerConfig.runner === 'codex') {
       const args = [
@@ -460,6 +512,7 @@ export async function runSandboxCase(
       cachedTokens = parsed.cachedTokens;
       outputTokens = parsed.outputTokens;
       turnCount = parsed.turnCount;
+      errorMessages = parsed.errorMessages;
     } else if (runnerConfig.runner === 'claude') {
       const args = ['-p', '--dangerously-skip-permissions'];
       if (runnerConfig.model) args.push('--model', runnerConfig.model);
@@ -488,6 +541,13 @@ export async function runSandboxCase(
       parsedOutputText = runResult.stdout.trim();
     }
 
+    const runnerError = detectRunnerError({
+      runner: runnerConfig.runner,
+      timeoutMs: evalCase.timeoutMs,
+      runResult,
+      turnCount,
+      errorMessages,
+    });
     const { changedFiles, diffLines } = await inspectGitDiff(workspaceDir);
     const checks = await gradeSealedChecks(
       evalCase,
@@ -498,7 +558,7 @@ export async function runSandboxCase(
       changedFiles,
       diffLines,
     );
-    const allChecksPassed = !runResult.timedOut && checks.length > 0 && checks.every(c => c.passed);
+    const allChecksPassed = !runnerError && !runResult.timedOut && checks.length > 0 && checks.every(c => c.passed);
 
     return {
       caseId: evalCase.id,
@@ -515,7 +575,7 @@ export async function runSandboxCase(
       changedFiles,
       diffLines,
       outputExcerpt: parsedOutputText.slice(0, 2000),
-      ...(runResult.timedOut ? { error: `Timed out after ${evalCase.timeoutMs}ms` } : {}),
+      ...(runnerError ? { error: runnerError } : {}),
     };
   } catch (caught) {
     return {
@@ -583,13 +643,17 @@ export function compareSandboxArms(
     ? candidate.totalOutputTokens - baseline.totalOutputTokens
     : undefined;
 
+  const baselineErrors = baseline.results.filter(r => Boolean(r.error));
+  const candidateErrors = candidate.results.filter(r => Boolean(r.error));
+  const hasRunnerErrors = baselineErrors.length > 0 || candidateErrors.length > 0;
+
   let verdict: SandboxEvalVerdict = 'neutral';
-  if (passRateDelta > 0) {
+  if (hasRunnerErrors || candidate.total === 0) {
+    verdict = 'inconclusive';
+  } else if (passRateDelta > 0) {
     verdict = 'improved';
   } else if (passRateDelta < 0) {
     verdict = 'regressed';
-  } else if (candidate.total === 0) {
-    verdict = 'inconclusive';
   } else if (
     (outputTokensDelta !== undefined && baseline.totalOutputTokens && outputTokensDelta <= -0.15 * baseline.totalOutputTokens)
     || (baseline.totalDurationMs > 0 && durationDeltaMs <= -0.15 * baseline.totalDurationMs)
@@ -599,6 +663,7 @@ export function compareSandboxArms(
 
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const parts = [
+    ...(hasRunnerErrors ? [`Runner error (baseline ${baselineErrors.length}/${baseline.total}, candidate ${candidateErrors.length}/${candidate.total})`] : []),
     `Pass rate ${baseline.passed}/${baseline.total} (${pct(baseline.passRate)}) -> ${candidate.passed}/${candidate.total} (${pct(candidate.passRate)})`,
     `Duration ${(baseline.totalDurationMs / 1000).toFixed(1)}s -> ${(candidate.totalDurationMs / 1000).toFixed(1)}s`,
   ];

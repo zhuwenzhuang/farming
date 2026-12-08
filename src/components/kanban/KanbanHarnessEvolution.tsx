@@ -252,7 +252,7 @@ export function KanbanHarnessDistillation({
               <div className="kanban-action-row">
                 {adapter.applyProposal && <button type="button" className="kb-btn primary" disabled={actionBusy || busy}
                   onClick={() => void handleProposalDecision('apply')}>
-                  {zh ? '应用到看板 Harness' : 'Apply to Harness'}
+                  {zh ? '应用到当前 Harness' : 'Apply to Harness'}
                 </button>}
                 {adapter.rejectProposal && <button type="button" className="kb-btn" disabled={actionBusy || busy}
                   onClick={() => void handleProposalDecision('reject')}>
@@ -381,6 +381,15 @@ export function KanbanHarnessEvals({
                 {selectedRun.candidate ? ` -> ${fmtDuration(selectedRun.candidate.totalDurationMs)}` : ''}
               </strong>
             </div>
+            {(selectedRun.baseline.totalInputTokens !== undefined || selectedRun.candidate?.totalInputTokens !== undefined) && (
+              <div className="kb-harness-stat">
+                <span className="kb-harness-stat-label">{zh ? '输入 Token' : 'Input tokens'}</span>
+                <strong>
+                  {selectedRun.baseline.totalInputTokens ?? '-'}
+                  {selectedRun.candidate ? ` -> ${selectedRun.candidate.totalInputTokens ?? '-'}` : ''}
+                </strong>
+              </div>
+            )}
             {(selectedRun.baseline.totalOutputTokens !== undefined || selectedRun.candidate?.totalOutputTokens !== undefined) && (
               <div className="kb-harness-stat">
                 <span className="kb-harness-stat-label">{zh ? '输出 Token' : 'Output tokens'}</span>
@@ -411,10 +420,12 @@ export function KanbanHarnessEvals({
                   <div className="kb-harness-check-cols">
                     <div>
                       <p className="kb-contribution-meta">{zh ? '基线检查' : 'Baseline checks'} · diff {baseRes.diffLines}L / {baseRes.changedFiles.length}F</p>
+                      {baseRes.error && <p role="alert">{baseRes.error}</p>}
                       <ul>{baseRes.checks.map(c => <li key={c.name}>{c.passed ? 'PASS' : 'FAIL'} · <code>{c.name}</code>: {c.detail}</li>)}</ul>
                     </div>
                     {candRes && <div>
                       <p className="kb-contribution-meta">{zh ? '候选检查' : 'Candidate checks'} · diff {candRes.diffLines}L / {candRes.changedFiles.length}F</p>
+                      {candRes.error && <p role="alert">{candRes.error}</p>}
                       <ul>{candRes.checks.map(c => <li key={c.name}>{c.passed ? 'PASS' : 'FAIL'} · <code>{c.name}</code>: {c.detail}</li>)}</ul>
                     </div>}
                   </div>

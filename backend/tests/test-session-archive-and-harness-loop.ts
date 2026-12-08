@@ -714,3 +714,54 @@ test('standalone harness-server verifies HMAC signed identity, supports multi-sc
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('sandbox runner non-zero exit / 401 auth crash is marked failed + inconclusive, never neutral', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'farming-sandbox-crash-test-'));
+  try {
+    const configDir = path.join(tmpRoot, 'config');
+    const guideService = createKanbanGuideService(configDir);
+    const archiveStore = new SessionArchiveStore(configDir);
+    const loopStore = new HarnessLoopStore(configDir, guideService, archiveStore);
+
+    await loopStore.createProposal({
+      id: 'hp-crash-check',
+      title: 'Guard proposal',
+      summary: 'Test crash handling',
+      scope: 'general',
+      scenario: 'cleanroom-dev',
+      targetSlug: 'general',
+      proposedBodyMd: 'Always check auth errors.',
+      rationale: 'Crash test',
+    });
+    await loopStore.addEvalCase({
+      id: 'ec-crash-check',
+      title: 'Crash check fixture',
+      summary: 'Verifies runner exit!=0 is never treated as neutral',
+      scope: 'general',
+      scenario: 'cleanroom-dev',
+      prompt: 'Create out.txt',
+      repoSource: { type: 'fixture', files: { 'README.md': '# demo\n' } },
+      sealedChecks: { fileChecks: [{ path: 'out.txt', mustExist: true }], commands: [] },
+      timeoutMs: 30000,
+    });
+
+    const run = await loopStore.runEvaluation({
+      proposalId: 'hp-crash-check',
+      caseIds: ['ec-crash-check'],
+      scenario: 'cleanroom-dev',
+      runner: 'custom',
+      customCmd: 'echo "401 Unauthorized: Missing API key" >&2; exit 1',
+    });
+
+    assert.equal(run.status, 'failed');
+    assert.ok(run.error && run.error.includes('exited with code 1'), `expected top-level error, got ${String(run.error)}`);
+    assert.equal(run.delta?.verdict, 'inconclusive');
+    assert.notEqual(run.delta?.verdict, 'neutral');
+    assert.ok(run.baseline?.results[0]?.error?.includes('401 Unauthorized'));
+    assert.ok(run.candidate?.results[0]?.error?.includes('401 Unauthorized'));
+    const prop = await loopStore.getProposal('hp-crash-check');
+    assert.equal(prop?.status, 'draft');
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
