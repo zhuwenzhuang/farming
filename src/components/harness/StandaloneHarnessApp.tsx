@@ -160,6 +160,9 @@ export function StandaloneHarnessApp({
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    document.documentElement.dataset.appearance = theme
+    document.body.classList.add('code-mode')
+    document.body.dataset.appearance = theme
     try { window.localStorage.setItem('ada-harness-theme', theme) } catch { /* ignore */ }
   }, [theme])
 
@@ -269,7 +272,7 @@ export function StandaloneHarnessApp({
   }
 
   return (
-    <div className="kb-standalone-shell" data-testid="standalone-harness-app">
+    <div className="kb-standalone-shell farming-theme-host kanban-surface" data-appearance={theme} data-testid="standalone-harness-app">
       <header className="kb-standalone-header">
         <div className="kb-standalone-brand">
           <div className="kb-standalone-title-row">

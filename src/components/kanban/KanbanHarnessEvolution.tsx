@@ -182,7 +182,9 @@ export function KanbanHarnessDistillation({
                     <span className="kb-badge kb-stalled-pill">#{pat.tag}</span>
                     <strong>{pat.symptom}</strong>
                   </div>
-                  {pat.evidence && <p className="kb-contribution-meta">{pat.evidence}</p>}
+                  {pat.evidence && pat.evidence !== pat.symptom && !pat.evidence.startsWith(pat.symptom) && (
+                    <p className="kb-contribution-meta">{pat.evidence}</p>
+                  )}
                   {pat.traceIds.length > 0 && <div className="kb-harness-chip-row">
                     {pat.traceIds.map(tid => (
                       <button key={tid} type="button" className="kb-agent-link" onClick={() => setSelectedTraceId(tid)}>
