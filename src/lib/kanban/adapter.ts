@@ -26,8 +26,6 @@ export class KanbanWriteError extends Error {
 
 export const kanbanRevisions = z.object({ item_id: z.string(), revisions: z.array(kanbanItemRevision) })
 export const kanbanRecords = z.object({ records: z.array(kanbanRecord), next_after: z.string().nullable() })
-export const kanbanViewer = z.object({ assignee: z.string().min(1), read_only: z.boolean() })
-export type KanbanViewer = z.output<typeof kanbanViewer>
 
 export interface KanbanAgentDirectoryQuery {
   after?: string
@@ -46,7 +44,6 @@ export interface KanbanDataAdapter {
   create?(item: KanbanDetail): Promise<void>
   mutate?(item: KanbanDetail, action: KanbanMutation): Promise<KanbanDetail>
   setMuted?(item: KanbanDetail, muted: boolean): Promise<KanbanDetail>
-  viewer?(signal: AbortSignal): Promise<KanbanViewer>
   revisions?(id: string, signal: AbortSignal): Promise<z.output<typeof kanbanRevisions>>
   records?(id: string, signal: AbortSignal, after?: string): Promise<z.output<typeof kanbanRecords>>
   guides?(signal: AbortSignal): Promise<z.output<typeof kanbanGuides>>
@@ -124,7 +121,6 @@ export function kanbanHttpAdapter(path: string, { readOnly = false }: { readOnly
         return result
       },
       async replay(signal: AbortSignal) { return kanbanReplay.parse(await read('/replay', signal)) },
-      async viewer(signal: AbortSignal) { return kanbanViewer.parse(await read('/viewer', signal)) },
       async setMuted(item: KanbanDetail, muted: boolean) {
         const suffix = '/preferences/' + encodeURIComponent(item.id)
         const preference = z.object({ muted: z.boolean(), version: z.number().int().nonnegative() }).parse(await read(suffix, AbortSignal.timeout(15000)))

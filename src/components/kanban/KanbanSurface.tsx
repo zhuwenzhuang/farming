@@ -21,50 +21,34 @@ import { KanbanColumnView } from './KanbanColumnView'
 import { KanbanStages } from './KanbanStages'
 import { normalizeMarkdownPreviewSource } from '@/lib/markdown-preview-compatibility'
 import { writeClipboardText } from '@/lib/clipboard'
-import type { KanbanColumn, KanbanDataAdapter, KanbanDetail, KanbanViewer } from '@/lib/kanban/adapter'
+import type { KanbanColumn, KanbanDataAdapter, KanbanDetail } from '@/lib/kanban/adapter'
 import { detailFrame } from '@/lib/kanban/detail-frame'
 import '@/lib/kanban/detail-frame.css'
 import { cardDocuments, documentTabs, renderDocumentTabs, type DocumentTab } from '@/lib/kanban/document-tabs'
 import '@/lib/kanban/documents.css'
 import '../../styles/kanban.css'
 
-type Result = { columns: KanbanColumn[]; viewer?: KanbanViewer } | { item: KanbanDetail; columns: KanbanColumn[]; viewer?: KanbanViewer }
-type Facets = { assignee: string; priority: string; stage: string; tag: string; outcome: string }
-type Scopes = { includeArchived: boolean; activeOnly: boolean; mismatchOnly: boolean; mutedOnly: boolean; mineOnly: boolean }
-const emptyScopes: Scopes = { includeArchived: false, activeOnly: false, mismatchOnly: false, mutedOnly: false, mineOnly: false }
-const emptyFacets: Facets = { assignee: '', priority: '', stage: '', tag: '', outcome: '' }
-function savedView(key?: string): { query: string; filter: string; facets: Facets; scopes: Scopes; top: number } {
+type Result = { columns: KanbanColumn[] } | { item: KanbanDetail; columns: KanbanColumn[] }
+
+function savedView(key?: string): { query: string; filter: string; top: number } {
+  const defaults = { query: '', filter: 'all', top: 0 }
   try {
     const value: unknown = key && JSON.parse(localStorage.getItem(key) || 'null')
     if (value && typeof value === 'object' && 'query' in value && typeof value.query === 'string'
-      && 'filter' in value && typeof value.filter === 'string' && 'facets' in value && value.facets && typeof value.facets === 'object') {
-      const facets = { ...emptyFacets }
-      for (const name of Object.keys(facets) as (keyof Facets)[]) {
-        const field: unknown = Reflect.get(value.facets, name)
-        if (typeof field === 'string') facets[name] = field.slice(0, 200)
-      }
-      const scopes = { ...emptyScopes }
-      if ('scopes' in value && value.scopes && typeof value.scopes === 'object') {
-        for (const name of Object.keys(scopes) as (keyof Scopes)[]) scopes[name] = Reflect.get(value.scopes, name) === true
-      }
-      return { query: value.query.slice(0, 200), filter: value.filter, facets, scopes, top: 'top' in value && typeof value.top === 'number' ? Math.max(0, value.top) : 0 }
+      && 'filter' in value && typeof value.filter === 'string') {
+      return { query: value.query.slice(0, 200), filter: value.filter, top: 'top' in value && typeof value.top === 'number' ? Math.max(0, value.top) : 0 }
     }
-  } catch { return { query: '', filter: 'all', facets: { ...emptyFacets }, scopes: { ...emptyScopes }, top: 0 } }
-  return { query: '', filter: 'all', facets: { ...emptyFacets }, scopes: { ...emptyScopes }, top: 0 }
+  } catch { return defaults }
+  return defaults
 }
 
-function visibleColumns(columns: KanbanColumn[], viewer: KanbanViewer | undefined, query: string, filter: string, facets: Facets, scopes: Scopes) {
+function visibleColumns(columns: KanbanColumn[], query: string, filter: string) {
   const needle = query.trim().toLowerCase()
   return columns.map(column => ({ ...column, items: column.items.filter(card => {
-    if (card.archived && !scopes.includeArchived && filter !== 'archived' || filter === 'archived' && !card.archived) return false
-    if (Boolean(card.muted) !== (filter === 'muted' || scopes.mutedOnly)) return false
-    if ((filter === 'active' || scopes.activeOnly) && !card.active_agents?.some(agent => agent.alive !== false)) return false
-    if (scopes.mismatchOnly && !card.link_mismatch_count && !card.link_warnings?.length) return false
-    if (scopes.mineOnly && card.assignee && card.assignee !== viewer?.assignee) return false
+    if (filter !== 'muted' && Boolean(card.archived) !== (filter === 'archived')) return false
+    if (Boolean(card.muted) !== (filter === 'muted')) return false
+    if (filter === 'active' && !card.active_agents?.some(agent => agent.alive !== false)) return false
     if (filter === 'blocked' && !card.is_blocked && !card.link_mismatch_count && !card.link_warnings?.length) return false
-    if (facets.assignee && (facets.assignee === 'unassigned' ? !!card.assignee : card.assignee !== facets.assignee)) return false
-    if (facets.priority && card.priority !== facets.priority || facets.stage && card.stage_label !== facets.stage || facets.outcome && card.outcome !== facets.outcome) return false
-    if (facets.tag && !card.tags?.includes(facets.tag)) return false
     return !needle || [card.id, card.title, card.assignee, card.impact_metric, card.summary, card.flag, ...(card.tags || []), ...(card.participant_ids || [])]
       .concat((card.active_agents || []).flatMap(agent => [agent.agent_id, agent.display_name]))
       .some(value => value?.toLowerCase().includes(needle))
@@ -222,16 +206,12 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
   const [revision, refresh] = useState(0)
   const [query, setQuery] = useState(() => savedView(storageKey).query)
   const [filter, setFilter] = useState(() => savedView(storageKey).filter)
-  const [facets, setFacets] = useState(() => savedView(storageKey).facets)
-  const [scopes, setScopes] = useState(() => savedView(storageKey).scopes)
-  const [viewer, setViewer] = useState<KanbanViewer>()
-  const [options, setOptions] = useState<Record<keyof Facets, string[]>>({ assignee: [], priority: [], stage: [], tag: [], outcome: [] })
   const scroll = useRef<HTMLDivElement>(null)
   const boardTop = useRef(savedView(storageKey).top)
   useEffect(() => {
     if (!storageKey) return
-    try { localStorage.setItem(storageKey, JSON.stringify({ query, filter, facets, scopes, top: boardTop.current })) } catch { return }
-  }, [storageKey, query, filter, facets, scopes])
+    try { localStorage.setItem(storageKey, JSON.stringify({ query, filter, top: boardTop.current })) } catch { return }
+  }, [storageKey, query, filter])
   function select(next: string | null) {
     if (!id) boardTop.current = scroll.current?.scrollTop || 0
     open(next)
@@ -240,7 +220,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
     if (id) return
     boardTop.current = scroll.current?.scrollTop || 0
     if (storageKey) {
-      try { localStorage.setItem(storageKey, JSON.stringify({ query, filter, facets, scopes, top: boardTop.current })) } catch { return }
+      try { localStorage.setItem(storageKey, JSON.stringify({ query, filter, top: boardTop.current })) } catch { return }
     }
   }}>
     {boardHeader(reactBoardElement, id
@@ -269,42 +249,18 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
     {agentsOpen && adapter.agents && adapter.agent && <KanbanAgents list={adapter.agents} detail={adapter.agent}
       open={select} close={() => showAgents(false)} markdown={value => <CardMarkdown body={value} />} zh={zh} />}
     {creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} close={() => setCreating(false)} open={select} />}
-    {!id && !replay && <div className="kanban-facets">
-      {(Object.keys(emptyFacets) as (keyof Facets)[]).map(name => <label className="kb-field" key={name}>{({ assignee: zh ? '负责人' : 'Assignee', priority: zh ? '优先级' : 'Priority', stage: zh ? '阶段' : 'Stage', tag: zh ? '标签' : 'Tag', outcome: zh ? '结论' : 'Outcome' })[name]}
-        <select className="kb-select" value={facets[name]} onChange={event => { const next = event.target.value; boardTop.current = 0; setFacets(value => ({ ...value, [name]: next })) }}>
-          <option value="">{zh ? '全部' : 'All'}</option>{name === 'assignee' && <option value="unassigned">{zh ? '未指派' : 'Unassigned'}</option>}
-          {options[name].map(value => <option key={value}>{value}</option>)}
-        </select>
-      </label>)}
-      <div className="kanban-action-row">
-        {(Object.keys(emptyScopes) as (keyof Scopes)[]).filter(name => name !== 'mineOnly' || !!adapter.viewer).map(name => <label key={name}><input type="checkbox" checked={scopes[name]} disabled={name === 'mineOnly' && !viewer} onChange={event => { const enabled = event.target.checked; setScopes(value => ({ ...value, [name]: enabled })) }} />
-          {({ includeArchived: zh ? '包含归档' : 'Include archived', activeOnly: zh ? '仅在线 Agent' : 'Active agents only', mismatchOnly: zh ? '仅核验提示' : 'Warnings only', mutedOnly: zh ? '仅个人忽略' : 'Muted for me only', mineOnly: zh ? '我的与未指派' : 'Mine and unassigned' })[name]}</label>)}
-        {scopes.mineOnly && viewer && <span className="kb-contribution-meta">{zh ? '指派给' : 'Assigned to'} {viewer.assignee} {zh ? '或未指派' : 'or unassigned'}</span>}
-      </div>
-      {(query || filter !== 'all' || Object.values(facets).some(Boolean) || Object.values(scopes).some(Boolean)) && <button className="kb-btn sm" onClick={() => { setQuery(''); setFilter('all'); setFacets({ ...emptyFacets }); setScopes({ ...emptyScopes }) }}>{zh ? '清空筛选' : 'Clear filters'}</button>}
-      <div className="kanban-action-row" aria-label={zh ? '当前筛选' : 'Active filters'}>
-        {Object.entries(facets).filter(([, value]) => value).map(([name, value]) => <button className="kb-btn sm" key={name}
-          aria-label={`${zh ? '移除筛选' : 'Remove filter'} ${name}: ${value}`} onClick={() => setFacets(current => ({ ...current, [name]: '' }))}>{name}: {value} ×</button>)}
-        {Object.entries(scopes).filter(([, enabled]) => enabled).map(([name]) => <button className="kb-btn sm" key={name} aria-label={`${zh ? '移除筛选' : 'Remove filter'} ${name}`} onClick={() => setScopes(value => ({ ...value, [name]: false }))}>{name} ×</button>)}
-      </div>
-    </div>}
     {guidesOpen && <KanbanGuides adapter={adapter} zh={zh} close={() => showGuides(false)} />}
     {!id && replay && adapter.replay ? <KanbanReplay revision={revision} read={adapter.replay} zh={zh} open={select} openAgent={openAgent} storageKey={storageKey} /> : <KanbanRead key={JSON.stringify([id, zh])} revision={revision} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
       paused={readingPaused || creating || agentsOpen || guidesOpen} pause={pauseReading} openAgent={openAgent}
-      facets={facets} scopes={scopes} choices={setOptions}
-      viewerLoaded={setViewer}
       storageKey={storageKey}
       onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />}
   </div>
 }
 
-function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, paused, pause, openAgent, facets, scopes, choices, storageKey, viewerLoaded }: {
+function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, paused, pause, openAgent, storageKey }: {
   adapter: KanbanDataAdapter; id: string | null; zh: boolean; open: (id: string) => void
   query: string; filter: string; revision: number; onLoaded: () => void
   paused: boolean; pause: (value: boolean) => void; openAgent?: (id: string, cardId?: string) => void
-  facets: Facets; choices: (options: Record<keyof Facets, string[]>) => void
-  scopes: Scopes
-  viewerLoaded: (value: KanbanViewer | undefined) => void
   storageKey?: string
 }) {
   const [result, setResult] = useState<Result | null>(null)
@@ -312,18 +268,6 @@ function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, 
   const [tick, poll] = useState(0)
   const restore = useRef(onLoaded)
   const initial = useRef(true)
-  useEffect(() => {
-    if (!result || !('columns' in result)) return
-    viewerLoaded(result.viewer)
-    const cards = result.columns.flatMap(column => column.items)
-    choices({
-      assignee: [...new Set(cards.flatMap(card => card.assignee ? [card.assignee] : []))].sort(),
-      priority: [...new Set(cards.flatMap(card => card.priority ? [card.priority] : []))].sort(),
-      stage: [...new Set(cards.flatMap(card => card.stage_label ? [card.stage_label] : []))].sort(),
-      tag: [...new Set(cards.flatMap(card => card.tags || []))].sort(),
-      outcome: [...new Set(cards.flatMap(card => card.outcome ? [card.outcome] : []))].sort(),
-    })
-  }, [result, choices, viewerLoaded])
   useEffect(() => { if (result && initial.current) { initial.current = false; restore.current() } }, [result])
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -338,8 +282,8 @@ function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, 
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
     const request = id
-      ? Promise.all([adapter.item(id, signal), adapter.columns(signal), adapter.viewer?.(signal)]).then(([item, columns, viewer]) => ({ item, columns, viewer }))
-      : Promise.all([adapter.columns(signal), adapter.viewer?.(signal)]).then(([columns, viewer]) => ({ columns, viewer }))
+      ? Promise.all([adapter.item(id, signal), adapter.columns(signal)]).then(([item, columns]) => ({ item, columns }))
+      : adapter.columns(signal).then(columns => ({ columns }))
     request.then(value => { if (!controller.signal.aborted) { setResult(value); setError('') } }).catch((reason: unknown) => {
       if (controller.signal.aborted) return
       const status = reason instanceof Error && /^HTTP \d{3}$/.test(reason.message) ? ` (${reason.message})` : ''
@@ -350,7 +294,7 @@ function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, 
   }, [adapter, id, zh, tick, paused, revision])
   if (error) return <p role="alert">{error}</p>
   if (!result) return <p role="status">{zh ? '正在读取…' : 'Loading…'}</p>
-  const columns = visibleColumns(result.columns, result.viewer, query, filter, facets, scopes)
+  const columns = visibleColumns(result.columns, query, filter)
   if ('item' in result) return <CardDetail item={result.item} cardIds={columns.flatMap(column => column.items).map(card => card.id)} zh={zh} adapter={adapter} saved={item => setResult({ ...result, item })} paused={pause} open={open} openAgent={openAgent} />
   const needle = query.trim().toLowerCase()
   if (needle && columns.every(col => col.items.length === 0)) {

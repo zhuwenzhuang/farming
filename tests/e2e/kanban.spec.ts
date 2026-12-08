@@ -64,7 +64,8 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
         { agent_id: 'a2', display_name: 'Review agent', role: 'reviewer', mode: 'resting', bee_color: 2 },
       ] }],
     [item],
-    [{ id: 'PERF-11', title: 'Batch writes to the build cache', outcome_label: 'Resolved', impact_metric: 'Elapsed time −18%' }],
+    [{ id: 'PERF-11', title: 'Batch writes to the build cache', outcome_label: 'Resolved', impact_metric: 'Elapsed time −18%' },
+      { id: 'PERF-10', title: 'Muted archived card', archived: true, muted: true }],
   ]
   const columns = ['Backlog', 'Doing', 'Review', 'Done'].map((label, i) => ({
     key: label.toLowerCase(), label, items: items[i],
@@ -254,7 +255,11 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
     await expect(page.getByText('No matching cards', { exact: true })).toBeVisible()
     await page.screenshot({ path: info.outputPath('kanban-no-match-' + theme + '.png') })
   }
+  await page.getByRole('searchbox').fill('')
+  await page.getByRole('combobox', { name: 'Filter cards' }).selectOption('muted')
+  await expect(page.getByRole('link', { name: /PERF-10/ })).toBeVisible()
   await page.getByRole('combobox', { name: 'Filter cards' }).selectOption('all')
+  await expect(page.getByRole('link', { name: /PERF-10/ })).toHaveCount(0)
   await page.getByRole('searchbox').fill('Alex')
   await card.click()
   await expect(page).toHaveURL(/\/farming\/kanban\?id=PERF-14$/)
@@ -726,19 +731,11 @@ test('native Kanban metadata, evidence, links, lifecycle and revision controls r
   expect(initial.human_constraints).toEqual([{ author: 'user', body_md: 'Preserve the evidence before scheduling Agents.' }])
   await page.getByRole('button', { name: /← Kanban/ }).click()
   await page.getByRole('searchbox', { name: 'Search cards' }).fill(id)
-  await page.getByRole('combobox', { name: 'Priority', exact: true }).selectOption('high')
-  await page.getByRole('combobox', { name: 'Tag', exact: true }).selectOption('dogfood')
   await page.reload()
-  await expect(page.getByRole('combobox', { name: 'Priority', exact: true })).toHaveValue('high')
+  await expect(page.getByRole('searchbox', { name: 'Search cards' })).toHaveValue(id)
   await expect(page.getByRole('link', { name: id + ' · Full native collaboration workflow', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Remove filter tag: dogfood', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: 'Tag', exact: true })).toHaveValue('')
-  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Search cards' }).fill(createdId)
-  await page.getByLabel('Mine and unassigned', { exact: true }).check()
-  await expect(page.getByText('Assigned to user or unassigned', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: createdId + ' · Initial relation and constraint', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
   const groupedId = 'GROUPED-' + crypto.randomUUID()
   await createNativeCard(page, { id: groupedId, title: 'Persist this outcome group', column: 'done', outcome: 'cancelled', outcome_label: 'Cancelled' })
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
@@ -816,9 +813,6 @@ test('read-only Kanban shares can mute only their own view without modifying sha
       await expect(guest.getByRole('button', { name: 'New card', exact: true })).toHaveCount(0)
       await guest.getByRole('combobox', { name: 'Filter cards', exact: true }).selectOption('muted')
       await expect(guest.getByRole('link', { name: id + ' · ' + created.title, exact: true })).toBeVisible()
-      await guest.getByLabel('Mine and unassigned', { exact: true }).check()
-      await expect(guest.getByRole('link', { name: id + ' · ' + created.title, exact: true })).toHaveCount(0)
-      await guest.getByLabel('Mine and unassigned', { exact: true }).uncheck()
       await guest.getByRole('button', { name: /▶ Replay/ }).click()
       const playback = guest.getByRole('region', { name: 'Replay timeline', exact: true })
       await playback.getByLabel('Playback speed').selectOption('2')
@@ -896,25 +890,25 @@ test('read-only Kanban shares retain a ready replay link after delayed Agent inv
   }
 })
 
-test('native adjacent navigation stays inside retained search, facets and authenticated viewer scope', async ({ page }) => {
+test('native adjacent navigation retains search and ignores obsolete saved filters', async ({ page }) => {
   await page.request.post('/farming/api/settings', { data: { language: 'en' } })
   await openFarming(page)
   const prefix = 'NEIGHBOR-' + crypto.randomUUID()
   const first = prefix + '-A'
   const second = prefix + '-B'
+  const tag = 'focus-' + prefix
   const fixtures = [
-    { id: first, title: 'First scoped card', assignee: 'user', priority: 'high', tags: ['neighbor-focus'] },
-    { id: second, title: 'Second scoped card', assignee: 'user', priority: 'high', tags: ['neighbor-focus'] },
-    { id: prefix + '-OTHER', title: 'A different assignee', assignee: 'other', priority: 'high', tags: ['neighbor-focus'] },
-    { id: prefix + '-LOW', title: 'A different priority', assignee: 'user', priority: 'low', tags: ['neighbor-focus'] },
-    { id: prefix + '-TAG', title: 'A different tag', assignee: 'user', priority: 'high', tags: ['another-tag'] },
+    { id: first, title: 'First scoped card', assignee: 'user', tags: [tag] },
+    { id: second, title: 'Second scoped card', assignee: 'other', tags: [tag] },
+    { id: prefix + '-OTHER', title: 'A different tag', tags: ['another-tag'] },
   ]
   for (const item of fixtures) await createNativeCard(page, { ...item, column: 'backlog' })
+  await page.evaluate(query => localStorage.setItem('farming.kanban.view:/farming/api/kanban',
+    JSON.stringify({ query, filter: 'all', facets: { tag: 'obsolete' }, scopes: { mineOnly: true }, top: 0 })), tag)
   await page.goto('/farming/kanban')
-  await page.getByRole('searchbox', { name: 'Search cards', exact: true }).fill(prefix)
-  await page.getByRole('combobox', { name: 'Priority', exact: true }).selectOption('high')
-  await page.getByRole('combobox', { name: 'Tag', exact: true }).selectOption('neighbor-focus')
-  await page.getByLabel('Mine and unassigned', { exact: true }).check()
+  await expect(page.getByRole('searchbox', { name: 'Search cards', exact: true })).toHaveValue(tag)
+  await expect(page.locator('.kanban-surface').getByRole('combobox')).toHaveCount(1)
+  await expect(page.locator('.kanban-surface').getByRole('checkbox')).toHaveCount(0)
   await expect(page.locator('.kb-card')).toHaveCount(2)
   await page.getByRole('link', { name: first + ' · First scoped card', exact: true }).click()
   const previous = page.getByRole('button', { name: 'Previous card', exact: true })
@@ -929,13 +923,12 @@ test('native adjacent navigation stays inside retained search, facets and authen
   await expect(page.getByRole('heading', { name: 'First scoped card', exact: true })).toBeVisible()
   await page.reload()
   await expect(next).toHaveAttribute('title', second)
-  await nativeAction(page, second, { op: 'update', actor: 'user', patch: { assignee: 'other' }, reason: 'Reassign the adjacent issue' })
+  await nativeAction(page, second, { op: 'update', actor: 'user', patch: { tags: [] }, reason: 'Remove the adjacent card from the search results' })
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(next).toBeDisabled()
   await expect(previous).toBeDisabled()
   await page.getByRole('button', { name: /← Kanban/ }).click()
-  await expect(page.getByRole('searchbox', { name: 'Search cards', exact: true })).toHaveValue(prefix)
-  await expect(page.getByLabel('Mine and unassigned', { exact: true })).toBeChecked()
+  await expect(page.getByRole('searchbox', { name: 'Search cards', exact: true })).toHaveValue(tag)
   await expect(page.locator('.kb-card')).toHaveCount(1)
 })
 

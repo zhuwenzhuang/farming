@@ -63,9 +63,6 @@ session with separate return-to-board and bound-card actions. Personal mute has
 its own authenticated-reader revision and remains available to read-only guests;
 it cannot alter shared cards, claims, ready work, history or replay.
 
-Mine and unassigned uses a freshly authenticated assignee identity: `user` for
-the native human owner, and an isolated opaque reader identity for each read-only
-credential. It is a reader filter, not authorization to edit or claim work.
 Artifact checks and warnings retain host-provided provenance. Native links start
 unverified; adding a URL never implies that Farming verified an external service.
 
@@ -83,8 +80,8 @@ percentage. Select a stage to inspect its substeps without leaving the card.
 Expanding a stage changes only the reader's view. Completion, gaps, revisits
 and budget overruns come from the source and survive navigation.
 Search matches IDs, titles, assignees, participants, flags, tags and summaries.
-Composable filters isolate assignee, priority, stage, tag and outcome alongside
-active, blocked, archived or muted work. A text search with no matching cards shows one
+The header view selector can show active, blocked, archived or muted work.
+A text search with no matching cards shows one
 board-wide message. Long IDs use a single ellipsized line on live and replay cards, with the
 full ID available in their accessible names. Board surfaces and text follow the host appearance. Bee colors identify Agents, a small activity dot marks work in progress, and resting and role labels use secondary text. Compact stage and substep labels use familiar English short forms such as Spec and Impl. Source-provided short labels take precedence. Detail views retain full names. Narrow cards preserve the bees,
 Agent names, meaningful focus and stage progress. The generic Agent activity
