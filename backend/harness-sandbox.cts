@@ -170,6 +170,7 @@ async function prepareIsolatedHome(sandboxHome: string, runner: SandboxRunnerCon
     HOME: sandboxHome,
     GIT_TERMINAL_PROMPT: '0',
     NO_COLOR: '1',
+    PYTHONDONTWRITEBYTECODE: '1',
   };
   delete env.FARMING_CONFIG_DIR;
   delete env.FARMING_AGENT_ID;
@@ -305,12 +306,19 @@ function detectRunnerError(params: {
 
 async function inspectGitDiff(workspaceDir: string): Promise<{ changedFiles: string[]; diffLines: number }> {
   const statusOut = await execFileAsync('git', ['-C', workspaceDir, 'status', '--porcelain']).then(r => r.stdout).catch(() => '');
+  const isRuntimeCacheArtifact = (rel: string) => (
+    rel === '__pycache__/'
+    || rel.startsWith('__pycache__/')
+    || rel.includes('/__pycache__/')
+    || rel.endsWith('.pyc')
+    || rel.endsWith('.pyo')
+  );
   const changedFiles = statusOut
     .split(/\r?\n/)
     .map(l => l.trim())
     .filter(Boolean)
     .map(l => l.slice(3).trim())
-    .filter(Boolean);
+    .filter(rel => Boolean(rel) && !isRuntimeCacheArtifact(rel));
 
   let diffLines = 0;
   const numstatOut = await execFileAsync('git', ['-C', workspaceDir, 'diff', '--numstat']).then(r => r.stdout).catch(() => '');
