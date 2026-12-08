@@ -179,6 +179,12 @@ async function prepareIsolatedHome(sandboxHome: string, runner: SandboxRunnerCon
     const isolatedCodexHome = path.join(sandboxHome, '.codex');
     await fsp.mkdir(isolatedCodexHome, { recursive: true, mode: 0o700 });
     // Copy ONLY auth/config — NEVER copy sessions/, memories/, or state_*.sqlite!
+    const configTomlSrc = path.join(hostCodexHome, 'config.toml');
+    const configTomlText = fs.existsSync(configTomlSrc)
+      ? await fsp.readFile(configTomlSrc, 'utf8').catch(() => '')
+      : '';
+    const usesCustomProviderAuth = /\[model_providers\.[^\]]+\.auth\]/.test(configTomlText);
+    const skipAuthJson = process.env.FARMING_SANDBOX_CODEX_SKIP_AUTH_JSON === '1' || usesCustomProviderAuth;
     const extraAuthFiles = String(process.env.FARMING_SANDBOX_CODEX_AUTH_FILES || '')
       .split(',')
       .map(s => s.trim())
@@ -189,7 +195,11 @@ async function prepareIsolatedHome(sandboxHome: string, runner: SandboxRunnerCon
         && !name.includes('..')
         && !/sessions|memories|sqlite|jsonl|history/i.test(name)
       ));
-    const authFiles = [...new Set(['auth.json', 'config.toml', ...extraAuthFiles])];
+    const authFiles = [...new Set([
+      ...(skipAuthJson ? [] : ['auth.json']),
+      'config.toml',
+      ...extraAuthFiles,
+    ])];
     for (const fileName of authFiles) {
       const src = path.join(hostCodexHome, fileName);
       if (fs.existsSync(src)) {
