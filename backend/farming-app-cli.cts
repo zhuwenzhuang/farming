@@ -650,6 +650,247 @@ async function runReview(parsed: ParsedReviewArgs): Promise<number> {
   return 0;
 }
 
+interface ParsedReviewNotesArgs {
+  action: 'delete' | 'get' | 'put';
+  author: string;
+  base: string;
+  branch: string;
+  env: NodeJS.ProcessEnv;
+  file: string;
+  gitDir: string;
+  head: string;
+  mode: '' | 'merge' | 'replace';
+  noteId: string;
+  patchset: string;
+  path: string;
+  reviewId: string;
+  source: string;
+  stdin: boolean;
+  summary: string;
+}
+
+function reviewNotesUsage(): string {
+  return `Usage:
+  farming review notes <put|get|delete> (--review <id> --patchset <ps> | --git-dir <dir> --base <rev> --head <rev|now>) [options]
+
+Purpose:
+  For easier review, an Agent may attach read-only walkthrough notes to code whose
+  source comments do not sufficiently explain its intent, boundaries, or examples.
+
+Options:
+  --review <id>          Explicit Farming review id
+  --patchset <ps>        Explicit patchset / commit SHA / revision id
+  --git-dir <dir>        Resolve reviewId/patchset from a git range
+  --base <rev>           Base revision for --git-dir
+  --head <rev|now>       Head revision (or now) for --git-dir
+  --mode <replace|merge> replace (default, per-file) or merge (upsert per slot)
+  --path <file>          Filter or scope notes to one repository-relative file
+  --note-id <id>         Delete one note by id (for delete)
+  --source <label>       Origin label (e.g. author-agent, review-agent)
+  --author <name>        Author name or model label
+  --summary <text>       Short summary shown in the file notes tooltip
+  --file <notes.json>    Read JSON array or { "notes": [...] } from file (for put)
+  --stdin                Read JSON payload from stdin (for put)
+  --config-dir <dir>     Target Farming config directory`;
+}
+
+function parseReviewNotesArgs(argv: string[]): ParsedReviewNotesArgs {
+  const action = argv[0];
+  if (action !== 'put' && action !== 'get' && action !== 'delete') {
+    throw new Error(
+      'Usage: farming review notes <put|get|delete> (--review <id> --patchset <ps> | --git-dir <dir> --base <rev> --head <rev|now>) [options]',
+    );
+  }
+  const options: ParsedReviewNotesArgs = {
+    action,
+    author: '',
+    base: '',
+    branch: '',
+    env: {},
+    file: '',
+    gitDir: '',
+    head: '',
+    mode: '',
+    noteId: '',
+    patchset: '',
+    path: '',
+    reviewId: '',
+    source: '',
+    stdin: false,
+    summary: '',
+  };
+  const takeValue = (name: string, index: number): [string, number] => {
+    const raw = argv[index];
+    if (raw.startsWith(`${name}=`)) return [raw.slice(name.length + 1), index];
+    const next = argv[index + 1];
+    if (next === undefined) throw new Error(`${name} requires a value`);
+    return [next, index + 1];
+  };
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--review' || arg.startsWith('--review=')) { [options.reviewId, index] = takeValue('--review', index); continue; }
+    if (arg === '--patchset' || arg.startsWith('--patchset=')) { [options.patchset, index] = takeValue('--patchset', index); continue; }
+    if (arg === '--git-dir' || arg.startsWith('--git-dir=')) { [options.gitDir, index] = takeValue('--git-dir', index); continue; }
+    if (arg === '--base' || arg.startsWith('--base=')) { [options.base, index] = takeValue('--base', index); continue; }
+    if (arg === '--head' || arg.startsWith('--head=')) { [options.head, index] = takeValue('--head', index); continue; }
+    if (arg === '--branch' || arg.startsWith('--branch=')) { [options.branch, index] = takeValue('--branch', index); continue; }
+    if (arg === '--file' || arg.startsWith('--file=')) { [options.file, index] = takeValue('--file', index); continue; }
+    if (arg === '--path' || arg.startsWith('--path=')) { [options.path, index] = takeValue('--path', index); continue; }
+    if (arg === '--source' || arg.startsWith('--source=')) { [options.source, index] = takeValue('--source', index); continue; }
+    if (arg === '--author' || arg.startsWith('--author=')) { [options.author, index] = takeValue('--author', index); continue; }
+    if (arg === '--summary' || arg.startsWith('--summary=')) { [options.summary, index] = takeValue('--summary', index); continue; }
+    if (arg === '--note-id' || arg.startsWith('--note-id=')) { [options.noteId, index] = takeValue('--note-id', index); continue; }
+    if (arg === '--mode' || arg.startsWith('--mode=')) {
+      let modeVal = '';
+      [modeVal, index] = takeValue('--mode', index);
+      if (modeVal !== 'replace' && modeVal !== 'merge') throw new Error('--mode must be replace or merge');
+      options.mode = modeVal;
+      continue;
+    }
+    if (arg === '--stdin') { options.stdin = true; continue; }
+    const consumed = parseSharedAppOption(arg, argv, index, options.env);
+    if (consumed > 0) {
+      index += consumed - 1;
+      continue;
+    }
+    throw new Error(`Unknown review notes option: ${arg}`);
+  }
+  const hasExplicitId = Boolean(options.reviewId && options.patchset);
+  const hasGitRange = Boolean(options.gitDir && options.base && options.head);
+  if (!hasExplicitId && !hasGitRange) {
+    throw new Error('Provide either (--review <id> --patchset <ps>) or (--git-dir <dir> --base <rev> --head <rev|now>)');
+  }
+  if (action === 'put' && !options.file && !options.stdin) {
+    throw new Error('farming review notes put requires --file <notes.json> or --stdin');
+  }
+  return options;
+}
+
+async function farmingApiRequest(
+  env: ServerEnv,
+  method: string,
+  apiRelPath: string,
+  body?: unknown,
+): Promise<Record<string, unknown>> {
+  const token = ['1', 'true', 'yes', 'on'].includes(String(env.FARMING_DISABLE_AUTH || '').toLowerCase())
+    ? ''
+    : readTokenForEnv(env);
+  const url = `${entryUrl(env, '127.0.0.1')}${apiRelPath}`;
+  const headers: Record<string, string> = {};
+  if (token) headers.Cookie = `farming_token=${encodeURIComponent(token)}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(url, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30_000),
+  });
+  const text = await response.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : {};
+  } catch {
+    parsed = { raw: text };
+  }
+  if (!response.ok) {
+    const errMsg = parsed && typeof parsed === 'object' && typeof (parsed as { error?: unknown }).error === 'string'
+      ? (parsed as { error: string }).error
+      : `Farming API HTTP ${response.status}`;
+    throw new Error(errMsg);
+  }
+  return (parsed && typeof parsed === 'object' ? parsed : { data: parsed }) as Record<string, unknown>;
+}
+
+async function runReviewNotes(parsed: ParsedReviewNotesArgs): Promise<number> {
+  const env = canonicalizeServerConfigDir(buildControlEnv(parsed.env));
+  const pid = readPid(env.FARMING_CONFIG_DIR);
+  if (!isRunning(pid)) {
+    throw new Error('Farming server is not running. Start Farming first before reading or writing review notes.');
+  }
+  const state = readServerState(env.FARMING_CONFIG_DIR);
+  env.PORT = String(state.port);
+  env.FARMING_BASE_PATH = state.basePath || DEFAULT_BASE_PATH;
+
+  let reviewId = parsed.reviewId;
+  let patchset = parsed.patchset;
+  let resolvedTarget: ReviewTarget | null = null;
+  if (!reviewId || !patchset) {
+    resolvedTarget = resolveReviewTarget({
+      base: parsed.base,
+      branch: parsed.branch,
+      env: parsed.env,
+      gitDir: parsed.gitDir,
+      head: parsed.head,
+      noOpen: true,
+      portExplicit: false,
+      positional: [parsed.gitDir, parsed.base, parsed.head],
+    });
+    const qs = new URLSearchParams({
+      base: resolvedTarget.base,
+      head: resolvedTarget.head,
+      metadataOnly: '1',
+      root: resolvedTarget.root,
+    });
+    const diffSnapshot = await farmingApiRequest(env, 'GET', `/api/reviews/git-range?${qs.toString()}`);
+    reviewId = String(diffSnapshot.reviewId || '');
+    patchset = String(diffSnapshot.patchset || '');
+    if (!reviewId || !patchset) {
+      throw new Error('Failed to resolve reviewId and patchset from Farming diff snapshot');
+    }
+  }
+
+  const baseNoteRoute = `/api/reviews/${encodeURIComponent(reviewId)}/patchsets/${encodeURIComponent(patchset)}/notes`;
+  if (parsed.action === 'get') {
+    const qs = parsed.path ? `?path=${encodeURIComponent(parsed.path)}` : '';
+    const data = await farmingApiRequest(env, 'GET', `${baseNoteRoute}${qs}`);
+    console.log(JSON.stringify({ reviewId, patchset, notes: data.notes || [] }, null, 2));
+    return 0;
+  }
+
+  if (parsed.action === 'delete') {
+    const params = new URLSearchParams();
+    if (parsed.path) params.set('path', parsed.path);
+    if (parsed.noteId) params.set('noteId', parsed.noteId);
+    const qs = params.toString();
+    const data = await farmingApiRequest(env, 'DELETE', `${baseNoteRoute}${qs ? `?${qs}` : ''}`);
+    console.log(JSON.stringify({ ok: true, reviewId, patchset, remaining: Array.isArray(data.notes) ? data.notes.length : 0 }, null, 2));
+    return 0;
+  }
+
+  const rawText = parsed.stdin
+    ? fs.readFileSync(0, 'utf8')
+    : fs.readFileSync(path.resolve(parsed.file), 'utf8');
+  let input: unknown;
+  try {
+    input = JSON.parse(rawText);
+  } catch (error: unknown) {
+    throw new Error(`Invalid JSON input for review notes: ${errorString(error)}`, { cause: error });
+  }
+  const obj = Array.isArray(input)
+    ? { notes: input }
+    : (input && typeof input === 'object' ? (input as Record<string, unknown>) : null);
+  if (!obj || !Array.isArray(obj.notes)) {
+    throw new Error('Review notes JSON must be an array of notes or an object with a "notes" array');
+  }
+  const payload = {
+    notes: obj.notes,
+    mode: parsed.mode || obj.mode || 'replace',
+    ...(parsed.path || obj.path ? { path: parsed.path || obj.path } : {}),
+    ...(parsed.source || obj.source ? { source: parsed.source || obj.source } : {}),
+    ...(parsed.author || obj.author ? { author: parsed.author || obj.author } : {}),
+    ...(parsed.summary || obj.summary ? { summary: parsed.summary || obj.summary } : {}),
+  };
+  const saved = await farmingApiRequest(env, 'PUT', baseNoteRoute, payload);
+  console.log(JSON.stringify({
+    ok: true,
+    reviewId,
+    patchset,
+    count: saved.count ?? (Array.isArray(saved.notes) ? saved.notes.length : 0),
+    ...(resolvedTarget ? { reviewUrl: reviewUrl(env, resolvedTarget) } : {}),
+  }, null, 2));
+  return 0;
+}
+
 function buildControlEnv(
   overrides: NodeJS.ProcessEnv = {},
   baseEnv: NodeJS.ProcessEnv = process.env,
@@ -1932,6 +2173,7 @@ function usage(): string {
   farming runtime prepare [--config-dir ~/.farming] [--no-activate]
   farming kanban --help
   farming review <git-dir> <old-revision> <new-revision|now> [--branch <branch>] [--no-open]
+  farming review notes <put|get|delete> (--review <id> --patchset <ps> | --git-dir <dir> --base <rev> --head <rev|now>) [--file <json> | --stdin] [--mode replace|merge] [--source <label>]
 
 Start behavior:
   start keeps Farming in the foreground; daemon runs it in the background.
@@ -2064,7 +2306,17 @@ async function run(argv: string[] = process.argv.slice(2)): Promise<number> {
     return runControlCli(argv);
   }
 
-  if (argv[0] === 'review') return runReview(parseReviewArgs(argv.slice(1)));
+  if (argv[0] === 'review') {
+    if (argv[1] === 'notes') {
+      const rest = argv.slice(2);
+      if (!rest.length || rest.includes('--help') || rest.includes('-h') || rest[0] === 'help') {
+        console.log(reviewNotesUsage());
+        return 0;
+      }
+      return runReviewNotes(parseReviewNotesArgs(rest));
+    }
+    return runReview(parseReviewArgs(argv.slice(1)));
+  }
 
   const parsed = parseServerArgs(argv);
   if (parsed.command === 'help') {

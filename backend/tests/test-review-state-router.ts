@@ -47,6 +47,20 @@ async function run() {
       calls.push(['update-comment-status', reviewId, patchset, commentId, status]);
       return { body: 'Fix it.', id: commentId, line: 4, patchset, path: 'src/review.ts', side: 'right', status };
     },
+    getNotes(reviewId, patchset, filePath) {
+      calls.push(['get-notes', reviewId, patchset, filePath || null]);
+      return [
+        { id: 'note-1', line: 10, path: filePath || 'src/review.ts', placement: 'before', side: 'right', body: '导读说明' },
+      ];
+    },
+    putNotes({ reviewId, patchset, notes, mode, path, source, author, summary }) {
+      calls.push(['put-notes', reviewId, patchset, mode || 'replace', path || null, source || null, author || null, summary || null, notes.length]);
+      return notes.map((note, idx) => ({ id: note.id || `n-${idx}`, ...note }));
+    },
+    deleteNotes({ reviewId, patchset, path, noteId }) {
+      calls.push(['delete-notes', reviewId, patchset, path || null, noteId || null]);
+      return [];
+    },
   };
 
   const app = express();
@@ -108,6 +122,39 @@ async function run() {
     assert.strictEqual(resolved.response.status, 200);
     assert.strictEqual(resolved.body.status, 'resolved');
     assert.deepStrictEqual(calls.at(-1), ['update-comment-status', 'change 1', 'Patchset 2', 'note-1', 'resolved']);
+
+    const gotNotes = await fetchJson(baseUrl, '/api/reviews/change%201/patchsets/Patchset%202/notes?path=src%2Freview.ts');
+    assert.strictEqual(gotNotes.response.status, 200);
+    assert.strictEqual(gotNotes.body.notes.length, 1);
+    assert.deepStrictEqual(calls.at(-1), ['get-notes', 'change 1', 'Patchset 2', 'src/review.ts']);
+
+    const putNotes = await fetchJson(baseUrl, '/api/reviews/change%201/patchsets/Patchset%202/notes', {
+      body: JSON.stringify({
+        mode: 'merge',
+        source: 'author-agent',
+        summary: '关键路径导读',
+        notes: [{ path: 'src/review.ts', side: 'right', line: 12, placement: 'eol', body: '例：{0 -> 0}' }],
+      }),
+      headers: { 'Content-Type': 'application/json' },
+      method: 'PUT',
+    });
+    assert.strictEqual(putNotes.response.status, 200);
+    assert.strictEqual(putNotes.body.count, 1);
+    assert.deepStrictEqual(calls.at(-1), ['put-notes', 'change 1', 'Patchset 2', 'merge', null, 'author-agent', null, '关键路径导读', 1]);
+
+    const badNotes = await fetchJson(baseUrl, '/api/reviews/change%201/patchsets/Patchset%202/notes', {
+      body: JSON.stringify({ mode: 'replace' }),
+      headers: { 'Content-Type': 'application/json' },
+      method: 'PUT',
+    });
+    assert.strictEqual(badNotes.response.status, 400);
+
+    const deletedNotes = await fetchJson(baseUrl, '/api/reviews/change%201/patchsets/Patchset%202/notes?path=src%2Freview.ts', {
+      method: 'DELETE',
+    });
+    assert.strictEqual(deletedNotes.response.status, 200);
+    assert.deepStrictEqual(deletedNotes.body.notes, []);
+    assert.deepStrictEqual(calls.at(-1), ['delete-notes', 'change 1', 'Patchset 2', 'src/review.ts', null]);
 
     console.log('test-review-state-router passed');
   } finally {

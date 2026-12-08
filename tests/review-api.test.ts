@@ -4,10 +4,12 @@ import {
   createAcpReviewSession,
   createReviewSession,
   deleteReviewComment,
+  deleteReviewNotes,
   loadGitRangeReviewFile,
   loadAcpReviewPreview,
   loadReviewedFiles,
   loadReviewComments,
+  loadReviewNotes,
   loadReviewComparisonSources,
   loadReviewDiffSnapshot,
   loadReviewFileContext,
@@ -24,6 +26,7 @@ import {
   reviewRequestForSessionRevision,
   reviewSnapshotUrl,
   saveReviewComment,
+  saveReviewNotes,
   saveReviewedFileStatus,
   saveReviewedFilesStatus,
 } from '../src/lib/review/api'
@@ -1213,4 +1216,43 @@ test('normalizes legacy outdated comments without conflating resolution and anch
     globalThis.fetch = async () => jsonResponse({ comments: [{ ...comment, outdated: 'true' }] })
     await assert.rejects(() => loadReviewComments('review-legacy', 'p2'), /review comment request failed/)
   } finally { globalThis.fetch = previousFetch }
+})
+
+test('loads, saves, and deletes review walkthrough notes', async () => {
+  const calls: Array<{ url: string; method?: string; body?: string }> = []
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    calls.push({ url: String(input), method: init?.method, body: typeof init?.body === 'string' ? init.body : undefined })
+    if (init?.method === 'DELETE') {
+      return jsonResponse({ notes: [] })
+    }
+    return jsonResponse({
+      notes: [
+        { id: 'n-1', path: 'src/a.ts', side: 'right', line: 10, placement: 'before', body: '贯通示例', source: 'author-agent' },
+      ],
+    })
+  }
+  try {
+    const loaded = await loadReviewNotes('review-1', 'ps-1')
+    assert.equal(loaded.length, 1)
+    assert.equal(loaded[0].body, '贯通示例')
+    const saved = await saveReviewNotes('review-1', 'ps-1', {
+      mode: 'merge',
+      source: 'author-agent',
+      notes: [{ path: 'src/a.ts', side: 'right', line: 10, placement: 'before', body: '贯通示例' }],
+    })
+    assert.equal(saved.length, 1)
+    const remaining = await deleteReviewNotes('review-1', 'ps-1', { path: 'src/a.ts' })
+    assert.deepEqual(remaining, [])
+    assert.deepEqual(
+      calls.map(c => `${c.method || 'GET'} ${c.url}`),
+      [
+        'GET /api/reviews/review-1/patchsets/ps-1/notes',
+        'PUT /api/reviews/review-1/patchsets/ps-1/notes',
+        'DELETE /api/reviews/review-1/patchsets/ps-1/notes?path=src%2Fa.ts',
+      ]
+    )
+  } finally {
+    globalThis.fetch = previousFetch
+  }
 })

@@ -819,6 +819,15 @@ const reviewSessionService = new ReviewSessionService(workspaceFileService, revi
     return agentManager.getAcpReviewChanges(agentId, itemIds);
   },
 });
+const REVIEW_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const runReviewRetentionPrune = () => {
+  reviewSessionService.pruneExpired().catch((error: unknown) => {
+    console.warn('Failed to prune expired Farming reviews:', error instanceof Error ? error.message : error);
+  });
+};
+runReviewRetentionPrune();
+const reviewRetentionTimer = setInterval(runReviewRetentionPrune, REVIEW_PRUNE_INTERVAL_MS);
+reviewRetentionTimer.unref?.();
 const workspaceDiscoveryCache = new AsyncCache((key: string) => {
   const request = JSON.parse(key);
   return discoverAgentWorkspaces({

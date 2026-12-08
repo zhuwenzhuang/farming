@@ -44,8 +44,25 @@ interface ReviewStateStore {
     patchset: string;
     reviewId: string;
   }): unknown[];
+  deleteNotes?(input: {
+    noteId?: unknown;
+    path?: unknown;
+    patchset: string;
+    reviewId: string;
+  }): unknown[];
   getComments(reviewId: string, patchset: string): unknown[];
+  getNotes?(reviewId: string, patchset: string, path?: string): unknown[];
   getPatchsetState(reviewId: string, patchset: string): ReviewPatchsetState;
+  putNotes?(input: {
+    author?: unknown;
+    mode?: unknown;
+    notes: unknown;
+    path?: unknown;
+    patchset: string;
+    reviewId: string;
+    source?: unknown;
+    summary?: unknown;
+  }): unknown[];
   saveComment(input: {
     comment: Record<string, unknown> | undefined;
     patchset: string;
@@ -57,6 +74,7 @@ interface ReviewStateStore {
     reviewId: string;
     reviewed: boolean;
   }): { changed: boolean; state: ReviewPatchsetState };
+  touchReview?(reviewId: string): void;
   updateCommentStatus(input: {
     commentId: string;
     patchset: string;
@@ -82,7 +100,7 @@ function isReviewedQuery(value: unknown): boolean {
 
 function createReviewStateRouter(reviewStateStore: ReviewStateStore): ExpressRouter {
   const router = expressFactory.Router();
-  router.use(expressFactory.json({ limit: '32kb' }));
+  router.use(expressFactory.json({ limit: '256kb' }));
 
   router.get('/:reviewId/revisions/:patchset/files', (req, res) => {
     try {
@@ -95,6 +113,7 @@ function createReviewStateRouter(reviewStateStore: ReviewStateStore): ExpressRou
         return;
       }
       const state = reviewStateStore.getPatchsetState(req.params.reviewId, req.params.patchset);
+      reviewStateStore.touchReview?.(req.params.reviewId);
       res.set('X-Farming-Review-Revision', String(state.revision));
       res.json(state.reviewedPaths);
     } catch (error) {
@@ -134,7 +153,9 @@ function createReviewStateRouter(reviewStateStore: ReviewStateStore): ExpressRou
 
   router.get('/:reviewId/patchsets/:patchset/comments', (req, res) => {
     try {
-      res.json({ comments: reviewStateStore.getComments(req.params.reviewId, req.params.patchset) });
+      const comments = reviewStateStore.getComments(req.params.reviewId, req.params.patchset);
+      reviewStateStore.touchReview?.(req.params.reviewId);
+      res.json({ comments });
     } catch (error) {
       sendError(res, error);
     }
@@ -172,6 +193,61 @@ function createReviewStateRouter(reviewStateStore: ReviewStateStore): ExpressRou
         commentId: req.params.commentId,
         status: req.body?.status,
       }));
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.get('/:reviewId/patchsets/:patchset/notes', (req, res) => {
+    try {
+      if (typeof reviewStateStore.getNotes !== 'function') {
+        res.json({ notes: [] });
+        return;
+      }
+      const pathFilter = typeof req.query.path === 'string' && req.query.path ? req.query.path : undefined;
+      const notes = reviewStateStore.getNotes(req.params.reviewId, req.params.patchset, pathFilter);
+      reviewStateStore.touchReview?.(req.params.reviewId);
+      res.json({ notes });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.put('/:reviewId/patchsets/:patchset/notes', (req, res) => {
+    try {
+      if (typeof reviewStateStore.putNotes !== 'function') {
+        res.status(501).json({ error: 'review notes are not supported by this store' });
+        return;
+      }
+      const notes = reviewStateStore.putNotes({
+        reviewId: req.params.reviewId,
+        patchset: req.params.patchset,
+        notes: req.body?.notes,
+        mode: req.body?.mode,
+        path: req.body?.path,
+        source: req.body?.source,
+        author: req.body?.author,
+        summary: req.body?.summary,
+      });
+      res.json({ notes, count: notes.length });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  router.delete('/:reviewId/patchsets/:patchset/notes', (req, res) => {
+    try {
+      if (typeof reviewStateStore.deleteNotes !== 'function') {
+        res.json({ notes: [] });
+        return;
+      }
+      const notes = reviewStateStore.deleteNotes({
+        reviewId: req.params.reviewId,
+        patchset: req.params.patchset,
+        path: typeof req.query.path === 'string' ? req.query.path : undefined,
+        noteId: typeof req.query.noteId === 'string' ? req.query.noteId : undefined,
+      });
+      res.json({ notes });
     } catch (error) {
       sendError(res, error);
     }

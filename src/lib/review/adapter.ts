@@ -2,15 +2,18 @@ import {
   createAcpReviewSession,
   createReviewSession,
   deleteReviewComment,
+  deleteReviewNotes,
   loadReviewComments,
   loadReviewComparisonSources,
   loadReviewDiffSnapshot,
   loadReviewFileContext,
   loadReviewFileDiff,
+  loadReviewNotes,
   loadReviewedPatchsetState,
   loadReviewSession,
   refreshReviewSession,
   saveReviewComment,
+  saveReviewNotes,
   saveReviewedFilesStatus,
   updateReviewCommentStatus,
   type ReviewComparisonSources,
@@ -22,7 +25,7 @@ import {
   type ReviewSessionRevision,
 } from './api'
 import type { ReviewDiffSnapshot, ReviewDiffSnapshotRequest } from './snapshot'
-import type { ReviewComment, ReviewFile } from './state'
+import type { ReviewComment, ReviewFile, ReviewNote, ReviewNoteInput } from './state'
 
 export type ReviewEndpointChoice = {
   badge?: string
@@ -56,6 +59,7 @@ export type ReviewDataAdapter = {
     options?: { modifiedWithinDays?: number; paths?: string[]; scope?: 'tracked' | 'untracked' },
   ) => Promise<ReviewSessionRevision>
   deleteComment?: (reviewId: string, patchset: string, commentId: string) => Promise<ReviewComment[]>
+  deleteNotes?: (reviewId: string, patchset: string, options?: { noteId?: string; path?: string }) => Promise<ReviewNote[]>
   loadComments: (reviewId: string, patchset: string, basePatchset?: string) => Promise<ReviewComment[]>
   loadComparisonSources?: (
     target: { agentId: string } | { root: string },
@@ -68,6 +72,7 @@ export type ReviewDataAdapter = {
     range: ReviewContextRange,
   ) => Promise<ReviewContextRows>
   loadFileDiff: (request: ReviewDiffSnapshotRequest, path: string) => Promise<ReviewFile>
+  loadNotes?: (reviewId: string, patchset: string) => Promise<ReviewNote[]>
   loadReviewedPatchsetState: (reviewId: string, patchset: string) => Promise<ReviewedPatchsetState>
   loadReviewSession?: (reviewId: string) => Promise<ReviewSession>
   refreshReviewSession?: (reviewId: string) => Promise<ReviewSessionRevision>
@@ -77,6 +82,18 @@ export type ReviewDataAdapter = {
     comment: ReviewComment,
     range?: { base?: string; head?: string },
   ) => Promise<ReviewComment>
+  saveNotes?: (
+    reviewId: string,
+    patchset: string,
+    payload: {
+      author?: string
+      mode?: 'replace' | 'merge'
+      notes: ReviewNoteInput[]
+      path?: string
+      source?: string
+      summary?: string
+    },
+  ) => Promise<ReviewNote[]>
   saveReviewedFilesStatus: (args: {
     changes: ReviewedFileChange[]
     patchset: string
@@ -101,15 +118,18 @@ export function createFarmingReviewAdapter(): ReviewDataAdapter {
     createAcpReviewSession,
     createReviewSession,
     deleteComment: deleteReviewComment,
+    deleteNotes: deleteReviewNotes,
     loadComments: loadReviewComments,
     loadComparisonSources: loadReviewComparisonSources,
     loadDiffSnapshot: loadReviewDiffSnapshot,
     loadFileContext: loadReviewFileContext,
     loadFileDiff: loadReviewFileDiff,
+    loadNotes: loadReviewNotes,
     loadReviewedPatchsetState,
     loadReviewSession,
     refreshReviewSession,
     saveComment: saveReviewComment,
+    saveNotes: saveReviewNotes,
     saveReviewedFilesStatus,
     updateCommentStatus: updateReviewCommentStatus,
   }

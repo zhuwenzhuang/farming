@@ -6,6 +6,8 @@ import * as storageLayout from './storage-layout.cjs';
 
 const REVIEW_ID_PATTERN = /^review-[a-f0-9]{32}$/;
 const OBJECT_ID_PATTERN = /^[a-f0-9]{40,64}$/;
+const DEFAULT_REVIEW_SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const REVIEW_SESSION_TOUCH_THROTTLE_MS = 6 * 60 * 60 * 1000;
 
 type ReviewScope = 'tracked' | 'untracked';
 type ReviewSource = 'working-copy' | 'acp';
@@ -39,6 +41,7 @@ interface ReviewSession {
   base: string;
   createdAt: string;
   id: string;
+  lastAccessedAt?: string;
   modifiedWithinDays?: number;
   paths?: string[];
   revisions: ReviewRevision[];
@@ -53,6 +56,8 @@ interface ReviewSessionState {
 
 interface ReviewSessionStoreOptions {
   file?: string;
+  now?: () => number;
+  retentionMs?: number;
   writeJson?: (file: string, value: unknown) => void;
 }
 
@@ -112,6 +117,7 @@ function validSession(value: unknown): value is ReviewSession {
     && OBJECT_ID_PATTERN.test(value.base)
     && typeof value.createdAt === 'string'
     && typeof value.updatedAt === 'string'
+    && (value.lastAccessedAt === undefined || typeof value.lastAccessedAt === 'string')
     && (value.source === undefined || value.source === 'working-copy' || value.source === 'acp')
     && (value.scope === undefined || value.scope === 'tracked' || value.scope === 'untracked')
     && (value.modifiedWithinDays === undefined || (
@@ -145,11 +151,17 @@ function normalizeState(value: unknown): ReviewSessionState {
 
 class ReviewSessionStore {
   file: string;
+  now: () => number;
+  retentionMs: number;
   writeJson: (file: string, value: unknown) => void;
   state: ReviewSessionState | null;
 
   constructor(configDir: string, options: ReviewSessionStoreOptions = {}) {
     this.file = options.file || storageLayout.reviewSessionsFile(configDir);
+    this.now = typeof options.now === 'function' ? options.now : () => Date.now();
+    this.retentionMs = typeof options.retentionMs === 'number' && Number.isFinite(options.retentionMs) && options.retentionMs > 0
+      ? options.retentionMs
+      : DEFAULT_REVIEW_SESSION_RETENTION_MS;
     this.writeJson = typeof options.writeJson === 'function'
       ? options.writeJson
       : (file, value) => atomicWriteJson(file, value, { trailingNewline: true });
@@ -200,7 +212,7 @@ class ReviewSessionStore {
     modifiedWithinDays,
     paths,
     source,
-    createdAt = new Date().toISOString(),
+    createdAt = new Date(this.now()).toISOString(),
   }: CreateReviewSessionInput): ReviewSession {
     if (!REVIEW_ID_PATTERN.test(id) || !path.isAbsolute(root) || !OBJECT_ID_PATTERN.test(base) || !OBJECT_ID_PATTERN.test(tree)) {
       throw new TypeError('invalid review session');
@@ -211,6 +223,7 @@ class ReviewSessionStore {
       base,
       createdAt,
       id,
+      lastAccessedAt: createdAt,
       revisions: [{ createdAt, number: 1, tree }],
       root,
       ...(source ? { source } : {}),
@@ -230,7 +243,7 @@ class ReviewSessionStore {
   appendRevision(
     reviewId: string,
     tree: string,
-    createdAt = new Date().toISOString(),
+    createdAt = new Date(this.now()).toISOString(),
   ): AppendReviewRevisionResult {
     if (!OBJECT_ID_PATTERN.test(tree)) throw new TypeError('invalid review revision');
     const currentState = this.ensureState();
@@ -240,6 +253,7 @@ class ReviewSessionStore {
     if (previous.tree === tree) return { added: false, session: clone(currentSession) };
     const nextSession = {
       ...currentSession,
+      lastAccessedAt: createdAt,
       revisions: [...currentSession.revisions, {
         createdAt,
         number: previous.number + 1,
@@ -255,9 +269,61 @@ class ReviewSessionStore {
     this.state = nextState;
     return { added: true, session: clone(nextSession) };
   }
+
+  touch(reviewId: string): void {
+    if (!REVIEW_ID_PATTERN.test(reviewId)) return;
+    const currentState = this.ensureState();
+    const currentSession = currentState.sessions[reviewId];
+    if (!currentSession) return;
+    const nowMs = this.now();
+    const prevStr = currentSession.lastAccessedAt || currentSession.updatedAt || currentSession.createdAt;
+    const prevMs = Date.parse(prevStr);
+    if (Number.isFinite(prevMs) && nowMs - prevMs < REVIEW_SESSION_TOUCH_THROTTLE_MS) return;
+    const nextState: ReviewSessionState = {
+      sessions: {
+        ...currentState.sessions,
+        [reviewId]: {
+          ...currentSession,
+          lastAccessedAt: new Date(nowMs).toISOString(),
+        },
+      },
+    };
+    try {
+      this.writeJson(this.file, nextState);
+      this.state = nextState;
+    } catch {
+      // Touch updates are best-effort and must never fail read paths.
+    }
+  }
+
+  pruneExpired(maxIdleMs = this.retentionMs): ReviewSession[] {
+    if (!Number.isFinite(maxIdleMs) || maxIdleMs <= 0) return [];
+    const currentState = this.ensureState();
+    const cutoffMs = this.now() - maxIdleMs;
+    const removed: ReviewSession[] = [];
+    const remaining: Record<string, ReviewSession> = {};
+
+    for (const [id, session] of Object.entries(currentState.sessions)) {
+      const lastActivity = session.lastAccessedAt || session.updatedAt || session.createdAt;
+      const lastMs = Date.parse(lastActivity);
+      if (Number.isFinite(lastMs) && lastMs < cutoffMs) {
+        removed.push(clone(session));
+      } else {
+        remaining[id] = session;
+      }
+    }
+
+    if (removed.length > 0) {
+      const nextState: ReviewSessionState = { sessions: remaining };
+      this.writeJson(this.file, nextState);
+      this.state = nextState;
+    }
+    return removed;
+  }
 }
 
 export {
+  DEFAULT_REVIEW_SESSION_RETENTION_MS,
   OBJECT_ID_PATTERN,
   REVIEW_ID_PATTERN,
   ReviewSessionStore,

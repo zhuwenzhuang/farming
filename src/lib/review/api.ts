@@ -1,7 +1,7 @@
 import { appPath } from '@/lib/base-path'
 import { normalizeReviewGitRevision, type GitRangeReviewDiffSnapshotRequest, type ReviewDiffSnapshot, type ReviewDiffSnapshotRequest, type ReviewDiffSource, type WorkingCopyReview } from './snapshot'
 import { isReviewSpecialFilePath, normalizeReviewComment, reviewFileHasLoadedNegativeDiff, validReviewCommentRange } from './state'
-import type { ReviewComment, ReviewDiffCell, ReviewDiffFileMeta, ReviewDiffHunk, ReviewDiffRow, ReviewDiffSyntaxBlock, ReviewDiffWebLink, ReviewFile, ReviewPreferences } from './state'
+import type { ReviewComment, ReviewDiffCell, ReviewDiffFileMeta, ReviewDiffHunk, ReviewDiffRow, ReviewDiffSyntaxBlock, ReviewDiffWebLink, ReviewFile, ReviewNote, ReviewNoteInput, ReviewPreferences } from './state'
 
 // Bound reads and mutations alike. A timed-out mutation is reconciled, never replayed automatically.
 function reviewFetch(input: RequestInfo | URL, init?: RequestInit) {
@@ -523,6 +523,103 @@ async function readCommentResponse(response: Response) {
     ? (value as { error: string }).error
     : 'review comment request failed'
   throw new ReviewApiError(message)
+}
+
+function notePath(reviewId: string, patchset: string, query?: { noteId?: string; path?: string }) {
+  const params = new URLSearchParams()
+  if (query?.path) params.set('path', query.path)
+  if (query?.noteId) params.set('noteId', query.noteId)
+  const qs = params.toString()
+  return appPath(`/api/reviews/${encodeURIComponent(reviewId)}/patchsets/${encodeURIComponent(patchset)}/notes${qs ? `?${qs}` : ''}`)
+}
+
+function normalizeReviewNote(value: unknown): ReviewNote | null {
+  if (!value || typeof value !== 'object') return null
+  const note = value as Record<string, unknown>
+  const path = typeof note.path === 'string' ? note.path.trim() : ''
+  const line = Number(note.line)
+  const rawBody = typeof note.body === 'string' ? note.body : (typeof note.comment === 'string' ? note.comment : '')
+  const body = rawBody.trim()
+  if (!path || !Number.isInteger(line) || line < 1 || !body) return null
+  const side = note.side === 'left' ? 'left' : 'right'
+  const placement = note.placement === 'eol' ? 'eol' : 'before'
+  const id = typeof note.id === 'string' && note.id ? note.id : `note:${path}:${side}:${line}:${placement}`
+  return {
+    id,
+    path,
+    line,
+    side,
+    placement,
+    body,
+    ...(typeof note.source === 'string' && note.source ? { source: note.source } : {}),
+    ...(typeof note.author === 'string' && note.author ? { author: note.author } : {}),
+    ...(typeof note.summary === 'string' && note.summary ? { summary: note.summary } : {}),
+    ...(typeof note.updatedAt === 'string' && note.updatedAt ? { updatedAt: note.updatedAt } : {}),
+  }
+}
+
+export async function loadReviewNotes(reviewId: string, patchset: string): Promise<ReviewNote[]> {
+  assertReviewIdentity(reviewId, patchset)
+  const response = await reviewFetch(notePath(reviewId, patchset))
+  const value: unknown = await response.json().catch(() => null)
+  if (!response.ok || !value || typeof value !== 'object' || !Array.isArray((value as { notes?: unknown }).notes)) {
+    const message = value && typeof value === 'object' && typeof (value as { error?: unknown }).error === 'string'
+      ? (value as { error: string }).error
+      : 'review notes request failed'
+    throw new ReviewApiError(message)
+  }
+  return (value as { notes: unknown[] }).notes
+    .map(normalizeReviewNote)
+    .filter((item): item is ReviewNote => Boolean(item))
+}
+
+export async function saveReviewNotes(
+  reviewId: string,
+  patchset: string,
+  payload: {
+    author?: string
+    mode?: 'replace' | 'merge'
+    notes: ReviewNoteInput[]
+    path?: string
+    source?: string
+    summary?: string
+  },
+): Promise<ReviewNote[]> {
+  assertReviewIdentity(reviewId, patchset)
+  const response = await reviewFetch(notePath(reviewId, patchset), {
+    body: JSON.stringify(payload),
+    headers: { 'Content-Type': 'application/json' },
+    method: 'PUT',
+  })
+  const value: unknown = await response.json().catch(() => null)
+  if (!response.ok || !value || typeof value !== 'object' || !Array.isArray((value as { notes?: unknown }).notes)) {
+    const message = value && typeof value === 'object' && typeof (value as { error?: unknown }).error === 'string'
+      ? (value as { error: string }).error
+      : 'review notes save failed'
+    throw new ReviewApiError(message)
+  }
+  return (value as { notes: unknown[] }).notes
+    .map(normalizeReviewNote)
+    .filter((item): item is ReviewNote => Boolean(item))
+}
+
+export async function deleteReviewNotes(
+  reviewId: string,
+  patchset: string,
+  options?: { noteId?: string; path?: string },
+): Promise<ReviewNote[]> {
+  assertReviewIdentity(reviewId, patchset)
+  const response = await reviewFetch(notePath(reviewId, patchset, options), { method: 'DELETE' })
+  const value: unknown = await response.json().catch(() => null)
+  if (!response.ok || !value || typeof value !== 'object' || !Array.isArray((value as { notes?: unknown }).notes)) {
+    const message = value && typeof value === 'object' && typeof (value as { error?: unknown }).error === 'string'
+      ? (value as { error: string }).error
+      : 'review notes delete failed'
+    throw new ReviewApiError(message)
+  }
+  return (value as { notes: unknown[] }).notes
+    .map(normalizeReviewNote)
+    .filter((item): item is ReviewNote => Boolean(item))
 }
 
 export async function loadReviewComments(reviewId: string, patchset: string) {
