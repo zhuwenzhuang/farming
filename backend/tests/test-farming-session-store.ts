@@ -743,6 +743,15 @@ function run() {
     'an unmaterialized provider identity must survive inventory reconciliation',
   );
   assert(purgeStore.getRecordForProviderSessionKey(intermediateKey));
+  const curatedKey = encodeProviderSessionKey('codex', 'curated-missing-session', 'default');
+  purgeStore.setProviderSessionDisplayState(curatedKey, { tags: ['REVIEW', '中文'], note: 'Human summary' });
+  assert.deepStrictEqual(purgeStore.purgeProviderSessionRecords([curatedKey]), [], 'missing native files never remove user-authored sidecars');
+  purgeStore.ensureRecordForProviderSessionKey(curatedKey, { archived: true });
+  purgeStore.ensureRecordForProviderSessionKey(curatedKey, { archived: false });
+  assert.deepStrictEqual(purgeStore.getRecordForProviderSessionKey(curatedKey).sessionTags, ['review', '中文']);
+  purgeStore.setProviderSessionDisplayState(curatedKey, { clearCuration: true });
+  const cleared = purgeStore.getRecordForProviderSessionKey(curatedKey);
+  for (const field of ['sessionTags', 'sessionNote', 'curatedUpdatedAt']) assert.strictEqual(Object.hasOwn(cleared, field), false);
   fs.rmSync(purgeRoot, { recursive: true, force: true });
 
   console.log('test-farming-session-store passed');

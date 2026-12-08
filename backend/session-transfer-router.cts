@@ -59,6 +59,7 @@ interface ExpressFactory {
 const expressFactory = express as ExpressFactory;
 
 export interface SessionTransferRouterOptions {
+  getSessionCuration?: (provider: TransferProvider, sessionId: string, providerHomeId: string) => { tags: string[]; note: string };
   authEnabled: () => boolean;
   store: SessionTransferStore;
   resolveProviderHome: (provider: TransferProvider, providerHomeId: string) => {
@@ -133,7 +134,7 @@ export function createSessionTransferRouter(options: SessionTransferRouterOption
         cursor: typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
         maxTurns: req.query.maxTurns !== undefined ? Number(req.query.maxTurns) : undefined,
       });
-      res.json(result);
+      res.json({ ...result, ...(options.getSessionCuration?.(provider, String(req.params.sessionId).trim(), resolved.providerHomeId) || { tags: [], note: '' }) });
     } catch (caught) {
       if (caught instanceof OfflineTranscriptError) {
         res.status(caught.status).json({ error: caught.message, code: caught.code });

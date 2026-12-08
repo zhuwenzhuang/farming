@@ -121,6 +121,9 @@ export interface CodexModelOption {
 }
 
 export interface AgentSessionHistoryItem {
+  tags?: string[]
+  note?: string
+  curatedUpdatedAt?: number
   provider: string
   providerName?: string
   providerHomeId?: string
@@ -139,7 +142,7 @@ export interface AgentSessionHistoryItem {
   effort?: string
   source?: string
   schedule?: AgentSessionSchedule
-  searchMatchSource?: 'id' | 'title' | 'project' | 'content'
+  searchMatchSource?: 'id' | 'title' | 'project' | 'content' | 'tags' | 'note'
   searchSnippet?: string
   searchSnippetRanges?: Array<{ start: number; end: number }>
 }

@@ -2,6 +2,7 @@ import type { AgentSessionHistoryItem } from './types'
 import { agentSessionId } from './model'
 
 export interface AgentSessionPage {
+  availableTags?: Array<{ name: string; count: number }>
   sessions: AgentSessionHistoryItem[]
   nextCursor: string
   hasMore: boolean
@@ -9,6 +10,7 @@ export interface AgentSessionPage {
 }
 
 export interface AgentSessionInventoryState {
+  availableTags?: Array<{ name: string; count: number }>
   pageSize: number
   sessions: AgentSessionHistoryItem[]
   nextCursor: string
@@ -18,6 +20,7 @@ export interface AgentSessionInventoryState {
 }
 
 export type AgentSessionInventoryAction =
+  | { type: 'curation-updated'; provider: string; sessionId: string; providerHomeId: string; tags: string[]; note: string }
   | { type: 'first-page-replaced'; page: AgentSessionPage }
   | { type: 'page-appended'; page: AgentSessionPage }
   | { type: 'visible-page-replaced'; page: AgentSessionPage }
@@ -49,6 +52,7 @@ function replaceFirstPage(
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
     total: page.total,
+    availableTags: page.availableTags,
     loadedCount: Math.max(state.pageSize, page.sessions.length),
   }
 }
@@ -71,6 +75,7 @@ function appendPage(
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
     total: page.total,
+    availableTags: page.availableTags,
     loadedCount: Math.max(state.pageSize, sessions.length),
   }
 }
@@ -80,6 +85,19 @@ export function reduceAgentSessionInventory(
   action: AgentSessionInventoryAction,
 ): AgentSessionInventoryState {
   switch (action.type) {
+    case 'curation-updated': {
+      const matches = (session: AgentSessionHistoryItem) => session.provider === action.provider && session.id === action.sessionId && (session.providerHomeId || 'default') === action.providerHomeId
+      if (!state.sessions.some(matches)) return state
+      const previous = state.sessions.find(matches)?.tags || []
+      const counts = new Map((state.availableTags || []).map(tag => [tag.name, tag.count]))
+      for (const tag of previous) counts.set(tag, Math.max(0, (counts.get(tag) || 0) - 1))
+      for (const tag of action.tags) counts.set(tag, (counts.get(tag) || 0) + 1)
+      return {
+        ...state,
+        sessions: state.sessions.map(session => matches(session) ? { ...session, tags: action.tags, note: action.note } : session),
+        availableTags: [...counts].filter(([, count]) => count > 0).map(([name, count]) => ({ name, count })).sort((first, second) => second.count - first.count || first.name.localeCompare(second.name)),
+      }
+    }
     case 'first-page-replaced':
       return replaceFirstPage(state, action.page)
     case 'page-appended':
@@ -90,6 +108,7 @@ export function reduceAgentSessionInventory(
         sessions: action.page.sessions,
         nextCursor: action.page.nextCursor,
         hasMore: action.page.hasMore,
+        availableTags: action.page.availableTags,
       }
     case 'session-resumed': {
       const providerHomeId = action.providerHomeId || 'default'

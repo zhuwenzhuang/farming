@@ -1,6 +1,7 @@
 import { canonicalWorkspacePath } from './project-workspace-canonicalizer.cjs';
 import { terminalIdentityProbeState } from './terminal-provider-control-coordinator.cjs';
 import { isChatTurnState } from '../shared/chat-turn-state.js';
+import { applySessionCurationPatch, parseSessionDisplayPatch, sessionCuration, type SessionDisplayPatch } from '../shared/session-curation.js';
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -49,6 +50,9 @@ type AsyncJsonWriter = NonNullable<FarmingSessionStoreOptions['writeJsonAsync']>
 
 interface AgentRecord extends JsonRecord {
   id: string;
+  sessionTags?: string[];
+  sessionNote?: string;
+  curatedUpdatedAt?: number;
   lifecycleJournal?: unknown;
 }
 
@@ -117,6 +121,9 @@ const AGENT_STATE_FIELDS: string[] = [
 ];
 const AGENT_STATE_FIELD_SET = new Set(AGENT_STATE_FIELDS);
 const PRODUCT_STATE_FIELDS: string[] = [
+  'sessionTags',
+  'sessionNote',
+  'curatedUpdatedAt',
   'projectWorkspace',
   'task',
   'workflowTemplate',
@@ -1007,6 +1014,9 @@ class FarmingSessionStore {
       updatedAt: now(),
     };
     delete record.visibleOnMainPage;
+    for (const field of ['sessionTags', 'sessionNote', 'curatedUpdatedAt']) {
+      if (record[field] === undefined) delete record[field];
+    }
     normalizeTitleMetadata(record, {
       explicitCustomTitle: Object.prototype.hasOwnProperty.call(patch, 'customTitle'),
     });
@@ -1050,6 +1060,9 @@ class FarmingSessionStore {
         ) {
           const mergedId = this.writeRecord({
             ...previous,
+            sessionTags: undefined,
+            sessionNote: undefined,
+            curatedUpdatedAt: undefined,
             runtimeAgentId: '',
             visibleOnMainPage: false,
             archived: true,
@@ -1084,9 +1097,18 @@ class FarmingSessionStore {
     return this.writeRecord(record);
   }
 
-  setProviderSessionDisplayState(sessionKey: string, patch: JsonRecord = {}): string {
+  setProviderSessionDisplayState(sessionKey: string, patch: SessionDisplayPatch): string {
+    patch = parseSessionDisplayPatch(patch);
     const displayPatch: JsonRecord = {};
     if (typeof patch.pinned === 'boolean') displayPatch.displayPinned = patch.pinned;
+    const current = sessionCuration(this.getRecordForProviderSessionKey(sessionKey));
+    const next = applySessionCurationPatch(current, patch);
+    const changed = !isDeepStrictEqual(current.tags, next.tags) || current.note !== next.note;
+    if (changed) {
+      displayPatch.sessionTags = next.tags.length ? next.tags : undefined;
+      displayPatch.sessionNote = next.note || undefined;
+      displayPatch.curatedUpdatedAt = next.tags.length || next.note ? now() : undefined;
+    }
     return this.ensureRecordForProviderSessionKey(sessionKey, displayPatch);
   }
 
@@ -1171,6 +1193,7 @@ class FarmingSessionStore {
       const record = this.getRecordForProviderSessionKey(sessionKey);
       if (
         !record
+        || Boolean(record.sessionTags?.length || record.sessionNote)
         || record.providerSessionTemporary === true
         || record.providerSessionMaterialized === false
         || Boolean(record.structuredRuntimeProcess)

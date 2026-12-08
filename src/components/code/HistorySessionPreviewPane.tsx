@@ -14,6 +14,8 @@ import { projectAcpTranscript, type AgentTranscript, type AgentTranscriptTurn } 
 import type { CodeCopy } from './copy'
 import { shareNoticeAnchor, type ShareNoticeAnchor } from './share-notice'
 import type { AgentSessionHistoryItem } from './types'
+import { SessionCurationBar } from './SessionCurationBar'
+import type { SessionCuration } from '../../../shared/session-curation'
 
 export interface HistorySessionPreviewTarget {
   provider: string
@@ -25,6 +27,8 @@ export interface HistorySessionPreviewTarget {
 }
 
 interface OfflineTranscriptApiResponse {
+  tags?: string[]
+  note?: string
   provider: string
   providerName: string
   sessionId: string
@@ -82,6 +86,8 @@ function mergeOlderTranscript(older: AgentTranscript, current: AgentTranscript |
 }
 
 interface HistorySessionPreviewPaneProps {
+  availableTags?: Array<{ name: string; count: number }>
+  onCurationChange?: (curation: SessionCuration) => void
   target: HistorySessionPreviewTarget
   readOnly: boolean
   language: string
@@ -99,6 +105,8 @@ export function HistorySessionPreviewPane({
   onResumeSession,
   onCopyReadOnlyShareLink,
   copy,
+  availableTags,
+  onCurationChange,
 }: HistorySessionPreviewPaneProps) {
   const [transcript, setTranscript] = useState<AgentTranscript | null>(null)
   const [meta, setMeta] = useState<{
@@ -113,6 +121,7 @@ export function HistorySessionPreviewPane({
     updatedAt: '',
   })
   const [hasMore, setHasMore] = useState(false)
+  const [curation, setCuration] = useState<SessionCuration | null>(null)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -144,6 +153,7 @@ export function HistorySessionPreviewPane({
         throw new Error(payload.error || (zh ? '无法读取历史会话记录' : 'Failed to load session transcript'))
       }
       const projected = projectOfflinePage(payload)
+      if (!prepend) setCuration({ tags: payload.tags || target.session?.tags || [], note: payload.note ?? target.session?.note ?? '' })
       setMeta({
         title: target.title || payload.title || `${payload.providerName} ${payload.sessionId.slice(0, 8)}`,
         providerName: payload.providerName || target.provider,
@@ -163,7 +173,7 @@ export function HistorySessionPreviewPane({
         setLoadingOlder(false)
       }
     }
-  }, [target.provider, target.sessionId, target.providerHomeId, target.title, target.workspace, zh])
+  }, [target.provider, target.sessionId, target.providerHomeId, target.title, target.workspace, target.session?.tags, target.session?.note, zh])
 
   useEffect(() => {
     setTranscript(null)
@@ -242,6 +252,10 @@ export function HistorySessionPreviewPane({
           ) : null}
         </div>
       </header>
+      {curation ? <SessionCurationBar
+        provider={target.provider} sessionId={target.sessionId} providerHomeId={target.providerHomeId}
+        initial={curation} availableTags={availableTags} readOnly={readOnly} zh={zh} onChange={onCurationChange}
+      /> : null}
       <div className="code-history-preview-body">
         {loading && !transcript ? (
           <div className="code-history-preview-status" role="status">

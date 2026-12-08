@@ -34,6 +34,18 @@ function page(
   }
 }
 
+test('curation updates exact Home rows and tag counts immediately, including clearing the last tag', () => {
+  const initial = reduceAgentSessionInventory(createAgentSessionInventoryState(2), {
+    type: 'first-page-replaced', page: page([session('same', { providerHomeId: 'work', tags: ['review'] }), session('same', { tags: ['review'] })], { availableTags: [{ name: 'review', count: 2 }] }),
+  })
+  const updated = reduceAgentSessionInventory(initial, { type: 'curation-updated', provider: 'codex', sessionId: 'same', providerHomeId: 'work', tags: [], note: 'A note' })
+  assert.equal(updated.sessions[0].note, 'A note')
+  assert.deepEqual(updated.sessions[1].tags, ['review'])
+  assert.deepEqual(updated.availableTags, [{ name: 'review', count: 1 }])
+  const cleared = reduceAgentSessionInventory(updated, { type: 'curation-updated', provider: 'codex', sessionId: 'same', providerHomeId: 'default', tags: [], note: '' })
+  assert.deepEqual(cleared.availableTags, [])
+})
+
 test('replaces the first page and resets the loaded count to the current inventory', () => {
   const initial = createAgentSessionInventoryState(2)
   const expanded = reduceAgentSessionInventory(initial, {

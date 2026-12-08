@@ -312,6 +312,10 @@ interface CodeMainAreaProps {
   archivedRuns: TaskHistoryEntry[]
   archivedAgents: Agent[]
   historyAgentSessions: AgentSessionHistoryItem[]
+  historyAvailableTags?: Array<{ name: string; count: number }>
+  historySelectedTag?: string
+  onHistorySelectTag?: (tag: string) => void
+  onHistoryCurationChange?: (target: HistorySessionPreviewTarget, curation: import('../../../shared/session-curation').SessionCuration) => void
   openHistorySessionKeys: ReadonlySet<string>
   historyAgentSessionsLoading: boolean
   historyAgentSessionsError: string
@@ -654,6 +658,10 @@ export function CodeMainArea({
   archivedRuns,
   archivedAgents,
   historyAgentSessions,
+  historyAvailableTags,
+  historySelectedTag,
+  onHistorySelectTag,
+  onHistoryCurationChange,
   openHistorySessionKeys,
   historyAgentSessionsLoading,
   historyAgentSessionsError,
@@ -1256,6 +1264,9 @@ export function CodeMainArea({
             previewedHistorySession ? (
               <div className="code-history-view">
                 <HistorySessionPreviewPane
+                  key={`${previewedHistorySession.provider}:${previewedHistorySession.providerHomeId || 'default'}:${previewedHistorySession.sessionId}`}
+                  availableTags={historyAvailableTags}
+                  onCurationChange={curation => onHistoryCurationChange?.(previewedHistorySession, curation)}
                   target={previewedHistorySession}
                   readOnly={readOnly}
                   language={language}
@@ -1270,6 +1281,9 @@ export function CodeMainArea({
               </div>
             ) : (
               <HistoryPanel
+                availableTags={historyAvailableTags}
+                selectedTag={historySelectedTag}
+                onSelectTag={onHistorySelectTag}
                 archivedRuns={archivedRuns}
                 archivedAgents={archivedAgents}
                 agentSessions={historyAgentSessions}

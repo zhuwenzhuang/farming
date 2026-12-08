@@ -41,6 +41,7 @@ async function run(): Promise<void> {
   const sessions: SessionRecord[] = [
     {
       provider: 'codex',
+      tags: [], note: '',
       providerHomeId: 'work',
       id: 'session-alpha',
       title: 'Alpha session',
@@ -50,6 +51,7 @@ async function run(): Promise<void> {
     },
     {
       provider: 'claude',
+      tags: [], note: '',
       providerHomeId: 'default',
       id: 'session-beta',
       title: 'Beta session',
@@ -59,6 +61,7 @@ async function run(): Promise<void> {
     },
     {
       provider: 'qwen',
+      tags: [], note: '',
       providerHomeId: 'default',
       id: 'session-gamma',
       title: 'Gamma session',
@@ -225,6 +228,7 @@ async function run(): Promise<void> {
       nextCursor: '',
       hasMore: false,
       total: 3,
+      availableTags: [],
     });
     assert.deepStrictEqual(events, ['list', 'display']);
 
@@ -254,7 +258,7 @@ async function run(): Promise<void> {
     assert.strictEqual(invalidCursor.status, 400);
     assert.strictEqual(invalidCursor.headers.get('cache-control'), 'no-store');
     assert.deepStrictEqual(await invalidCursor.json(), { error: 'Invalid Agent session cursor' });
-    assert.deepStrictEqual(events, ['list'], 'invalid cursors must not read display metadata');
+    assert.deepStrictEqual(events, ['list', 'display'], 'display metadata is applied before filtering and pagination');
 
     events.length = 0;
     const search = await fetch(`${baseUrl}/search?q=%20FRIENDLY%20&force=1`);
@@ -302,8 +306,9 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(await pinned.json(), {
       sessionKey: encodeProviderSessionKey('codex', 'session-alpha', 'work'),
       pinned: true,
+      tags: [], note: '',
     });
-    assert.deepStrictEqual(events, ['set-display']);
+    assert.deepStrictEqual(events, ['set-display', 'display']);
     assert.deepStrictEqual(displayWrites, [{
       patch: { pinned: true },
       sessionKey: encodeProviderSessionKey('codex', 'session-alpha', 'work'),
@@ -314,6 +319,7 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(await defaultHomePin.json(), {
       sessionKey: encodeProviderSessionKey('codex', 'session-alpha', 'default'),
       pinned: false,
+      tags: [], note: '',
     });
     assert.deepStrictEqual(displayWrites.at(-1), {
       patch: { pinned: false },
@@ -335,11 +341,11 @@ async function run(): Promise<void> {
 
     const nonBooleanPinned = await patchPin('/codex/session-alpha', JSON.stringify({ pinned: 'yes' }));
     assert.strictEqual(nonBooleanPinned.status, 400);
-    assert.deepStrictEqual(await nonBooleanPinned.json(), { error: 'Pinned state is required' });
+    assert.deepStrictEqual(await nonBooleanPinned.json(), { error: 'pinned must be a boolean' });
 
     const missingBody = await patchPin('/codex/session-alpha');
     assert.strictEqual(missingBody.status, 400);
-    assert.deepStrictEqual(await missingBody.json(), { error: 'Pinned state is required' });
+    assert.deepStrictEqual(await missingBody.json(), { error: 'A session display or curation field is required' });
 
     const malformedPin = await patchPin('/codex/session-alpha', '{"pinned":');
     assert.strictEqual(malformedPin.status, 400);

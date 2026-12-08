@@ -23,7 +23,6 @@ import { getProviderAdapter, listProviderDescriptors } from './provider-adapters
 import * as storageLayout from './storage-layout.cjs';
 import { defaultBrowserComputerSettings, normalizeBrowserComputerSettings, type BrowserComputerSettings } from './browser-computer-settings.cjs';
 import type {
-  AgentDisplayState,
   AgentRecord,
   PersistedAgentPrivateMetadata,
   ProjectMembershipPatch,
@@ -165,7 +164,7 @@ interface SessionStoreLike {
     commit: { metadataGeneration: number; stateGeneration: number },
   ): boolean;
   setMainPageSessionKeys(keys: unknown): string[];
-  setProviderSessionDisplayState(sessionKey: string, patch: JsonRecord): string;
+  setProviderSessionDisplayState(sessionKey: string, patch: import('../shared/session-curation.js').SessionDisplayPatch): string;
 }
 
 interface RunHistoryStoreLike {
@@ -1699,7 +1698,7 @@ class ConfigManager {
 
   setProviderSessionDisplayState(
     sessionKey: string,
-    patch: Partial<AgentDisplayState> = {},
+    patch: import('../shared/session-curation.js').SessionDisplayPatch,
   ): string {
     return this.sessionStore
       ? this.sessionStore.setProviderSessionDisplayState(sessionKey, { ...patch })

@@ -30,6 +30,23 @@
   --code-info-card-gap: 8px;
   --code-info-card-viewport-gap: 8px;
   --code-info-card-anchor-gap: 10px;
+  --code-metadata-pill-radius: 6px;
+  --code-metadata-pill-font-size: 11px;
+  --code-metadata-pill-line-height: 18px;
+}
+
+.code-metadata-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: var(--code-metadata-pill-radius);
+  background: var(--code-bg-hover);
+  color: var(--code-text-muted);
+  font-family: var(--code-ui-font-family);
+  font-size: var(--code-metadata-pill-font-size);
+  font-weight: 400;
+  line-height: var(--code-metadata-pill-line-height);
 }
 
 .code-info-card {

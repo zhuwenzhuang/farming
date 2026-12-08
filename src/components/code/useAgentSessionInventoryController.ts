@@ -206,10 +206,12 @@ export function useAgentSessionInventoryController({
       nextCursor?: string
       hasMore?: boolean
       total?: number
+      availableTags?: Array<{ name: string; count: number }>
     }
     const sessions = Array.isArray(data.sessions) ? data.sessions : []
     return {
       sessions,
+      availableTags: data.availableTags,
       nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : '',
       hasMore: data.hasMore === true,
       total: Number.isFinite(data.total) ? Math.max(sessions.length, Math.floor(data.total as number)) : sessions.length,

@@ -26,6 +26,7 @@ import {
 import {
   SessionTransferStore,
   TransferConflictError,
+  type SessionTransferStoreOptions,
 } from '../session-transfer-store.cjs';
 import { createSessionTransferRouter } from '../session-transfer-router.cjs';
 import {
@@ -46,6 +47,9 @@ import {
   setDefaultRemote,
 } from '../farming-remote-store.cjs';
 import { runRemoteCommand, runSessionCommand } from '../farming-session-cli.cjs';
+import { FarmingSessionStore } from '../farming-session-store.cjs';
+import { sessionCuration } from '../../shared/session-curation.js';
+import { encodeProviderSessionKey } from '../../shared/provider-session-identity.js';
 
 const sqlite = require('node:sqlite') as {
   DatabaseSync: new (filePath: string, options?: { readOnly?: boolean; timeout?: number }) => {
@@ -124,10 +128,7 @@ function createOpenCodeDb(
 function makeStore(
   configDir: string,
   homes: Partial<Record<TransferProvider, string>>,
-  overrides: Partial<{
-    isSessionActive: (p: TransferProvider, sid: string, hid: string) => Promise<{ active: boolean; reason?: string }>;
-    onSessionCommitted: () => void;
-  }> = {},
+  overrides: Partial<Pick<SessionTransferStoreOptions, 'isSessionActive' | 'onSessionCommitted' | 'getSessionCuration'>> = {},
 ) {
   return new SessionTransferStore({
     configDir,
@@ -140,6 +141,7 @@ function makeStore(
     isSessionActive: overrides.isSessionActive || (async () => ({ active: false })),
     runWithSessionAdmission: async <T>(_p: TransferProvider, _sid: string, _hid: string, op: () => Promise<T>) => op(),
     onSessionCommitted: overrides.onSessionCommitted,
+    getSessionCuration: overrides.getSessionCuration,
     hostLabel: 'test-dest',
   });
 }
@@ -592,12 +594,23 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
     const readOnlyToken = tokenAuth.createReadOnlyToken({ expiresAt: Date.now() + 3_600_000 });
     const readOnlyLinks = new ReadOnlyShareStore(serverCfg);
 
-    const store = makeStore(serverCfg, { codex: dstCodex });
+    const metadata = new FarmingSessionStore(serverCfg);
+    const store = makeStore(serverCfg, { codex: dstCodex }, {
+      getSessionCuration: (provider, sessionId, homeId) => sessionCuration(metadata.getRecordForProviderSessionKey(encodeProviderSessionKey(provider, sessionId, homeId))),
+      onSessionCommitted: ({ provider, sessionId, providerHomeId, curation, fillNoteOnly }) => {
+        const key = encodeProviderSessionKey(provider, sessionId, providerHomeId);
+        const writeNote = curation?.note && (!fillNoteOnly || !sessionCuration(metadata.getRecordForProviderSessionKey(key)).note);
+        if (curation && (curation.tags?.length || writeNote)) metadata.setProviderSessionDisplayState(key, {
+          ...(curation.tags?.length ? { addTags: curation.tags } : {}), ...(writeNote ? { note: curation.note } : {}),
+        });
+      },
+    });
     await store.init();
 
     const app = express();
     app.use('/farming/s', createReadOnlyShareEntryRouter(readOnlyLinks, tokenAuth, '/farming'));
     app.use(tokenAuth.middleware());
+    app.get('/farming/api/settings', (_request, response) => response.json({ settings: { agentHomes: { codex: [{ id: 'default', path: dstCodex }] } } }));
     const qrTickets = new QrShareTicketStore({ ttlMs: SHARE_TICKET_TTL_MS });
     app.use('/farming/api/share/qr-ticket', createQrShareRouter(tokenAuth, qrTickets, {
       authEnabled: true,
@@ -607,6 +620,7 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
       readOnlyShareHours: () => 24,
     }));
     app.use('/farming/api', createSessionTransferRouter({
+      getSessionCuration: (provider, sessionId, homeId) => sessionCuration(metadata.getRecordForProviderSessionKey(encodeProviderSessionKey(provider, sessionId, homeId))),
       authEnabled: () => true,
       store,
       resolveProviderHome: (provider: string, homeId: string) => ({
@@ -648,7 +662,7 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
     console.log = (...a: unknown[]) => logs.push(a.join(' '));
     try {
       const code = await runSessionCommand([
-        'push', srcFile, '--to', 'dev', '--share', '--json', '--config-dir', clientCfg,
+        'push', srcFile, '--to', 'dev', '--share', '--tag', 'Review', '--tag', '中文', '--note', 'Transfer note', '--json', '--config-dir', clientCfg,
       ], cliCtx);
       assert.equal(code, 0);
     } finally {
@@ -656,6 +670,17 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
     }
     const pushOut = JSON.parse(logs.join('\n')) as { sessionId: string; shareUrl?: string; url: string };
     assert.equal(pushOut.sessionId, sid);
+    const sessionKey = encodeProviderSessionKey('codex', sid, 'default');
+    assert.deepEqual(sessionCuration(metadata.getRecordForProviderSessionKey(sessionKey)).tags, ['review', '中文']);
+    metadata.setProviderSessionDisplayState(sessionKey, { addTags: ['destination'] });
+    logs.length = 0;
+    console.log = (...values: unknown[]) => logs.push(values.join(' '));
+    try {
+      assert.equal(await runSessionCommand(['push', srcFile, '--to', 'dev', '--tag', 'extra', '--json', '--config-dir', clientCfg], cliCtx), 0);
+    } finally { console.log = origLog; }
+    assert.equal((JSON.parse(logs.join('\n')) as { upToDate: boolean }).upToDate, true);
+    assert.deepEqual(sessionCuration(metadata.getRecordForProviderSessionKey(sessionKey)).tags, ['review', '中文', 'destination', 'extra']);
+    assert.equal(sessionCuration(metadata.getRecordForProviderSessionKey(sessionKey)).note, 'Transfer note');
     assert.ok(pushOut.shareUrl?.includes('/farming/s/'), `Expected /farming/s/ share URL, got ${pushOut.shareUrl}`);
 
     // Verify /farming/s/<code> redirects to ?ftarget=session&provider=codex&session=<sid>
@@ -670,8 +695,10 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
       headers: { Authorization: bearerAuthorizationHeader(readOnlyToken) },
     });
     assert.equal(roTranscript.status, 200);
-    const roJson = await roTranscript.json() as { transcript?: { turns?: unknown[] } };
+    const roJson = await roTranscript.json() as { transcript?: { turns?: unknown[] }; tags: string[]; note: string };
     assert.equal(roJson.transcript?.turns?.length, 1);
+    assert.ok(roJson.tags.includes('review'));
+    assert.equal(roJson.note, 'Transfer note');
 
     // Owner starts a pull to get a real pullId, then read-only tries GET /pull/:pullId/blob -> MUST BE 403!
     const pullNeg = await fetch(`${baseUrl}/api/agent-sessions/transfer/pull-negotiate`, {
@@ -700,6 +727,43 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
     const pulledFile = await findExactCodexRolloutFile(pullCodex, sid);
     assert.ok(pulledFile);
     assert.equal((await sha256File(pulledFile)).sha256, (await sha256File(srcFile)).sha256);
+    const localMetadata = new FarmingSessionStore(clientCfg);
+    assert.equal(sessionCuration(localMetadata.getRecordForProviderSessionKey(sessionKey)).note, 'Transfer note');
+    assert.ok(sessionCuration(localMetadata.getRecordForProviderSessionKey(sessionKey)).tags.includes('destination'));
+    localMetadata.setProviderSessionDisplayState(sessionKey, { note: 'Destination note' });
+    console.log = (...values: unknown[]) => pullLogs.push(values.join(' '));
+    try {
+      assert.equal(await runSessionCommand(['pull', sid, '--from', 'dev', '--provider', 'codex', '--provider-home', pullCodex, '--json', '--config-dir', clientCfg], cliCtx), 0);
+    } finally { console.log = origLog; }
+    assert.equal(sessionCuration(new FarmingSessionStore(clientCfg).getRecordForProviderSessionKey(sessionKey)).note, 'Destination note');
+    const pullHomeAlias = path.join(root, 'pull-home-alias');
+    await fsp.symlink(pullCodex, pullHomeAlias, process.platform === 'win32' ? 'junction' : 'dir');
+    await fsp.writeFile(path.join(clientCfg, 'settings.json'), JSON.stringify({ agentHomes: { codex: [{ id: 'default', path: pullHomeAlias }] } }));
+    logs.length = 0;
+    console.log = (...values: unknown[]) => logs.push(values.join(' '));
+    try {
+      assert.equal(await runSessionCommand(['push', pulledFile, '--to', 'dev', '--fork', '--json', '--config-dir', clientCfg], cliCtx), 0);
+    } finally { console.log = origLog; }
+    const forked = JSON.parse(logs.join('\n')) as { sessionId: string };
+    assert.notEqual(forked.sessionId, sid);
+    assert.equal(sessionCuration(metadata.getRecordForProviderSessionKey(encodeProviderSessionKey('codex', forked.sessionId, 'default'))).note, '');
+    assert.ok(sessionCuration(metadata.getRecordForProviderSessionKey(encodeProviderSessionKey('codex', forked.sessionId, 'default'))).tags.includes('review'));
+    console.log = (...values: unknown[]) => pullLogs.push(values.join(' '));
+    try {
+      assert.equal(await runSessionCommand(['pull', sid, '--from', 'dev', '--provider', 'codex', '--provider-home', dstCodex, '--note', 'Explicit daemon note', '--json', '--config-dir', clientCfg], { ...cliCtx, readLocalServer: () => ({ baseUrl, token: ownerToken }) }), 0);
+    } finally { console.log = origLog; }
+    assert.equal(sessionCuration(metadata.getRecordForProviderSessionKey(sessionKey)).note, 'Explicit daemon note');
+    const concurrentOp = `op_${crypto.randomBytes(12).toString('hex')}`;
+    const concurrentNegotiation = await store.negotiatePush({
+      operationId: concurrentOp,
+      fillNoteOnly: true,
+      manifest: { provider: 'codex', sessionId: sid, title: 'Concurrent note', sourceHost: 'fixture', sourceWorkspace: '/tmp/e2e', createdAt: '2026-12-04T11:00:00Z', updatedAt: '2026-12-04T11:00:02Z', curation: { note: 'Incoming note' }, files: await describeTransferFiles([{ role: 'codex-rollout', mode: 'append', filePath: srcFile }]) },
+    });
+    assert.equal(concurrentNegotiation.upToDate, true);
+    metadata.setProviderSessionDisplayState(sessionKey, { note: 'Concurrent destination note' });
+    await store.commitPush(concurrentOp);
+    assert.equal(sessionCuration(metadata.getRecordForProviderSessionKey(sessionKey)).note, 'Concurrent destination note');
+    store.dispose();
 
     // Clean remote helpers
     await setDefaultRemote(clientCfg, 'dev');

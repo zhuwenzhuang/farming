@@ -25,6 +25,8 @@ import type { CodeCopy } from './copy'
 import type { AgentSessionHistoryItem } from './types'
 import { resumedAgentSessionSourceIdentity } from './session-display'
 import { AgentLaunchIcon } from './AgentLaunchIcon'
+import { SessionTags } from './SessionTags'
+import { appPath } from '@/lib/base-path'
 import {
   providerSessionIdentityTupleKey,
 } from '../../../shared/provider-session-identity.js'
@@ -35,6 +37,9 @@ export type HistoryAgentItem =
   | { kind: 'session'; historyKey: string; updatedAt: number; session: AgentSessionHistoryItem }
 
 interface HistoryPanelProps {
+  availableTags?: Array<{ name: string; count: number }>
+  selectedTag?: string
+  onSelectTag?: (tag: string) => void
   archivedRuns: TaskHistoryEntry[]
   archivedAgents: Agent[]
   agentSessions: AgentSessionHistoryItem[]
@@ -235,6 +240,8 @@ function historyItemDisplayPriority(item: HistoryAgentItem) {
 }
 
 function shouldReplaceHistoryItem(current: HistoryAgentItem, candidate: HistoryAgentItem) {
+  const curated = (item: HistoryAgentItem) => item.kind === 'session' && Boolean(item.session.tags?.length || item.session.note)
+  if (curated(current) !== curated(candidate)) return curated(candidate)
   if (candidate.updatedAt !== current.updatedAt) {
     return candidate.updatedAt > current.updatedAt
   }
@@ -365,7 +372,7 @@ export function filterHistoryAgentItems(
       ? [historyRunMeta(item.entry), item.entry.command, item.entry.task]
       : item.kind === 'agent'
         ? [historyAgentMeta(item.agent), item.agent.command]
-        : [historySessionMeta(item.session), item.session.provider, item.session.searchSnippet]
+        : [historySessionMeta(item.session), item.session.provider, item.session.searchSnippet, ...(item.session.tags || []).map(tag => `#${tag}`), item.session.note]
     if (matches([title, ...details, resumeId].join('\n'))) otherMatches.push(item)
   }
 
@@ -407,10 +414,39 @@ export function HistoryPanel({
   onLoadMoreAgentSessions,
   onBack,
   copy,
+  availableTags = [],
+  selectedTag = '',
+  onSelectTag,
 }: HistoryPanelProps) {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const [loadingNextPage, setLoadingNextPage] = useState(false)
+  const [tagState, setTagState] = useState<{ tag: string; sessions: AgentSessionHistoryItem[]; loading: boolean; error: string }>({ tag: '', sessions: [], loading: false, error: '' })
+  useEffect(() => {
+    if (!selectedTag) return
+    const controller = new AbortController()
+    setTagState({ tag: selectedTag, sessions: [], loading: true, error: '' })
+    void (async () => {
+      const sessions: AgentSessionHistoryItem[] = []
+      const params = new URLSearchParams({ tag: selectedTag, limit: '1000', force: '1' })
+      try {
+        for (;;) {
+          const response = await fetch(appPath(`/api/agent-sessions?${params}`), { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
+          if (!response.ok) throw new Error(`Failed to filter History: ${response.status}`)
+          const data = await response.json() as { sessions: AgentSessionHistoryItem[]; hasMore: boolean; nextCursor: string }
+          sessions.push(...data.sessions)
+          if (!data.hasMore) break
+          if (!data.nextCursor || data.nextCursor === params.get('cursor')) throw new Error('Invalid History pagination')
+          params.set('cursor', data.nextCursor)
+        }
+        if (!controller.signal.aborted) setTagState({ tag: selectedTag, sessions, loading: false, error: '' })
+      } catch (caught) {
+        if (!controller.signal.aborted) setTagState({ tag: selectedTag, sessions: [], loading: false, error: caught instanceof Error ? caught.message : String(caught) })
+      }
+    })()
+    return () => controller.abort()
+  }, [selectedTag])
+  const loadedSessions = selectedTag && tagState.tag === selectedTag && !tagState.loading ? tagState.sessions : agentSessions
   const handledRevealRequestRef = useRef(0)
   const normalizedQuery = query.trim()
   const hasQuery = Boolean(normalizedQuery)
@@ -424,10 +460,11 @@ export function HistoryPanel({
   const historyAgents = buildHistoryAgentItems(
     archivedRuns,
     archivedAgents,
-    hasQuery ? mergeHistoryAgentSessions(agentSessions, searchedSessions) : agentSessions
+    hasQuery ? mergeHistoryAgentSessions(loadedSessions, searchedSessions) : loadedSessions
   )
-  const displayedHistoryAgents = filterHistoryAgentItems(historyAgents, normalizedQuery, searchedSessionIds)
+  const displayedHistoryAgents = filterHistoryAgentItems(historyAgents, normalizedQuery, searchedSessionIds).filter(item => !selectedTag || (item.kind === 'session' && item.session.tags?.includes(selectedTag)))
   const historyPage = getHistoryAgentPage(displayedHistoryAgents, page)
+  const canLoadMore = !selectedTag && canLoadMoreAgentSessions
   const totalHistoryItems = historyAgents.length
   const searchLoading = hasQuery && (
     searchState.query !== normalizedQuery || searchState.loading
@@ -464,7 +501,7 @@ export function HistoryPanel({
 
   useEffect(() => {
     setPage(0)
-  }, [normalizedQuery])
+  }, [normalizedQuery, selectedTag])
 
   useEffect(() => {
     if (!revealSession) return
@@ -499,7 +536,7 @@ export function HistoryPanel({
       setPage(nextPage)
       return
     }
-    if (!canLoadMoreAgentSessions || loadingNextPage) return
+    if (!canLoadMore || loadingNextPage) return
 
     setLoadingNextPage(true)
     try {
@@ -551,6 +588,15 @@ export function HistoryPanel({
           )}
         </div>
       </div>
+      {availableTags.length > 0 ? (
+        <div className="code-history-tag-filter code-content-toolbar" data-testid="code-history-tag-filter" aria-label={copy.history}>
+          <button type="button" className="code-content-toolbar-text" aria-pressed={!selectedTag} onClick={() => onSelectTag?.('')}>{copy.searchAll}</button>
+          {availableTags.map(tag => <button type="button" className="code-content-toolbar-text" key={tag.name} aria-pressed={selectedTag === tag.name}
+            onClick={() => onSelectTag?.(selectedTag === tag.name ? '' : tag.name)}>{`${tag.name} ${tag.count}`}</button>)}
+        </div>
+      ) : null}
+      {selectedTag && tagState.loading ? <div role="status" data-testid="code-session-tag-filter-loading">{copy.loading}</div> : null}
+      {selectedTag && tagState.error ? <div role="alert">{tagState.error}</div> : null}
       {loading && totalHistoryItems === 0 ? (
         <div className="code-empty-workspace" data-testid="code-history-loading">
           <h2>{copy.loading}</h2>
@@ -568,7 +614,7 @@ export function HistoryPanel({
         <div className="code-empty-workspace" data-testid="code-history-search-loading">
           <h2>{copy.searching}</h2>
         </div>
-      ) : hasQuery && displayedHistoryAgents.length === 0 ? (
+      ) : (hasQuery || selectedTag) && displayedHistoryAgents.length === 0 ? (
         <div className="code-empty-workspace" data-testid="code-empty-history-search">
           <h2>{copy.noMatchingAgents}</h2>
         </div>
@@ -685,7 +731,7 @@ export function HistoryPanel({
               return (
                 <article
                   key={item.historyKey}
-                  className="code-history-card code-session"
+                  className={`code-history-card code-session${session.archived ? ' archived' : ''}`}
                   data-testid="code-session-history-card"
                   data-session-handle={item.historyKey}
                 >
@@ -706,6 +752,8 @@ export function HistoryPanel({
                       >
                         {historySessionMeta(session)}
                       </HistoryMeta>
+                      <SessionTags tags={session.tags || []} limit={3} />
+                      {session.note ? <span className="code-history-note-excerpt" data-testid="code-history-note-excerpt" title={session.note}>{session.note}</span> : null}
                       {hasQuery && session.searchSnippet ? (
                         <span
                           className="code-history-session-snippet"
@@ -759,15 +807,15 @@ export function HistoryPanel({
                 historyPage.page + 1,
                 historyPage.totalPages,
                 historyPage.totalItems,
-                canLoadMoreAgentSessions
+                canLoadMore
               )}
-              {providerSessionTotal !== null && ` · ${copy.historyProviderSessionTotal(providerSessionTotal)}`}
+              {providerSessionTotal !== null && ` · ${copy.historyProviderSessionTotal(selectedTag ? tagState.sessions.length : providerSessionTotal)}`}
             </span>
             <button
               type="button"
               onClick={() => void showNextPage()}
               disabled={loadingNextPage || (
-                historyPage.page >= historyPage.totalPages - 1 && !canLoadMoreAgentSessions
+                historyPage.page >= historyPage.totalPages - 1 && !canLoadMore
               )}
               aria-label={copy.nextPage}
               title={copy.nextPage}

@@ -1,5 +1,6 @@
 import type { TerminalIdentityProbeState } from './terminal-provider-control-coordinator.cjs';
 import type { ChatTurnState } from '../shared/chat-turn-state.js';
+import type { SessionDisplayPatch } from '../shared/session-curation.js';
 export type AgentId = string;
 export type AgentRecordId = `agent_${string}` | `fsess_${string}`;
 export type ProviderSessionKey = `agent-session:${string}:${string}`;
@@ -99,6 +100,9 @@ export interface WorkspaceIdentity {
 }
 
 export interface AgentDisplayState {
+  sessionTags?: string[];
+  sessionNote?: string;
+  curatedUpdatedAt?: number;
   adaptiveTitle?: string;
   archived?: boolean;
   archivedAt?: number | null;
@@ -569,7 +573,7 @@ export interface AgentManagerConfig {
   removeMainPageSessionKey(sessionKey: string): boolean;
   removeMainPageSessionKeys(keys: unknown): string[];
   setMainPageSessionKeys(keys: unknown): string[];
-  setProviderSessionDisplayState(sessionKey: string, patch?: Partial<AgentDisplayState>): string;
+  setProviderSessionDisplayState(sessionKey: string, patch: SessionDisplayPatch): string;
   updateSettings(patch: Partial<AgentManagerSettings>): void;
 }
 import type {

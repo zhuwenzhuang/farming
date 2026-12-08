@@ -266,6 +266,9 @@ function run() {
     'History should clamp a stale page after refresh or filtering shrinks the result set'
   );
 
+  const curatedItems = buildHistoryAgentItems([], [archivedAgent({ providerSessionProvider: 'codex', providerSessionId: 'session-1', archivedAt: 9000 })], [session({ tags: ['review-case', '中文'], note: 'Human-owned summary' })]);
+  assert.strictEqual(curatedItems[0].kind, 'session', 'curated native Session metadata remains visible when a newer archived Agent shares its identity');
+  for (const query of ['review-case', '#review-case', '中文', 'human-owned']) assert.strictEqual(filterHistoryAgentItems(curatedItems, query).length, 1);
   console.log('test-code-history-dedupe passed');
 }
 

@@ -7,10 +7,16 @@ import {
 import type { AgentSession } from './agent-session-history.cjs';
 import { mainPageAgentSessionFromKey, mainPageAgentSessionKey } from './main-page-session.cjs';
 import { canonicalProviderSessionKey } from '../shared/provider-session-identity.js';
+import { availableSessionTags, normalizeSessionTags, parseSessionDisplayPatch, sessionCuration, type SessionDisplayPatch } from '../shared/session-curation.js';
+import { manageSessionTags } from './session-curation-service.cjs';
+import type { Router as ExpressRouterLike } from 'express';
 
 const express = require('express');
 
 interface AgentSessionDisplayRecord {
+  sessionTags?: string[];
+  sessionNote?: string;
+  curatedUpdatedAt?: number;
   displayPinned?: unknown;
   providerSessionKey?: unknown;
 }
@@ -63,7 +69,8 @@ interface AgentSessionRouterPort {
     sessions: AgentSession[];
     total: number;
   }>;
-  setProviderSessionDisplayState(sessionKey: string, patch: { pinned: boolean }): void;
+  setProviderSessionDisplayState(sessionKey: string, patch: SessionDisplayPatch): void;
+  sessionExists?: (provider: string, sessionId: string, providerHomeId: string) => Promise<boolean>;
 }
 
 interface ExpressRequest {
@@ -133,9 +140,11 @@ function applyProviderSessionDisplayStates(
   return sessions.map(session => {
     const key = mainPageAgentSessionKey(session.provider, session.id, session.providerHomeId);
     const displayState = displayStateByKey.get(key);
-    return typeof displayState?.displayPinned === 'boolean'
-      ? { ...session, pinned: displayState.displayPinned }
-      : session;
+    return {
+      ...session,
+      ...(typeof displayState?.displayPinned === 'boolean' ? { pinned: displayState.displayPinned } : {}),
+      ...sessionCuration(displayState),
+    };
   });
 }
 
@@ -153,7 +162,7 @@ function withSearchTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
   });
 }
 
-function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRouter {
+function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRouterLike {
   const router = expressFactory.Router();
 
   router.get('/agent-sessions', async (req, res) => {
@@ -163,14 +172,26 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
       const limit = Number.isFinite(requestedLimit) ? Math.max(0, Math.min(1000, requestedLimit)) : 60;
       const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : '';
       if (req.query.force === '1') service.invalidate();
-      const sessions = await service.listSessions();
+      const allSessions = applyProviderSessionDisplayStates(await service.listSessions(), service.listDisplayRecords());
+      const availableTags = availableSessionTags(allSessions);
+      let tags: string[];
+      try {
+        tags = normalizeSessionTags([req.query.tag, req.query.tags].flatMap(value => typeof value === 'string' && value ? value.split(',') : []));
+      } catch (caught) {
+        res.status(400).json({ error: caughtError(caught).message });
+        return;
+      }
+      const sessions = allSessions.filter(session => tags.every(tag => session.tags?.includes(tag))
+        && (req.query.hasNote !== '1' || Boolean(session.note))
+        && (req.query.curated !== '1' || Boolean(session.tags?.length || session.note)));
       const page = paginateAgentSessions(sessions, { limit: Math.max(1, limit), cursor });
       if (page.invalidCursor) {
         res.status(400).json({ error: 'Invalid Agent session cursor' });
         return;
       }
       res.json({
-        sessions: applyProviderSessionDisplayStates(page.sessions, service.listDisplayRecords()),
+        sessions: page.sessions,
+        availableTags,
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         total: sessions.length,
@@ -192,10 +213,11 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
       if (req.query.force === '1') service.invalidate();
       const timeoutMs = Number(settings.searchTimeoutMs) || 10_000;
       const startedAt = Date.now();
-      const sessions = await withSearchTimeout(
+      const inventory = await withSearchTimeout(
         service.listSessions(),
         timeoutMs,
       );
+      const sessions = applyProviderSessionDisplayStates(inventory, service.listDisplayRecords());
       const remainingMs = Math.max(250, timeoutMs - (Date.now() - startedAt));
       const result = service.searchSessions
         ? await withSearchTimeout(
@@ -212,7 +234,7 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
           });
       res.json({
         ...result,
-        sessions: applyProviderSessionDisplayStates(result.sessions, service.listDisplayRecords()),
+        sessions: result.sessions,
       });
     } catch (caught) {
       const error = caughtError(caught);
@@ -233,13 +255,24 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
       res.status(400).json({ error: 'Invalid Agent session' });
       return;
     }
-    if (typeof req.body?.pinned !== 'boolean') {
-      res.status(400).json({ error: 'Pinned state is required' });
-      return;
-    }
     const sessionKey = mainPageAgentSessionKey(provider, sessionId, providerHomeId);
-    service.setProviderSessionDisplayState(sessionKey, { pinned: req.body.pinned });
-    res.json({ sessionKey, pinned: req.body.pinned });
+    try {
+      const patch = parseSessionDisplayPatch(req.body);
+      service.setProviderSessionDisplayState(sessionKey, patch);
+      const record = providerSessionDisplayStates(service.listDisplayRecords()).get(sessionKey);
+      res.json({ sessionKey, pinned: patch.pinned ?? (typeof record?.displayPinned === 'boolean' ? record.displayPinned : false), ...sessionCuration(record) });
+    } catch (caught) {
+      res.status(400).json({ error: caughtError(caught).message });
+    }
+  });
+
+  router.post('/agent-sessions/tags/manage', expressFactory.json(), async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await manageSessionTags(service, req.body || {}));
+    } catch (caught) {
+      res.status(400).json({ error: caughtError(caught).message });
+    }
   });
 
   router.post('/agent-sessions/:provider/:sessionId/archive', expressFactory.json(), async (req, res) => {
@@ -352,7 +385,7 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
     service.publishStateMetadata({ mainPageSessionKeys });
   });
 
-  return router;
+  return router as unknown as ExpressRouterLike;
 }
 
 export {

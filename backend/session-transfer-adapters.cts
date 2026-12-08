@@ -48,6 +48,7 @@ export interface GitWorkspaceHint {
 }
 
 export interface TransferSourceManifest {
+  curation?: { tags?: string[]; note?: string };
   provider: TransferProvider;
   sessionId: string;
   title: string;

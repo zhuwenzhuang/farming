@@ -1,4 +1,5 @@
 'use strict';
+import { normalizeSessionTags, parseSessionDisplayPatch } from '../shared/session-curation.js';
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -85,6 +86,7 @@ export interface FileTransferPlan {
 }
 
 export interface PushNegotiateRequest {
+  fillNoteOnly?: boolean;
   operationId: string;
   manifest: TransferSourceManifest;
   providerHomeId?: string;
@@ -122,6 +124,7 @@ export interface PushCommitResponse {
 }
 
 interface StagedOperationRecord {
+  fillNoteOnly?: boolean;
   operationId: string;
   status: 'STAGING' | 'COMMITTING' | 'COMMITTED' | 'FAILED';
   createdAt: number;
@@ -186,6 +189,7 @@ export class TransferConflictError extends Error {
 }
 
 export interface SessionTransferStoreOptions {
+  getSessionCuration?: (provider: TransferProvider, sessionId: string, providerHomeId: string) => { tags: string[]; note: string };
   configDir: string;
   resolveProviderHome: (provider: TransferProvider, providerHomeId: string) => {
     ok: boolean;
@@ -209,6 +213,8 @@ export interface SessionTransferStoreOptions {
     provider: TransferProvider;
     providerHomeId: string;
     sessionId: string;
+    curation?: TransferSourceManifest['curation'];
+    fillNoteOnly?: boolean;
   }) => void;
   opencodeBin?: string;
   hostLabel?: string;
@@ -611,7 +617,17 @@ export class SessionTransferStore {
     }
 
     const files = validateFileDescriptors(provider, req.manifest.files);
+    let curation: TransferSourceManifest['curation'];
+    if (req.manifest.curation !== undefined) {
+      try {
+        const patch = parseSessionDisplayPatch({ tags: req.manifest.curation.tags, note: req.manifest.curation.note });
+        curation = { ...(patch.tags !== undefined ? { tags: patch.tags } : {}), ...(patch.note !== undefined ? { note: patch.note } : {}) };
+      } catch (caught) {
+        throw new TransferConflictError(400, 'invalid_curation', caught instanceof Error ? caught.message : String(caught));
+      }
+    }
     const manifest: TransferSourceManifest = {
+      ...(curation ? { curation } : {}),
       provider,
       sessionId: sourceSessionId,
       title: String(req.manifest.title || `${provider} ${sourceSessionId.slice(0, 8)}`).slice(0, 256),
@@ -629,6 +645,11 @@ export class SessionTransferStore {
     const targetWorkspace = await this.resolveTargetWorkspace(provider, req.targetWorkspace, manifest);
 
     return this.options.runWithSessionAdmission(provider, targetSessionId, providerHomeId, async () => {
+      try {
+        normalizeSessionTags([...(this.options.getSessionCuration?.(provider, targetSessionId, providerHomeId).tags || []), ...(manifest.curation?.tags || [])]);
+      } catch (caught) {
+        throw new TransferConflictError(400, 'invalid_curation', caught instanceof Error ? caught.message : String(caught));
+      }
       if (!fork) {
         const activeCheck = await this.options.isSessionActive(provider, targetSessionId, providerHomeId);
         if (activeCheck.active) {
@@ -661,6 +682,7 @@ export class SessionTransferStore {
 
       const now = Date.now();
       const opRecord: StagedOperationRecord = {
+        fillNoteOnly: req.fillNoteOnly === true,
         operationId: req.operationId,
         status: 'STAGING',
         createdAt: now,
@@ -1350,6 +1372,14 @@ export class SessionTransferStore {
       installedFiles,
     };
 
+    this.options.onSessionCommitted?.({
+      provider: record.provider,
+      providerHomeId: record.providerHomeId,
+      sessionId: record.targetSessionId,
+      curation: record.manifest.curation,
+      fillNoteOnly: record.fillNoteOnly,
+    });
+
     record.status = 'COMMITTED';
     record.commitResult = result;
     record.updatedAt = Date.now();
@@ -1357,12 +1387,6 @@ export class SessionTransferStore {
 
     // Only remove staging files AFTER COMMITTED is durably persisted!
     await fsp.rm(this.opStagingDir(record.operationId), { recursive: true, force: true }).catch(() => {});
-
-    this.options.onSessionCommitted?.({
-      provider: record.provider,
-      providerHomeId: record.providerHomeId,
-      sessionId: record.targetSessionId,
-    });
 
     return result;
   }
@@ -1401,6 +1425,7 @@ export class SessionTransferStore {
       const descriptors = await describeTransferFiles(source.files);
       const gitHint = await probeGitWorkspaceHint(source.sourceWorkspace);
       const manifest: TransferSourceManifest = {
+        ...(this.options.getSessionCuration ? { curation: this.options.getSessionCuration(provider, req.sessionId, providerHomeId) } : {}),
         provider,
         sessionId: source.sessionId,
         title: source.title,

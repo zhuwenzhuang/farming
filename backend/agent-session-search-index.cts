@@ -36,7 +36,7 @@ export interface SessionSearchTextRange {
   end: number;
 }
 
-export type SessionSearchMatchSource = 'id' | 'title' | 'project' | 'content';
+export type SessionSearchMatchSource = 'id' | 'title' | 'project' | 'content' | 'tags' | 'note';
 
 export interface IndexedAgentSessionMatch extends AgentSession {
   searchMatchSource?: SessionSearchMatchSource;
@@ -651,7 +651,9 @@ export class AgentSessionSearchIndex {
         projectNames[String(session.workspace || '')],
         projectNames[String(session.cwd || '')],
       ].filter(Boolean).join(' ').toLowerCase();
-      const combined = `${idText}\n${titleText}\n${projectNameText}\n${workspaceText}\n${cwdText}`;
+      const tagsText = (session.tags || []).map(tag => `#${tag}`).join('\n');
+      const noteText = (session.note || '').toLowerCase();
+      const combined = `${idText}\n${titleText}\n${projectNameText}\n${workspaceText}\n${cwdText}\n${tagsText}\n${noteText}`;
 
       if (!tokens.every(token => combined.includes(token))) continue;
 
@@ -666,6 +668,12 @@ export class AgentSessionSearchIndex {
       } else if (tokens.every(token => projectNameText.includes(token))) {
         source = 'project';
         rank = 14;
+      } else if (tokens.every(token => tagsText.includes(token))) {
+        source = 'tags';
+        rank = 16;
+      } else if (tokens.every(token => noteText.includes(token))) {
+        source = 'note';
+        rank = 18;
       }
       metadataMatches.set(key, { rank, source });
     }

@@ -54,6 +54,10 @@ interface ActiveSchedule {
 }
 
 interface AgentSession {
+  tags?: string[];
+  note?: string;
+  curatedUpdatedAt?: number;
+  searchMatchSource?: 'id' | 'title' | 'project' | 'content' | 'tags' | 'note';
   archived?: boolean;
   capabilities?: string[];
   cliVersion?: string;
@@ -457,17 +461,25 @@ function searchAgentSessions(
     ? options.projectNames
     : {};
   const matches = sessions.filter(session => {
+    if (normalizedQuery.startsWith('#')) return (session.tags || []).some(tag => tag.includes(normalizedQuery.slice(1)));
     const projectPaths = [session?.workspace, session?.cwd];
     return [
       session?.id,
       session?.title,
+      ...(session.tags || []),
+      session.note,
       ...projectPaths,
       ...projectPaths.map(workspace => projectNames[String(workspace || '')]),
     ].some(value => String(value || '').toLowerCase().includes(normalizedQuery));
   });
 
   return {
-    sessions: matches.slice(0, limit),
+    sessions: matches.slice(0, limit).map(session => {
+      const tagQuery = normalizedQuery.startsWith('#') ? normalizedQuery.slice(1) : normalizedQuery;
+      if ((session.tags || []).some(tag => tag.includes(tagQuery))) return { ...session, searchMatchSource: 'tags' };
+      if (session.note?.toLowerCase().includes(normalizedQuery)) return { ...session, searchMatchSource: 'note' };
+      return session;
+    }),
     total: matches.length,
     query: normalizedQuery,
     scope: 'id-title-project',

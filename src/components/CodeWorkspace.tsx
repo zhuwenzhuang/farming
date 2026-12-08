@@ -1308,6 +1308,10 @@ export function CodeWorkspace({
   const visibleArchivedAgents = agentListState.archivedAgents
   const visibleArchivedRuns = taskHistory
   const visibleHistoryAgentSessions = historyAgentSessions
+  const [historySelectedTag, setHistorySelectedTag] = useState('')
+  useEffect(() => {
+    if (historySelectedTag && agentSessionInventory.availableTags && !agentSessionInventory.availableTags.some(tag => tag.name === historySelectedTag)) setHistorySelectedTag('')
+  }, [agentSessionInventory.availableTags, historySelectedTag])
   const incompleteProjectAgentSummaries = agentInventoryComplete
     ? EMPTY_PROJECT_AGENT_SUMMARIES
     : projectAgentSummaries
@@ -6316,6 +6320,10 @@ export function CodeWorkspace({
         archivedRuns={visibleArchivedRuns}
         archivedAgents={visibleArchivedAgents}
         historyAgentSessions={visibleHistoryAgentSessions}
+        historyAvailableTags={agentSessionInventory.availableTags}
+        historySelectedTag={historySelectedTag}
+        onHistorySelectTag={setHistorySelectedTag}
+        onHistoryCurationChange={(target, curation) => dispatchAgentSessionInventory({ type: 'curation-updated', provider: target.provider, sessionId: target.sessionId, providerHomeId: target.providerHomeId || 'default', tags: curation.tags, note: curation.note })}
         openHistorySessionKeys={agentListState.claimedAgentSessionKeys}
         historyAgentSessionsLoading={agentSessionsFreshLoading}
         historyAgentSessionsError={agentSessionsFreshError}
