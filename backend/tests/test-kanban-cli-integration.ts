@@ -43,7 +43,7 @@ test('product Kanban CLI uses native HTTP for evidence, concurrent reviewers, pe
     const show = () => cli<Item>(['show', 'ISSUE-1']);
     const prime = await cli<GuidePage & { workflow: string[]; usage: string }>(['prime', '--owner', 'default']);
     assert.deepEqual(prime.workflow, ['design', 'implement', 'verify']);
-    assert.equal(prime.guides.length, 3);
+    assert.equal(prime.guides.length, 5);
     assert.match(prime.usage, /Claim work exclusively/);
 
     const created = await cli<Item>(['create', 'ISSUE-1', '--title', 'Investigate runtime', '--domain', 'systems',

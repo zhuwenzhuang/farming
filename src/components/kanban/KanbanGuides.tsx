@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KanbanGuide } from '../../../shared/kanban-guides'
+import type { HarnessOverviewResponse } from '../../../shared/harness-loop'
 import { KanbanWriteError, type KanbanDataAdapter } from '@/lib/kanban/adapter'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import { KanbanDialog } from './KanbanDialog'
+import { KanbanHarnessDistillation, KanbanHarnessEvals } from './KanbanHarnessEvolution'
+
+type GuideModalTab = 'guides' | 'distillation' | 'evals'
 
 export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapter; close: () => void; zh: boolean }) {
+  const [tab, setTab] = useState<GuideModalTab>('guides')
   const [guides, setGuides] = useState<KanbanGuide[]>()
+  const [overview, setOverview] = useState<HarnessOverviewResponse>()
+  const [overviewError, setOverviewError] = useState('')
+  const [focusedEvalRunId, setFocusedEvalRunId] = useState('')
   const [slug, select] = useState('')
   const [editing, edit] = useState(false)
   const [error, setError] = useState('')
@@ -24,6 +32,14 @@ export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapte
     adapter.guides(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])).then(result => {
       if (!controller.signal.aborted) { setGuides(result.guides); setError('') }
     }).catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)) })
+    return () => controller.abort()
+  }, [adapter, retry])
+  useEffect(() => {
+    if (!adapter.harnessOverview) return
+    const controller = new AbortController()
+    adapter.harnessOverview(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])).then(result => {
+      if (!controller.signal.aborted) { setOverview(result); setOverviewError('') }
+    }).catch(reason => { if (!controller.signal.aborted) setOverviewError(reason instanceof Error ? reason.message : String(reason)) })
     return () => controller.abort()
   }, [adapter, retry])
   useEffect(() => {
@@ -60,15 +76,37 @@ export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapte
     } catch { return null }
   }
   return <KanbanDialog title={zh ? '研发规范' : 'Workflow guides'} close={close} busy={busy} zh={zh}>
+    {adapter.harnessOverview && <div className="kb-harness-tabs" role="tablist" aria-label={zh ? 'Harness 视图' : 'Harness views'}>
+      <button type="button" role="tab" aria-selected={tab === 'guides'} className={tab === 'guides' ? 'kb-btn sm is-active' : 'kb-btn sm'}
+        disabled={editing || busy} onClick={() => setTab('guides')}>
+        {zh ? '规范章节' : 'Guides'}{guides ? ` (${guides.length})` : ''}
+      </button>
+      <button type="button" role="tab" aria-selected={tab === 'distillation'} className={tab === 'distillation' ? 'kb-btn sm is-active' : 'kb-btn sm'}
+        disabled={editing || busy} onClick={() => setTab('distillation')}>
+        {zh ? '提炼与反馈' : 'Distillation'}{overview ? ` (${overview.proposals.length})` : ''}
+      </button>
+      <button type="button" role="tab" aria-selected={tab === 'evals'} className={tab === 'evals' ? 'kb-btn sm is-active' : 'kb-btn sm'}
+        disabled={editing || busy} onClick={() => setTab('evals')}>
+        {zh ? '沙箱验证' : 'Sandbox evals'}{overview ? ` (${overview.evalRuns.length})` : ''}
+      </button>
+    </div>}
+    {tab === 'guides' && <>
     {error && <p role="alert">{error} {!editing && <button className="kb-btn sm" disabled={busy} onClick={() => refresh(value => value + 1)}>{zh ? '重试' : 'Retry'}</button>}</p>}
     {!guides && !error && <p role="status">{zh ? '正在读取…' : 'Loading…'}</p>}
     {guides && !guides.length && <p>{zh ? '暂无规范章节' : 'No guide chapters'}</p>}
     {selected && <div className="kanban-guide-layout">
-      <nav aria-label={zh ? '规范目录' : 'Guide chapters'}>{guides?.map(guide => <button key={guide.slug} className="kb-agent-row"
-        aria-current={selected.slug === guide.slug ? 'page' : undefined} disabled={editing || busy} onClick={() => { select(guide.slug); setError('') }}>{guide.title}</button>)}</nav>
+      <nav aria-label={zh ? '规范目录' : 'Guide chapters'}>{guides?.map(guide => <button key={guide.slug} className="kb-agent-row kb-harness-list-item"
+        aria-current={selected.slug === guide.slug ? 'page' : undefined} disabled={editing || busy} onClick={() => { select(guide.slug); setError('') }}>
+        <span className="kb-harness-item-title">{guide.title}</span>
+        <span className="kb-harness-item-meta" aria-hidden="true">
+          <span className="kb-badge kb-prio-low">{guide.scope === 'general' ? (zh ? '通用' : 'General') : 'Kanban'}</span>
+          {guide.has_overlay && <span className="kb-badge kb-stage-pill st-verify">rev {guide.rev_no}</span>}
+        </span>
+      </button>)}</nav>
       <div className="kanban-guide-content">
         <h3>{selected.title}</h3>
-        <p className="kb-contribution-meta">{selected.owner} · rev {selected.rev_no} · {selected.has_overlay ? (zh ? '临时覆盖' : 'Temporary overlay') : (zh ? '来源' : 'Source')} · {selected.updated_by}</p>
+        <p className="kb-contribution-meta">{selected.owner} · {selected.scope === 'general' ? (zh ? '通用执行' : 'General') : 'Kanban'} · rev {selected.rev_no} · {selected.has_overlay ? (zh ? '临时覆盖' : 'Temporary overlay') : (zh ? '来源' : 'Source')} · {selected.updated_by}</p>
+        {selected.change_note && <p className="kb-contribution-meta">{zh ? '最近变更说明' : 'Change note'}: {selected.change_note}</p>}
         <p className="kb-contribution-meta">SHA-256: {selected.sha256}</p>
         {editing ? <form className="kanban-form" onSubmit={event => { event.preventDefault(); void save(new FormData(event.currentTarget)) }}>
           <fieldset className="kanban-form" disabled={busy || uncertain}>
@@ -101,5 +139,22 @@ export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapte
           <div className="code-agent-transcript-assistant code-markdown-preview"><MarkdownSurface>{reference.body_md}</MarkdownSurface></div></section>}
       </div>
     </div>}
+    </>}
+    {tab === 'distillation' && (
+      overview
+        ? <KanbanHarnessDistillation overview={overview} adapter={adapter} zh={zh} busy={busy}
+          onMutated={() => refresh(v => v + 1)}
+          onOpenEvalRun={(runId) => { setFocusedEvalRunId(runId); setTab('evals') }} />
+        : overviewError
+          ? <p role="alert">{overviewError}</p>
+          : <p role="status">{zh ? '正在读取提炼记录…' : 'Loading distillation overview…'}</p>
+    )}
+    {tab === 'evals' && (
+      overview
+        ? <KanbanHarnessEvals overview={overview} zh={zh} initialRunId={focusedEvalRunId} />
+        : overviewError
+          ? <p role="alert">{overviewError}</p>
+          : <p role="status">{zh ? '正在读取沙箱验证记录…' : 'Loading sandbox evaluations…'}</p>
+    )}
   </KanbanDialog>
 }

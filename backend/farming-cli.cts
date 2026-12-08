@@ -1,4 +1,5 @@
 import { kanbanUsage, runKanbanCli } from './kanban-cli.cjs';
+import { harnessUsage, runHarnessCli } from './harness-cli.cjs';
 import { parseCommunicationCommand, parseCommunicationAdminCommand, runCommunicationCommand, type CommunicationCommand, type CommunicationAdminCommand } from './agent-communication-cli.cjs';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 
@@ -20,6 +21,7 @@ interface RequestOptions extends AuthOptions {
   body?: unknown;
   headers?: OutgoingHttpHeaders;
   method?: string;
+  timeoutMs?: number;
 }
 
 interface HttpRequestOptions {
@@ -85,6 +87,7 @@ interface CliIo {
 
 type ParsedArgs =
   | { command: 'kanban'; args: string[] }
+  | { command: 'harness'; args: string[] }
   | { command: 'message'; options: CommunicationCommand }
   | { command: 'message-admin'; options: CommunicationAdminCommand }
   | { command: 'help' | 'skills' }
@@ -110,6 +113,7 @@ const CONTROL_COMMANDS = new Set([
   'message',
   'skills',
   'kanban',
+  'harness',
   'capabilities',
   'list',
   'spawn',
@@ -130,6 +134,7 @@ function errorMessage(error: unknown): string {
 function usage(): string {
   return `Usage:
   ${kanbanUsage}
+  ${harnessUsage}
   farming skills
   farming capabilities [--json]
   farming list [--json] [--parent <agentId>]
@@ -213,6 +218,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (command === 'kanban') return { command, args: rest };
+  if (command === 'harness') return { command, args: rest };
   if (command === 'message') {
     if (['grant', 'grants', 'revoke'].includes(rest[0])) return { command: 'message-admin', options: parseCommunicationAdminCommand(rest) };
     return { command, options: parseCommunicationCommand(rest) };
@@ -352,7 +358,9 @@ async function request<T = unknown>(pathname: string, options: RequestOptions = 
     ...(options.headers || {}),
   };
   if (token) {
-    headers.Authorization = bearerAuthorizationHeader(token);
+    headers.Authorization = token.startsWith('ada_') || token.startsWith('Bearer ')
+      ? (token.startsWith('Bearer ') ? token : `Bearer ${token}`)
+      : bearerAuthorizationHeader(token);
   }
 
   if (options.body !== undefined) {
@@ -363,6 +371,7 @@ async function request<T = unknown>(pathname: string, options: RequestOptions = 
     method: options.method || 'GET',
     headers,
     body: options.body === undefined ? '' : JSON.stringify(options.body),
+    timeoutMs: options.timeoutMs,
   });
 
   const contentType = response.headers['content-type'] || '';
@@ -494,6 +503,11 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
 
   if (parsed.command === 'kanban') {
     const result = await runKanbanCli(parsed.args, request);
+    io.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return 0;
+  }
+  if (parsed.command === 'harness') {
+    const result = await runHarnessCli(parsed.args, request);
     io.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return 0;
   }

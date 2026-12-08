@@ -3,6 +3,8 @@ import { appPath } from '../base-path'
 import { z } from 'zod'
 import { agentDirectory, directoryAgent, kanbanColumn, kanbanDetail, kanbanReplay, kanbanItemRevision, kanbanRecord, type KanbanReplay, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
 import { kanbanGuide, kanbanGuides, kanbanGuideReference, type KanbanGuideUpdate } from '../../../shared/kanban-guides'
+import { harnessOverviewResponseSchema, harnessProposalSchema, type HarnessOverviewResponse, type HarnessProposal } from '../../../shared/harness-loop'
+import { sessionArchiveDetailResponse, type SessionArchiveDetailResponse } from '../../../shared/session-archive'
 export type { KanbanColumn, KanbanDetail, KanbanStage, KanbanStageBudget } from '../../../shared/kanban.ts'
 
 export type KanbanMutation =
@@ -49,6 +51,10 @@ export interface KanbanDataAdapter {
   guides?(signal: AbortSignal): Promise<z.output<typeof kanbanGuides>>
   saveGuide?(slug: string, update: KanbanGuideUpdate): Promise<z.output<typeof kanbanGuide>>
   reference?(path: string, signal: AbortSignal): Promise<z.output<typeof kanbanGuideReference>>
+  harnessOverview?(signal: AbortSignal): Promise<HarnessOverviewResponse>
+  archiveDetail?(archiveId: string, signal: AbortSignal): Promise<SessionArchiveDetailResponse>
+  applyProposal?(id: string, note?: string): Promise<{ proposal: HarnessProposal; guide: z.output<typeof kanbanGuide> }>
+  rejectProposal?(id: string, note?: string): Promise<HarnessProposal>
 }
 
 /** A path on the current gateway keeps authentication with the original service. */
@@ -154,6 +160,50 @@ export function kanbanHttpAdapter(path: string, { readOnly = false }: { readOnly
         if (result.path !== path) throw new Error('Reference identity mismatch')
         return result
       },
+      async harnessOverview(signal: AbortSignal) {
+        const response = await fetch(appPath('/api/harness/overview'), {
+          cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+          referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' }, signal,
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        return harnessOverviewResponseSchema.parse(await response.json())
+      },
+      async archiveDetail(archiveId: string, signal: AbortSignal) {
+        const response = await fetch(appPath('/api/session-archives/' + encodeURIComponent(archiveId)), {
+          cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+          referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' }, signal,
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        return sessionArchiveDetailResponse.parse(await response.json())
+      },
+      ...(!readOnly && {
+        async applyProposal(id: string, note = '') {
+          const response = await fetch(appPath('/api/harness/proposals/' + encodeURIComponent(id) + '/apply'), {
+            method: 'POST', cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+            signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ note, updatedBy: 'user' }),
+          })
+          const data: unknown = await response.json().catch(() => null)
+          if (!response.ok) {
+            const err = z.object({ error: z.string().optional() }).safeParse(data)
+            throw new KanbanWriteError(err.success && err.data.error || `HTTP ${response.status}`)
+          }
+          return z.object({ proposal: harnessProposalSchema, guide: kanbanGuide }).parse(data)
+        },
+        async rejectProposal(id: string, note = '') {
+          const response = await fetch(appPath('/api/harness/proposals/' + encodeURIComponent(id) + '/reject'), {
+            method: 'POST', cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+            signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ note }),
+          })
+          const data: unknown = await response.json().catch(() => null)
+          if (!response.ok) {
+            const err = z.object({ error: z.string().optional() }).safeParse(data)
+            throw new KanbanWriteError(err.success && err.data.error || `HTTP ${response.status}`)
+          }
+          return harnessProposalSchema.parse(data)
+        },
+      }),
       ...(!readOnly && {
         async saveDocument(item: KanbanDetail, type: DocumentKind, body: string) {
           return action(item, { op: 'doc', actor: 'user', type, body })

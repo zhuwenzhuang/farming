@@ -1,5 +1,7 @@
 import { createKanbanRouter } from './kanban-router.cjs';
-import { createKanbanGuidesRouter } from './kanban-guides.cjs';
+import { createKanbanGuideService, createKanbanGuidesRouter } from './kanban-guides.cjs';
+import { createHarnessLoopRouter } from './harness-loop-router.cjs';
+import { HarnessLoopStore } from './harness-loop-store.cjs';
 import { A2aExtensionService } from '../extensions/a2a/backend/a2a-service.cjs';
 import { createA2aExtensionRouter } from '../extensions/a2a/backend/a2a-router.cjs';
 import { createAgentCommunicationExchangeRouter } from './agent-communication-exchanges.cjs';
@@ -312,8 +314,12 @@ import { createProviderCatalogRouter } from './provider-catalog-router.cjs';
 import { AgentSessionInventory } from './agent-session-inventory.cjs';
 import os from 'node:os';
 import { createAgentSessionRouter } from './agent-session-router.cjs';
+import { sessionCuration } from '../shared/session-curation.js';
+import { exactCurationSessionExists } from './session-curation-inventory.cjs';
 import { createSessionTransferRouter } from './session-transfer-router.cjs';
 import { SessionTransferStore } from './session-transfer-store.cjs';
+import { createSessionArchiveRouter } from './session-archive-router.cjs';
+import { SessionArchiveStore } from './session-archive-store.cjs';
 import { defaultProviderHomePath, type TransferProvider } from './session-transfer-adapters.cjs';
 import { createAgentMutationRouter, type AgentMutationRecord } from './agent-mutation-router.cjs';
 import { createProjectMutationRouter } from './project-mutation-router.cjs';
@@ -1420,6 +1426,11 @@ app.use(routePath(BASE_PATH, '/api'), createAgentSessionRouter({
   },
   listDisplayRecords: () => configManager.listAgentSessionRecords(),
   listSessions: () => currentAgentSessions(),
+  sessionExists: async (provider, sessionId, providerHomeId) => {
+    const resolved = requestedProviderHome(provider, providerHomeId);
+    if (!resolved.home?.path) throw new Error(resolved.error || 'Unknown Agent Home; metadata was not pruned');
+    return exactCurationSessionExists(provider, sessionId, configManager.expandWorkspacePath(resolved.home.path));
+  },
   publishStateMetadata: state => stateBroadcastScheduler.queueMetadata(state),
   rememberMainPageSessionKey: (sessionKey, patch) => {
     configManager.rememberMainPageSessionKey(sessionKey, patch);
@@ -2268,6 +2279,7 @@ const resolveTransferProviderHome = (provider: TransferProvider, rawHomeId: stri
 };
 
 const sessionTransferStore = new SessionTransferStore({
+  getSessionCuration: (provider, sessionId, providerHomeId) => sessionCuration(configManager.getAgentSessionRecordForProviderSessionKey(mainPageAgentSessionKey(provider, sessionId, providerHomeId))),
   configDir: configManager.farmingDir,
   resolveProviderHome: resolveTransferProviderHome,
   listKnownWorkspaces: () => {
@@ -2312,7 +2324,16 @@ const sessionTransferStore = new SessionTransferStore({
       operation,
     );
   },
-  onSessionCommitted: () => {
+  onSessionCommitted: ({ provider, sessionId, providerHomeId, curation, fillNoteOnly }) => {
+    const sessionKey = mainPageAgentSessionKey(provider, sessionId, providerHomeId);
+    const currentNote = sessionCuration(configManager.getAgentSessionRecordForProviderSessionKey(sessionKey)).note;
+    const writeNote = curation?.note && (!fillNoteOnly || !currentNote);
+    if (curation && (curation.tags?.length || writeNote)) {
+      configManager.setProviderSessionDisplayState(sessionKey, {
+        ...(curation.tags?.length ? { addTags: curation.tags } : {}),
+        ...(writeNote ? { note: curation.note } : {}),
+      });
+    }
     agentSessionInventory.invalidate();
     agentSessionSearchIndex.invalidateSourceCache();
   },
@@ -2324,9 +2345,26 @@ void sessionTransferStore.init().catch((err: unknown) => {
 server.on('close', () => sessionTransferStore.dispose());
 
 app.use(routePath(BASE_PATH, '/api'), createSessionTransferRouter({
+  getSessionCuration: (provider, sessionId, providerHomeId) => sessionCuration(configManager.getAgentSessionRecordForProviderSessionKey(mainPageAgentSessionKey(provider, sessionId, providerHomeId))),
   authEnabled: () => authEnabled,
   store: sessionTransferStore,
   resolveProviderHome: resolveTransferProviderHome,
+}));
+
+const sessionArchiveStore = new SessionArchiveStore(configManager.farmingDir);
+void sessionArchiveStore.recoverInterruptedOperations().catch((err: unknown) => {
+  console.warn('Failed to recover interrupted session archive operations:', err);
+});
+app.use(routePath(BASE_PATH, '/api'), createSessionArchiveRouter({
+  authEnabled: () => authEnabled,
+  store: sessionArchiveStore,
+}));
+
+const kanbanGuideService = createKanbanGuideService(configManager.farmingDir);
+const harnessLoopStore = new HarnessLoopStore(configManager.farmingDir, kanbanGuideService, sessionArchiveStore);
+app.use(routePath(BASE_PATH, '/api/harness'), createHarnessLoopRouter({
+  authEnabled: () => authEnabled,
+  store: harnessLoopStore,
 }));
 
 app.use(routePath(BASE_PATH, '/api/settings'), createSettingsMutationRouter({

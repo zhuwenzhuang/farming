@@ -168,7 +168,7 @@ const DEFAULT_SERVER_LOG_MAX_FILES = 20;
 const SERVER_STOP_POLL_MS = 100;
 const SERVER_COMMANDS = new Set(['start', 'serve', 'daemon', 'stop', 'status', 'logs', 'url', 'help']);
 const CONTROL_COMMANDS = new Set(['skills', 'capabilities', 'list', 'spawn', 'output', 'send', 'message', 'title', 'kill']);
-const SERVER_BACKED_CONTROL_COMMANDS = new Set(['kanban', 'capabilities', 'list', 'spawn', 'output', 'send', 'message', 'title', 'kill']);
+const SERVER_BACKED_CONTROL_COMMANDS = new Set(['kanban', 'harness', 'capabilities', 'list', 'spawn', 'output', 'send', 'message', 'title', 'kill']);
 const SERVER_PACKAGE_REQUIRED_FILES = [
   'backend/server.cjs',
   'dist/index.html',
@@ -1932,9 +1932,10 @@ function usage(): string {
   farming --version
   farming runtime prepare [--config-dir ~/.farming] [--no-activate]
   farming kanban --help
+  farming harness --help
   farming review <git-dir> <old-revision> <new-revision|now> [--branch <branch>] [--no-open]
   farming remote add|list|default|remove ...
-  farming session list|push|pull|share ...
+  farming session list|push|pull|share|tag|tags ... (push: --tag <a,b> --note <text>; list: --tag --has-note --curated)
 
 Start behavior:
   start keeps Farming in the foreground; daemon runs it in the background.

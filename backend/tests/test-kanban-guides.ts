@@ -46,7 +46,9 @@ test('native Harness ships usable guides and composes profile overrides with saf
     const initial = await state.request('/prime');
     assert.equal(initial.status, 200);
     assert.deepEqual(initial.body.workflow, ['design', 'implement', 'verify']);
-    assert.equal(initial.body.guides.length, 3);
+    assert.equal(initial.body.guides.length, 5);
+    assert(initial.body.guides.some((g: KanbanGuide) => g.scope === 'general' && g.slug === 'general'));
+    assert(initial.body.guides.some((g: KanbanGuide) => g.scope === 'kanban' && g.slug === 'design'));
     await mkdir(path.join(state.harness, 'common'), { recursive: true });
     await mkdir(path.join(state.harness, 'profiles', 'default', 'references'), { recursive: true });
     await mkdir(path.join(state.harness, 'profiles', 'reviewer'), { recursive: true });

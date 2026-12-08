@@ -1,9 +1,11 @@
 import { z } from 'zod'
 
-const key = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)
+const key = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/).refine(value => !value.includes('..'), 'Invalid identifier')
+export const kanbanGuideScope = z.enum(['kanban', 'general'])
+export type KanbanGuideScope = z.output<typeof kanbanGuideScope>
 export const kanbanGuide = z.object({
   slug: key, owner: key, title: z.string().max(256), summary: z.string().max(2048),
-  stage: key, ordinal: z.number().int().min(0).max(10000), body_md: z.string(),
+  stage: key, scope: kanbanGuideScope.default('kanban'), ordinal: z.number().int().min(0).max(10000), body_md: z.string(),
   common_md: z.string(), personal_md: z.string(), source_path: z.string(),
   owner_path: z.string(), common_path: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
   rev_no: z.number().int().positive(), has_overlay: z.boolean(),

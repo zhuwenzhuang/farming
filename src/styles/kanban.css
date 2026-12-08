@@ -77,3 +77,209 @@
   .kanban-guide-layout { grid-template-columns: minmax(0, 1fr); }
   .kanban-guide-layout nav { flex-direction: row; flex-wrap: wrap; }
 }
+
+.kb-harness-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.kb-harness-stack {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.kb-harness-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+.kb-harness-stat {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--kb-surface-muted);
+  font-variant-numeric: tabular-nums;
+}
+.kb-harness-stat-label {
+  font-size: 12px;
+  color: var(--kb-text-secondary);
+}
+.kb-harness-tag-row,
+.kb-harness-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.kb-harness-list-item {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  border-radius: 6px;
+}
+.kb-harness-item-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.kb-harness-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--kb-text-secondary);
+}
+.kb-harness-detail-head {
+  display: grid;
+  gap: 6px;
+}
+.kb-harness-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--kb-surface-muted);
+  min-width: 0;
+}
+.kb-harness-card h4 {
+  margin: 0;
+  font-size: 13px;
+}
+.kb-harness-pattern-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.kb-harness-pattern-list > li {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--kb-bg);
+}
+.kb-harness-diff {
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--kb-bg);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.kb-diff-line.is-add { color: var(--kb-ok-fg, var(--kb-accent)); }
+.kb-diff-line.is-del { color: var(--kb-err-fg, var(--kb-text-secondary)); }
+.kb-harness-err { background: var(--kb-err-bg); color: var(--kb-err-fg); }
+.kb-harness-trace-list,
+.kb-harness-case-grid {
+  display: grid;
+  gap: 8px;
+}
+.kb-harness-trace-preview {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--kb-bg);
+}
+.kb-harness-turns {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+.kb-harness-turns li {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.kb-harness-case-row {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--kb-bg);
+}
+.kb-harness-check-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  font-size: 12px;
+}
+.kb-harness-check-cols ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 3px;
+}
+.kb-standalone-shell {
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+  display: grid;
+  gap: 16px;
+}
+.kb-standalone-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--kb-line);
+}
+.kb-standalone-brand {
+  display: grid;
+  gap: 4px;
+}
+.kb-standalone-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.kb-standalone-title-row h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.kb-standalone-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kb-standalone-themes {
+  display: inline-flex;
+  gap: 4px;
+}
+.kb-standalone-scenarios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.kb-standalone-count {
+  margin-left: 6px;
+  opacity: 0.72;
+  font-size: 11px;
+}
+.kb-standalone-cli-box {
+  padding: 12px 14px;
+}
+.kb-standalone-code {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--kb-bg);
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-x: auto;
+}
+.kb-standalone-main {
+  min-width: 0;
+}

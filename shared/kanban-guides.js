@@ -1,12 +1,13 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.kanbanGuideUpdate = exports.kanbanGuideReference = exports.kanbanGuides = exports.kanbanGuide = void 0;
+exports.kanbanGuideUpdate = exports.kanbanGuideReference = exports.kanbanGuides = exports.kanbanGuide = exports.kanbanGuideScope = void 0;
 const zod_1 = require("zod");
-const key = zod_1.z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+const key = zod_1.z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/).refine(value => !value.includes('..'), 'Invalid identifier');
+exports.kanbanGuideScope = zod_1.z.enum(['kanban', 'general']);
 exports.kanbanGuide = zod_1.z.object({
     slug: key, owner: key, title: zod_1.z.string().max(256), summary: zod_1.z.string().max(2048),
-    stage: key, ordinal: zod_1.z.number().int().min(0).max(10000), body_md: zod_1.z.string(),
+    stage: key, scope: exports.kanbanGuideScope.default('kanban'), ordinal: zod_1.z.number().int().min(0).max(10000), body_md: zod_1.z.string(),
     common_md: zod_1.z.string(), personal_md: zod_1.z.string(), source_path: zod_1.z.string(),
     owner_path: zod_1.z.string(), common_path: zod_1.z.string(), sha256: zod_1.z.string().regex(/^[a-f0-9]{64}$/),
     rev_no: zod_1.z.number().int().positive(), has_overlay: zod_1.z.boolean(),
