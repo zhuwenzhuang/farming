@@ -1,6 +1,27 @@
 import { expect, test } from '@playwright/test'
 import { selectCodeOption } from './code-select'
 
+test('collapsing a sticky file keeps its header in the nested scroll viewport', async ({ page }) => {
+  await page.goto('/farming/review?fixture=1')
+  const review = page.getByTestId('review-page')
+  await review.evaluate(element => {
+    Object.assign(element.style, { height: '300px', minHeight: '0', overflowY: 'auto', marginTop: '60px' })
+  })
+  const row = page.locator('[data-file-path="tests/review/change-set.spec.ts"]')
+  await row.getByRole('button', { name: 'Expand file diff' }).click()
+  await row.getByRole('button', { name: /Show all .* common lines/ }).first().click()
+  await row.evaluate(element => {
+    const container = element.closest<HTMLElement>('[data-testid="review-page"]')!
+    container.scrollTop += element.getBoundingClientRect().top - container.getBoundingClientRect().top + 100
+  })
+  const header = row.locator('header')
+  const before = (await header.boundingBox())!.y
+  expect(Math.abs(before - (await review.boundingBox())!.y)).toBeLessThan(2)
+  await row.getByRole('button', { name: 'Collapse file diff' }).click()
+  await expect(row).not.toHaveClass(/expanded/)
+  await expect.poll(async () => Math.abs((await header.boundingBox())!.y - before)).toBeLessThan(2)
+})
+
 for (const appearance of ['light', 'dark', 'paper']) {
   test(`retains the selected Review file after collapse in ${appearance}`, async ({ page }, testInfo) => {
     await page.addInitScript(() => Object.assign(window, { __FARMING_BASE_PATH__: '/farming' }))

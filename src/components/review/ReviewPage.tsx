@@ -1828,6 +1828,19 @@ function reviewDraftKey(reviewId: string, patchset: string, basePatchset?: strin
   return `farming:review-draft${ns}:${reviewId}:${patchset}${base}`
 }
 
+function reviewScrollContainer(header: HTMLElement) {
+  let element: Element | null = header
+  while (element) {
+    // With visible root overflow the body scrolls the document viewport.
+    if (element === document.body && getComputedStyle(document.documentElement).overflowY === 'visible') break
+    if (element instanceof HTMLElement && /^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY)
+      && element.scrollHeight > element.clientHeight) return element
+    const root = element.getRootNode()
+    element = element.assignedSlot ?? element.parentElement ?? (root instanceof ShadowRoot ? root.host : null)
+  }
+  return document.scrollingElement
+}
+
 export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const adapter = props.adapter ?? DEFAULT_FARMING_REVIEW_ADAPTER
   const t = reviewLabelsFor(props.locale)
@@ -2631,7 +2644,8 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     // Measure after collapse, before paint. This also handles a formerly sticky
     // header returning to its ordinary position far above the viewport.
     const scrollTop = scroller.scrollTop + (anchor ? anchor.header.getBoundingClientRect().top - anchor.top : 0)
-    const contentHeight = tail.getBoundingClientRect().top + scroller.scrollTop
+    const viewportTop = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop
+    const contentHeight = tail.getBoundingClientRect().top - viewportTop + scroller.scrollTop
     tail.style.height = `${Math.max(0, scrollTop + scroller.clientHeight - contentHeight)}px`
     scroller.scrollTop = scrollTop
   }, [expandedPathsSignature, catalog])
@@ -2685,7 +2699,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     if (reviewStateForPatchset(reviewStateRef.current, patchset).expandedPaths.includes(path)) {
       const header = control?.closest<HTMLElement>('.review-file-change-header')
       if (header) {
-        const scroller = document.scrollingElement
+        const scroller = reviewScrollContainer(header)
         if (scroller instanceof HTMLElement) {
           reviewScrollerRef.current = scroller
           collapseAnchorRef.current = { header, scroller, top: header.getBoundingClientRect().top }
@@ -3396,7 +3410,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         || (event.key === 'Enter' && !(event.target instanceof HTMLElement && event.target.closest('button, a, summary')))) {
         const activePath = selectedPath || reviewingPath || document.activeElement?.closest<HTMLElement>('[data-file-path]')?.dataset.filePath || displayFiles[0]?.path
         if (!activePath) return
-        const header = Array.from(document.querySelectorAll<HTMLElement>('.review-file-change'))
+        const header = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('.review-file-change') ?? [])
           .find(row => row.dataset.filePath === activePath)
           ?.querySelector<HTMLElement>('.review-file-change-header') ?? null
         event.preventDefault()
