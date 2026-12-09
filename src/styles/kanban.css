@@ -84,6 +84,30 @@
   gap: 8px;
   margin-bottom: 14px;
 }
+.kb-harness-page-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.kb-harness-page {
+  display: grid;
+  gap: 18px;
+  max-width: 1440px;
+  margin: 4px auto 0;
+  padding-bottom: 36px;
+  min-width: 0;
+}
+.kb-harness-stage-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.kb-harness-page .hw-rail {
+  top: 12px;
+  max-height: calc(100vh - 140px);
+}
 .kb-harness-stack {
   display: grid;
   gap: 14px;

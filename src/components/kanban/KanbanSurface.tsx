@@ -201,7 +201,12 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
   const [replay, setReplay] = useState(() => !!adapter.replay && new URLSearchParams(location.search).get('replay') === '1')
   const [agentsOpen, showAgents] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [guidesOpen, showGuides] = useState(false)
+  const [guidesOpen, setGuidesOpen] = useState(() => {
+    if (!adapter.guides) return false
+    const view = new URLSearchParams(location.search).get('view')
+    return view === 'harness' || view === 'guides'
+  })
+  const [guidesBusy, setGuidesBusy] = useState(false)
   const [readingPaused, pauseReading] = useState(false)
   const [revision, refresh] = useState(0)
   const [query, setQuery] = useState(() => savedView(storageKey).query)
@@ -209,24 +214,51 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
   const scroll = useRef<HTMLDivElement>(null)
   const boardTop = useRef(savedView(storageKey).top)
   useEffect(() => {
+    if (!adapter.guides) return
+    const syncView = () => {
+      const view = new URLSearchParams(location.search).get('view')
+      setGuidesOpen(view === 'harness' || view === 'guides')
+    }
+    window.addEventListener('popstate', syncView)
+    return () => window.removeEventListener('popstate', syncView)
+  }, [adapter.guides])
+  useEffect(() => {
     if (!storageKey) return
     try { localStorage.setItem(storageKey, JSON.stringify({ query, filter, top: boardTop.current })) } catch { return }
   }, [storageKey, query, filter])
   function select(next: string | null) {
-    if (!id) boardTop.current = scroll.current?.scrollTop || 0
+    if (!id && !guidesOpen) boardTop.current = scroll.current?.scrollTop || 0
     open(next)
   }
+  function openHarness(next: boolean) {
+    if (next && !id && !guidesOpen) boardTop.current = scroll.current?.scrollTop || 0
+    const url = new URL(location.href)
+    if (next) url.searchParams.set('view', adapter.harnessOverview ? 'harness' : 'guides')
+    else url.searchParams.delete('view')
+    history.pushState(null, '', url.pathname + url.search + url.hash)
+    setGuidesOpen(next)
+    if (scroll.current) scroll.current.scrollTop = next ? 0 : boardTop.current
+  }
+  const harnessTitle = adapter.harnessOverview
+    ? (zh ? 'Harness 工作台' : 'Harness Workbench')
+    : (zh ? '研发规范' : 'Workflow guides')
   return <div className="kanban-surface" ref={scroll} onScroll={() => {
-    if (id) return
+    if (id || guidesOpen) return
     boardTop.current = scroll.current?.scrollTop || 0
     if (storageKey) {
       try { localStorage.setItem(storageKey, JSON.stringify({ query, filter, top: boardTop.current })) } catch { return }
     }
   }}>
-    {boardHeader(reactBoardElement, id
-        ? <button className="kb-btn" onClick={() => select(null)}>← {zh ? '看板' : 'Kanban'}</button>
-        : <h1><KanbanBee />{zh ? 'Agent 看板' : 'Agent Kanban'}</h1>, <>
-        {!id && !replay && <>
+    {boardHeader(reactBoardElement, guidesOpen
+        ? <div className="kb-harness-page-nav">
+            <button type="button" className="kb-btn" disabled={guidesBusy} onClick={() => openHarness(false)}>← {zh ? '返回看板' : 'Kanban'}</button>
+            <span className="hw-divider-v" aria-hidden="true" />
+            <h1>{harnessTitle}</h1>
+          </div>
+        : id
+          ? <button className="kb-btn" onClick={() => select(null)}>← {zh ? '看板' : 'Kanban'}</button>
+          : <h1><KanbanBee />{zh ? 'Agent 看板' : 'Agent Kanban'}</h1>, <>
+        {!guidesOpen && !id && !replay && <>
           <select className="code-field" aria-label={zh ? '筛选卡片' : 'Filter cards'} value={filter} onChange={e => setFilter(e.target.value)}>
             <option value="all">{zh ? '全部条目' : 'All cards'}</option>
             <option value="stages">{zh ? '按阶段分组' : 'Group by stage'}</option>
@@ -239,21 +271,24 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
             placeholder={zh ? '搜索编号、标题或标签…' : 'Search ID, title or tag…'} value={query}
             onChange={e => { boardTop.current = 0; setQuery(e.target.value) }} />
         </>}
-        {!id && !replay && adapter.agents && adapter.agent && <button className="kb-btn" onClick={() => showAgents(true)}>Agents</button>}
-        {adapter.guides && <button className="kb-btn" onClick={() => showGuides(true)}>{zh ? '研发规范' : 'Guides'}</button>}
-        {!id && adapter.replay && <button className={replay ? 'kb-btn is-active' : 'kb-btn'} aria-pressed={replay} onClick={() => setReplay(value => !value)}>
+        {!guidesOpen && !id && !replay && adapter.agents && adapter.agent && <button className="kb-btn" onClick={() => showAgents(true)}>Agents</button>}
+        {!guidesOpen && adapter.guides && <button className="kb-btn" onClick={() => openHarness(true)}>{adapter.harnessOverview ? 'Harness' : (zh ? '研发规范' : 'Guides')}</button>}
+        {!guidesOpen && !id && adapter.replay && <button className={replay ? 'kb-btn is-active' : 'kb-btn'} aria-pressed={replay} onClick={() => setReplay(value => !value)}>
           {replay ? (zh ? '返回实时看板' : 'Live board') : (zh ? '▶ 回放' : '▶ Replay')}</button>}
-        {!id && !replay && adapter.create && <button className="kb-btn primary" onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
-        <button className="kb-btn" disabled={readingPaused || creating || agentsOpen || guidesOpen} aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
+        {!guidesOpen && !id && !replay && adapter.create && <button className="kb-btn primary" onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
+        <button className="kb-btn" disabled={guidesOpen ? guidesBusy : (readingPaused || creating || agentsOpen)} aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
       </>)}
-    {agentsOpen && adapter.agents && adapter.agent && <KanbanAgents list={adapter.agents} detail={adapter.agent}
+    {!guidesOpen && agentsOpen && adapter.agents && adapter.agent && <KanbanAgents list={adapter.agents} detail={adapter.agent}
       open={select} close={() => showAgents(false)} markdown={value => <CardMarkdown body={value} />} zh={zh} />}
-    {creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} close={() => setCreating(false)} open={select} />}
-    {guidesOpen && <KanbanGuides adapter={adapter} zh={zh} close={() => showGuides(false)} />}
-    {!id && replay && adapter.replay ? <KanbanReplay revision={revision} read={adapter.replay} zh={zh} open={select} openAgent={openAgent} storageKey={storageKey} /> : <KanbanRead key={JSON.stringify([id, zh])} revision={revision} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
-      paused={readingPaused || creating || agentsOpen || guidesOpen} pause={pauseReading} openAgent={openAgent}
-      storageKey={storageKey}
-      onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />}
+    {!guidesOpen && creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} close={() => setCreating(false)} open={select} />}
+    {guidesOpen
+      ? <KanbanGuides adapter={adapter} zh={zh} revision={revision} onBusyChange={setGuidesBusy} close={() => openHarness(false)} />
+      : !id && replay && adapter.replay
+        ? <KanbanReplay revision={revision} read={adapter.replay} zh={zh} open={select} openAgent={openAgent} storageKey={storageKey} />
+        : <KanbanRead key={JSON.stringify([id, zh])} revision={revision} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
+            paused={readingPaused || creating || agentsOpen} pause={pauseReading} openAgent={openAgent}
+            storageKey={storageKey}
+            onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />}
   </div>
 }
 

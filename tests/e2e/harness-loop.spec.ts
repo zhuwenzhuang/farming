@@ -108,46 +108,55 @@ test('Kanban Guides surfaces archived traces, distilled proposals, sandbox A/B e
   })
   expect(evalRes.ok(), await evalRes.text()).toBe(true)
 
-  // 3. Open Kanban -> Guides dialog and verify all 3 human-observable tabs
+  // 3. Open Kanban -> dedicated Harness Workbench page and verify all 4 tabs
   await page.getByTestId('code-empty-home-kanban').click()
   await expect(page.getByRole('heading', { name: 'Agent Kanban', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Guides', exact: true }).click()
+  await page.getByRole('button', { name: 'Harness', exact: true }).click()
 
-  const dialog = page.getByRole('dialog', { name: 'Workflow guides', exact: true })
-  await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('tab', { name: /^Guides/ })).toBeVisible()
-  await expect(dialog.getByRole('tab', { name: /^Distillation/ })).toBeVisible()
-  await expect(dialog.getByRole('tab', { name: /^Sandbox evals/ })).toBeVisible()
+  const workbench = page.getByRole('region', { name: 'Harness Workbench', exact: true })
+  await expect(workbench).toBeVisible()
+  await expect(page.getByRole('button', { name: '← Kanban', exact: true })).toBeVisible()
+  await expect(workbench.getByRole('tab', { name: /Traces/ })).toBeVisible()
+  await expect(workbench.getByRole('tab', { name: /Distillation/ })).toBeVisible()
+  await expect(workbench.getByRole('tab', { name: /Sandbox evals/ })).toBeVisible()
+  await expect(workbench.getByRole('tab', { name: /Guides/ })).toBeVisible()
+
+  // Default tab is Traces — verify seeded trace is listed
+  await expect(workbench.getByText('Fix parser bug and keep diff minimal').first()).toBeVisible()
 
   // Switch to Distillation tab and inspect trace + diff
-  await dialog.getByRole('tab', { name: /^Distillation/ }).click()
-  await expect(dialog.getByText('Verify edits with concrete test output before completion').first()).toBeVisible()
-  await expect(dialog.getByText('#verify-gap').first()).toBeVisible()
-  await dialog.getByRole('button', { name: 'Diff', exact: true }).click()
-  await expect(dialog.locator('.kb-harness-diff')).toContainText('VERIFIED_TEST_RUN')
+  await workbench.getByRole('tab', { name: /Distillation/ }).click()
+  await expect(workbench.getByText('Verify edits with concrete test output before completion').first()).toBeVisible()
+  await expect(workbench.getByText('#verify-gap').first()).toBeVisible()
+  await workbench.getByRole('button', { name: 'Diff', exact: true }).click()
+  await expect(workbench.locator('.kb-harness-diff')).toContainText('VERIFIED_TEST_RUN')
 
   // Capture Distillation view across Light, Dark, and Paper themes
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
-    await dialog.screenshot({ path: info.outputPath(`harness-distillation-${theme}.png`), animations: 'disabled' })
+    await workbench.screenshot({ path: info.outputPath(`harness-distillation-${theme}.png`), animations: 'disabled' })
   }
 
   // Click Apply to Harness and verify it updates the Guides tab!
-  await dialog.getByRole('button', { name: 'Apply to Harness', exact: true }).click()
-  await expect(dialog.getByText(/Applied to general \(rev 2\)/)).toBeVisible()
+  await workbench.getByRole('button', { name: 'Apply to Harness', exact: true }).click()
+  await expect(workbench.getByText(/Applied to general \(rev 2\)/)).toBeVisible()
 
   // Switch to Sandbox evals tab and capture Light, Dark, and Paper screenshots
-  await dialog.getByRole('tab', { name: /^Sandbox evals/ }).click()
-  await expect(dialog.getByText('Improved').first()).toBeVisible()
-  await expect(dialog.getByText('0/1 (0%)', { exact: true })).toBeVisible()
-  await expect(dialog.getByText('1/1 (100%)', { exact: true })).toBeVisible()
+  await workbench.getByRole('tab', { name: /Sandbox evals/ }).click()
+  await expect(workbench.getByText('Improved').first()).toBeVisible()
+  await expect(workbench.getByText('0/1 (0%)', { exact: true })).toBeVisible()
+  await expect(workbench.getByText('1/1 (100%)', { exact: true })).toBeVisible()
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
-    await dialog.screenshot({ path: info.outputPath(`harness-evals-${theme}.png`), animations: 'disabled' })
+    await workbench.screenshot({ path: info.outputPath(`harness-evals-${theme}.png`), animations: 'disabled' })
   }
 
-  // Switch back to Guides tab and verify General Execution chapter shows rev 2 + change_note provenance!
-  await dialog.getByRole('tab', { name: /^Guides/ }).click()
-  await expect(dialog.getByText(/hp-e2e-verify-gate/)).toBeVisible()
-  await expect(dialog.getByText(/VERIFIED_TEST_RUN/)).toBeVisible()
+  // Switch to Guides tab and verify General Execution chapter shows rev 2 + change_note provenance!
+  await workbench.getByRole('tab', { name: /Guides/ }).click()
+  await expect(workbench.getByText(/hp-e2e-verify-gate/)).toBeVisible()
+  await expect(workbench.getByText(/VERIFIED_TEST_RUN/)).toBeVisible()
+
+  // Return to Kanban via the dedicated page back button
+  await page.getByRole('button', { name: '← Kanban', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Agent Kanban', exact: true })).toBeVisible()
 })
