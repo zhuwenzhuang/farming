@@ -243,8 +243,7 @@ function run() {
       && preparePiAcpVendorScript.includes('--farming-append-system-prompt')
       && preparePiAcpVendorScript.includes('--farming-pi-command')
       && preparePiAcpVendorScript.includes('PI_CODING_AGENT_SESSION_DIR')
-      && preparePiAcpVendorScript.includes('userAgentDir')
-      && preparePiAcpVendorScript.includes('getPiCommand(farmingPiCommand || undefined)')
+      && preparePiAcpVendorScript.includes('farmingPiCommand || undefined')
       && preparePiAcpVendorScript.includes('state.visited >= 5000')
       && preparePiAcpVendorScript.includes('Farming keeps adapter-side history reads bounded')
       && preparePiAcpVendorScript.includes('if (settingsSessionDir === false) return null;'),

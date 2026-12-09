@@ -1029,10 +1029,10 @@ async function run() {
   const compatibleClaudeLaunch = resolveAcpLaunch('claude');
   assert.match(
     compatibleClaudeLaunch.args.at(-1),
-    /(?:dist\/acp\/claude-agent-acp-0\.114\.0\.mjs|claude-agent-acp\/dist\/index\.js)$/,
+    /(?:dist\/acp\/claude-agent-acp-0\.116\.0\.mjs|claude-agent-acp\/dist\/index\.js)$/,
   );
   const compatiblePiLaunch = resolveAcpLaunch('pi', piLaunchOptions);
-  assert.match(compatiblePiLaunch.args[0], /dist\/acp\/pi-acp-0\.0\.35\.mjs$/);
+  assert.match(compatiblePiLaunch.args[0], /dist\/acp\/pi-acp-0\.0\.36\.mjs$/);
   assert.deepStrictEqual(compatiblePiLaunch.args.slice(1, 3), ['--farming-pi-command', '/opt/bin/pi']);
   const originalProcessPkg = packagedProcess.pkg;
   try {

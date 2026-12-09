@@ -955,7 +955,7 @@ async function run() {
     });
     assert.match(
       String(piMcpError),
-      /Pi Chat does not support ACP MCP servers with pi-acp 0\.0\.35/,
+      /Pi Chat does not support ACP MCP servers with pi-acp 0\.0\.36/,
       'Pi Chat must reject MCP configuration that its pinned adapter would silently ignore',
     );
   } finally {
