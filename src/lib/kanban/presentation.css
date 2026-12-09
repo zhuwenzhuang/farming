@@ -154,6 +154,10 @@
   gap: 4px;
   min-width: 0;
 }
+.kb-card-res-row { margin-top: 5px; }
+:host([data-theme="dark"]) .kb-bee-res-pill.is-env {
+  color: #fbbf24;
+}
 .kb-bee-res-row { margin-top: 2px; }
 .kb-bee-res-pill {
   max-width: 100%;

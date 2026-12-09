@@ -335,6 +335,8 @@ Harness actively assists Agent orchestration:
 
 ## 6. Embedding Contract (Farming Core + Host Thin Shell)
 
+Embedded boards delegate replay navigation, transport shortcuts, filter dismissal, and historical card presentation to Farming. Hosts supply their workflow, actor and resource data, and domain reports.
+
 Mirroring `ReviewSurface` and `ReviewDataAdapter`, Farming exports Kanban as a
 self-contained React surface (`@farming/src/components/kanban/KanbanSurface`)
 consumable both inside Farming Code and by external thin shells compiled
