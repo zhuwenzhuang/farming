@@ -5,6 +5,7 @@ import { claimAction, kanbanAction, kanbanFilters, recordRequest } from './kanba
 export const kanbanUsage = `farming kanban board | list | ready [--domain <text>] [--column <lane>] [--stage <stage>]
     [--priority high|medium|low] [--tag <tag>] [--agent <id>] [--assignee <text>] [--q <text>] [--limit <n>]
   farming kanban replay | agents [id] [--after <cursor>] | show <id>
+  farming kanban import-replay --file <recording.json>
   farming kanban log <id> [--after <record-id>] [--limit <n>] [--kind note|evidence|correction|review]
     (paged immutable records and the readable activity timeline)
   farming kanban create <id> --title <text> [--file <item.json>]
@@ -73,10 +74,10 @@ export async function runKanbanCli(args: string[], request: Request) {
       throw new Error(`A ${allowEmpty ? '' : 'nonempty '}body of at most ${maximum} characters is required`);
     return text;
   };
-  const jsonFile = async (): Promise<Record<string, unknown>> => {
+  const jsonFile = async (limitMiB = 1): Promise<Record<string, unknown>> => {
     if (!values.file) return {};
     const raw = await readFile(values.file, 'utf8');
-    if (Buffer.byteLength(raw) > 1024 * 1024) throw new Error('--file must be at most 1 MiB');
+    if (Buffer.byteLength(raw) > limitMiB * 1024 * 1024) throw new Error('--file must be at most ' + limitMiB + ' MiB');
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('--file must contain a JSON object');
     return Object.fromEntries(Object.entries(parsed));
@@ -98,6 +99,11 @@ export async function runKanbanCli(args: string[], request: Request) {
   if (op === 'replay' || op === 'prime') {
     allow(op === 'prime' ? ['owner'] : [], 0);
     return request(queryPath('/api/kanban/' + op, { owner: values.owner }));
+  }
+  if (op === 'import-replay') {
+    allow(['file'], 0);
+    if (!values.file) throw new Error('A recording --file is required');
+    return request('/api/kanban/replay/import', { method: 'PUT', body: await jsonFile(16) });
   }
   if (op === 'guide') {
     allow(['owner', 'stage']);

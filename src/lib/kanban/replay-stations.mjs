@@ -6,6 +6,24 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
+export function replayPeople(humans, avatar = (_, size) => humanIconSvg(size), formatTime = value => new Date(value).toLocaleString()) {
+  return humans?.length
+      ? `<div class="kb-human-list">${humans.slice(0, 2).map(h => {
+          const tip = [h.name, h.action, h.summary, h.updated_at ? formatTime(h.updated_at) : ''].filter(Boolean).join(' · ');
+          return `<div class="kb-human-chip" title="${esc(tip)}">
+            ${avatar(h, 22)}
+            <div class="kb-human-body">
+              <div class="kb-human-head">
+                <span class="kb-human-name">${esc(h.name)}</span>
+                ${h.action ? `<span class="kb-human-role">${esc(h.action)}</span>` : ''}
+              </div>
+              ${h.summary ? `<div class="kb-human-sub">${esc(h.summary)}</div>` : ''}
+            </div>
+          </div>`;
+        }).join('')}</div>`
+      : '';
+}
+
 export function renderMilestoneRibbonHtml(pop, {live = false, fading = false, title = '', compact = false} = {}) {
   if (!pop || !pop.title) return '';
   const tone = pop.tone || 'updated';
@@ -32,7 +50,7 @@ export function renderMilestoneRibbonHtml(pop, {live = false, fading = false, ti
   return `<div class="kb-card-ribbon kb-pt-${esc(tone)}${live ? ' is-live' : ''}${fading ? ' is-fading' : ''}" title="${esc(title || pop.title)}"><span class="kb-rb-ico" aria-hidden="true">${icon}</span><span class="kb-rb-title">${esc(pop.title)}</span>${detail}</div>`;
 }
 
-export function replayPipeCard(it, {minimal = false, focusedId, hit, effort, formatResourcePillLabel, formatResourcePillTitle, formatTitleText = esc, humanAvatarHtml, formatAgentName = agentShortName, substeps, formatRibbonTitle = String, zh = true} = {}) {
+export function replayPipeCard(it, {minimal = false, focusedId, hit, effort, formatResourcePillLabel = r => r.label || r.resource_id, formatResourcePillTitle = r => r.purpose || formatResourcePillLabel(r), formatTitleText = esc, humanAvatarHtml = () => humanIconSvg(14), formatAgentName = agentShortName, substeps, formatRibbonTitle = String, zh = true} = {}) {
   const prio = it.priority || 'medium';
   const score = Number.isFinite(Number(it.value_score)) ? Math.round(Number(it.value_score)) : null;
   const bees = it.active_agents || [];
@@ -155,8 +173,8 @@ export function replayFlowBoard(snap, {stations, rp, renderCard, renderCompanion
     if (!shouldFold) return list.map(it => renderCard(it)).join('');
     const head = activeList.length
       ? activeList.map(it => renderCard(it)).join('')
-      : '<div class="kb-st-empty">无变动</div>';
-    return `${head}<button type="button" class="kb-replay-idle-fold is-slim" data-replay-expand-idle="${esc(stKey)}">+${idleList.length} 静置</button>`;
+      : '<div class="kb-st-empty">' + (zh ? '无变动' : 'No changes') + '</div>';
+    return `${head}<button type="button" class="kb-replay-idle-fold is-slim" data-replay-expand-idle="${esc(stKey)}">+${idleList.length} ${zh ? '静置' : 'inactive'}</button>`;
   };
 
   const stationCols = stations.map(st => {
@@ -172,13 +190,13 @@ export function replayFlowBoard(snap, {stations, rp, renderCard, renderCompanion
       metaHtml = `<div class="kb-st-meta">
         <span class="kb-fd-pass ${sf.passed ? '' : 'is-zero'}${(isPulsed || passBump) ? ' is-pop' : ''}">✓${sf.passed}${passBump ? `<em class="kb-bump-delta is-tiny">+${passBump}</em>` : ''}</span>
         ${sf.stopped ? `<span class="kb-fd-stop">×${sf.stopped}</span>` : ''}
-        <span class="kb-st-dwell">${esc(dwellTxt)}</span>
+        <span class="kb-st-dwell" title="${zh ? '平均停留时间' : 'Average dwell time'}">${esc(dwellTxt)}</span>
       </div>`;
     } else if (st.key === 'backlog' && snap.counters) {
       const hiCnt = list.filter(highPriority).length;
-      metaHtml = `<div class="kb-st-meta"><span class="kb-st-hi">高分 ${hiCnt}</span><span class="kb-st-dwell">+${snap.counters.created || 0}进</span></div>`;
+      metaHtml = `<div class="kb-st-meta"><span class="kb-st-hi">${zh ? '高优' : 'High'} ${hiCnt}</span><span class="kb-st-dwell">+${snap.counters.created || 0} ${zh ? '新建' : 'new'}</span></div>`;
     } else if (st.key === 'review' && snap.counters) {
-      metaHtml = `<div class="kb-st-meta"><span class="kb-fd-pass ${snap.counters.to_review ? '' : 'is-zero'}${(isPulsed || d.to_review) ? ' is-pop' : ''}">+${snap.counters.to_review || 0}送审${d.to_review ? `<em class="kb-bump-delta is-tiny">+${d.to_review}</em>` : ''}</span></div>`;
+      metaHtml = `<div class="kb-st-meta"><span class="kb-fd-pass ${snap.counters.to_review ? '' : 'is-zero'}${(isPulsed || d.to_review) ? ' is-pop' : ''}">+${snap.counters.to_review || 0} ${zh ? '送审' : 'submitted'}${d.to_review ? `<em class="kb-bump-delta is-tiny">+${d.to_review}</em>` : ''}</span></div>`;
     } else if (st.key === 'done' && snap.counters) {
       const resN = snap.counters.resolved || 0;
       const stopN = snap.counters.stopped || 0;
@@ -224,7 +242,7 @@ export function replayFlowBoard(snap, {stations, rp, renderCard, renderCompanion
 
   // Give occupied stations more room while keeping empty stations visible.
   const gridTracks = stations.map(st =>
-    (buckets[st.key] && buckets[st.key].length > 0) ? 'minmax(112px, 1.4fr)' : 'minmax(64px, 0.54fr)'
+    (buckets[st.key] && buckets[st.key].length > 0) ? 'minmax(var(--kb-station-min, 112px), 1.4fr)' : 'minmax(64px, 0.54fr)'
   ).join(' ');
 
   return `<div class="kb-replay-stage">

@@ -109,7 +109,7 @@ exports.kanbanDetail = card.extend({
 // Historical frames retain only the fields needed to draw a board card.
 exports.replayCard = overviewCard.pick({
     id: true, title: true, column: true, priority: true, priority_label: true, stage_label: true,
-    stage_budget: true, active_agents: true, archived: true, outcome_label: true, tags: true,
+    stage_budget: true, active_agents: true, archived: true, outcome: true, outcome_label: true, tags: true,
 });
 exports.kanbanReplay = zod_1.z.object({
     baseline: zod_1.z.array(exports.replayCard),

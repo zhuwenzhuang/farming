@@ -120,7 +120,7 @@
 @container kanban-card-bees (max-width:220px){
   .kb-bee-list .kb-bee-head{align-items:flex-start;flex-direction:column;gap:3px}
 }
-:is(.kanban-surface, .farming-bee) {
+:host, :is(.kanban-surface, .farming-bee) {
   --kb-rp-created: #4478d0;
   --kb-rp-moved: #2f9e6b;
   --kb-rp-stage: #2f9e6b;

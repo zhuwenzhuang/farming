@@ -7,6 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { cardBadges, kanbanDetail, kanbanReplay, replayCard, type KanbanParticipant, type KanbanReplay, type KanbanStage } from '../shared/kanban.js';
 import { atomicWriteJsonAsync } from './atomic-json-store.cjs';
+import { replayWindow } from '../shared/kanban-replay-window.js';
 import { KanbanViewerPreferences, KanbanPreferenceConflict, kanbanViewerPreferenceUpdate } from './kanban-viewer-preferences.cjs';
 import type { AuthAccessMode } from './auth.cjs';
 
@@ -181,7 +182,29 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
       res.status(409).json({ error: error.message });
     }
   });
-  router.get('/replay', async (_req, res) => { res.json((await readStore()).replay); });
+  const recordingFile = path.join(configDir, 'kanban', 'replay-window.json');
+  async function readRecording() {
+    try { return replayWindow.parse(JSON.parse(await readFile(recordingFile, 'utf8'))); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
+  }
+  router.get('/replay', async (_req, res) => {
+    const [store, recording] = await Promise.all([readStore(), readRecording()]);
+    res.json({ ...store.replay, recording });
+  });
+  router.put('/replay/import', express.json({ limit: '16mb' }), async (req, res) => {
+    const input = replayWindow.safeParse(req.body);
+    if (!input.success) { res.status(400).json({ error: input.error.issues[0]?.message }); return; }
+    const write = writes.then(async () => {
+      const known = await readRecording();
+      if (known) return JSON.stringify(known) === JSON.stringify(input.data) ? 200 : 409;
+      await atomicWriteJsonAsync(recordingFile, input.data, { mode: 0o600 });
+      return 201;
+    });
+    writes = write.catch(() => undefined);
+    const status = await write;
+    res.status(status).json(status === 409 ? { error: 'The Config already contains a different imported recording.' }
+      : { window: input.data.window, events: input.data.events.length, cards: input.data.initial_items.length });
+  });
   router.get('/agents', async (req, res) => {
     const query = z.object({
       id: z.string().min(1).optional(),
@@ -405,7 +428,7 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
       for (const action of actions.data) applyKanbanAction(next, action, { items: [...items, next] });
       items.push(next);
       revision(next, 'user', 'Created');
-      await persistFrame(store, next, 'created');
+      await persistFrame(store, next, 'created', undefined, 'user');
       const presented = await presentFor(req, items);
       return detailed(presented.find(record => record.id === next.id)!, presented);
     });

@@ -23,6 +23,6 @@ export function KanbanStages({ budget, column, zh }: {
   if (column !== 'review') return progress
   const doneCount = budget.done_count ?? stages.filter(stage => stage.status === 'done').length
   return <details className="kanban-stage-fold" open={doneCount < stages.length}>
-    <summary>{zh ? '研发流程' : 'Stage progress'} · {doneCount}/{stages.length} · {budget.total_turns ?? 0}{zh ? '轮' : ' turns'}</summary>{progress}
+    <summary>{zh ? '研发流程' : 'Stage progress'} · {doneCount}/{stages.length}{budget.total_turns == null ? '' : ' · ' + budget.total_turns + (zh ? '轮' : ' turns')}</summary>{progress}
   </details>
 }

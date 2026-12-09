@@ -9,16 +9,48 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 
 // Replay applies source facts in event order. The host supplies its stage catalog and actor presentation.
 export function createReplayView(kbApi, {
-  stages: workflowStages = [], stageLabels = {}, refineSteps: refineFlow = [],
+  stages: workflowStages = [], stageLabels = {}, stageSteps = {}, refineSteps: refineFlow = [],
   columnLabels = {}, outcomeLabels = {}, stationIndex = {},
   columns: boardColumns = [], stations = [], kindLabels = {}, formatTitleText = esc, humanAvatarHtml = () => humanIconSvg(14),
   formatResourcePillLabel = r => String(r.label || r.resource_id || ''), formatResourcePillTitle = formatResourcePillLabel,
   substepsFor = () => null, formatRibbonTitle = String, highPriority,
   formatAgentName = agentShortName, humanFields = () => ({}),
-} = {}) {
+} = {}, Playback = KanbanReplayElement) {
   const stageOrder = workflowStages.map(([key]) => key);
   const firstStage = stageOrder[0] || '';
-  return class KanbanReplayView extends KanbanReplayElement {
+  return class KanbanReplayView extends Playback {
+    _renderReplayPulseWaveform(events) {
+      const bucketCount = 48;
+      const buckets = Array.from({length: bucketCount}, () => ({count: 0, priority: 0, tone: 'updated'}));
+      const {sinceMs, spanMs} = this._replayWindowBounds();
+      const onlyMs = Boolean(this.replay?.milestonesOnly);
+      const kindWeight = {
+        moved: [5, 'moved'], stage: [4, 'stage'], cr: [4, 'cr'],
+        doc: [3, 'doc'], resource: [3, 'resource'], review: [3, 'review'],
+        evidence: [2, 'evidence'], created: [2, 'created'], locked: [2, 'locked'],
+      };
+      for (let i = 0; i < events.length; i += 1) {
+        const ev = events[i];
+        if (onlyMs && !this._isReplayMilestone(ev)) continue;
+        const evMs = this._parseReplayMs(ev.ts);
+        const bIdx = evMs != null
+          ? Math.min(bucketCount - 1, Math.max(0, Math.floor(((evMs - sinceMs) / spanMs) * bucketCount)))
+          : Math.min(bucketCount - 1, Math.floor((i / Math.max(1, events.length)) * bucketCount));
+        const b = buckets[bIdx];
+        b.count += 1;
+        const [w, tone] = kindWeight[ev.kind] || [1, 'updated'];
+        if (w >= b.priority) {
+          b.priority = w;
+          b.tone = tone;
+        }
+      }
+      const maxCount = Math.max(1, ...buckets.map(b => b.count));
+      return `<div class="kb-wave-bars" aria-hidden="true">${buckets.map(b => {
+        if (!b.count) return `<span class="kb-wb is-empty"></span>`;
+        const h = Math.max(20, Math.round((b.count / maxCount) * 100));
+        return `<span class="kb-wb kb-ev-${esc(b.tone)}" style="height:${h}%"></span>`;
+      }).join('')}</div>`;
+    }
     async _copyWeeklyReportMd() {
       const rp = this.replay;
       const md = rp?.lastReportMd || '';
@@ -384,13 +416,17 @@ export function createReplayView(kbApi, {
           key,
           label,
           status,
-          turns: 0,
-          budget_turns: 0,
-          tokens: 0,
+          turns: null,
+          budget_turns: null,
+          tokens: null,
           progress: null,
           rewinds: stState.stageRewinds.get(key) || 0,
           exceeded: false,
           just_done: key === justDoneStage,
+          ...(stageSteps[key]?.length ? { substeps: stageSteps[key].map(step => ({
+            ...step, status: (stState.steps.get(key)?.get(step.key) || stState.refineSteps[step.key])?.status || 'pending',
+            note: (stState.steps.get(key)?.get(step.key) || stState.refineSteps[step.key])?.note || '',
+          })) } : {}),
         };
       });
       const doneCount = stages.filter(s => s.status === 'done').length;
@@ -411,12 +447,12 @@ export function createReplayView(kbApi, {
       return {
         stages,
         done_count: doneCount,
-        total_turns: 0,
-        total_tokens: 0,
+        total_turns: null,
+        total_tokens: null,
         current_stage: it.stage || '',
         current_label: it.stage ? (stageLabels[it.stage] || '') : '',
-        current_turns: 0,
-        budget_turns: 0,
+        current_turns: null,
+        budget_turns: null,
         current_progress: null,
         exceeded: false,
         refine_detail: hasAnyRefine ? {
@@ -491,6 +527,7 @@ export function createReplayView(kbApi, {
           columnEnteredKnown: known,
           rewinds: 0,
           refineSteps: {},
+          steps: new Map(),
         };
       };
 
@@ -682,8 +719,15 @@ export function createReplayView(kbApi, {
             stState.stageEnteredKnown = true;
           }
 
+          for (const change of ev.substeps || []) {
+            if (!stState.steps.has(change.stage)) stState.steps.set(change.stage, new Map());
+            stState.steps.get(change.stage).set(change.step, change);
+          }
           if (ev.refine_patch && typeof ev.refine_patch === 'object') {
-            for (const [rk, rv] of Object.entries(ev.refine_patch)) {
+            const changes = Array.isArray(ev.refine_patch)
+              ? ev.refine_patch.map(change => [change.step, change])
+              : Object.entries(ev.refine_patch);
+            for (const [rk, rv] of changes) {
               if (!rk) continue;
               if (rv && typeof rv === 'object') {
                 stState.refineSteps[rk] = {status: rv.status || 'done', note: rv.note || ''};
@@ -1086,12 +1130,77 @@ export function createReplayView(kbApi, {
       if (this.replay) this.replay.pulseStations = pulseStations;
     }
 
-    renderReplayDeck(snap, bumps = null) {
+    renderReplayStatus(snap, bumps, zh = true) {
       const rp = this.replay;
       const events = this._replayEvents();
       const stats = rp.data?.stats || {};
       const c = snap?.counters || {};
       const d = bumps?.deltas || {};
+      const curEv = this._currentReplayEvent();
+      const curEvActorHtml = (() => {
+        if (!curEv) return '';
+        if (curEv.actor_kind === 'human') {
+          return `<span class="kb-dt-actor is-human" title="${zh ? '人工操作' : 'Human activity'}">${humanIconSvg(13)}</span>`;
+        }
+        if (curEv.agent_id) {
+          const meta = rp.data?.agents?.[curEv.agent_id] || {};
+          const color = Number.isFinite(Number(meta.bee_color)) ? Number(meta.bee_color) : this._replayBeeColor(curEv.agent_id);
+          return `<span class="kb-dt-actor is-bee" title="Agent"><span class="kb-dt-bee-ico">${beeSvg(color, 'working')}</span></span>`;
+        }
+        return '';
+      })();
+      const tickerMsg = curEv
+        ? ((curEv.pop?.title && curEv.pop.title !== '更新进展') ? `${curEv.pop.title}${curEv.pop.detail ? ' · ' + curEv.pop.detail : ''}` : (curEv.summary || curEv.action || curEv.kind || ''))
+        : '';
+      const tickerHtml = curEv
+        ? (curEv.item_id
+          ? `<button type="button" class="kb-deck-ticker is-calm" data-replay-ticker-item="${esc(curEv.item_id)}" title="${zh ? '定位' : 'Locate'} ${esc(curEv.item_id)}">
+              ${curEvActorHtml}
+              <span class="kb-dt-id">${esc(curEv.item_id)}</span>
+              <span class="kb-dt-msg">${esc(tickerMsg)}</span>
+            </button>`
+          : `<span class="kb-deck-ticker is-calm is-static">
+              ${curEvActorHtml}
+              <span class="kb-dt-msg">${esc(tickerMsg)}</span>
+            </span>`)
+        : `<span class="kb-deck-hint">${events.length ? (zh ? '空格播放/暂停 · ←/→ 单步' : 'Space to play/pause · ←/→ to step') : ''}</span>`;
+
+      const quietStat = (key, label, curVal, totVal, {iconHtml = '', tone = 'stage'} = {}) => {
+        if (!curVal && !totVal) return '';
+        const delta = d[key] || 0;
+        const bumpCls = delta ? ` is-bump is-bump-${tone}` : '';
+        return `<span class="kb-rc-quiet${bumpCls}" data-stat-key="${esc(key)}">${iconHtml}${esc(label)} <strong class="kb-rc-num">${curVal}</strong>${totVal ? `<span class="kb-rs-tot">/${totVal}</span>` : ''}${delta ? `<em class="kb-bump-delta">+${delta}</em>` : ''}</span>`;
+      };
+      const activeBees = snap?.activeBeeCount || 0;
+      const beeDelta = d.bees || 0;
+      const humanStatHtml = (c.human || stats.human)
+        ? quietStat('human', (zh ? '人工' : 'Human'), c.human || 0, stats.human || 0, {
+            iconHtml: `<span class="kb-rc-human-ico">${humanIconSvg(14)}</span>`,
+            tone: 'human',
+          })
+        : '';
+
+      return `<div class="kb-deck-sub">
+          <div class="kb-deck-counters">
+            <span class="kb-rc-quiet kb-rc-bee-stat${beeDelta ? ' is-bump is-bump-honey' : ''}" title="${zh ? '当前时刻活跃 Agent' : 'Active agents'}">
+              <span class="kb-rc-bee-ico">${beeSvg(0, activeBees ? 'working' : 'resting')}</span>
+              Agent <strong class="kb-rc-num">${activeBees}</strong>${beeDelta ? `<em class="kb-bump-delta">+${beeDelta}</em>` : ''}
+            </span>
+            ${humanStatHtml}
+            ${quietStat('stage', (zh ? '阶段' : 'Stages'), c.stage || 0, stats.stage || 0, {tone: 'stage'})}
+            ${quietStat('doc', (zh ? '文档' : 'Docs'), c.doc || 0, stats.doc || 0, {tone: 'doc'})}
+            ${quietStat('cr', 'CR', c.cr || 0, stats.cr || 0, {tone: 'cr'})}
+            ${quietStat('to_review', (zh ? '送审' : 'Review'), c.to_review || 0, stats.to_review || 0, {iconHtml: `<span class="kb-rc-rev-ico">${humanIconSvg(14)}</span>`, tone: 'rev'})}
+            ${(c.resolved || stats.resolved) ? quietStat('resolved', (zh ? '产出' : 'Resolved'), c.resolved || 0, stats.resolved || 0, {iconHtml: `<span class="kb-rc-honey-ico">${honeyPotSvg(14)}</span>`, tone: 'honey'}) : ''}
+            ${(c.stopped || stats.stopped) ? quietStat('stopped', (zh ? '止损' : 'Stopped'), c.stopped || 0, stats.stopped || 0, {tone: 'stop'}) : ''}
+          </div>
+          ${tickerHtml}
+        </div>`;
+    }
+
+    renderReplayDeck(snap, bumps = null) {
+      const rp = this.replay;
+      const events = this._replayEvents();
       const {sinceMs, spanMs} = this._replayWindowBounds();
       const clockMs = rp.clockMs ?? sinceMs;
       const pct = Math.max(0, Math.min(100, ((clockMs - sinceMs) / spanMs) * 100));
@@ -1126,41 +1235,6 @@ export function createReplayView(kbApi, {
         `<button type="button" class="kb-rp-segbtn ${rp.timeMode === k ? 'active' : ''}" data-replay-time-mode="${k}" title="${k === 'clock' ? '按真实时间连续推进并自动快进空窗' : '按里程碑逐事件步进'}">${label}</button>`
       ).join('');
 
-      const curEv = this._currentReplayEvent();
-      const curEvActorHtml = (() => {
-        if (!curEv) return '';
-        if (curEv.actor_kind === 'human') {
-          return `<span class="kb-dt-actor is-human" title="人工操作">${humanIconSvg(13)}</span>`;
-        }
-        if (curEv.agent_id) {
-          const meta = rp.data?.agents?.[curEv.agent_id] || {};
-          const color = Number.isFinite(Number(meta.bee_color)) ? Number(meta.bee_color) : this._replayBeeColor(curEv.agent_id);
-          return `<span class="kb-dt-actor is-bee" title="Agent 操作"><span class="kb-dt-bee-ico">${beeSvg(color, 'working')}</span></span>`;
-        }
-        return '';
-      })();
-      const tickerMsg = curEv
-        ? ((curEv.pop?.title && curEv.pop.title !== '更新进展') ? `${curEv.pop.title}${curEv.pop.detail ? ' · ' + curEv.pop.detail : ''}` : (curEv.summary || ''))
-        : '';
-      const tickerHtml = curEv
-        ? (curEv.item_id
-          ? `<button type="button" class="kb-deck-ticker is-calm" data-replay-ticker-item="${esc(curEv.item_id)}" title="定位 ${esc(curEv.item_id)}">
-              ${curEvActorHtml}
-              <span class="kb-dt-id">${esc(curEv.item_id)}</span>
-              <span class="kb-dt-msg">${esc(tickerMsg)}</span>
-            </button>`
-          : `<span class="kb-deck-ticker is-calm is-static">
-              ${curEvActorHtml}
-              <span class="kb-dt-msg">${esc(tickerMsg)}</span>
-            </span>`)
-        : `<span class="kb-deck-hint">${events.length ? '空格播放/暂停 · ←/→ 单步里程碑' : '该时间窗暂无变化，可切 3 天 / 7 天'}</span>`;
-
-      const quietStat = (key, label, curVal, totVal, {iconHtml = '', tone = 'stage'} = {}) => {
-        if (!curVal && !totVal) return '';
-        const delta = d[key] || 0;
-        const bumpCls = delta ? ` is-bump is-bump-${tone}` : '';
-        return `<span class="kb-rc-quiet${bumpCls}" data-stat-key="${esc(key)}">${iconHtml}${esc(label)} <strong class="kb-rc-num">${curVal}</strong>${totVal ? `<span class="kb-rs-tot">/${totVal}</span>` : ''}${delta ? `<em class="kb-bump-delta">+${delta}</em>` : ''}</span>`;
-      };
       const visIndices = this._replayVisibleIndices();
       const visTotal = visIndices.length;
       const visPos = rp.milestonesOnly ? visIndices.filter(idx => idx < rp.frame).length : rp.frame;
@@ -1168,15 +1242,6 @@ export function createReplayView(kbApi, {
       const stepTitle = rp.milestonesOnly
         ? `关键节点 ${visPos}/${visTotal}（全部事件 ${rp.frame}/${events.length}）`
         : `全部 ${events.length} 条事件`;
-      const activeBees = snap?.activeBeeCount || 0;
-      const beeDelta = d.bees || 0;
-      const humanStatHtml = (c.human || stats.human)
-        ? quietStat('human', '人工', c.human || 0, stats.human || 0, {
-            iconHtml: `<span class="kb-rc-human-ico">${humanIconSvg(14)}</span>`,
-            tone: 'human',
-          })
-        : '';
-
       return `<section class="kb-rp-deck ${rp.loading ? 'is-loading' : ''}" aria-label="回放控制台与真实时间轴">
         <div class="kb-deck-main">
           <div class="kb-deck-transport">
@@ -1197,22 +1262,7 @@ export function createReplayView(kbApi, {
               : `<span class="kb-replay-step" title="${esc(stepTitle)}">${stepLabel}</span>`}
           </div>
         </div>
-        <div class="kb-deck-sub">
-          <div class="kb-deck-counters">
-            <span class="kb-rc-quiet kb-rc-bee-stat${beeDelta ? ' is-bump is-bump-honey' : ''}" title="当前时刻活跃 Agent">
-              <span class="kb-rc-bee-ico">${beeSvg(0, activeBees ? 'working' : 'resting')}</span>
-              Agent <strong class="kb-rc-num">${activeBees}</strong>${beeDelta ? `<em class="kb-bump-delta">+${beeDelta}</em>` : ''}
-            </span>
-            ${humanStatHtml}
-            ${quietStat('stage', '阶段', c.stage || 0, stats.stage || 0, {tone: 'stage'})}
-            ${quietStat('doc', '文档', c.doc || 0, stats.doc || 0, {tone: 'doc'})}
-            ${quietStat('cr', 'CR', c.cr || 0, stats.cr || 0, {tone: 'cr'})}
-            ${quietStat('to_review', '送审', c.to_review || 0, stats.to_review || 0, {iconHtml: `<span class="kb-rc-rev-ico">${humanIconSvg(14)}</span>`, tone: 'rev'})}
-            ${(c.resolved || stats.resolved) ? quietStat('resolved', '产出', c.resolved || 0, stats.resolved || 0, {iconHtml: `<span class="kb-rc-honey-ico">${honeyPotSvg(14)}</span>`, tone: 'honey'}) : ''}
-            ${(c.stopped || stats.stopped) ? quietStat('stopped', '止损', c.stopped || 0, stats.stopped || 0, {tone: 'stop'}) : ''}
-          </div>
-          ${tickerHtml}
-        </div>
+        ${this.renderReplayStatus(snap, bumps)}
       </section>`;
     }
   };
