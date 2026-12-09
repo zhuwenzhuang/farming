@@ -5,6 +5,7 @@ import { expect, openFarming, test } from './fixtures'
 interface SettingsResponse {
   settings?: {
     agentHomes?: Record<string, Array<{ id: string; path: string }>>
+    agentHomeDiscoveryExcludedPaths?: Record<string, string[]>
   }
 }
 
@@ -81,16 +82,25 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
   expect(currentSettingsResponse.ok()).toBeTruthy()
   const currentSettings = (await currentSettingsResponse.json()) as SettingsResponse
   const originalAgentHomes = currentSettings.settings?.agentHomes ?? {}
-  const originalCodexHomes = Array.isArray(originalAgentHomes.codex) ? originalAgentHomes.codex : []
+  const originalExcludedPaths = currentSettings.settings?.agentHomeDiscoveryExcludedPaths ?? {}
+  const fixtureHomes = Object.fromEntries(Object.keys(originalAgentHomes).map(provider => {
+    const emptyHome = path.join(workspaceRoot, 'search-provider-homes', provider)
+    fs.mkdirSync(emptyHome, { recursive: true })
+    return [provider, [{ id: 'default', path: emptyHome }]]
+  }))
+  const excludedPaths = Object.fromEntries(Object.entries(originalAgentHomes).map(([provider, homes]) => [
+    provider, [...new Set([...(originalExcludedPaths[provider] ?? []), ...homes.map(home => home.path)])],
+  ]))
   const tempHomeId = `fts5-e2e-${Date.now()}`
 
   try {
     const updateSettings = await page.request.post('/farming/api/settings', {
       data: {
         agentHomes: {
-          ...originalAgentHomes,
-          codex: [...originalCodexHomes, { id: tempHomeId, path: isolatedCodexHome }],
+          ...fixtureHomes,
+          codex: [...(fixtureHomes.codex ?? []), { id: tempHomeId, path: isolatedCodexHome }],
         },
+        agentHomeDiscoveryExcludedPaths: excludedPaths,
       },
     })
     expect(updateSettings.ok(), await updateSettings.text()).toBeTruthy()
@@ -173,7 +183,7 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
     await expect(historyCards.nth(1).getByTestId('code-history-session-snippet')).toContainText('storage')
   } finally {
     await page.request.post('/farming/api/settings', {
-      data: { agentHomes: originalAgentHomes },
+      data: { agentHomes: originalAgentHomes, agentHomeDiscoveryExcludedPaths: originalExcludedPaths },
     }).catch(() => {})
     await page.request.get('/farming/api/agent-sessions?force=1').catch(() => {})
   }
