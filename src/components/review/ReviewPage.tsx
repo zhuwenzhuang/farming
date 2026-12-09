@@ -3667,6 +3667,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             </div>
           ) : null}
           {displayFiles.map((file, fileIndex) => {
+            const fileDiffMode = file.kind === 'added' && fitDiffToScreen ? 'unified' : effectiveDiffMode
             const isFirstUnmodified = fileSections.showUnmodifiedSeparator && fileIndex === fileSections.modifiedFiles.length
             const previousRowPath = fileIndex > 0 && !isFirstUnmodified ? displayFiles[fileIndex - 1]?.path : undefined
             const rowModel = reviewFileRowModel(reviewState, file, { mutationPending: reviewMutationPending })
@@ -3883,7 +3884,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                     <button type="button" className="review-file-expand" aria-label={rowModel.expanded ? 'Collapse file diff' : 'Expand file diff'} onClick={event => toggleExpanded(file.path, event.currentTarget)}>{rowModel.expanded ? <ChevronDownGlyph /> : <ChevronRightGlyph />}</button>
                   </header>
                   {rowModel.expanded ? (
-                    <section className={`review-inline-diff ${effectiveDiffMode} ${fitDiffToScreen ? 'fit-to-screen' : ''}`} aria-label={`Diff for ${file.path}`}>
+                    <section className={`review-inline-diff ${fileDiffMode} ${fitDiffToScreen ? 'fit-to-screen' : ''}`} aria-label={`Diff for ${file.path}`}>
                       {offHunkActiveThreads.length ? <div className="review-offhunk-comments">
                         <span className="review-offhunk-label">{t.outsideHunks(offHunkActiveThreads.length)}</span>
                         {offHunkActiveThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
@@ -3964,7 +3965,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                             }}
                             onCopy={event => {
                               if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
-                              const text = selectedDiffText(event.currentTarget, effectiveDiffMode)
+                              const text = selectedDiffText(event.currentTarget, fileDiffMode)
                               if (text === null) return
                               event.clipboardData.setData('text/plain', text)
                               event.preventDefault()
@@ -3988,7 +3989,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                             }}
                             onMouseUp={event => syncSelectionOverlay(event.currentTarget)}
                           >
-                            <DiffRows annotations={showInlineNotes ? effectiveNotesByFile[file.path] : undefined} contextKeyPrefix={`${reviewId}:${patchset}`} contextGapExpansions={contextGapExpansions} file={file} mode={effectiveDiffMode} preferences={diffPreferences} renderAttachment={renderLineAttachment} onExpandContext={(gap, direction, range) => expandFileContext(file, gap, direction, range)} onExpandSkippedContext={(_gapKey, _hunkIndex, context) => expandRemoteContext(file.path, context)} />
+                            <DiffRows annotations={showInlineNotes ? effectiveNotesByFile[file.path] : undefined} contextKeyPrefix={`${reviewId}:${patchset}`} contextGapExpansions={contextGapExpansions} file={file} mode={fileDiffMode} preferences={diffPreferences} renderAttachment={renderLineAttachment} onExpandContext={(gap, direction, range) => expandFileContext(file, gap, direction, range)} onExpandSkippedContext={(_gapKey, _hunkIndex, context) => expandRemoteContext(file.path, context)} />
                           </div>
                           {selectedCommentTarget?.filePath === file.path ? (
                             <button

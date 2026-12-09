@@ -1,6 +1,22 @@
 import { expect, test } from '@playwright/test'
 import { selectCodeOption } from './code-select'
 
+test('added files use the full width in a wrapping side-by-side diff', async ({ page }) => {
+  await page.goto('/farming/review?fixture=1')
+  await page.getByRole('button', { name: 'Side-by-side diff' }).click()
+  const added = page.locator('[data-file-path="devclis/README.md"]')
+  await added.getByRole('button', { name: 'Expand file diff' }).click()
+  const diff = added.locator('.review-inline-diff')
+  await expect(diff).toHaveClass(/unified.*fit-to-screen/)
+  const code = diff.locator('code[data-review-side="right"]').first()
+  expect((await code.boundingBox())!.width).toBeGreaterThan((await diff.boundingBox())!.width * 0.9)
+  await expect(page.locator('[data-file-path="clis/diagnose.py"] .review-inline-diff')).toHaveClass(/split/)
+  await page.getByRole('button', { name: 'Diff preferences', exact: true }).click()
+  await page.getByLabel('Fit to screen', { exact: true }).uncheck()
+  await page.getByRole('button', { name: 'SAVE', exact: true }).click()
+  await expect(diff).toHaveClass(/split/)
+})
+
 test('collapsing a sticky file keeps its header in the nested scroll viewport', async ({ page }) => {
   await page.goto('/farming/review?fixture=1')
   const review = page.getByTestId('review-page')
