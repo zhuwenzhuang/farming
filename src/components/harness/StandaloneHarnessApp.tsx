@@ -5,7 +5,8 @@ import { harnessOverviewResponseSchema, harnessProposalSchema, type HarnessOverv
 import { sessionArchiveDetailResponse } from '../../../shared/session-archive'
 import { KanbanWriteError, type KanbanDataAdapter } from '@/lib/kanban/adapter'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
-import { KanbanHarnessDistillation, KanbanHarnessEvals } from '../kanban/KanbanHarnessEvolution'
+import { HarnessTracesView, KanbanHarnessDistillation, KanbanHarnessEvals } from '../kanban/KanbanHarnessEvolution'
+import '../../styles/harness-workbench.css'
 
 const scenarioEntrySchema = z.object({
   id: z.string(),
@@ -28,7 +29,7 @@ const scenariosResponseSchema = z.object({
 })
 
 export type StandaloneHarnessScenario = z.output<typeof scenarioEntrySchema>
-type HarnessTab = 'guides' | 'distillation' | 'evals'
+type HarnessStageTab = 'traces' | 'proposals' | 'evals' | 'guides'
 type HarnessTheme = 'light' | 'dark' | 'paper'
 
 export interface StandaloneHarnessAppProps {
@@ -36,6 +37,7 @@ export interface StandaloneHarnessAppProps {
   zh?: boolean
   initialScenario?: string
   appTitle?: string
+  homeHref?: string
 }
 
 function createStandaloneHarnessAdapter(apiBase: string, scenario: string): KanbanDataAdapter {
@@ -132,13 +134,14 @@ export function StandaloneHarnessApp({
   apiBase = '',
   zh = true,
   initialScenario = '',
-  appTitle = 'Harness Evolution',
+  appTitle = 'Ada Harness',
+  homeHref = '/',
 }: StandaloneHarnessAppProps) {
   const [scenarios, setScenarios] = useState<StandaloneHarnessScenario[]>([])
   const [viewerName, setViewerName] = useState('')
   const [scenario, setScenario] = useState(initialScenario)
   const [scenarioError, setScenarioError] = useState('')
-  const [tab, setTab] = useState<HarnessTab>('distillation')
+  const [tab, setTab] = useState<HarnessStageTab>('proposals')
   const [theme, setTheme] = useState<HarnessTheme>(() => {
     try {
       const saved = window.localStorage.getItem('ada-harness-theme')
@@ -154,8 +157,11 @@ export function StandaloneHarnessApp({
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [focusedEvalRunId, setFocusedEvalRunId] = useState('')
+  const [focusedTraceId, setFocusedTraceId] = useState('')
+  const [focusedProposalId, setFocusedProposalId] = useState('')
   const [retry, setRetry] = useState(0)
   const [showCliHelp, setShowCliHelp] = useState(false)
+  const [copiedCli, setCopiedCli] = useState(false)
   const pending = useRef(false)
 
   useEffect(() => {
@@ -242,6 +248,18 @@ export function StandaloneHarnessApp({
 
   const selectedGuide = guides?.find(g => g.slug === selectedSlug) || guides?.[0]
 
+  const cliSnippet = `farming session archive push --file <transcript.jsonl> \\
+  --provider agy --scenario ${activeScenario} --visibility private \\
+  --to ${window.location.origin} --token "$ODPS_ADA_TOKEN"`
+
+  async function copyCliSnippet() {
+    try {
+      await navigator.clipboard.writeText(cliSnippet)
+      setCopiedCli(true)
+      window.setTimeout(() => setCopiedCli(false), 1800)
+    } catch { /* ignore */ }
+  }
+
   async function saveGuide(fields?: FormData) {
     if (!selectedGuide || !adapter.saveGuide || pending.current) return
     pending.current = true
@@ -271,209 +289,285 @@ export function StandaloneHarnessApp({
     }
   }
 
+  const stages: Array<{ id: HarnessStageTab; step: string; label: string; count?: number }> = [
+    { id: 'traces', step: '1', label: zh ? '会话轨迹' : 'Traces', count: overview?.archiveStats.total ?? activeScenarioMeta?.counts.traces },
+    { id: 'proposals', step: '2', label: zh ? '提炼提案' : 'Proposals', count: overview?.proposals.length ?? activeScenarioMeta?.counts.proposals },
+    { id: 'evals', step: '3', label: zh ? '沙箱验证' : 'Sandbox Evals', count: overview?.evalRuns.length ?? activeScenarioMeta?.counts.evalRuns },
+    { id: 'guides', step: '4', label: zh ? '现行规范' : 'Active Harness', count: guides?.length ?? activeScenarioMeta?.counts.guides },
+  ]
+
   return (
-    <div className="kb-standalone-shell farming-theme-host kanban-surface" data-appearance={theme} data-testid="standalone-harness-app">
-      <header className="kb-standalone-header">
-        <div className="kb-standalone-brand">
-          <div className="kb-standalone-title-row">
-            <h1>{appTitle}</h1>
+    <div className="hw-shell farming-theme-host kanban-surface" data-appearance={theme} data-testid="standalone-harness-app">
+      <header className="hw-topbar">
+        <div className="hw-topbar-inner">
+          <div className="hw-brand-group">
+            <a className="hw-home-link" href={homeHref} title={zh ? '返回 Ada 工作台' : 'Back to Ada'}>
+              <span className="hw-monogram" aria-hidden="true">A</span>
+              <h1 className="hw-brand-title">{appTitle}</h1>
+            </a>
+            <span className="hw-divider-v" aria-hidden="true" />
+            <nav className="hw-seg" aria-label={zh ? '场景切换' : 'Scenarios'}>
+              {scenarios.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`scenario-tab-${item.id}`}
+                  aria-pressed={activeScenario === item.id}
+                  className={`hw-seg-btn ${activeScenario === item.id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setScenario(item.id)
+                    setFocusedProposalId('')
+                    setFocusedTraceId('')
+                    setFocusedEvalRunId('')
+                    const url = new URL(window.location.href)
+                    url.searchParams.set('scenario', item.id)
+                    window.history.replaceState(null, '', url.toString())
+                  }}
+                >
+                  <span>{item.label}</span>
+                  {(item.counts.traces > 0 || item.counts.proposals > 0) && (
+                    <span className="hw-seg-count" aria-hidden="true">
+                      {item.counts.traces}/{item.counts.proposals}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          <div className="hw-controls-group">
+            <button
+              type="button"
+              className={`hw-btn sm ${showCliHelp ? 'is-active' : ''}`}
+              onClick={() => setShowCliHelp(v => !v)}
+            >
+              {zh ? '上传 Trace CLI' : 'Upload CLI'}
+            </button>
+            <div className="hw-seg" role="group" aria-label={zh ? '主题切换' : 'Theme'}>
+              {(['paper', 'light', 'dark'] as const).map(item => (
+                <button
+                  key={item}
+                  type="button"
+                  aria-pressed={theme === item}
+                  className={`hw-seg-btn ${theme === item ? 'is-active' : ''}`}
+                  onClick={() => setTheme(item)}
+                >
+                  {item === 'paper' ? 'Paper' : item === 'light' ? 'Light' : 'Dark'}
+                </button>
+              ))}
+            </div>
             {viewerName && (
-              <span className="kb-badge kb-prio-low" data-testid="harness-viewer-badge">
-                {zh ? `当前身份 · ${viewerName}` : `Viewer · ${viewerName}`}
+              <span className="hw-viewer-pill" data-testid="harness-viewer-badge">
+                <span aria-hidden="true">●</span>
+                <span>{viewerName}</span>
               </span>
             )}
-          </div>
-          {activeScenarioMeta?.description && (
-            <p className="kb-contribution-meta">{activeScenarioMeta.description}</p>
-          )}
-        </div>
-        <div className="kb-standalone-controls">
-          <button
-            type="button"
-            className={showCliHelp ? 'kb-btn sm is-active' : 'kb-btn sm'}
-            onClick={() => setShowCliHelp(v => !v)}
-          >
-            {zh ? '上传 Trace CLI' : 'Upload CLI'}
-          </button>
-          <div className="kb-standalone-themes" role="group" aria-label={zh ? '主题切换' : 'Theme'}>
-            {(['paper', 'light', 'dark'] as const).map(item => (
-              <button
-                key={item}
-                type="button"
-                className={theme === item ? 'kb-btn sm is-active' : 'kb-btn sm'}
-                onClick={() => setTheme(item)}
-              >
-                {item === 'paper' ? 'Paper' : item === 'light' ? 'Light' : 'Dark'}
-              </button>
-            ))}
           </div>
         </div>
       </header>
 
-      <nav className="kb-standalone-scenarios" aria-label={zh ? '场景切换' : 'Scenarios'}>
-        {scenarios.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            data-testid={`scenario-tab-${item.id}`}
-            className={activeScenario === item.id ? 'kb-btn sm is-active' : 'kb-btn sm'}
-            onClick={() => {
-              setScenario(item.id)
-              const url = new URL(window.location.href)
-              url.searchParams.set('scenario', item.id)
-              window.history.replaceState(null, '', url.toString())
-            }}
-          >
-            <span>{item.label}</span>
-            <span className="kb-standalone-count" aria-hidden="true">
-              {item.counts.traces}T · {item.counts.proposals}P
-            </span>
-          </button>
-        ))}
-      </nav>
+      <div className="hw-container">
+        <div className="hw-subbar">
+          <div className="hw-pipeline" role="tablist" aria-label={zh ? 'Harness 闭环阶段' : 'Harness loop stages'}>
+            {stages.map((st, idx) => (
+              <span key={st.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === st.id}
+                  className="hw-stage-btn"
+                  disabled={editing || busy}
+                  onClick={() => setTab(st.id)}
+                >
+                  <span className="hw-stage-num" aria-hidden="true">{st.step}</span>
+                  <span>{st.label}</span>
+                  {st.count !== undefined && <span className="hw-stage-count">{st.count}</span>}
+                </button>
+                {idx < stages.length - 1 && <span className="hw-stage-arrow" aria-hidden="true">→</span>}
+              </span>
+            ))}
+          </div>
 
-      {scenarioError && <p role="alert">{scenarioError}</p>}
+          {activeScenarioMeta?.description && (
+            <p className="hw-scenario-desc">{activeScenarioMeta.description}</p>
+          )}
+        </div>
 
-      {showCliHelp && (
-        <section className="kb-harness-panel kb-standalone-cli-box">
-          <p className="kb-contribution-meta">
-            {zh
-              ? '私密上传本机 Session Trace（仅本人可见，SHA-256 增量去重，不覆盖原始文件）：'
-              : 'Upload a local session trace privately (visible only to your account, SHA-256 deduplicated):'}
-          </p>
-          <pre className="kb-standalone-code">{`farming session archive push --file <transcript.jsonl> \\
-  --provider agy --scenario ${activeScenario} --visibility private \\
-  --to ${window.location.origin} --token "$ODPS_ADA_TOKEN"`}</pre>
-        </section>
-      )}
+        {scenarioError && <p role="alert" className="hw-alert">{scenarioError}</p>}
 
-      <div className="kb-harness-tabs" role="tablist" aria-label={zh ? 'Harness 视图' : 'Harness views'}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'distillation'}
-          className={tab === 'distillation' ? 'kb-btn sm is-active' : 'kb-btn sm'}
-          disabled={editing || busy}
-          onClick={() => setTab('distillation')}
-        >
-          {zh ? 'Trace 与提炼' : 'Traces & Distillation'}{overview ? ` (${overview.archiveStats.total} / ${overview.proposals.length})` : ''}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'guides'}
-          className={tab === 'guides' ? 'kb-btn sm is-active' : 'kb-btn sm'}
-          disabled={editing || busy}
-          onClick={() => setTab('guides')}
-        >
-          {zh ? '规范章节' : 'Guides'}{guides ? ` (${guides.length})` : ''}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'evals'}
-          className={tab === 'evals' ? 'kb-btn sm is-active' : 'kb-btn sm'}
-          disabled={editing || busy}
-          onClick={() => setTab('evals')}
-        >
-          {zh ? '沙箱验证' : 'Sandbox evals'}{overview ? ` (${overview.evalRuns.length})` : ''}
-        </button>
-      </div>
-
-      <main className="kb-standalone-main">
-        {tab === 'distillation' && (
-          overview
-            ? <KanbanHarnessDistillation
-              overview={overview}
-              adapter={adapter}
-              zh={zh}
-              busy={busy}
-              onMutated={() => setRetry(v => v + 1)}
-              onOpenEvalRun={(runId) => { setFocusedEvalRunId(runId); setTab('evals') }}
-            />
-            : overviewError
-              ? <p role="alert">{overviewError}</p>
-              : <p role="status">{zh ? '正在读取 Trace 与提炼记录…' : 'Loading distillation overview…'}</p>
+        {showCliHelp && (
+          <section className="hw-cli-panel">
+            <div className="hw-cli-head">
+              <span className="hw-meta-row">
+                {zh
+                  ? `私密上传本机 Session 到「${activeScenarioMeta?.label || activeScenario}」（仅本人可见，SHA-256 增量去重）`
+                  : `Upload a local session privately to "${activeScenarioMeta?.label || activeScenario}" (owner-only, SHA-256 deduplicated)`}
+              </span>
+              <button type="button" className="hw-btn sm" onClick={() => void copyCliSnippet()}>
+                {copiedCli ? (zh ? '已复制 ✓' : 'Copied ✓') : (zh ? '复制命令' : 'Copy')}
+              </button>
+            </div>
+            <pre className="hw-cli-code">{cliSnippet}</pre>
+          </section>
         )}
 
-        {tab === 'guides' && (
-          <>
-            {guideError && <p role="alert">{guideError}</p>}
-            {!guides && !guideError && <p role="status">{zh ? '正在读取规范章节…' : 'Loading guides…'}</p>}
-            {guides && guides.length === 0 && <p>{zh ? '当前场景暂无规范章节。' : 'No guides in this scenario.'}</p>}
-            {selectedGuide && (
-              <div className="kanban-guide-layout">
-                <nav aria-label={zh ? '规范目录' : 'Guide chapters'}>
-                  {guides?.map(guide => (
-                    <button
-                      key={guide.slug}
-                      type="button"
-                      className="kb-agent-row kb-harness-list-item"
-                      aria-current={selectedGuide.slug === guide.slug ? 'page' : undefined}
-                      disabled={editing || busy}
-                      onClick={() => { setSelectedSlug(guide.slug); setGuideError('') }}
-                    >
-                      <span className="kb-harness-item-title">{guide.title}</span>
-                      <span className="kb-harness-item-meta" aria-hidden="true">
-                        <span className="kb-badge kb-prio-low">{guide.scope === 'general' ? (zh ? '通用' : 'General') : 'Kanban'}</span>
-                        {guide.has_overlay && <span className="kb-badge kb-stage-pill st-verify">rev {guide.rev_no}</span>}
-                      </span>
-                    </button>
-                  ))}
-                </nav>
-                <div className="kanban-guide-content">
-                  <h3>{selectedGuide.title}</h3>
-                  <p className="kb-contribution-meta">
-                    {selectedGuide.owner} · {selectedGuide.scope === 'general' ? (zh ? '通用执行' : 'General') : 'Kanban'} · rev {selectedGuide.rev_no} · {selectedGuide.has_overlay ? (zh ? '个人覆盖' : 'Overlay') : (zh ? '基线来源' : 'Source')} · {selectedGuide.updated_by}
-                  </p>
-                  {selectedGuide.change_note && (
-                    <p className="kb-contribution-meta">{zh ? '最近变更说明' : 'Change note'}: {selectedGuide.change_note}</p>
-                  )}
-                  {editing ? (
-                    <form className="kanban-form" onSubmit={(e) => { e.preventDefault(); void saveGuide(new FormData(e.currentTarget)) }}>
-                      <fieldset className="kanban-form" disabled={busy}>
-                        <label className="kb-field">{zh ? '标题' : 'Title'}<input className="kb-input" name="title" required defaultValue={selectedGuide.title} /></label>
-                        <label className="kb-field">{zh ? '摘要' : 'Summary'}<input className="kb-input" name="summary" defaultValue={selectedGuide.summary} /></label>
-                        <label className="kb-field">{zh ? '个人补充规则（Markdown）' : 'Personal overlay (Markdown)'}<textarea className="kb-textarea tall" name="body_md" defaultValue={selectedGuide.personal_md} /></label>
-                        <label className="kb-field">{zh ? '变更说明' : 'Change note'}<input className="kb-input" name="change_note" /></label>
-                        <div className="kanban-action-row">
-                          <button className="kb-btn primary" type="submit">{zh ? '保存覆盖' : 'Save overlay'}</button>
-                          <button className="kb-btn" type="button" onClick={() => setEditing(false)}>{zh ? '取消' : 'Cancel'}</button>
+        <main>
+          {tab === 'traces' && (
+            overview
+              ? <HarnessTracesView
+                overview={overview}
+                adapter={adapter}
+                zh={zh}
+                initialTraceId={focusedTraceId}
+                onOpenProposal={(pid) => { setFocusedProposalId(pid); setTab('proposals') }}
+              />
+              : overviewError
+                ? <p role="alert" className="hw-alert">{overviewError}</p>
+                : <p role="status" className="hw-meta-row">{zh ? '正在加载归档轨迹…' : 'Loading traces…'}</p>
+          )}
+
+          {tab === 'proposals' && (
+            overview
+              ? <KanbanHarnessDistillation
+                overview={overview}
+                adapter={adapter}
+                zh={zh}
+                busy={busy}
+                standalone
+                initialProposalId={focusedProposalId}
+                onMutated={() => setRetry(v => v + 1)}
+                onOpenEvalRun={(runId) => { setFocusedEvalRunId(runId); setTab('evals') }}
+                onOpenTrace={(traceId) => { setFocusedTraceId(traceId); setTab('traces') }}
+              />
+              : overviewError
+                ? <p role="alert" className="hw-alert">{overviewError}</p>
+                : <p role="status" className="hw-meta-row">{zh ? '正在加载提炼提案…' : 'Loading proposals…'}</p>
+          )}
+
+          {tab === 'evals' && (
+            overview
+              ? <KanbanHarnessEvals
+                overview={overview}
+                zh={zh}
+                initialRunId={focusedEvalRunId}
+                onOpenProposal={(pid) => { setFocusedProposalId(pid); setTab('proposals') }}
+              />
+              : overviewError
+                ? <p role="alert" className="hw-alert">{overviewError}</p>
+                : <p role="status" className="hw-meta-row">{zh ? '正在加载沙箱验证记录…' : 'Loading sandbox evaluations…'}</p>
+          )}
+
+          {tab === 'guides' && (
+            <>
+              {guideError && <p role="alert" className="hw-alert">{guideError}</p>}
+              {!guides && !guideError && <p role="status" className="hw-meta-row">{zh ? '正在读取规范章节…' : 'Loading guides…'}</p>}
+              {guides && guides.length === 0 && (
+                <div className="hw-empty">
+                  <p>{zh ? '当前场景暂无规范章节。' : 'No guides in this scenario.'}</p>
+                </div>
+              )}
+              {selectedGuide && (
+                <div className="hw-split">
+                  <nav className="hw-rail" aria-label={zh ? '规范目录' : 'Guide chapters'}>
+                    <div className="hw-rail-header">
+                      <span>{zh ? `规范章节 (${guides?.length || 0})` : `Chapters (${guides?.length || 0})`}</span>
+                    </div>
+                    {guides?.map(guide => (
+                      <button
+                        key={guide.slug}
+                        type="button"
+                        className="hw-list-item"
+                        aria-current={selectedGuide.slug === guide.slug ? 'page' : undefined}
+                        disabled={editing || busy}
+                        onClick={() => { setSelectedSlug(guide.slug); setGuideError('') }}
+                      >
+                        <span className="hw-item-title">{guide.title}</span>
+                        <div className="hw-meta-row">
+                          <code className="hw-code-inline">{guide.slug}</code>
+                          <span className="hw-pill neutral">{guide.scope === 'general' ? (zh ? '通用' : 'General') : 'Kanban'}</span>
+                          {guide.has_overlay && <span className="hw-pill accent">rev {guide.rev_no}</span>}
                         </div>
-                      </fieldset>
-                    </form>
-                  ) : (
-                    <>
-                      <div className="code-agent-transcript-assistant code-markdown-preview">
-                        <MarkdownSurface>{selectedGuide.body_md}</MarkdownSurface>
-                      </div>
-                      <div className="kanban-action-row">
-                        <button className="kb-btn" disabled={busy} onClick={() => setEditing(true)}>
-                          {zh ? '编辑个人覆盖' : 'Edit overlay'}
-                        </button>
-                        {selectedGuide.has_overlay && (
-                          <button className="kb-btn" disabled={busy} onClick={() => void saveGuide()}>
-                            {zh ? '恢复基线版本' : 'Reset to source'}
-                          </button>
+                      </button>
+                    ))}
+                  </nav>
+
+                  <div className="hw-detail">
+                    <section className="hw-card">
+                      <div className="hw-card-head">
+                        <div>
+                          <h2 className="hw-hero-title">{selectedGuide.title}</h2>
+                          <div className="hw-meta-row" style={{ marginTop: 6 }}>
+                            <code className="hw-code-inline">{selectedGuide.slug}</code>
+                            <span className="hw-pill neutral">{selectedGuide.scope === 'general' ? (zh ? '通用执行' : 'General') : 'Kanban'}</span>
+                            <span className={`hw-pill ${selectedGuide.has_overlay ? 'accent' : 'neutral'}`}>
+                              {selectedGuide.has_overlay ? (zh ? `个人覆盖 rev ${selectedGuide.rev_no}` : `Overlay rev ${selectedGuide.rev_no}`) : (zh ? `基线 rev ${selectedGuide.rev_no}` : `Source rev ${selectedGuide.rev_no}`)}
+                            </span>
+                            <span>{selectedGuide.updated_by}</span>
+                          </div>
+                        </div>
+                        {!editing && (
+                          <div className="hw-controls-group">
+                            <button type="button" className="hw-btn sm" disabled={busy} onClick={() => setEditing(true)}>
+                              {zh ? '编辑个人覆盖' : 'Edit overlay'}
+                            </button>
+                            {selectedGuide.has_overlay && (
+                              <button type="button" className="hw-btn sm danger-subtle" disabled={busy} onClick={() => void saveGuide()}>
+                                {zh ? '恢复基线' : 'Reset'}
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
-                      <p className="kb-contribution-meta">{zh ? '维护来源' : 'Source'}: {selectedGuide.source_path}</p>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-          </>
-        )}
 
-        {tab === 'evals' && (
-          overview
-            ? <KanbanHarnessEvals overview={overview} zh={zh} initialRunId={focusedEvalRunId} />
-            : overviewError
-              ? <p role="alert">{overviewError}</p>
-              : <p role="status">{zh ? '正在读取沙箱验证记录…' : 'Loading sandbox evaluations…'}</p>
-        )}
-      </main>
+                      {selectedGuide.change_note && (
+                        <div className="hw-callout">
+                          <span className="hw-callout-label">{zh ? '最近变更说明' : 'Latest change note'}</span>
+                          <p>{selectedGuide.change_note}</p>
+                        </div>
+                      )}
+
+                      {editing ? (
+                        <form className="hw-detail" onSubmit={(e) => { e.preventDefault(); void saveGuide(new FormData(e.currentTarget)) }}>
+                          <label className="hw-field">
+                            {zh ? '标题' : 'Title'}
+                            <input className="hw-input" name="title" required defaultValue={selectedGuide.title} />
+                          </label>
+                          <label className="hw-field">
+                            {zh ? '摘要' : 'Summary'}
+                            <input className="hw-input" name="summary" defaultValue={selectedGuide.summary} />
+                          </label>
+                          <label className="hw-field">
+                            {zh ? '个人补充规则（Markdown）' : 'Personal overlay (Markdown)'}
+                            <textarea className="hw-textarea" name="body_md" defaultValue={selectedGuide.personal_md} />
+                          </label>
+                          <label className="hw-field">
+                            {zh ? '变更说明' : 'Change note'}
+                            <input className="hw-input" name="change_note" />
+                          </label>
+                          <div className="hw-controls-group">
+                            <button className="hw-btn primary" type="submit" disabled={busy}>{zh ? '保存覆盖' : 'Save overlay'}</button>
+                            <button className="hw-btn" type="button" disabled={busy} onClick={() => setEditing(false)}>{zh ? '取消' : 'Cancel'}</button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div className="hw-prose code-agent-transcript-assistant code-markdown-preview">
+                            <MarkdownSurface>{selectedGuide.body_md}</MarkdownSurface>
+                          </div>
+                          <div className="hw-meta-row" style={{ paddingTop: 10, borderTop: '1px solid var(--kb-border)' }}>
+                            <span>{zh ? '维护来源' : 'Source'}:</span>
+                            <code className="hw-code-inline">{selectedGuide.source_path}</code>
+                          </div>
+                        </>
+                      )}
+                    </section>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
     </div>
   )
 }
