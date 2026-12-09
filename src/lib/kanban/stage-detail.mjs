@@ -22,7 +22,7 @@ export function renderStageDetail(it, options = {}) {
     const tokS = fmtCompactTokens(st.tokens);
     const progS = (st.status === 'current' && st.progress !== null && st.progress !== undefined) ? `${st.progress}% · ` : '';
     let turnTxt = '';
-    if (st.status === 'current') turnTxt = `${progS}${st.turns ?? 0}${st.budget_turns == null ? '' : '/' + st.budget_turns}${zh ? '轮' : ' turns'}${tokS ? `·${tokS}` : ''}`;
+    if (st.status === 'current' && st.turns != null) turnTxt = `${progS}${st.turns}${st.budget_turns == null ? '' : '/' + st.budget_turns}${zh ? '轮' : ' turns'}${tokS ? `·${tokS}` : ''}`;
     else if (st.turns > 0) turnTxt = `${st.turns}${zh ? '轮' : ' turns'}${tokS ? `·${tokS}` : ''}`;
     const content = `<span class="kb-step-circle">${esc(badgeTxt)}</span><span>${esc(st.label)}</span>${turnTxt ? `<span class="kb-step-turns">${esc(turnTxt)}</span>` : ''}`;
     const node = st.substeps?.length

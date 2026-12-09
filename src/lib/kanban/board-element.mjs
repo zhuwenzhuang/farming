@@ -806,7 +806,7 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
 
       if (q('[data-back-board]')) {
         q('[data-back-board]').onclick = () => {
-          if (this.replay?.active && this.replay.inspectItemId) this._closeReplayDetail({resume: true});
+          if (this.replay?.active && this.replay.inspectItemId) this._closeReplayDetail();
           else this.navigateItem('');
         };
       }
@@ -1572,38 +1572,6 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
       });
     }
 
-    _renderReplayPulseWaveform(events) {
-      const bucketCount = 48;
-      const buckets = Array.from({length: bucketCount}, () => ({count: 0, priority: 0, tone: 'updated'}));
-      const {sinceMs, spanMs} = this._replayWindowBounds();
-      const onlyMs = Boolean(this.replay?.milestonesOnly);
-      const kindWeight = {
-        moved: [5, 'moved'], stage: [4, 'stage'], cr: [4, 'cr'],
-        doc: [3, 'doc'], resource: [3, 'resource'], review: [3, 'review'],
-        evidence: [2, 'evidence'], created: [2, 'created'], locked: [2, 'locked'],
-      };
-      for (let i = 0; i < events.length; i += 1) {
-        const ev = events[i];
-        if (onlyMs && !this._isReplayMilestone(ev)) continue;
-        const evMs = this._parseReplayMs(ev.ts);
-        const bIdx = evMs != null
-          ? Math.min(bucketCount - 1, Math.max(0, Math.floor(((evMs - sinceMs) / spanMs) * bucketCount)))
-          : Math.min(bucketCount - 1, Math.floor((i / Math.max(1, events.length)) * bucketCount));
-        const b = buckets[bIdx];
-        b.count += 1;
-        const [w, tone] = kindWeight[ev.kind] || [1, 'updated'];
-        if (w >= b.priority) {
-          b.priority = w;
-          b.tone = tone;
-        }
-      }
-      const maxCount = Math.max(1, ...buckets.map(b => b.count));
-      return `<div class="kb-wave-bars" aria-hidden="true">${buckets.map(b => {
-        if (!b.count) return `<span class="kb-wb is-empty"></span>`;
-        const h = Math.max(20, Math.round((b.count / maxCount) * 100));
-        return `<span class="kb-wb kb-ev-${esc(b.tone)}" style="height:${h}%"></span>`;
-      }).join('')}</div>`;
-    }
 
     renderReplayTopbar() {
       const rp = this.replay;

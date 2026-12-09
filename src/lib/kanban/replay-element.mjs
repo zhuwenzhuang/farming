@@ -35,7 +35,7 @@ export function fmtCompactDuration(ms) {
 }
 
 // Hosts supply event loading, snapshot projection, rendering and navigation.
-export class KanbanReplayElement extends HTMLElement {
+export const replayPlayback = Base => class extends Base {
   _replayEvents() {
     return this.replay?.data?.events || [];
   }
@@ -315,14 +315,14 @@ export class KanbanReplayElement extends HTMLElement {
     this.loadDetail(clean);
   }
 
-  _closeReplayDetail({resume = true} = {}) {
+  _closeReplayDetail({resume = this.replay?._resumeAfterDetail} = {}) {
     const rp = this.replay;
     if (!rp?.active) {
       this.navigateItem('');
       return;
     }
     const events = this._replayEvents();
-    const shouldResume = Boolean(resume && rp._resumeAfterDetail && rp.frame < events.length);
+    const shouldResume = Boolean(resume && rp.frame < events.length);
     rp.inspectItemId = '';
     rp._resumeAfterDetail = false;
     this.activeItemId = '';
@@ -365,7 +365,7 @@ export class KanbanReplayElement extends HTMLElement {
       const ts = this._parseReplayMs(ev?.ts);
       if (!aid || ts == null) continue;
       const prev = lastByAgent.get(aid);
-      if (prev && ts - prev.end <= workingTtlMs) {
+      if (prev && ts <= prev.end) {
         prev.end = Math.min(untilMs, ts + workingTtlMs);
       } else {
         const seg = {aid, start: Math.max(sinceMs, ts), end: Math.min(untilMs, ts + workingTtlMs)};
@@ -375,11 +375,13 @@ export class KanbanReplayElement extends HTMLElement {
     }
     const pts = [];
     for (const seg of intervals) {
+      if (seg.end <= seg.start) continue;
       pts.push([seg.start, 1], [seg.end, -1]);
     }
     pts.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
     let cur = 0;
     let peakAgents = 0;
+    let peakAt = null;
     let activeMs = 0;
     let weightedAgentMs = 0;
     for (let i = 0; i < pts.length; i += 1) {
@@ -389,12 +391,13 @@ export class KanbanReplayElement extends HTMLElement {
         weightedAgentMs += dt * cur;
       }
       cur += pts[i][1];
-      if (cur > peakAgents) peakAgents = cur;
+      if (cur > peakAgents) { peakAgents = cur; peakAt = pts[i][0]; }
     }
     const avgActiveAgents = activeMs > 0 ? (weightedAgentMs / activeMs) : 0;
     return {
       uniqueAgents: lastByAgent.size,
       peakAgents,
+      peakAt,
       avgActiveAgents,
       activeMs,
     };
@@ -532,7 +535,7 @@ export class KanbanReplayElement extends HTMLElement {
     const gapToNext = nextMs - curClock;
 
     // Auto-warp silent gaps > 22 minutes so there is never boring dead air
-    if (gapToNext > 22 * 60_000 && !rp._warping) {
+    if (rp.compressIdle !== false && gapToNext > 22 * 60_000 && !rp._warping) {
       rp._warping = true;
       rp.skipNote = `跳过 ${fmtCompactDuration(gapToNext)} 空窗`;
       rp.clockMs = Math.max(curClock, nextMs - 20_000);
@@ -642,7 +645,9 @@ export class KanbanReplayElement extends HTMLElement {
       rp.clockMs = next > 0 ? (this._parseReplayMs(events[next - 1].ts) ?? sinceMs) : sinceMs;
       this._recordReplayBurstHits(fired, {replace: true});
     } else {
-      this._replayPrevRects = this._captureReplayCardRects();
+      // A distant seek replaces the frame. Animating intervening card positions
+      // here would give the next single-step transition a false starting point.
+      this._replayPrevRects = null;
       this._replayPendingArcs = [];
       rp.pulseStations = new Set();
       rp.frame = next;
@@ -756,6 +761,7 @@ export class KanbanReplayElement extends HTMLElement {
   }
 
   _applyReplayFlip(prevRects) {
+    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const stage = this.shadowRoot?.querySelector('.kb-replay-stage') || this.shadowRoot?.querySelector('.kb-board');
     if (!stage) return;
     const stageRect = stage.getBoundingClientRect();
@@ -814,7 +820,7 @@ export class KanbanReplayElement extends HTMLElement {
     const created = [];
 
     for (const arc of arcs.slice(0, 6)) {
-      const cardEl = stage.querySelector(`[data-open-item="${arc.itemId}"]`);
+      const cardEl = stage.querySelector(`[data-open-item="${CSS.escape(arc.itemId)}"]`);
       if (!cardEl) continue;
       const cr = cardEl.getBoundingClientRect();
       const x2 = cr.left - sr.left + cr.width / 2;
@@ -833,7 +839,8 @@ export class KanbanReplayElement extends HTMLElement {
           x1 = prev.cx;
           y1 = prev.top + 5;
         } else if (arc.fromStation) {
-          const colEl = stage.querySelector(`[data-station="${arc.fromStation}"], [data-column="${arc.fromStation}"]`);
+          const key = CSS.escape(arc.fromStation);
+          const colEl = stage.querySelector(`[data-station="${key}"], [data-column="${key}"]`);
           if (!colEl) continue;
           const colR = colEl.getBoundingClientRect();
           x1 = colR.left - sr.left + colR.width / 2;
@@ -1036,4 +1043,6 @@ export class KanbanReplayElement extends HTMLElement {
     rp._counterBumps = {ts: Date.now(), deltas, stagePassed: stDeltas};
     return rp._counterBumps;
   }
-}
+};
+
+export class KanbanReplayElement extends replayPlayback(HTMLElement) {}

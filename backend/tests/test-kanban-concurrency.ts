@@ -79,6 +79,38 @@ function client(server: Server) {
     });
 }
 
+test('recording import validates event order, survives restart and preserves concurrent native history', async () => {
+  const config = await mkdtemp(path.join(os.tmpdir(), 'farming-kanban-recording-'));
+  let server: Server | undefined;
+  try {
+    server = await startServer(config);
+    const request = client(server);
+    const at = '2026-01-01T00:00:00Z';
+    const recording = { window: { since: at, until: at }, workflow: [],
+      initial_items: [{ id: 'CARD', title: 'Historical title', column: 'review' }],
+      events: [{ id: 'review-1', ts: at, item_id: 'CARD', kind: 'review' }] };
+    const filename = path.join(config, 'input.json');
+    await writeFile(filename, JSON.stringify(recording));
+    const importRecording = () => runKanbanCli(['import-replay', '--file', filename], request);
+    const put = (body: unknown) => request('/api/kanban/replay/import', { method: 'PUT', body });
+    await assert.rejects(put({ ...recording, events: [...recording.events, ...recording.events] }), /400/);
+    await assert.rejects(put({ ...recording, events: [{ ...recording.events[0], item_id: 'OTHER' }] }), /400/);
+    const [a, b] = await Promise.all([importRecording(), importRecording(), runKanbanCli(['create', 'LOCAL', '--title', 'Local work'], request)]);
+    assert.deepEqual(a, b);
+    await assert.rejects(put({ ...recording, events: [] }), /409/);
+    const replayPath = '/api/kanban/replay';
+    const before = await request<KanbanReplay & { recording: typeof recording }>(replayPath);
+    assert.deepEqual(before.recording, recording);
+    assert.deepEqual(before.events.map(event => event.id), ['LOCAL']);
+    await stopServer(server);
+    server = await startServer(config);
+    assert.deepEqual(await client(server)(replayPath), before);
+  } finally {
+    if (server) await stopServer(server);
+    await rm(config, { recursive: true, force: true });
+  }
+});
+
 test('multiple Kanban agents allocate, reject conflicts, hand off and recover one durable history after SIGKILL', async () => {
   const config = await mkdtemp(path.join(os.tmpdir(), 'farming-kanban-concurrency-'));
   let server: Server | undefined;

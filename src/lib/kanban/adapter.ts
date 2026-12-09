@@ -1,6 +1,7 @@
 import type { DocumentKind } from './document-editor'
 import { appPath } from '../base-path'
 import { z } from 'zod'
+import { replayWindow, type ReplayWindow } from '../../../shared/kanban-replay-window'
 import { agentDirectory, directoryAgent, kanbanColumn, kanbanDetail, kanbanReplay, kanbanItemRevision, kanbanRecord, type KanbanReplay, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
 import { kanbanGuide, kanbanGuides, kanbanGuideReference, type KanbanGuideUpdate } from '../../../shared/kanban-guides'
 import { harnessOverviewResponseSchema, harnessProposalSchema, type HarnessOverviewResponse, type HarnessProposal } from '../../../shared/harness-loop'
@@ -86,7 +87,7 @@ export interface HarnessFileContent {
 export interface KanbanDataAdapter {
   columns(signal: AbortSignal): Promise<KanbanColumn[]>
   item(id: string, signal: AbortSignal): Promise<KanbanDetail>
-  replay?(signal: AbortSignal): Promise<KanbanReplay>
+  replay?(signal: AbortSignal): Promise<KanbanReplay & { recording?: ReplayWindow }>
   agents?(signal: AbortSignal, afterOrQuery?: string | KanbanAgentDirectoryQuery): Promise<z.output<typeof agentDirectory>>
   agent?(id: string, signal: AbortSignal): Promise<z.output<typeof directoryAgent>>
   saveDocument?(item: KanbanDetail, type: DocumentKind, body: string): Promise<KanbanDetail>
@@ -179,7 +180,7 @@ export function kanbanHttpAdapter(path: string, { readOnly = false }: { readOnly
         if (result.agent_id !== id) throw new Error('Agent identity mismatch')
         return result
       },
-      async replay(signal: AbortSignal) { return kanbanReplay.parse(await read('/replay', signal)) },
+      async replay(signal: AbortSignal) { return kanbanReplay.extend({ recording: replayWindow.optional() }).parse(await read('/replay', signal)) },
       async setMuted(item: KanbanDetail, muted: boolean) {
         const suffix = '/preferences/' + encodeURIComponent(item.id)
         const preference = z.object({ muted: z.boolean(), version: z.number().int().nonnegative() }).parse(await read(suffix, AbortSignal.timeout(15000)))

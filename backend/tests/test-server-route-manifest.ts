@@ -529,6 +529,7 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'GET /api/kanban/preferences/:id',
   'PUT /api/kanban/preferences/:id',
   'GET /api/kanban/replay',
+  'PUT /api/kanban/replay/import',
   'GET /api/kanban/agents',
   'GET /api/kanban/items',
   'GET /api/kanban/ready',

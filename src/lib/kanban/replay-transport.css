@@ -69,3 +69,41 @@
   gap: 3px;
   flex: 0 0 auto;
 }
+.kb-playback { min-width: 0; container-type: inline-size; }
+.kb-playback .kb-rp-deck { grid-template-columns: minmax(0, 1fr); padding: 9px 12px; gap: 8px; }
+.kb-playback .kb-deck-main { flex-wrap: nowrap; }
+.kb-playback .kb-select.kb-tag { width: auto; max-width: 13em; height: 26px; padding-block: 0; line-height: 1.2; }
+.kb-playback-tools .kb-replay-views { margin-inline-start: auto; }
+.kb-playback .kb-deck-main > * { min-width: 0; }
+.kb-playback .kb-wave-scrub:focus-within { outline: 2px solid var(--kb-accent); }
+.kb-playback .kb-wave-scrub input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; touch-action: none; }
+.kb-clock { display: grid; text-align: end; font-variant-numeric: tabular-nums; font-size: 12px; }
+.kb-clock small { color: var(--kb-text-secondary); }
+.kb-playback-tools,.kb-replay-views,.kb-playback-settings,.kb-recording-source { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.kb-replay-views button[aria-pressed="true"] { color: var(--kb-accent); background: var(--kb-surface-muted); border-color: var(--kb-border-strong); }
+.kb-playback-settings { border-top: 1px solid var(--kb-border); padding-top: 8px; gap: 8px 12px; }
+.kb-playback-settings label { display: inline-flex; align-items: center; gap: 4px; }
+.kb-playback-settings :is(input, select) { max-width: 14em; }
+.kb-replay-empty { padding: 10px; color: var(--kb-text-secondary); background: var(--kb-surface-muted); border-radius: 6px; }
+.kb-playback .kb-board-scroll.is-replay { max-height: max(320px, calc(100dvh - 225px)); padding-bottom: 6px; overflow: auto; }
+.kb-playback .kb-st-head { position: sticky; top: 0; z-index: 2; background: var(--kb-surface-muted); }
+.kb-playback .kb-flow-arcs { overflow: hidden; }
+.kb-playback .kb-arc-path { fill: none; stroke: var(--kb-rp-stage, var(--kb-accent)); stroke-width: 2; }
+.kb-playback .kb-arc-spark { fill: var(--kb-rp-stage, var(--kb-accent)); }
+.kb-playback .kb-arc-path.is-rework { stroke: var(--kb-rp-review, var(--kb-accent)); stroke-dasharray: 5 4; }
+.kb-playback .kb-arc-spark.is-rework { fill: var(--kb-rp-review, var(--kb-accent)); }
+@media (prefers-reduced-motion: reduce) { .kb-playback .kb-flow-arcs { display: none; } }
+@container (max-width: 520px) {
+  .kb-playback .kb-pipeline { --kb-station-min: 148px; }
+  .kb-playback .kb-deck-main { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
+  .kb-playback .kb-deck-transport { display: contents; }
+  .kb-playback .kb-replay-controls { grid-area: 1 / 1 / 2 / 8; justify-self: start; }
+  .kb-playback .kb-rp-spds { grid-area: 1 / 8 / 2 / 13; justify-self: end; }
+  .kb-playback .kb-deck-transport .kb-rp-seg { grid-area: 2 / 1 / 3 / 5; justify-self: start; }
+  .kb-playback .kb-wave-scrub { grid-area: 2 / 5 / 3 / 10; min-width: 0; }
+  .kb-playback .kb-wave-bars { gap: 1px; grid-template-columns: repeat(48, minmax(0, 1fr)); }
+  .kb-playback .kb-clock { grid-area: 2 / 10 / 3 / 13; }
+  .kb-playback .kb-deck-ticker { max-width: 100%; }
+  .kb-playback-tools .kb-replay-views { margin-inline-start: 0; }
+  .kb-playback-settings label { max-width: 100%; }
+}

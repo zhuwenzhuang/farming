@@ -1,4 +1,4 @@
-const readerKeys = new Set(['id', 'replay', 'frame', 'at', 'speed', 'mode', 'active', 'milestones', 'idle', 'view', 'tag', 'since', 'until', 'zoom'])
+const readerKeys = new Set(['id', 'replay', 'recording', 'event', 'frame', 'at', 'speed', 'mode', 'active', 'milestones', 'idle', 'view', 'tag', 'since', 'until', 'zoom'])
 
 export function kanbanReaderQuery(input: unknown): string {
   if (typeof input !== 'string' || input.length > 4096) return ''

@@ -117,7 +117,7 @@ export type KanbanDetail = z.input<typeof kanbanDetail>
 // Historical frames retain only the fields needed to draw a board card.
 export const replayCard = overviewCard.pick({
   id: true, title: true, column: true, priority: true, priority_label: true, stage_label: true,
-  stage_budget: true, active_agents: true, archived: true, outcome_label: true, tags: true,
+  stage_budget: true, active_agents: true, archived: true, outcome: true, outcome_label: true, tags: true,
 })
 export const kanbanReplay = z.object({
   baseline: z.array(replayCard),
