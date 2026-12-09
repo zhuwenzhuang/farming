@@ -1,9 +1,11 @@
+import { replayReturnControls, replayShortcut } from './replay-transport.mjs';
+import { replayPeople, renderMilestoneRibbonHtml } from './replay-stations.mjs';
 import { createBoardControls } from './board-controls.mjs';
 import { directoryContents, copyCoordinate } from './agent-directory.mjs';
 import { buildClientTimeline, filterTimeline, renderActivityTabs, timelineParts } from './timeline.mjs';
 import { fmtReplayClock, REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
 import { createReplayView } from './replay-view.mjs';
-import { fmtShortTime, renderBeeRoleBadge, cleanBeeFocusForCard } from './card-bees.mjs';
+import { fmtShortTime, renderCardBees, renderBeeRoleBadge, cleanBeeFocusForCard } from './card-bees.mjs';
 import { agentModelShort, agentShortName, providerLabel, providerIconSvg, beeBadgeAvatar, beeStatusBadge, shortWorktree } from './agent-bee.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -33,6 +35,112 @@ const REPLAY_HOUR_OPTIONS = [[6, '6h'], [24, '24h'], [72, '3天'], [168, '7天']
 export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow, viewHeaders = () => undefined, formatModel = agentModelShort, resourceFacets = () => [], renderBeeResourceBadges = () => '', guide: guidePage, filters = {}, forms = {}, itemExample = 'TASK-1', formatTitle = esc, cleanFocus = cleanBeeFocusForCard, recordStyles = {}, assigneeHint = '输入负责人（留空清除）' }) {
   const Base = createBoardControls(createReplayView(kbApi, replayWorkflow), kbApi, filters, forms);
   return class KanbanBoardElement extends Base {
+    replay = null;
+
+    restoreReplayFromUrl() {
+      const params = this._readUrlReplayParams();
+      if (params && !this.activeItemId) {
+        this._enterReplay(params);
+        return true;
+      }
+      if (!params && this.replay?.active) {
+        this._exitReplay({skipUrlSync: true});
+        return true;
+      }
+      return false;
+    }
+
+    disconnectedCallback() {
+      clearTimeout(this._replayTimer);
+      clearTimeout(this._shareCopyTimer);
+      clearTimeout(this._reportCopyTimer);
+      this._replayTimer = null;
+    }
+
+    dismissReplayPopovers(path) {
+      const rp = this.replay;
+      if (!rp) return false;
+      let changed = false;
+      for (const [key, selector] of [['rangePopOpen', '[data-replay-range-wrap]'], ['tagPopOpen', '[data-replay-tag-wrap]']]) {
+        const wrap = this.shadowRoot?.querySelector(selector);
+        if (rp[key] && (!path || (wrap && !path.includes(wrap)))) {
+          rp[key] = false;
+          if (key === 'rangePopOpen') rp.rangeError = '';
+          changed = true;
+        }
+      }
+      return changed;
+    }
+
+    handleReplayKey(event) {
+      if (!this.replay?.active) return false;
+      if (event.key === 'Escape' && this.dismissReplayPopovers()) {
+        this.render();
+        return true;
+      }
+      if (this.replay.inspectItemId) return false;
+      const action = replayShortcut(event, this.shadowRoot?.activeElement || document.activeElement);
+      if (!action) return false;
+      event.preventDefault();
+      if (action === 'toggle') this._toggleReplayPlay();
+      else if (action === 'flow' || action === 'detail') this._setReplayZoom(action);
+      else this.stepReplay(action === 'next' ? 1 : -1);
+      return true;
+    }
+
+    stepReplay(direction) {
+      if (!this.replay?.data) return;
+      this.replay.playing = false;
+      clearTimeout(this._replayTimer);
+      this._stepReplayMilestone(direction);
+    }
+
+    renderBoardContent() {
+      const inspecting = this.replay?.active ? this.replay.inspectItemId : this.activeItemId;
+      if (inspecting) return this.renderDetailView();
+      return this.replay?.active ? this.renderReplayBoardView() : this.renderBoardView();
+    }
+
+    renderBoardCardActivity(it) {
+      const activeAgents = it.active_agents || [];
+      const replayHit = this.replay?.active ? this._replayHitForItem(it.id) : null;
+      const liveToastEntry = this.replay?.active ? null : this._liveToasts?.get(it.id);
+      const liveActive = Boolean(liveToastEntry && (liveToastEntry.expiresAt + 420) > Date.now());
+      const toast = liveActive ? liveToastEntry : null;
+      const hitPop = replayHit?.pop || toast?.pop || toast;
+      const isResourceHit = hitPop?.tone === 'resource';
+
+      const hasCardResourcePill = activeAgents.slice(0, 2).some(a => a.resources?.length);
+      const beesHtml = renderCardBees(activeAgents, {
+        id: it.id, formatName: replayWorkflow?.formatAgentName || agentShortName, formatModel, cleanFocus,
+        renderResources: resources => renderBeeResourceBadges(resources, {useButton: true, fresh: isResourceHit}),
+      });
+
+      const fallbackResPillHtml = (!hasCardResourcePill && isResourceHit && replayHit?.ev?.resource)
+        ? `<div class="kb-card-res-row">${renderBeeResourceBadges([replayHit.ev.resource], {useButton: true, fresh: true})}</div>`
+        : '';
+      const suppressRibbon = Boolean(isResourceHit && (hasCardResourcePill || fallbackResPillHtml));
+      const ribbonHtml = suppressRibbon ? '' : renderMilestoneRibbonHtml(hitPop, {
+        title: replayHit?.ev?.summary || toast?.full_summary || toast?.summary || hitPop?.title,
+        live: Boolean(toast), fading: Boolean(toast?.fading),
+      });
+      const hitCls = replayHit ? ` kb-replay-hit kb-hit-${esc(replayHit.tone || replayHit.kind)}` : '';
+
+      const humansHtml = replayPeople(it._replayHumans, replayWorkflow?.humanAvatarHtml, fmtShortTime);
+
+      const focusCls = (this.replay?.active && this.replay.focusedItemId === it.id) ? ' kb-replay-focus' : '';
+      return { bees: beesHtml, people: humansHtml, resource: fallbackResPillHtml, ribbon: ribbonHtml, effectClass: hitCls + focusCls };
+    }
+
+    renderBoardBackControl() {
+      const rp = this.replay;
+      if (!rp?.active || !rp.inspectItemId) return '<button type="button" class="kb-btn" data-back-board>← 返回看板</button>';
+      const clock = fmtReplayClock(new Date(rp.clockMs ?? Date.now()).toISOString());
+      return replayReturnControls(rp._resumeAfterDetail).map(({action, label}, i) =>
+        `<button type="button" class="kb-btn${i === 0 ? ' is-active' : ''}" data-replay-back="${action}">${esc(label)}</button>`).join('')
+        + `<span class="kb-rp-pause-pill">⏸ ${rp._resumeAfterDetail ? '回放已暂停于' : '回放暂停于'} ${esc(clock)}</span>`;
+    }
+
     renderParticipationHistory(it) {
     const histAgents = (it.historical_agents && it.historical_agents.length)
       ? it.historical_agents
@@ -377,18 +485,8 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
         clearTimeout(this._replayTimer);
         this._goReplayFrame(0);
       };
-      if (q('[data-replay-prev]')) q('[data-replay-prev]').onclick = () => {
-        if (!this.replay?.data) return;
-        this.replay.playing = false;
-        clearTimeout(this._replayTimer);
-        this._stepReplayMilestone(-1);
-      };
-      if (q('[data-replay-next]')) q('[data-replay-next]').onclick = () => {
-        if (!this.replay?.data) return;
-        this.replay.playing = false;
-        clearTimeout(this._replayTimer);
-        this._stepReplayMilestone(1);
-      };
+      if (q('[data-replay-prev]')) q('[data-replay-prev]').onclick = () => this.stepReplay(-1);
+      if (q('[data-replay-next]')) q('[data-replay-next]').onclick = () => this.stepReplay(1);
       qa('[data-replay-ticker-item]').forEach(b => { b.onclick = () => this._focusReplayCard(b.getAttribute('data-replay-ticker-item')); });
       qa('[data-report-focus]').forEach(b => { b.onclick = () => this._focusReplayCard(b.getAttribute('data-report-focus')); });
       qa('[data-report-expand]').forEach(b => { b.onclick = () => this._toggleReportGroup(b.getAttribute('data-report-expand')); });

@@ -161,6 +161,8 @@ Farming 看板内置**可配置、可声明的多阶段 Harness 引擎**，让�
 
 ## 6. 可嵌入契约（Farming 内核 + 宿主薄壳）
 
+嵌入式看板由 Farming 统一处理回放导航、播放快捷键、筛选弹层关闭和历史卡片展示。宿主提供业务流程、参与者和资源数据，以及领域报告。
+
 沿用 `ReviewSurface` + `ReviewDataAdapter` 的已验证模式，Farming 对外暴露独立的 React 表面组件（`@farming/src/components/kanban/KanbanSurface`），同时服务 Farming 主界面与外部薄壳（通过 `vendor/farming` 源码直编，零 iframe）：
 
 - **`KanbanDataAdapter`**：以统一 `kanban` 语义抽象全部读写接口（卡片 CRUD 与流转、文档、时间线、约束、外部产物及核验、在线小蜜蜂/Agent、Replay 事件、Harness 指南/overlay/参考文档、Review 会话映射）。

@@ -59,6 +59,8 @@
 }
 .kb-card.kb-replay-focus {
   animation: kb-rp-focus 1.5s ease;
+  border-color: var(--kb-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--kb-accent) 35%, transparent);
 }
 @keyframes kb-rp-focus {
   0%, 55% { box-shadow: 0 0 0 3px var(--kb-accent), 0 6px 18px rgba(15, 23, 42, .18); }
@@ -332,6 +334,42 @@
   background: var(--kb-surface-muted);
   border: 1px solid var(--kb-border-strong);
   white-space: nowrap;
+}
+
+/* Balanced 50/50 Split: LEFT static Agent 周报 | RIGHT sticky 看板状态 */
+.kb-rp-split.is-report-primary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1020px) {
+  .kb-rp-split.is-report-primary {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kb-rp-deck.is-calm-deck {
+  padding: 6px 10px;
+  gap: 0;
+  box-shadow: none;
+  border-color: var(--kb-border);
+  background: var(--kb-surface);
+}
+.kb-replay-play.is-subtle {
+  background: var(--kb-surface-muted);
+  color: var(--kb-text);
+  border-color: var(--kb-border-strong);
+  font-weight: 550;
+}
+.kb-replay-play.is-subtle.is-playing {
+  background: var(--kb-surface-muted);
+  color: var(--kb-text);
+  border-color: var(--kb-border-strong);
+}
+.kb-replay-play.is-subtle:hover {
+  background: var(--kb-hover);
 }
 
 /* Unified slim playback deck (transport + true-time waveform + yield strip) */
@@ -728,10 +766,16 @@
   color: var(--kb-text-secondary);
 }
 
+.kb-card.kb-replay-pulse-once { animation: kb-focus-ring .7s ease; }
 @keyframes kb-focus-ring {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--kb-accent) 45%, transparent); }
   50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--kb-accent) 22%, transparent); }
   100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--kb-accent) 30%, transparent); }
+}
+
+.kb-bee-res-pill.is-fresh {
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 20%, transparent);
+  animation: kb-ribbon-in .28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Replay paused badge inside card detail nav */

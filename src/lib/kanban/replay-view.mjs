@@ -10,8 +10,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 // Replay applies source facts in event order. The host supplies its stage catalog and actor presentation.
 export function createReplayView(kbApi, {
   stages: workflowStages = [], stageLabels = {}, stageSteps = {}, refineSteps: refineFlow = [],
-  columnLabels = {}, outcomeLabels = {}, stationIndex = {},
-  columns: boardColumns = [], stations = [], kindLabels = {}, formatTitleText = esc, humanAvatarHtml = () => humanIconSvg(14),
+  columnLabels = {}, outcomeLabels = {},
+  columns: boardColumns = [], stations = [], stationIndex = Object.fromEntries(stations.map((s, i) => [s.key, i])), kindLabels = {}, formatTitleText = esc, humanAvatarHtml = () => humanIconSvg(14),
   formatResourcePillLabel = r => String(r.label || r.resource_id || ''), formatResourcePillTitle = formatResourcePillLabel,
   substepsFor = () => null, formatRibbonTitle = String, highPriority,
   formatAgentName = agentShortName, humanFields = () => ({}),
