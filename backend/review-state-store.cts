@@ -6,9 +6,45 @@ const MAX_KEY_LENGTH = 200;
 const MAX_PATH_LENGTH = 4096;
 const MAX_COMMENT_ID_LENGTH = 256;
 const MAX_COMMENT_BODY_LENGTH = 20000;
+const MAX_NOTES_PER_PATCHSET = 400;
+const MAX_NOTE_BEFORE_LENGTH = 2000;
+const MAX_NOTE_EOL_LENGTH = 240;
+const MAX_NOTE_META_LENGTH = 120;
+const MAX_NOTE_SUMMARY_LENGTH = 300;
+const DEFAULT_REVIEW_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const REVIEW_TOUCH_THROTTLE_MS = 6 * 60 * 60 * 1000;
 
 type ReviewCommentSide = 'left' | 'right' | 'unified';
 type ReviewCommentStatus = 'open' | 'resolved';
+export type ReviewNoteSide = 'left' | 'right';
+export type ReviewNotePlacement = 'before' | 'eol';
+
+export interface ReviewNote {
+  author?: string;
+  body: string;
+  id: string;
+  line: number;
+  path: string;
+  placement: ReviewNotePlacement;
+  side: ReviewNoteSide;
+  source?: string;
+  summary?: string;
+  updatedAt?: string;
+}
+
+export interface ReviewNoteInput {
+  author?: unknown;
+  body?: unknown;
+  comment?: unknown;
+  id?: unknown;
+  line?: unknown;
+  path?: unknown;
+  placement?: unknown;
+  side?: unknown;
+  source?: unknown;
+  summary?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface ReviewCommentRange {
   end_character: number;
@@ -32,11 +68,13 @@ export interface ReviewComment {
 
 interface ReviewPatchsetState {
   comments: ReviewComment[];
+  notes?: ReviewNote[];
   reviewedPaths: string[];
   revision: number;
 }
 
 interface ReviewStateEntry {
+  lastAccessedAt?: string;
   patchsets: Record<string, ReviewPatchsetState>;
 }
 
@@ -48,6 +86,8 @@ interface ReviewState {
 
 interface ReviewStateStoreOptions {
   file?: string;
+  now?: () => number;
+  retentionMs?: number;
   seedReviews?: unknown;
   writeJson?: (file: string, value: unknown) => void;
 }
@@ -162,6 +202,94 @@ function normalizeComment(value: unknown, patchset: string): ReviewComment | nul
   };
 }
 
+function stripLeadingCommentPrefix(line: string): string {
+  return line.replace(/^\s*(?:\/\/|#|--)\s?/, '');
+}
+
+function normalizeNoteBody(raw: unknown, placement: ReviewNotePlacement): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const cleanedLines = trimmed
+    .split(/\r?\n/)
+    .map(ln => stripLeadingCommentPrefix(ln.trimEnd()))
+    .filter((ln, idx, arr) => ln.trim().length > 0 || (idx > 0 && idx < arr.length - 1));
+  const joined = cleanedLines.join('\n').trim();
+  if (!joined) return '';
+  if (placement === 'eol') {
+    return joined.replace(/\s*\n\s*/g, '；').slice(0, MAX_NOTE_EOL_LENGTH);
+  }
+  return joined.slice(0, MAX_NOTE_BEFORE_LENGTH);
+}
+
+function normalizeNoteMeta(value: unknown, maxLen: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.trim().slice(0, maxLen);
+  return cleaned || undefined;
+}
+
+function normalizeNote(
+  value: unknown,
+  defaults: { author?: string; path?: string; source?: string; summary?: string } = {},
+): ReviewNote | null {
+  if (!isObject(value)) return null;
+  const rawPath = typeof value.path === 'string' && value.path.trim() ? value.path.trim() : defaults.path;
+  if (!isSafeRepositoryPath(rawPath)) return null;
+  const line = Number(value.line);
+  if (!Number.isInteger(line) || line < 1) return null;
+  const side: ReviewNoteSide = value.side === 'left' ? 'left' : 'right';
+  const placement: ReviewNotePlacement = value.placement === 'eol' ? 'eol' : 'before';
+  const body = normalizeNoteBody(value.body !== undefined ? value.body : value.comment, placement);
+  if (!body) return null;
+  const rawId = typeof value.id === 'string' && isSafeCommentId(value.id)
+    ? value.id
+    : `note:${rawPath}:${side}:${line}:${placement}`;
+  const id = rawId.length <= MAX_COMMENT_ID_LENGTH
+    ? rawId
+    : `note:${side}:${line}:${placement}:${Buffer.from(rawPath).toString('base64url').slice(0, 64)}`;
+  const source = normalizeNoteMeta(value.source, MAX_NOTE_META_LENGTH) || defaults.source;
+  const author = normalizeNoteMeta(value.author, MAX_NOTE_META_LENGTH) || defaults.author;
+  const summary = normalizeNoteMeta(value.summary, MAX_NOTE_SUMMARY_LENGTH) || defaults.summary;
+  const updatedAt = normalizeNoteMeta(value.updatedAt, 64);
+  return {
+    id,
+    path: rawPath,
+    line,
+    side,
+    placement,
+    body,
+    ...(source ? { source } : {}),
+    ...(author ? { author } : {}),
+    ...(summary ? { summary } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
+function sortNotes(notes: ReviewNote[]): ReviewNote[] {
+  return [...notes].sort((a, b) => (
+    a.path.localeCompare(b.path)
+    || a.line - b.line
+    || (a.placement === b.placement ? 0 : a.placement === 'before' ? -1 : 1)
+    || a.side.localeCompare(b.side)
+  ));
+}
+
+function normalizeNotes(
+  value: unknown,
+  defaults: { author?: string; path?: string; source?: string; summary?: string } = {},
+): ReviewNote[] {
+  if (!Array.isArray(value)) return [];
+  const byKey = new Map<string, ReviewNote>();
+  for (const item of value) {
+    const note = normalizeNote(item, defaults);
+    if (!note) continue;
+    const slotKey = `${note.path}\0${note.side}\0${note.line}\0${note.placement}`;
+    byKey.set(slotKey, note);
+    if (byKey.size >= MAX_NOTES_PER_PATCHSET) break;
+  }
+  return sortNotes([...byKey.values()]);
+}
+
 function normalizeComments(value: unknown, patchset: string): ReviewComment[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -185,12 +313,21 @@ function normalizePatchsets(value: unknown): Record<string, ReviewPatchsetState>
         && candidate.revision >= 0
         ? candidate.revision
         : 0;
+      const notes = normalizeNotes(candidate.notes);
       return [patchset, {
         comments: normalizeComments(candidate.comments, patchset),
+        ...(notes.length > 0 ? { notes } : {}),
         reviewedPaths: uniquePaths(candidate.reviewedPaths),
         revision,
       }];
     }));
+}
+
+function normalizeTimestamp(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || Number.isNaN(Date.parse(trimmed))) return undefined;
+  return trimmed;
 }
 
 function normalizeReviews(value: unknown): ReviewStateMap {
@@ -199,7 +336,11 @@ function normalizeReviews(value: unknown): ReviewStateMap {
     .filter(([reviewId]) => isSafeKey(reviewId))
     .map(([reviewId, entry]) => {
       const candidate = isObject(entry) ? entry : {};
-      return [reviewId, { patchsets: normalizePatchsets(candidate.patchsets) }];
+      const lastAccessedAt = normalizeTimestamp(candidate.lastAccessedAt);
+      return [reviewId, {
+        ...(lastAccessedAt ? { lastAccessedAt } : {}),
+        patchsets: normalizePatchsets(candidate.patchsets),
+      }];
     }));
 }
 
@@ -209,12 +350,18 @@ function clone<T>(value: T): T {
 
 class ReviewStateStore {
   file: string;
+  now: () => number;
+  retentionMs: number;
   seedReviews: ReviewStateMap;
   writeJson: (file: string, value: unknown) => void;
   state: ReviewState | null;
 
   constructor(configDir: string, options: ReviewStateStoreOptions = {}) {
     this.file = options.file || storageLayout.reviewStateFile(configDir);
+    this.now = typeof options.now === 'function' ? options.now : () => Date.now();
+    this.retentionMs = typeof options.retentionMs === 'number' && Number.isFinite(options.retentionMs) && options.retentionMs > 0
+      ? options.retentionMs
+      : DEFAULT_REVIEW_RETENTION_MS;
     this.seedReviews = normalizeReviews(options.seedReviews);
     this.writeJson = typeof options.writeJson === 'function'
       ? options.writeJson
@@ -280,11 +427,131 @@ class ReviewStateStore {
 
     const next = {
       comments: current.comments,
+      ...(current.notes?.length ? { notes: current.notes } : {}),
       reviewedPaths: [...reviewedPaths],
       revision: current.revision + 1,
     };
     this.writePatchsetState(reviewId, patchset, next);
     return { changed: true, state: clone(next) };
+  }
+
+  getNotes(reviewId: string, patchset: string, filePath?: string): ReviewNote[] {
+    if (!isSafeKey(reviewId) || !isSafeKey(patchset)) throw new TypeError('reviewId and patchset are required');
+    if (filePath !== undefined && filePath !== '' && !isSafeRepositoryPath(filePath)) {
+      throw new TypeError('invalid file path');
+    }
+    const notes = this.getPatchsetState(reviewId, patchset).notes || [];
+    return filePath ? notes.filter(note => note.path === filePath) : notes;
+  }
+
+  putNotes({
+    reviewId,
+    patchset,
+    notes,
+    mode = 'replace',
+    path: targetPath,
+    source,
+    author,
+    summary,
+  }: {
+    author?: unknown;
+    mode?: unknown;
+    notes: unknown;
+    path?: unknown;
+    patchset: string;
+    reviewId: string;
+    source?: unknown;
+    summary?: unknown;
+  }): ReviewNote[] {
+    if (!isSafeKey(reviewId) || !isSafeKey(patchset)) throw new TypeError('reviewId and patchset are required');
+    if (!Array.isArray(notes)) throw new TypeError('notes must be an array');
+    const resolvedMode = mode === undefined || mode === '' ? 'replace' : mode;
+    if (resolvedMode !== 'replace' && resolvedMode !== 'merge') {
+      throw new TypeError('mode must be replace or merge');
+    }
+    const defaultPath = typeof targetPath === 'string' && targetPath.trim() ? targetPath.trim() : undefined;
+    if (defaultPath !== undefined && !isSafeRepositoryPath(defaultPath)) {
+      throw new TypeError('invalid file path');
+    }
+    const nowIso = new Date().toISOString();
+    const defaults = {
+      author: normalizeNoteMeta(author, MAX_NOTE_META_LENGTH),
+      path: defaultPath,
+      source: normalizeNoteMeta(source, MAX_NOTE_META_LENGTH),
+      summary: normalizeNoteMeta(summary, MAX_NOTE_SUMMARY_LENGTH),
+    };
+    const incoming = normalizeNotes(notes, defaults).map(note => ({
+      ...note,
+      updatedAt: note.updatedAt || nowIso,
+    }));
+
+    const current = this.getPatchsetState(reviewId, patchset);
+    const existing = current.notes || [];
+    let merged: ReviewNote[];
+    if (resolvedMode === 'merge') {
+      const bySlot = new Map<string, ReviewNote>();
+      for (const item of existing) {
+        bySlot.set(`${item.path}\0${item.side}\0${item.line}\0${item.placement}`, item);
+      }
+      for (const item of incoming) {
+        bySlot.set(`${item.path}\0${item.side}\0${item.line}\0${item.placement}`, item);
+      }
+      merged = sortNotes([...bySlot.values()]).slice(0, MAX_NOTES_PER_PATCHSET);
+    } else {
+      const replacedPaths = new Set<string>(incoming.map(item => item.path));
+      if (defaultPath) replacedPaths.add(defaultPath);
+      const preserved = replacedPaths.size > 0
+        ? existing.filter(item => !replacedPaths.has(item.path))
+        : [];
+      merged = sortNotes([...preserved, ...incoming]).slice(0, MAX_NOTES_PER_PATCHSET);
+    }
+
+    const next: ReviewPatchsetState = {
+      comments: current.comments,
+      ...(merged.length > 0 ? { notes: merged } : {}),
+      reviewedPaths: current.reviewedPaths,
+      revision: current.revision,
+    };
+    this.writePatchsetState(reviewId, patchset, next);
+    return clone(merged);
+  }
+
+  deleteNotes({
+    reviewId,
+    patchset,
+    path: filePath,
+    noteId,
+  }: {
+    noteId?: unknown;
+    path?: unknown;
+    patchset: string;
+    reviewId: string;
+  }): ReviewNote[] {
+    if (!isSafeKey(reviewId) || !isSafeKey(patchset)) throw new TypeError('reviewId and patchset are required');
+    const targetPath = typeof filePath === 'string' && filePath.trim() ? filePath.trim() : undefined;
+    if (targetPath !== undefined && !isSafeRepositoryPath(targetPath)) {
+      throw new TypeError('invalid file path');
+    }
+    const targetId = typeof noteId === 'string' && noteId.trim() ? noteId.trim() : undefined;
+    if (targetId !== undefined && !isSafeCommentId(targetId)) {
+      throw new TypeError('invalid noteId');
+    }
+    const current = this.getPatchsetState(reviewId, patchset);
+    const existing = current.notes || [];
+    if (existing.length === 0) return [];
+    const remaining = targetId
+      ? existing.filter(note => note.id !== targetId)
+      : targetPath
+        ? existing.filter(note => note.path !== targetPath)
+        : [];
+    const next: ReviewPatchsetState = {
+      comments: current.comments,
+      ...(remaining.length > 0 ? { notes: remaining } : {}),
+      reviewedPaths: current.reviewedPaths,
+      revision: current.revision,
+    };
+    this.writePatchsetState(reviewId, patchset, next);
+    return clone(remaining);
   }
 
   getComments(reviewId: string, patchset: string): ReviewComment[] {
@@ -385,6 +652,7 @@ class ReviewStateStore {
     if (existing && !replaceExisting) return clone(existing);
     const previous = this.getPatchsetState(reviewId, previousPatchset);
     const changed = new Set(uniquePaths(changedPaths));
+    const inheritedNotes = (previous.notes || []).filter(note => !changed.has(note.path));
     const next: ReviewPatchsetState = {
       comments: previous.comments.map((comment): ReviewComment => ({
         ...comment,
@@ -395,11 +663,89 @@ class ReviewStateStore {
           ? { sourcePatchset: comment.sourcePatchset || previousPatchset, outdated: true }
           : {}),
       })),
+      ...(inheritedNotes.length > 0 ? { notes: inheritedNotes } : {}),
       reviewedPaths: previous.reviewedPaths.filter(filePath => !changed.has(filePath)),
       revision: 0,
     };
     this.writePatchsetState(reviewId, nextPatchset, next);
     return clone(next);
+  }
+
+  touchReview(reviewId: string): void {
+    if (!isSafeKey(reviewId)) return;
+    const currentState = this.ensureState();
+    const review = ownValue(currentState.reviews, reviewId);
+    if (!review) return;
+    const nowMs = this.now();
+    const prevMs = review.lastAccessedAt ? Date.parse(review.lastAccessedAt) : NaN;
+    if (Number.isFinite(prevMs) && nowMs - prevMs < REVIEW_TOUCH_THROTTLE_MS) return;
+    const nextState: ReviewState = {
+      reviews: {
+        ...currentState.reviews,
+        [reviewId]: {
+          ...review,
+          lastAccessedAt: new Date(nowMs).toISOString(),
+        },
+      },
+    };
+    try {
+      this.writeJson(this.file, nextState);
+      this.state = nextState;
+    } catch {
+      // Touch updates are best-effort and must never fail read paths.
+    }
+  }
+
+  deleteReview(reviewId: string): boolean {
+    if (!isSafeKey(reviewId)) return false;
+    const currentState = this.ensureState();
+    if (!ownValue(currentState.reviews, reviewId)) return false;
+    const remaining: ReviewStateMap = {};
+    for (const [id, entry] of Object.entries(currentState.reviews)) {
+      if (id !== reviewId) remaining[id] = entry;
+    }
+    const nextState: ReviewState = { reviews: remaining };
+    this.writeJson(this.file, nextState);
+    this.state = nextState;
+    return true;
+  }
+
+  pruneExpired(maxIdleMs = this.retentionMs): string[] {
+    if (!Number.isFinite(maxIdleMs) || maxIdleMs <= 0) return [];
+    const currentState = this.ensureState();
+    const nowMs = this.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const cutoffMs = nowMs - maxIdleMs;
+    const removed: string[] = [];
+    const remaining: ReviewStateMap = {};
+    let changed = false;
+
+    for (const [reviewId, entry] of Object.entries(currentState.reviews)) {
+      if (ownValue(this.seedReviews, reviewId)) {
+        remaining[reviewId] = entry;
+        continue;
+      }
+      if (!entry.lastAccessedAt) {
+        // Legacy entries without lastAccessedAt get a full retention window from upgrade.
+        remaining[reviewId] = { ...entry, lastAccessedAt: nowIso };
+        changed = true;
+        continue;
+      }
+      const lastMs = Date.parse(entry.lastAccessedAt);
+      if (Number.isFinite(lastMs) && lastMs < cutoffMs) {
+        removed.push(reviewId);
+        changed = true;
+      } else {
+        remaining[reviewId] = entry;
+      }
+    }
+
+    if (changed) {
+      const nextState: ReviewState = { reviews: remaining };
+      this.writeJson(this.file, nextState);
+      this.state = nextState;
+    }
+    return removed;
   }
 
   writePatchsetState(
@@ -412,6 +758,7 @@ class ReviewStateStore {
     const nextState = {
       reviews: { ...currentState.reviews, [reviewId]: {
         ...review,
+        lastAccessedAt: new Date(this.now()).toISOString(),
         patchsets: { ...review.patchsets, [patchset]: patchsetState },
       } },
     };
@@ -421,6 +768,7 @@ class ReviewStateStore {
 }
 
 export {
+  DEFAULT_REVIEW_RETENTION_MS,
   ReviewStateStore,
   isSafeKey,
   isSafeRepositoryPath,

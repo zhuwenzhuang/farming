@@ -2,7 +2,7 @@ import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import { writeClipboardText } from '@/lib/clipboard'
 import { replaceInteractionHistoryState } from '@/lib/interaction-layer'
 import { COMPACT_VIEWPORT_QUERY, isCompactViewport } from '@/lib/responsive-mode'
-import { Fragment, memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, memo, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -67,6 +67,7 @@ import {
   type ReviewCatalog,
   type ReviewFile,
   type ReviewFileDiff,
+  type ReviewNote,
   type ReviewPreferences,
   type ReviewState,
 } from '@/lib/review/state'
@@ -76,8 +77,16 @@ import { ReviewLabelsContext, reviewLabelsFor, useReviewLabels, type ReviewLabel
 
 import type { ReviewFileRowModel } from '@/lib/review/file-list'
 
+export type ReviewInlineAnnotation = {
+  comment: string
+  line: number
+  placement: 'before' | 'eol'
+  side?: 'left' | 'right'
+}
+
 export type ReviewSurfaceProps = {
   adapter?: ReviewDataAdapter
+  annotationsByFile?: Record<string, ReviewInlineAnnotation[]>
   appearance?: 'light' | 'dark' | 'paper'
   autoExpandMaxFiles?: number
   collapseInactiveComments?: boolean
@@ -97,7 +106,9 @@ export type ReviewSurfaceProps = {
   onComparisonChange?: (range: { base: string; head: string; presetId?: string }) => void
   portalContainer?: HTMLElement | null
   readOnlyComments?: boolean
+  renderFileHeaderAction?: (file: ReviewFile) => ReactNode
   syncUrl?: boolean
+  toolbarRightExtra?: ReactNode
 }
 
 type DiffMode = ReviewDiffMode
@@ -536,7 +547,27 @@ export function diffLanguageForPath(path: string) {
 }
 
 // Selection UI must not rewrite highlighted DOM nodes while the user selects them.
+function commentPrefixForLanguage(language: string): string {
+  if (language === 'python' || language === 'bash' || language === 'yaml') return '# '
+  if (language === 'sql') return '-- '
+  return '// '
+}
+
+function stripLeadingCommentPrefix(text: string): string {
+  return text.replace(/^\s*(?:\/\/|#|--)\s?/, '')
+}
+
+function formatAnnotationCommentLines(comment: string, language: string, indent: string): string[] {
+  const prefix = commentPrefixForLanguage(language)
+  return comment
+    .split(/\r?\n/)
+    .map(raw => raw.trimEnd())
+    .filter((line, idx, arr) => line.length > 0 || (idx > 0 && idx < arr.length - 1))
+    .map(line => `${indent}${prefix}${stripLeadingCommentPrefix(line)}`)
+}
+
 const CodeCell = memo(function CodeCell({
+  eolComment,
   intraline,
   language,
   line,
@@ -544,6 +575,7 @@ const CodeCell = memo(function CodeCell({
   text,
   preferences,
 }: {
+  eolComment?: string
   intraline?: ReviewDiffCell['intraline']
   language: string
   line?: number
@@ -563,6 +595,13 @@ const CodeCell = memo(function CodeCell({
   if (preferences.showTabs) html = html.replace(/\t/g, '<span class="review-tab-marker">⇥</span>')
   if (trailingWhitespace) {
     html += `<span class="review-trailing-whitespace">${trailingWhitespace.replace(/[ \t]/g, '·')}</span>`
+  }
+  if (eolComment) {
+    const prefix = commentPrefixForLanguage(language)
+    const clean = stripLeadingCommentPrefix(eolComment.replace(/\s*\r?\n\s*/g, ' '))
+    if (clean) {
+      html += `<span class="review-ai-eol-comment" aria-hidden="true">  ${escapeHtml(prefix + clean)}</span>`
+    }
   }
   return <code {...commentAttributes} data-review-text={text} dangerouslySetInnerHTML={{ __html: html }} />
 })
@@ -594,8 +633,176 @@ function renderIntralineHtml(text: string, ranges: NonNullable<ReviewDiffCell['i
   return html
 }
 
+function annotationIndentColumns(indent: string, tabSize: number): number {
+  let cols = 0
+  for (const ch of indent) cols += ch === '\t' ? tabSize : 1
+  return Math.min(cols, 12)
+}
+
+function displayColumnsForLine(text: string, tabSize: number): number {
+  let cols = 0
+  for (const ch of text) {
+    if (ch === '\t') {
+      cols += tabSize - (cols % tabSize)
+    } else {
+      const cp = ch.codePointAt(0) ?? 0
+      cols += (cp >= 0x1100 && (
+        cp <= 0x115f || cp === 0x2329 || cp === 0x232a
+        || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f)
+        || (cp >= 0xac00 && cp <= 0xd7a3)
+        || (cp >= 0xf900 && cp <= 0xfaff)
+        || (cp >= 0xfe10 && cp <= 0xfe6f)
+        || (cp >= 0xff00 && cp <= 0xff60)
+        || (cp >= 0xffe0 && cp <= 0xffe6)
+      )) ? 2 : 1
+    }
+  }
+  return cols
+}
+
+function maxDiffDisplayColumns(
+  file: ReviewFile,
+  tabSize: number,
+  expansions: Record<string, ContextGapExpansion>,
+  expansionPrefix: string,
+): number {
+  let maxCols = 0
+  const visitRows = (rows?: ReviewDiffRow[]) => {
+    if (!rows) return
+    for (const row of rows) {
+      if (row.left?.text) maxCols = Math.max(maxCols, displayColumnsForLine(row.left.text, tabSize))
+      if (row.right?.text) maxCols = Math.max(maxCols, displayColumnsForLine(row.right.text, tabSize))
+    }
+  }
+  for (const hunk of file.diff.hunks) {
+    visitRows(hunk.commonContext)
+    visitRows(hunk.rows)
+  }
+  for (const [key, expansion] of Object.entries(expansions)) {
+    if (!key.startsWith(expansionPrefix)) continue
+    visitRows(expansion.aboveRows)
+    visitRows(expansion.belowRows)
+  }
+  return Math.min(maxCols, 320)
+}
+
+function maxDiffLineNumberDigits(
+  file: ReviewFile,
+  expansions: Record<string, ContextGapExpansion>,
+  expansionPrefix: string,
+): number {
+  let maxLine = 1
+  const visitRows = (rows?: ReviewDiffRow[]) => {
+    if (!rows) return
+    for (const row of rows) {
+      if (row.left?.line && row.left.line > maxLine) maxLine = row.left.line
+      if (row.right?.line && row.right.line > maxLine) maxLine = row.right.line
+    }
+  }
+  for (const hunk of file.diff.hunks) {
+    if (hunk.oldStart + hunk.oldLines > maxLine) maxLine = hunk.oldStart + hunk.oldLines
+    if (hunk.newStart + hunk.newLines > maxLine) maxLine = hunk.newStart + hunk.newLines
+    visitRows(hunk.commonContext)
+    visitRows(hunk.rows)
+  }
+  for (const [key, expansion] of Object.entries(expansions)) {
+    if (!key.startsWith(expansionPrefix)) continue
+    visitRows(expansion.aboveRows)
+    visitRows(expansion.belowRows)
+  }
+  return String(maxLine).length
+}
+
+function nonWrappingDiffMinWidthPx(
+  file: ReviewFile,
+  mode: DiffMode,
+  preferences: DiffPreferences,
+  expansions: Record<string, ContextGapExpansion>,
+  expansionPrefix: string,
+  lineDigits: number,
+): number {
+  const contentCols = Math.max(
+    preferences.lineLength,
+    maxDiffDisplayColumns(file, preferences.tabSize, expansions, expansionPrefix),
+  )
+  const charPx = preferences.fontSize * 0.62
+  const gutterPx = Math.max(54, Math.ceil(lineDigits * charPx + 18))
+  const cellPx = Math.ceil(contentCols * charPx + 24)
+  return mode === 'split' ? 2 * (gutterPx + cellPx) : gutterPx + 16 + cellPx
+}
+
+function UnifiedAnnotationRows({
+  comments,
+  indent,
+  language,
+  tabSize,
+}: {
+  comments: string[]
+  indent: string
+  language: string
+  tabSize: number
+}) {
+  const lines = comments.flatMap(c => formatAnnotationCommentLines(c, language, indent))
+  if (!lines.length) return null
+  const hangingCols = annotationIndentColumns(indent, tabSize)
+  const noteStyle = hangingCols > 0 ? ({ '--review-note-hanging': `${hangingCols}ch` } as CSSProperties) : undefined
+  return (
+    <>
+      {lines.map((lineText, idx) => (
+        <div key={idx} className="review-diff-row unified review-ai-note-row" aria-hidden="true">
+          <span className="review-line-number-blank review-ai-note-gutter">{idx === 0 ? 'note' : ''}</span>
+          <span className="review-diff-sign" />
+          <div className="review-diff-cell unified review-ai-note-cell">
+            <span className="review-ai-note-code" style={noteStyle}>{lineText}</span>
+          </div>
+        </div>
+      ))}
+    </>
+  )
+}
+
+function SplitAnnotationRows({
+  comments,
+  indent,
+  language,
+  side,
+  tabSize,
+}: {
+  comments: string[]
+  indent: string
+  language: string
+  side: 'left' | 'right'
+  tabSize: number
+}) {
+  const lines = comments.flatMap(c => formatAnnotationCommentLines(c, language, indent))
+  if (!lines.length) return null
+  const hangingCols = annotationIndentColumns(indent, tabSize)
+  const noteStyle = hangingCols > 0 ? ({ '--review-note-hanging': `${hangingCols}ch` } as CSSProperties) : undefined
+  return (
+    <>
+      {lines.map((lineText, idx) => (
+        <div key={idx} className="review-diff-row review-ai-note-row" aria-hidden="true">
+          <span className={`review-line-number-blank${side === 'left' ? ' review-ai-note-gutter' : ''}`}>
+            {side === 'left' && idx === 0 ? 'note' : ''}
+          </span>
+          <div className={`review-diff-cell left${side === 'left' ? ' review-ai-note-cell' : ' blank'}`}>
+            {side === 'left' ? <span className="review-ai-note-code" style={noteStyle}>{lineText}</span> : <span className="review-diff-blank" />}
+          </div>
+          <span className={`review-line-number-blank${side === 'right' ? ' review-ai-note-gutter' : ''}`}>
+            {side === 'right' && idx === 0 ? 'note' : ''}
+          </span>
+          <div className={`review-diff-cell right${side === 'right' ? ' review-ai-note-cell' : ' blank'}`}>
+            {side === 'right' ? <span className="review-ai-note-code" style={noteStyle}>{lineText}</span> : <span className="review-diff-blank" />}
+          </div>
+        </div>
+      ))}
+    </>
+  )
+}
+
 function UnifiedRow({
   baseLine,
+  eolComment,
   kind,
   intraline,
   language,
@@ -606,6 +813,7 @@ function UnifiedRow({
   renderAttachment,
 }: {
   baseLine?: number
+  eolComment?: string
   kind: 'added' | 'changed' | 'deleted' | 'context'
   intraline?: ReviewDiffCell['intraline']
   language: string
@@ -625,7 +833,7 @@ function UnifiedRow({
       <LineNumber line={displayLine} side={displaySide} />
       <span className="review-diff-sign" aria-hidden="true">{kind === 'added' ? '+' : kind === 'deleted' ? '−' : ''}</span>
       <div className="review-diff-cell unified">
-        <CodeCell intraline={intraline} language={language} line={line} side={side} text={text} preferences={preferences} />
+        <CodeCell eolComment={eolComment} intraline={intraline} language={language} line={line} side={side} text={text} preferences={preferences} />
       </div>
       {hasAttachment ? (
         <div className="review-unified-attachments">
@@ -640,9 +848,11 @@ function UnifiedRow({
 function SplitRow({
   kind,
   language,
+  leftEolComment,
   leftLine,
   leftIntraline,
   leftText,
+  rightEolComment,
   rightLine,
   rightIntraline,
   rightText,
@@ -651,9 +861,11 @@ function SplitRow({
 }: {
   kind: 'added' | 'changed' | 'deleted' | 'context'
   language: string
+  leftEolComment?: string
   leftIntraline?: ReviewDiffCell['intraline']
   leftLine?: number
   leftText?: string
+  rightEolComment?: string
   rightIntraline?: ReviewDiffCell['intraline']
   rightLine?: number
   rightText?: string
@@ -669,12 +881,12 @@ function SplitRow({
     <div className={`review-diff-row ${kind}${hasAttachment ? ' has-attachment' : ''}`}>
       <LineNumber line={leftLine} side="left" />
       <div className={`review-diff-cell left${leftBlank ? ' blank' : ''}`}>
-        {!leftBlank ? <CodeCell intraline={leftIntraline} language={language} line={leftLine} side="left" text={leftText ?? ''} preferences={preferences} /> : <span className="review-diff-blank" aria-hidden="true" />}
+        {!leftBlank ? <CodeCell eolComment={leftEolComment} intraline={leftIntraline} language={language} line={leftLine} side="left" text={leftText ?? ''} preferences={preferences} /> : <span className="review-diff-blank" aria-hidden="true" />}
         {leftAttachment}
       </div>
       <LineNumber line={rightLine} side="right" />
       <div className={`review-diff-cell right${rightBlank ? ' blank' : ''}`}>
-        {!rightBlank ? <CodeCell intraline={rightIntraline} language={language} line={rightLine} side="right" text={rightText ?? ''} preferences={preferences} /> : <span className="review-diff-blank" aria-hidden="true" />}
+        {!rightBlank ? <CodeCell eolComment={rightEolComment} intraline={rightIntraline} language={language} line={rightLine} side="right" text={rightText ?? ''} preferences={preferences} /> : <span className="review-diff-blank" aria-hidden="true" />}
         {rightAttachment}
       </div>
     </div>
@@ -890,6 +1102,7 @@ function ContextGapControl({
 }
 
 function DiffRows({
+  annotations,
   contextKeyPrefix,
   contextGapExpansions,
   file,
@@ -899,6 +1112,7 @@ function DiffRows({
   onExpandContext,
   onExpandSkippedContext,
 }: {
+  annotations?: ReviewInlineAnnotation[]
   contextKeyPrefix: string
   contextGapExpansions: Record<string, ContextGapExpansion>
   file: ReviewFile
@@ -910,6 +1124,29 @@ function DiffRows({
 }) {
   const labels = useReviewLabels()
   const language = diffLanguageForPath(file.path)
+  const annotationIndex = (() => {
+    const before = new Map<string, string[]>()
+    const eol = new Map<string, string[]>()
+    for (const item of annotations ?? []) {
+      if (!item || !Number.isInteger(item.line) || !item.comment?.trim()) continue
+      const side = item.side === 'left' ? 'left' : 'right'
+      const mapKey = `${side}:${item.line}`
+      const target = item.placement === 'eol' ? eol : before
+      const list = target.get(mapKey)
+      if (list) list.push(item.comment)
+      else target.set(mapKey, [item.comment])
+    }
+    return { before, eol }
+  })()
+  const eolFor = (side: 'left' | 'right', line?: number): string | undefined => {
+    if (!line) return undefined
+    const list = annotationIndex.eol.get(`${side}:${line}`)
+    return list?.length ? list.join('；') : undefined
+  }
+  const beforeFor = (side: 'left' | 'right', line?: number): string[] => {
+    if (!line) return []
+    return annotationIndex.before.get(`${side}:${line}`) ?? []
+  }
   const missingNewline = file.diff.hunks.reduce((result, hunk) => {
     for (const row of [...(hunk.commonContext ?? []), ...hunk.rows]) {
       if (row.left?.missingNewlineAtEnd) result.left = true
@@ -937,21 +1174,48 @@ function DiffRows({
             if (row.kind === 'skipped') return renderSkippedRow(row, key, hunkIndex)
             if (row.kind === 'context') {
               const cell = row.right ?? row.left
-              return <UnifiedRow key={key} baseLine={row.left?.line} intraline={cell?.intraline} kind="context" language={language} line={cell?.line} side={reviewCommentSideForUnifiedCell('context', Boolean(row.right))} text={cell?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
+              const noteSide: 'left' | 'right' = row.right ? 'right' : 'left'
+              const beforeNotes = beforeFor(noteSide, cell?.line)
+              const indent = (cell?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
+              return <Fragment key={key}>
+                {beforeNotes.length ? <UnifiedAnnotationRows comments={beforeNotes} indent={indent} language={language} tabSize={preferences.tabSize} /> : null}
+                <UnifiedRow baseLine={row.left?.line} eolComment={eolFor(noteSide, cell?.line)} intraline={cell?.intraline} kind="context" language={language} line={cell?.line} side={reviewCommentSideForUnifiedCell('context', Boolean(row.right))} text={cell?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
+              </Fragment>
             }
             if (row.kind === 'changed') {
+              const rightBefore = beforeFor('right', row.right?.line)
+              const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
               return <Fragment key={key}>
-                <UnifiedRow intraline={row.left?.intraline} kind="deleted" language={language} line={row.left?.line} side={reviewCommentSideForUnifiedCell('deleted', false)} text={row.left?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
-                <UnifiedRow intraline={row.right?.intraline} kind="added" language={language} line={row.right?.line} side={reviewCommentSideForUnifiedCell('added', true)} text={row.right?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
+                <UnifiedRow eolComment={eolFor('left', row.left?.line)} intraline={row.left?.intraline} kind="deleted" language={language} line={row.left?.line} side={reviewCommentSideForUnifiedCell('deleted', false)} text={row.left?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
+                {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} language={language} tabSize={preferences.tabSize} /> : null}
+                <UnifiedRow eolComment={eolFor('right', row.right?.line)} intraline={row.right?.intraline} kind="added" language={language} line={row.right?.line} side={reviewCommentSideForUnifiedCell('added', true)} text={row.right?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
               </Fragment>
             }
             if (row.left) {
-              return <UnifiedRow key={key} intraline={row.left.intraline} kind="deleted" language={language} line={row.left.line} side={reviewCommentSideForUnifiedCell('deleted', false)} text={row.left.text} preferences={preferences} renderAttachment={renderAttachment} />
+              const leftBefore = beforeFor('left', row.left.line)
+              const leftIndent = row.left.text.match(/^[ \t]*/)?.[0] ?? ''
+              return <Fragment key={key}>
+                {leftBefore.length ? <UnifiedAnnotationRows comments={leftBefore} indent={leftIndent} language={language} tabSize={preferences.tabSize} /> : null}
+                <UnifiedRow eolComment={eolFor('left', row.left.line)} intraline={row.left.intraline} kind="deleted" language={language} line={row.left.line} side={reviewCommentSideForUnifiedCell('deleted', false)} text={row.left.text} preferences={preferences} renderAttachment={renderAttachment} />
+              </Fragment>
             }
-            return <UnifiedRow key={key} intraline={row.right?.intraline} kind="added" language={language} line={row.right?.line} side={reviewCommentSideForUnifiedCell('added', Boolean(row.right))} text={row.right?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
+            const rightBefore = beforeFor('right', row.right?.line)
+            const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
+            return <Fragment key={key}>
+              {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} language={language} tabSize={preferences.tabSize} /> : null}
+              <UnifiedRow eolComment={eolFor('right', row.right?.line)} intraline={row.right?.intraline} kind="added" language={language} line={row.right?.line} side={reviewCommentSideForUnifiedCell('added', Boolean(row.right))} text={row.right?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
+            </Fragment>
           }
           if (row.kind === 'skipped') return renderSkippedRow(row, key, hunkIndex)
-          return <SplitRow key={key} kind={row.kind} language={language} leftIntraline={row.left?.intraline} leftLine={row.left?.line} leftText={row.left?.text} rightIntraline={row.right?.intraline} rightLine={row.right?.line} rightText={row.right?.text} preferences={preferences} renderAttachment={renderAttachment} />
+          const leftBefore = beforeFor('left', row.left?.line)
+          const rightBefore = beforeFor('right', row.right?.line)
+          const leftIndent = (row.left?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
+          const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
+          return <Fragment key={key}>
+            {leftBefore.length ? <SplitAnnotationRows comments={leftBefore} indent={leftIndent} language={language} side="left" tabSize={preferences.tabSize} /> : null}
+            {rightBefore.length ? <SplitAnnotationRows comments={rightBefore} indent={rightIndent} language={language} side="right" tabSize={preferences.tabSize} /> : null}
+            <SplitRow kind={row.kind} language={language} leftEolComment={eolFor('left', row.left?.line)} leftIntraline={row.left?.intraline} leftLine={row.left?.line} leftText={row.left?.text} rightEolComment={eolFor('right', row.right?.line)} rightIntraline={row.right?.intraline} rightLine={row.right?.line} rightText={row.right?.text} preferences={preferences} renderAttachment={renderAttachment} />
+          </Fragment>
         })}
       </>
     )
@@ -1670,6 +1934,19 @@ function reviewDraftKey(reviewId: string, patchset: string, basePatchset?: strin
   return `farming:review-draft${ns}:${reviewId}:${patchset}${base}`
 }
 
+function reviewScrollContainer(header: HTMLElement) {
+  let element: Element | null = header
+  while (element) {
+    // With visible root overflow the body scrolls the document viewport.
+    if (element === document.body && getComputedStyle(document.documentElement).overflowY === 'visible') break
+    if (element instanceof HTMLElement && /^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY)
+      && element.scrollHeight > element.clientHeight) return element
+    const root = element.getRootNode()
+    element = element.assignedSlot ?? element.parentElement ?? (root instanceof ShadowRoot ? root.host : null)
+  }
+  return document.scrollingElement
+}
+
 export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const adapter = props.adapter ?? DEFAULT_FARMING_REVIEW_ADAPTER
   const t = reviewLabelsFor(props.locale)
@@ -1817,6 +2094,8 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const [commitCopied, setCommitCopied] = useState(false)
   const [reviewStatusError, setReviewStatusError] = useState('')
   const [reviewCommentError, setReviewCommentError] = useState('')
+  const [loadedNotes, setLoadedNotes] = useState<ReviewNote[]>([])
+  const [showInlineNotes, setShowInlineNotes] = useState(true)
   const [commentsLoadState, setCommentsLoadState] = useState<'loading' | 'loaded' | 'error'>('loading')
   const [reviewingPath, setReviewingPath] = useState('')
   const [selectedPath, setSelectedPath] = useState('')
@@ -2344,6 +2623,17 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       })
       .catch(error => { if (active) setReviewStatusError(`Could not load Reviewed: ${error instanceof Error ? error.message : 'request failed'}`) })
     setCommentsLoadState('loading')
+    setLoadedNotes([])
+    if (typeof adapterRef.current.loadNotes === 'function') {
+      void adapterRef.current.loadNotes(reviewId, patchset)
+        .then(notes => {
+          if (!active || reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen || commentLoadSeqRef.current !== commentSeq) return
+          setLoadedNotes(Array.isArray(notes) ? notes : [])
+        })
+        .catch(() => {
+          if (active) setLoadedNotes([])
+        })
+    }
     const uncertainCommentAtRead = uncertainCommentRef.current
     void adapterRef.current.loadComments(reviewId, patchset, basePatch)
       .then(loadedComments => {
@@ -2460,7 +2750,8 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     // Measure after collapse, before paint. This also handles a formerly sticky
     // header returning to its ordinary position far above the viewport.
     const scrollTop = scroller.scrollTop + (anchor ? anchor.header.getBoundingClientRect().top - anchor.top : 0)
-    const contentHeight = tail.getBoundingClientRect().top + scroller.scrollTop
+    const viewportTop = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop
+    const contentHeight = tail.getBoundingClientRect().top - viewportTop + scroller.scrollTop
     tail.style.height = `${Math.max(0, scrollTop + scroller.clientHeight - contentHeight)}px`
     scroller.scrollTop = scrollTop
   }, [expandedPathsSignature, catalog])
@@ -2514,7 +2805,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     if (reviewStateForPatchset(reviewStateRef.current, patchset).expandedPaths.includes(path)) {
       const header = control?.closest<HTMLElement>('.review-file-change-header')
       if (header) {
-        const scroller = document.scrollingElement
+        const scroller = reviewScrollContainer(header)
         if (scroller instanceof HTMLElement) {
           reviewScrollerRef.current = scroller
           collapseAnchorRef.current = { header, scroller, top: header.getBoundingClientRect().top }
@@ -3155,6 +3446,38 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       }
     : undefined
 
+  const effectiveNotesByFile = (() => {
+    const grouped: Record<string, ReviewInlineAnnotation[]> = {}
+    if (props.annotationsByFile) {
+      for (const [fpath, list] of Object.entries(props.annotationsByFile)) {
+        if (Array.isArray(list) && list.length > 0) grouped[fpath] = [...list]
+      }
+    }
+    for (const note of loadedNotes) {
+      const item: ReviewInlineAnnotation = {
+        comment: note.body,
+        line: note.line,
+        placement: note.placement,
+        side: note.side,
+      }
+      if (!grouped[note.path]) grouped[note.path] = [item]
+      else grouped[note.path]!.push(item)
+    }
+    return grouped
+  })()
+  const noteMetaByFile = (() => {
+    const meta: Record<string, { count: number; sources: string[]; summary: string }> = {}
+    for (const note of loadedNotes) {
+      const cur = meta[note.path] ?? { count: 0, sources: [], summary: '' }
+      cur.count += 1
+      if (note.source && !cur.sources.includes(note.source)) cur.sources.push(note.source)
+      if (!cur.summary && note.summary) cur.summary = note.summary
+      meta[note.path] = cur
+    }
+    return meta
+  })()
+  const totalLoadedNoteCount = loadedNotes.length
+
   return (
     <ReviewLabelsContext.Provider value={t}>
     <main
@@ -3193,7 +3516,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
         || (event.key === 'Enter' && !(event.target instanceof HTMLElement && event.target.closest('button, a, summary')))) {
         const activePath = selectedPath || reviewingPath || document.activeElement?.closest<HTMLElement>('[data-file-path]')?.dataset.filePath || displayFiles[0]?.path
         if (!activePath) return
-        const header = Array.from(document.querySelectorAll<HTMLElement>('.review-file-change'))
+        const header = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('.review-file-change') ?? [])
           .find(row => row.dataset.filePath === activePath)
           ?.querySelector<HTMLElement>('.review-file-change-header') ?? null
         event.preventDefault()
@@ -3343,6 +3666,20 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               paths: displayFiles.map(file => file.path),
               type: 'set-all-files-expanded',
             })}>{allVisibleExpanded ? t.collapseAll : t.expandAll}</button>
+            {totalLoadedNoteCount > 0 ? (
+              <>
+                <span className="review-toolbar-separator" />
+                <button
+                  type="button"
+                  className={`review-notes-toggle ${showInlineNotes ? 'active' : ''}`}
+                  aria-pressed={showInlineNotes}
+                  title={showInlineNotes ? t.notesHideTitle : t.notesShowTitle}
+                  onClick={() => setShowInlineNotes(current => !current)}
+                >
+                  {showInlineNotes ? t.notesOn(totalLoadedNoteCount) : t.notesOff(totalLoadedNoteCount)}
+                </button>
+              </>
+            ) : null}
             <span className="review-toolbar-separator" />
             {reviewScope !== 'untracked' && !compact ? <>
               <span>{t.diffView}</span>
@@ -3350,6 +3687,12 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               <button type="button" className={`review-icon-action ${diffMode === 'unified' ? 'active' : ''}`} aria-pressed={diffMode === 'unified'} aria-label={t.unified} title={t.unified} onClick={() => applyReviewAction({ mode: 'unified', type: 'set-diff-mode' })}><DiffUnifiedGlyph /></button>
             </> : null}
             <button ref={preferencesTriggerRef} type="button" className="review-icon-action" aria-label={t.diffPreferences} title={t.diffPreferences} onClick={openPreferences}><SettingsGlyph /></button>
+            {props.toolbarRightExtra ? (
+              <>
+                <span className="review-toolbar-separator" />
+                {props.toolbarRightExtra}
+              </>
+            ) : null}
           </div>
         </header>
         {reviewStatusError || reviewCommentError ? <div className="review-review-error code-content-toolbar" role="status"><span>{reviewStatusError || reviewCommentError}</span><button type="button" className="code-content-toolbar-text" onClick={() => setStateRetry(value => value + 1)}>RELOAD REVIEW STATE</button></div> : null}
@@ -3430,6 +3773,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             </div>
           ) : null}
           {displayFiles.map((file, fileIndex) => {
+            const fileDiffMode = file.kind === 'added' && fitDiffToScreen ? 'unified' : effectiveDiffMode
             const isFirstUnmodified = fileSections.showUnmodifiedSeparator && fileIndex === fileSections.modifiedFiles.length
             const previousRowPath = fileIndex > 0 && !isFirstUnmodified ? displayFiles[fileIndex - 1]?.path : undefined
             const rowModel = reviewFileRowModel(reviewState, file, { mutationPending: reviewMutationPending })
@@ -3608,6 +3952,18 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                       <ReviewPath path={file.path} previousRowPath={previousRowPath} copiedPath={copiedPath} onCopy={copyFilePath}>
                         {file.rebased ? <span className="review-file-rebased" title={t.rebasedFileTitle}>Rebase</span> : null}
                         {file.oldMode && file.newMode && file.oldMode !== file.newMode ? <span className="review-file-metadata" title="File mode changed">{file.oldMode} → {file.newMode}</span> : null}
+                        {noteMetaByFile[file.path] ? (
+                          <span
+                            className="review-file-notes-badge"
+                            title={[
+                              noteMetaByFile[file.path]!.sources.length ? `Source: ${noteMetaByFile[file.path]!.sources.join(', ')}` : '',
+                              noteMetaByFile[file.path]!.summary,
+                            ].filter(Boolean).join(' · ') || t.notesBadge(noteMetaByFile[file.path]!.count)}
+                          >
+                            {t.notesBadge(noteMetaByFile[file.path]!.count)}
+                          </span>
+                        ) : null}
+                        {props.renderFileHeaderAction ? props.renderFileHeaderAction(file) : null}
                       </ReviewPath>
                       {file.previousPath ? <ReviewPath path={file.previousPath} previous copiedPath={copiedPath} onCopy={copyFilePath} /> : null}
                     </div>
@@ -3634,7 +3990,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                     <button type="button" className="review-file-expand" aria-label={rowModel.expanded ? 'Collapse file diff' : 'Expand file diff'} onClick={event => toggleExpanded(file.path, event.currentTarget)}>{rowModel.expanded ? <ChevronDownGlyph /> : <ChevronRightGlyph />}</button>
                   </header>
                   {rowModel.expanded ? (
-                    <section className={`review-inline-diff ${effectiveDiffMode} ${fitDiffToScreen ? 'fit-to-screen' : ''}`} aria-label={`Diff for ${file.path}`}>
+                    <section className={`review-inline-diff ${fileDiffMode} ${fitDiffToScreen ? 'fit-to-screen' : ''}`} aria-label={`Diff for ${file.path}`}>
                       {offHunkActiveThreads.length ? <div className="review-offhunk-comments">
                         <span className="review-offhunk-label">{t.outsideHunks(offHunkActiveThreads.length)}</span>
                         {offHunkActiveThreads.map(thread => renderThreadCard(thread, { showDiffContext: true }))}
@@ -3702,10 +4058,22 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                         <DiffStatusMessage row={rowModel} onRetry={() => applyReviewAction({ path: file.path, type: 'retry-file-diff' })} />
                       ) : (
                         <>
+                          {(() => {
+                            const expansionPrefix = `${reviewId}:${patchset}:${file.path}:`
+                            const lineDigits = maxDiffLineNumberDigits(file, contextGapExpansions, expansionPrefix)
+                            const diffCodeStyle = {
+                              '--review-line-digits': lineDigits,
+                              fontSize: `${diffPreferences.fontSize}px`,
+                              tabSize: diffPreferences.tabSize,
+                              minWidth: fitDiffToScreen
+                                ? undefined
+                                : `${nonWrappingDiffMinWidthPx(file, fileDiffMode, diffPreferences, contextGapExpansions, expansionPrefix, lineDigits)}px`,
+                            } as CSSProperties
+                            return (
                           <div
                             className="review-diff-code"
                             tabIndex={0}
-                            style={{ fontSize: `${diffPreferences.fontSize}px`, tabSize: diffPreferences.tabSize, minWidth: fitDiffToScreen ? undefined : `${Math.round(diffPreferences.lineLength * diffPreferences.fontSize * 0.62)}px` }}
+                            style={diffCodeStyle}
                             onMouseDown={event => {
                               const cell = codeCellForSelectionNode(event.target as Node, event.currentTarget)
                               if (cell) event.currentTarget.dataset.selectionSide = cell.dataset.reviewSide
@@ -3715,7 +4083,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                             }}
                             onCopy={event => {
                               if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
-                              const text = selectedDiffText(event.currentTarget, effectiveDiffMode)
+                              const text = selectedDiffText(event.currentTarget, fileDiffMode)
                               if (text === null) return
                               event.clipboardData.setData('text/plain', text)
                               event.preventDefault()
@@ -3739,8 +4107,10 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                             }}
                             onMouseUp={event => syncSelectionOverlay(event.currentTarget)}
                           >
-                            <DiffRows contextKeyPrefix={`${reviewId}:${patchset}`} contextGapExpansions={contextGapExpansions} file={file} mode={effectiveDiffMode} preferences={diffPreferences} renderAttachment={renderLineAttachment} onExpandContext={(gap, direction, range) => expandFileContext(file, gap, direction, range)} onExpandSkippedContext={(_gapKey, _hunkIndex, context) => expandRemoteContext(file.path, context)} />
+                            <DiffRows annotations={showInlineNotes ? effectiveNotesByFile[file.path] : undefined} contextKeyPrefix={`${reviewId}:${patchset}`} contextGapExpansions={contextGapExpansions} file={file} mode={fileDiffMode} preferences={diffPreferences} renderAttachment={renderLineAttachment} onExpandContext={(gap, direction, range) => expandFileContext(file, gap, direction, range)} onExpandSkippedContext={(_gapKey, _hunkIndex, context) => expandRemoteContext(file.path, context)} />
                           </div>
+                            )
+                          })()}
                           {selectedCommentTarget?.filePath === file.path ? (
                             <button
                               ref={selectionActionRef}

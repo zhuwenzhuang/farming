@@ -270,6 +270,130 @@ function run() {
     legacy.updateCommentStatus({ reviewId: 'legacy', patchset: 'revision-2', commentId: 'legacy-open', status: 'resolved' });
     assert.strictEqual(new ReviewStateStore(configDir, { file: legacyFile }).getComments('legacy', 'revision-2')[0].outdated, true);
 
+    // Review notes: replace, merge, prefix stripping, path filtering, deletion, and patchset inheritance.
+    const savedNotes = store.putNotes({
+      reviewId: 'notes-review',
+      patchset: 'ps-1',
+      mode: 'replace',
+      source: 'author-agent',
+      author: 'codex',
+      summary: '贯通示例导读',
+      notes: [
+        { path: 'src/a.ts', side: 'right', line: 10, placement: 'before', body: '// 贯通示例：输入 {0, 2}\n// 期望映射 {0 -> 0, 2 -> 1}' },
+        { path: 'src/a.ts', side: 'right', line: 12, placement: 'eol', comment: '// 例：{0 -> 0, 2 -> 1}' },
+        { path: 'src/b.ts', side: 'right', line: 5, placement: 'eol', body: '# 保留未改动文件' },
+      ],
+    });
+    assert.strictEqual(savedNotes.length, 3);
+    assert.strictEqual(savedNotes[0].body, '贯通示例：输入 {0, 2}\n期望映射 {0 -> 0, 2 -> 1}');
+    assert.strictEqual(savedNotes[1].body, '例：{0 -> 0, 2 -> 1}');
+    assert.strictEqual(savedNotes[2].body, '保留未改动文件');
+    assert.strictEqual(savedNotes[0].source, 'author-agent');
+    assert.strictEqual(savedNotes[0].summary, '贯通示例导读');
+
+    // Merge updates matching (path, side, line, placement) and appends new ones without touching other files.
+    const mergedNotes = store.putNotes({
+      reviewId: 'notes-review',
+      patchset: 'ps-1',
+      mode: 'merge',
+      source: 'review-agent',
+      notes: [
+        { path: 'src/a.ts', side: 'right', line: 12, placement: 'eol', body: '例：{0 -> 0, 2 -> 1}（已核对）' },
+        { path: 'src/a.ts', side: 'right', line: 18, placement: 'before', body: '空输入短路返回，避免后续构图。' },
+      ],
+    });
+    assert.strictEqual(mergedNotes.length, 4);
+    assert.strictEqual(store.getNotes('notes-review', 'ps-1', 'src/a.ts').length, 3);
+    assert.strictEqual(store.getNotes('notes-review', 'ps-1', 'src/b.ts').length, 1);
+    assert.strictEqual(
+      store.getNotes('notes-review', 'ps-1', 'src/a.ts').find(n => n.line === 12)?.body,
+      '例：{0 -> 0, 2 -> 1}（已核对）',
+    );
+
+    // Scoped replace only replaces notes for the specified path.
+    store.putNotes({
+      reviewId: 'notes-review',
+      patchset: 'ps-1',
+      mode: 'replace',
+      path: 'src/a.ts',
+      notes: [{ path: 'src/a.ts', side: 'right', line: 10, placement: 'before', body: '仅替换 a.ts 的导读' }],
+    });
+    assert.strictEqual(store.getNotes('notes-review', 'ps-1', 'src/a.ts').length, 1);
+    assert.strictEqual(store.getNotes('notes-review', 'ps-1', 'src/b.ts').length, 1);
+
+    // Reload from disk preserves notes; inheritPatchset carries over unchanged-file notes only.
+    const reloadedNotes = new ReviewStateStore(configDir);
+    assert.strictEqual(reloadedNotes.getNotes('notes-review', 'ps-1').length, 2);
+    reloadedNotes.inheritPatchset({
+      reviewId: 'notes-review',
+      previousPatchset: 'ps-1',
+      nextPatchset: 'ps-2',
+      changedPaths: ['src/a.ts'],
+    });
+    assert.deepStrictEqual(
+      reloadedNotes.getNotes('notes-review', 'ps-2').map(n => n.path),
+      ['src/b.ts'],
+    );
+
+    // Delete by path and delete all.
+    const afterDeletePath = reloadedNotes.deleteNotes({ reviewId: 'notes-review', patchset: 'ps-1', path: 'src/a.ts' });
+    assert.deepStrictEqual(afterDeletePath.map(n => n.path), ['src/b.ts']);
+    const afterDeleteAll = reloadedNotes.deleteNotes({ reviewId: 'notes-review', patchset: 'ps-1' });
+    assert.deepStrictEqual(afterDeleteAll, []);
+    assert.strictEqual(reloadedNotes.getPatchsetState('notes-review', 'ps-1').notes, undefined);
+
+    assert.throws(() => reloadedNotes.putNotes({
+      reviewId: 'notes-review',
+      patchset: 'ps-1',
+      path: '../outside.ts',
+      notes: [{ line: 1, placement: 'before', body: 'bad' }],
+    }), /invalid file path/);
+
+    // 30-day inactivity retention: touch refreshes lastAccessedAt, stale reviews (including notes) are pruned,
+    // legacy entries without lastAccessedAt get a fresh grace window, and seedReviews are preserved.
+    const retentionFile = path.join(configDir, 'retention.json');
+    let clockMs = Date.parse('2026-01-01T00:00:00.000Z');
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    fs.writeFileSync(retentionFile, JSON.stringify({
+      reviews: {
+        'legacy-review': { patchsets: { p1: { comments: [], reviewedPaths: ['legacy.ts'], revision: 1 } } },
+      },
+    }));
+    const retentionStore = new ReviewStateStore(configDir, {
+      file: retentionFile,
+      now: () => clockMs,
+      seedReviews: {
+        'seed-review': { patchsets: { p1: { reviewedPaths: ['seed.ts'], revision: 0 } } },
+      },
+    });
+    retentionStore.putNotes({
+      reviewId: 'stale-review',
+      patchset: 'p1',
+      notes: [{ path: 'src/a.ts', side: 'right', line: 1, placement: 'before', body: 'stale note' }],
+    });
+    retentionStore.putNotes({
+      reviewId: 'active-review',
+      patchset: 'p1',
+      notes: [{ path: 'src/b.ts', side: 'right', line: 1, placement: 'before', body: 'active note' }],
+    });
+    // Day 20: touch active-review so it stays fresh, and backfill legacy-review on first prune.
+    clockMs += 20 * DAY_MS;
+    retentionStore.touchReview('active-review');
+    assert.deepStrictEqual(retentionStore.pruneExpired(), []);
+
+    // Day 35: stale-review (35d idle) expires; active-review (15d idle) & legacy-review (15d since backfill) stay.
+    clockMs += 15 * DAY_MS;
+    assert.deepStrictEqual(retentionStore.pruneExpired(), ['stale-review']);
+    assert.deepStrictEqual(retentionStore.getNotes('stale-review', 'p1'), []);
+    assert.strictEqual(retentionStore.getNotes('active-review', 'p1').length, 1);
+    assert.deepStrictEqual(retentionStore.getPatchsetState('legacy-review', 'p1').reviewedPaths, ['legacy.ts']);
+
+    // Day 66: active-review (46d idle) & legacy-review (46d since backfill) both expire; seed-review stays intact.
+    clockMs += 31 * DAY_MS;
+    const secondPrune = retentionStore.pruneExpired().sort();
+    assert.deepStrictEqual(secondPrune, ['active-review', 'legacy-review']);
+    assert.deepStrictEqual(retentionStore.getPatchsetState('seed-review', 'p1').reviewedPaths, ['seed.ts']);
+
     console.log('test-review-state-store passed');
   } finally {
     fs.rmSync(configDir, { recursive: true, force: true });

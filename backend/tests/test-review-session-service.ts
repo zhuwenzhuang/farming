@@ -416,6 +416,45 @@ async function run() {
     }
     assert.throws(() => service.assertRange(first.reviewId, repository, base, '0'.repeat(40)), /does not belong/);
 
+    // 30-day inactivity retention: pruneExpired removes expired sessions, their Git refs, and their ReviewStateStore entries,
+    // while keeping recently accessed sessions alive.
+    let retentionClock = Date.parse('2026-01-01T00:00:00.000Z');
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const retentionSessionStore = new ReviewSessionStore(configDir, {
+      file: path.join(configDir, 'retention-sessions.json'),
+      now: () => retentionClock,
+    });
+    const retentionStateStore = new ReviewStateStore(configDir, {
+      file: path.join(configDir, 'retention-state.json'),
+      now: () => retentionClock,
+    });
+    const retentionService = new ReviewSessionService(fileService, retentionSessionStore, retentionStateStore);
+    const staleSession = await retentionService.create({ root: repository, base });
+    const staleSessionId = staleSession.reviewId;
+    retentionStateStore.putNotes({
+      reviewId: staleSessionId,
+      patchset: staleSession.head,
+      notes: [{ path: 'tracked.txt', side: 'right', line: 1, placement: 'before', body: 'session walkthrough' }],
+    });
+    const activeSession = await retentionService.create({ root: repository, base, paths: ['tracked.txt'] });
+    const activeSessionId = activeSession.reviewId;
+
+    // Day 20: accessing activeSession refreshes its lastAccessedAt.
+    retentionClock += 20 * DAY_MS;
+    retentionService.get(activeSessionId);
+
+    // Day 35: staleSession expires (35d idle), activeSession survives (15d idle).
+    retentionClock += 15 * DAY_MS;
+    const pruned = await retentionService.pruneExpired();
+    assert.deepStrictEqual(pruned.removedSessions, [staleSessionId]);
+    assert.ok(pruned.removedStates.includes(staleSessionId));
+    assert.strictEqual(pruned.removedRefs, 1);
+    assert.throws(() => retentionService.get(staleSessionId), /not found/);
+    assert.deepStrictEqual(retentionStateStore.getNotes(staleSessionId, staleSession.head), []);
+    await assert.rejects(git(repository, 'rev-parse', `refs/farming/reviews/${staleSessionId}/1`));
+    assert.strictEqual(retentionService.get(activeSessionId).reviewId, activeSessionId);
+    assert.strictEqual(await git(repository, 'rev-parse', `refs/farming/reviews/${activeSessionId}/1`), activeSession.head);
+
     console.log('test-review-session-service passed');
   } finally {
     fs.rmSync(temporaryRoot, { force: true, recursive: true });

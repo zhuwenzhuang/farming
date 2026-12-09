@@ -1,5 +1,33 @@
 export type ReviewDiffMode = 'split' | 'unified'
 export type ReviewCommentSide = 'left' | 'right' | 'unified'
+export type ReviewNoteSide = 'left' | 'right'
+export type ReviewNotePlacement = 'before' | 'eol'
+
+export type ReviewNote = {
+  author?: string
+  body: string
+  id: string
+  line: number
+  path: string
+  placement: ReviewNotePlacement
+  side: ReviewNoteSide
+  source?: string
+  summary?: string
+  updatedAt?: string
+}
+
+export type ReviewNoteInput = {
+  author?: string
+  body?: string
+  comment?: string
+  id?: string
+  line: number
+  path?: string
+  placement?: ReviewNotePlacement
+  side?: ReviewNoteSide
+  source?: string
+  summary?: string
+}
 
 export type ReviewPatchRange = {
   basePatchset: string

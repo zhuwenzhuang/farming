@@ -79,9 +79,12 @@ interface ReviewSessionStore {
   get(reviewId: string): ReviewSession | null;
   findForCapture(identity: ReviewCaptureIdentity, tree?: string): ReviewSession | null;
   newId(): string;
+  pruneExpired?(maxIdleMs?: number): ReviewSession[];
+  touch?(reviewId: string): void;
 }
 
 interface ReviewStateStore {
+  deleteReview?(reviewId: string): boolean;
   getComments?(reviewId: string, patchset: string): ReviewComment[];
   inheritPatchset?(input: {
     changedPaths: string[];
@@ -91,6 +94,8 @@ interface ReviewStateStore {
     reviewId: string;
     replaceExisting?: boolean;
   }): unknown;
+  pruneExpired?(maxIdleMs?: number): string[];
+  touchReview?(reviewId: string): void;
 }
 
 /** Preserve only anchors entirely outside changed intervals; ambiguous evidence stays outdated. */
@@ -755,6 +760,8 @@ class ReviewSessionService {
     }
     const session = this.sessionStore.get(reviewId);
     if (!session) throw new ReviewSessionError('review session not found', 404);
+    this.sessionStore.touch?.(reviewId);
+    this.reviewStateStore?.touchReview?.(reviewId);
     const latest = session.revisions[session.revisions.length - 1];
     return {
       ...publicRevision(session, latest),
@@ -769,6 +776,8 @@ class ReviewSessionService {
     }
     const session = this.sessionStore.get(reviewId);
     if (!session) throw new ReviewSessionError('review session not found', 404);
+    this.sessionStore.touch?.(reviewId);
+    this.reviewStateStore?.touchReview?.(reviewId);
     let root;
     try {
       if (typeof requestedRoot !== 'string') throw new TypeError('invalid root');
@@ -787,6 +796,41 @@ class ReviewSessionService {
     ) {
       throw new ReviewSessionError('review range does not belong to this session', 409);
     }
+  }
+
+  async pruneExpired(maxIdleMs?: number): Promise<{
+    removedRefs: number;
+    removedSessions: string[];
+    removedStates: string[];
+  }> {
+    const expiredSessions = this.sessionStore.pruneExpired?.(maxIdleMs) ?? [];
+    const removedSessions = expiredSessions.map(session => session.id);
+    let removedRefs = 0;
+    const removedStateSet = new Set<string>();
+
+    for (const session of expiredSessions) {
+      if (this.reviewStateStore?.deleteReview?.(session.id)) {
+        removedStateSet.add(session.id);
+      }
+      if (!fs.existsSync(session.root)) continue;
+      for (const revision of session.revisions) {
+        try {
+          await this.git(session.root, ['update-ref', '-d', `refs/farming/reviews/${session.id}/${revision.number}`]);
+          removedRefs += 1;
+        } catch {
+          // Best-effort ref cleanup; repository or ref may already be gone.
+        }
+      }
+    }
+
+    const expiredStates = this.reviewStateStore?.pruneExpired?.(maxIdleMs) ?? [];
+    for (const id of expiredStates) removedStateSet.add(id);
+
+    return {
+      removedRefs,
+      removedSessions,
+      removedStates: [...removedStateSet],
+    };
   }
 }
 

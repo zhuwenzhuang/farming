@@ -199,6 +199,8 @@ show one line number with an explicit addition/deletion sign (the candidate line
 on common and added rows, the base line on deleted rows), omit redundant column
 or raw hunk headers, and retain comments and drafts from both sides at their
 own coordinates.
+With Fit to screen enabled, added files use the full width for candidate lines
+even in side-by-side mode.
 
 The Review header uses the shared toolbar text size for comparison choices, actions,
 progress and column labels. Comparison labels sit beside their values. On narrow
