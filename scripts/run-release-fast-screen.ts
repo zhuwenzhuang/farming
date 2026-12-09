@@ -111,6 +111,11 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-codex-acp-archive.ts'],
   },
   {
+    name: 'Claude ACP exact transcript and subagent cleanup',
+    managedUpgrade: true,
+    args: ['--import', 'tsx', 'scripts/smoke-claude-acp-process.ts', '--package-root', '.'],
+  },
+  {
     name: 'fresh Codex startup precedes model-control acceptance',
     args: ['--import', 'tsx', '--test', 'tests/codex-startup-readiness.test.ts', 'tests/codex-model-status.test.ts', 'tests/release-model-profile.test.ts'],
   },

@@ -80,12 +80,17 @@ async function smokeClaudeAcp(options: SmokeOptions): Promise<void> {
   const cleanupSessionId = randomUUID();
   const siblingSessionId = randomUUID();
   const transcriptPath = (sessionId: string): string => path.join(projectDirectory, `${sessionId}.jsonl`);
+  const subagentTranscriptPath = (sessionId: string): string => path.join(projectDirectory, sessionId, 'subagents', 'agent-fixture.jsonl');
   for (const sessionId of [cleanupSessionId, siblingSessionId]) {
-    fs.writeFileSync(transcriptPath(sessionId), `${JSON.stringify({
+    const transcript = `${JSON.stringify({
       type: 'user', uuid: randomUUID(), parentUuid: null, sessionId,
       cwd: fixtureRoot, timestamp: '2026-01-01T00:00:00.000Z',
       message: { role: 'user', content: 'Isolated release smoke fixture' },
-    })}\n`);
+    })}\n`;
+    fs.writeFileSync(transcriptPath(sessionId), transcript);
+    const subagentTranscript = subagentTranscriptPath(sessionId);
+    fs.mkdirSync(path.dirname(subagentTranscript), { recursive: true });
+    fs.writeFileSync(subagentTranscript, transcript);
   }
   const siblingBefore = fs.readFileSync(transcriptPath(siblingSessionId), 'utf8');
   const child: ChildProcess = spawn(launch.command, launch.args, {
@@ -187,15 +192,13 @@ async function smokeClaudeAcp(options: SmokeOptions): Promise<void> {
       throw new Error('Claude ACP allowed archive without session index negotiation');
     }
     const deleted = await request('session/delete', { sessionId: cleanupSessionId });
-    if (deleted.error || fs.existsSync(transcriptPath(cleanupSessionId))) {
-      throw new Error(`Claude ACP explicit cleanup did not delete its transcript: ${JSON.stringify(deleted.error)}`);
+    if (deleted.error || fs.existsSync(transcriptPath(cleanupSessionId)) || fs.existsSync(path.join(projectDirectory, cleanupSessionId))) {
+      throw new Error(`Claude ACP explicit cleanup did not delete its root and subagent transcripts: ${JSON.stringify(deleted.error)}`);
     }
-    if (fs.readFileSync(transcriptPath(siblingSessionId), 'utf8') !== siblingBefore) {
-      throw new Error('Claude ACP cleanup changed an unrelated transcript');
+    if (fs.readFileSync(transcriptPath(siblingSessionId), 'utf8') !== siblingBefore
+      || fs.readFileSync(subagentTranscriptPath(siblingSessionId), 'utf8') !== siblingBefore) {
+      throw new Error('Claude ACP cleanup changed unrelated transcripts');
     }
-    // The SDK remembers recent deletions so it can finish removing child transcripts.
-    const repeated = await request('session/delete', { sessionId: cleanupSessionId });
-    if (repeated.error) throw new Error('Claude ACP could not finish a previously observed deletion');
     const missing = await request('session/delete', { sessionId: randomUUID() });
     if (!missing.error) {
       throw new Error('Claude ACP cleanup hid an SDK deletion failure');
