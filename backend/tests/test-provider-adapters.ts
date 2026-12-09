@@ -349,7 +349,7 @@ function run() {
       qoder: null,
       qwen: null,
       pi: null,
-      agy: null,
+      agy: 'agy-cli',
     },
   );
   assert.strictEqual(getProviderAdapter('claude').usage.coverageName, 'Claude');
@@ -997,8 +997,11 @@ function run() {
   const agyAdapter = getProviderAdapter('agy');
   assert.strictEqual(providerForProgram('/Users/test/.local/bin/agy'), 'agy');
   assert.strictEqual(providerArgsContinueSession('agy', ['--conversation', '11111111-1111-4111-8111-111111111111']), true);
-  assert.strictEqual(providerArgsContinueSession('agy', ['-r', '11111111-1111-4111-8111-111111111111']), false);
-  assert.strictEqual(agyAdapter.planSession(['-r', '11111111-1111-4111-8111-111111111111'], []), null);
+  for (const flag of ['-r', '--resume']) {
+    const id = '11111111-1111-4111-8111-111111111111';
+    assert.strictEqual(providerArgsContinueSession('agy', [flag, id]), true);
+    assert.deepStrictEqual(agyAdapter.planSession([flag, id], []), { id, temporary: false, source: 'resume' });
+  }
   assert.strictEqual(providerArgsContinueSession('agy', ['--continue']), true);
   assert.strictEqual(providerArgsContinueSession('agy', ['--dangerously-skip-permissions']), false);
   const agyFresh = agyAdapter.planSession([], ['--dangerously-skip-permissions']);
@@ -1056,15 +1059,15 @@ function run() {
         supportsActiveTurn: false,
       },
       acp: {
-        supported: false,
-        strategy: null,
-        worktreeModes: [],
-        requiresRuntimeCapability: false,
+        supported: true,
+        strategy: 'target-process',
+        worktreeModes: ['same-worktree'],
+        requiresRuntimeCapability: true,
         supportsActiveTurn: false,
       },
     },
     terminalSessionFork: false,
-    sessionFork: false,
+    sessionFork: true,
     chatRuntime: 'acp',
     supportsChat: true,
     supportsSteer: false,

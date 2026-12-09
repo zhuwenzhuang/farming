@@ -37,6 +37,11 @@ function fixture() {
             homeId: `account-${index + 1}`, homeLabel: `account-${index + 1}`, reasonCode: 'authentication',
             reason: 'An API key login does not provide ChatGPT subscription quota.', sampledAt })),
         ] }, tokenUsage: { available: true, totalTokens: 100, tokensPerMinute: 20, windowMs: 300000, eventCount: 1, sampledAt, source: 'fixture' } },
+      { provider: 'agy', providerName: 'Antigravity', auth: { available: true, status: 'Logged in', source: 'fixture' },
+        quota: { available: true, source: 'Agent Home account quota', accounts: [
+          { available: true, source: 'agy usage --json', homeId: 'demo', sampledAt,
+            limits: [{ label: 'Gemini Models · weekly', usedPercent: 25, windowMinutes: 10080, resetsAt: sampledAt + 86400000 }] },
+        ] }, tokenUsage: { available: false, totalTokens: null, tokensPerMinute: null, reason: 'Unavailable', source: 'fixture' } },
       { provider: 'claude', providerName: 'Claude Code', auth: { available: true, status: 'Logged in', source: 'fixture' },
         quota: { available: false, source: 'fixture', reasonCode: 'unsupported', reason: 'The provider does not expose account quota.' },
         tokenUsage: { available: false, totalTokens: null, tokensPerMinute: null, reason: 'History scan failed', source: 'fixture' } }],
@@ -67,6 +72,8 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
     const panel = page.getByTestId('code-usage-panel')
     await expect(panel).toContainText('51% left')
+    await expect(panel).toContainText('Gemini Models · weekly')
+    await expect(panel).toContainText('75% left')
     const restart = panel.getByTestId('code-main-agent-restart')
     const restartMenu = panel.getByTestId('code-main-agent-restart-menu')
     await restart.click()
@@ -125,8 +132,9 @@ test('CRT reads the same account quotas and does not convert missing percentages
   await page.goto('/farming/crt/', { waitUntil: 'domcontentloaded' })
   await page.getByRole('button', { name: '[$] BILLING', exact: true }).click()
   const quotas = page.locator('#billing-quota-list')
-  await expect(quotas.getByRole('meter')).toHaveCount(1)
-  await expect(quotas.getByRole('meter')).toHaveAttribute('aria-valuenow', '51')
+  await expect(quotas.getByRole('meter')).toHaveCount(2)
+  await expect(quotas.getByRole('meter', { name: /CODEX/ })).toHaveAttribute('aria-valuenow', '51')
+  await expect(quotas.getByRole('meter', { name: /ANTIGRAVITY Gemini Models/ })).toHaveAttribute('aria-valuenow', '75')
   await expect(quotas).toContainText('alternate: QUOTA UNAVAILABLE')
   await expect(quotas).toContainText('Check the server’s account API network access')
   await expect(quotas).toContainText('An API key login does not provide ChatGPT subscription quota')

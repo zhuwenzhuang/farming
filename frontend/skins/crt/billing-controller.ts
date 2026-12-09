@@ -53,11 +53,12 @@ type BillingDayDetail = BillingDayPoint & {
   total?: BillingUsage;
 };
 type BillingQuotaLimit = {
+  label?: string;
   usedPercent?: number;
   windowMinutes?: number;
   resetsAt?: number;
 };
-type BillingQuota = { available?: boolean; homeLabel?: string; reason?: string; source?: string; sampledAt?: number; primary?: BillingQuotaLimit; secondary?: BillingQuotaLimit; accounts?: BillingQuota[] };
+type BillingQuota = { available?: boolean; homeLabel?: string; reason?: string; source?: string; sampledAt?: number; primary?: BillingQuotaLimit; secondary?: BillingQuotaLimit; limits?: BillingQuotaLimit[]; accounts?: BillingQuota[] };
 type BillingProvider = {
   provider?: string;
   providerName?: string;
@@ -1090,7 +1091,7 @@ function renderCrtBillingQuota(summary = billingSummary) {
         appendCrtBillingMessage(container, `${label}: QUOTA UNAVAILABLE${quota.reason ? ` — ${quota.reason}` : ''}`);
         return;
       }
-      [quota.primary, quota.secondary].filter((limit): limit is BillingQuotaLimit => Boolean(limit)).forEach((limit) => {
+      (quota.limits || [quota.primary, quota.secondary]).filter((limit): limit is BillingQuotaLimit => Boolean(limit)).forEach((limit) => {
         if (limit.usedPercent === null || limit.usedPercent === undefined || !Number.isFinite(Number(limit.usedPercent))) return;
         const usedPercent = Math.max(0, Math.min(100, Number(limit.usedPercent)));
         const remainingPercent = Math.max(0, 100 - usedPercent);
@@ -1099,7 +1100,7 @@ function renderCrtBillingQuota(summary = billingSummary) {
         const copy = document.createElement('div');
         copy.className = 'billing-quota-copy';
         const label = document.createElement('strong');
-        label.textContent = `${String(provider.providerName || provider.provider || 'PROVIDER').toUpperCase()} ${providerQuota.accounts && providerQuota.accounts.length > 1 ? `${quota.homeLabel || ''} ` : ''}${formatCrtBillingWindow(Number(limit.windowMinutes) || 0)}`;
+        label.textContent = `${String(provider.providerName || provider.provider || 'PROVIDER').toUpperCase()} ${providerQuota.accounts && providerQuota.accounts.length > 1 ? `${quota.homeLabel || ''} ` : ''}${limit.label || formatCrtBillingWindow(Number(limit.windowMinutes) || 0)}`;
         const reset = document.createElement('small');
         reset.textContent = formatCrtBillingReset(limit.resetsAt);
         copy.append(label, reset);

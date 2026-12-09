@@ -919,7 +919,7 @@ function renderCrtBillingQuota(summary = billingSummary) {
                 appendCrtBillingMessage(container, `${label}: QUOTA UNAVAILABLE${quota.reason ? ` — ${quota.reason}` : ''}`);
                 return;
             }
-            [quota.primary, quota.secondary].filter((limit) => Boolean(limit)).forEach((limit) => {
+            (quota.limits || [quota.primary, quota.secondary]).filter((limit) => Boolean(limit)).forEach((limit) => {
                 if (limit.usedPercent === null || limit.usedPercent === undefined || !Number.isFinite(Number(limit.usedPercent)))
                     return;
                 const usedPercent = Math.max(0, Math.min(100, Number(limit.usedPercent)));
@@ -929,7 +929,7 @@ function renderCrtBillingQuota(summary = billingSummary) {
                 const copy = document.createElement('div');
                 copy.className = 'billing-quota-copy';
                 const label = document.createElement('strong');
-                label.textContent = `${String(provider.providerName || provider.provider || 'PROVIDER').toUpperCase()} ${providerQuota.accounts && providerQuota.accounts.length > 1 ? `${quota.homeLabel || ''} ` : ''}${formatCrtBillingWindow(Number(limit.windowMinutes) || 0)}`;
+                label.textContent = `${String(provider.providerName || provider.provider || 'PROVIDER').toUpperCase()} ${providerQuota.accounts && providerQuota.accounts.length > 1 ? `${quota.homeLabel || ''} ` : ''}${limit.label || formatCrtBillingWindow(Number(limit.windowMinutes) || 0)}`;
                 const reset = document.createElement('small');
                 reset.textContent = formatCrtBillingReset(limit.resetsAt);
                 copy.append(label, reset);

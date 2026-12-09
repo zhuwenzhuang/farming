@@ -82,7 +82,7 @@ export interface ComposerInputMessage {
 }
 
 export interface ComposerInputAttachment {
-  kind: 'image' | 'audio'
+  kind: 'image' | 'audio' | 'resource'
   path: string
   name: string
   type: string

@@ -18,7 +18,7 @@ interface TestClient extends WebSocketAcpClient {
 }
 
 interface TestAttachment {
-  kind: 'audio' | 'image';
+  kind: 'audio' | 'image' | 'resource';
   path: string;
   type: string;
 }
@@ -213,6 +213,16 @@ async function run(): Promise<void> {
       agentId: 'agent-1',
       accepted: true,
     }]);
+
+    const resources = testPorts();
+    const resourceWs = client();
+    const attachments = [{ kind: 'resource' as const, path: '/attachments/movie.mp4', type: 'video/mp4' },
+      { kind: 'resource' as const, path: '/attachments/report.pdf', type: 'application/pdf' }];
+    createWebSocketAcpHandlers<TestClient>(resources.ports).composerInput(resourceWs, composer({ message: '', attachments }));
+    await flush();
+    assert.deepStrictEqual(resources.composerCalls[0].content, attachments.map(file => ({
+      type: 'resource', resource: { uri: `file://${file.path}`, mimeType: file.type, blob: Buffer.from(file.path).toString('base64') },
+    })));
 
     const overLimit = testPorts();
     const overLimitWs = client();

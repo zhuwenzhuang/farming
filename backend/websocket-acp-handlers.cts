@@ -75,10 +75,10 @@ function sendJson(
   }
 }
 
-function attachmentMimeType(kind: 'audio' | 'image', value: unknown): string {
+function attachmentMimeType(kind: 'audio' | 'image' | 'resource', value: unknown): string {
   if (typeof value !== 'string') return '';
   if (kind === 'image' && !/^image\/(?:png|jpe?g|gif|webp)$/i.test(value)) return '';
-  if (kind === 'audio' && !attachmentExtension(kind, value)) return '';
+  if (kind !== 'image' && !attachmentExtension(kind, value)) return '';
   return value.toLowerCase();
 }
 
@@ -133,35 +133,46 @@ function createWebSocketAcpHandlers<Client extends WebSocketAcpClient>(ports: We
       let encodedBytes = Buffer.byteLength(JSON.stringify(content));
       if (encodedBytes > CHAT_PROMPT_MAX_ENCODED_BYTES) throw new Error('Chat message exceeds the encoded submission limit');
       for (const attachment of attachments) {
+        if (attachment?.kind === 'resource' && typeof attachment.path !== 'string') throw new Error('Missing binary attachment path.');
         if (
-          (attachment?.kind !== 'image' && attachment?.kind !== 'audio')
+          (attachment?.kind !== 'image' && attachment?.kind !== 'audio' && attachment?.kind !== 'resource')
           || typeof attachment.path !== 'string'
         ) continue;
         const filePath = path.resolve(attachment.path);
         if (
           filePath === attachmentsRoot
           || !isSameOrDescendantPath(attachmentsRoot, filePath)
-        ) continue;
-        const mimeType = attachmentMimeType(attachment.kind, attachment.type);
-        if (!mimeType) continue;
-        try {
-          const data = await ports.readAttachment(filePath);
-          if (data.length === 0 || data.length > 12 * 1024 * 1024) continue;
-          encodedBytes += 4 * Math.ceil(data.length / 3) + Buffer.byteLength(filePath) * 8 + 1024;
-          if (encodedBytes > CHAT_PROMPT_MAX_ENCODED_BYTES) {
-            respond(false, 'Chat attachments exceed the combined submission limit. Send fewer or smaller attachments.');
-            return;
-          }
-          content.push({
-            type: attachment.kind,
-            data: data.toString('base64'),
-            mimeType,
-            path: filePath,
-            uri: pathToFileURL(filePath).href,
-          });
-        } catch {
-          // The text fallback already explains failed or unavailable uploads.
+        ) {
+          if (attachment.kind === 'resource') throw new Error('Invalid binary attachment path.');
+          continue;
         }
+        const mimeType = attachmentMimeType(attachment.kind, attachment.type);
+        if (!mimeType) {
+          if (attachment.kind === 'resource') throw new Error('Unsupported binary attachment type.');
+          continue;
+        }
+        let data: Buffer;
+        try {
+          data = await ports.readAttachment(filePath);
+        } catch {
+          if (attachment.kind === 'resource') throw new Error('Cannot read the attached file. Attach it again.');
+          // The text fallback already explains failed or unavailable uploads.
+          continue;
+        }
+        if (data.length === 0 || (attachment.kind === 'image' && data.length > 12 * 1024 * 1024)) {
+          if (attachment.kind === 'resource') throw new Error('The attached file is empty.');
+          continue;
+        }
+        encodedBytes += 4 * Math.ceil(data.length / 3) + Buffer.byteLength(filePath) * 8 + 1024;
+        if (encodedBytes > CHAT_PROMPT_MAX_ENCODED_BYTES) {
+          respond(false, 'Chat attachments exceed the combined submission limit. Send fewer or smaller attachments.');
+          return;
+        }
+        const uri = pathToFileURL(filePath).href;
+        const encoded = data.toString('base64');
+        content.push(attachment.kind === 'resource'
+          ? { type: 'resource', resource: { uri, mimeType, blob: encoded } }
+          : { type: attachment.kind, data: encoded, mimeType, path: filePath, uri });
       }
 
       if (!targetAgentId || content.length === 0) {

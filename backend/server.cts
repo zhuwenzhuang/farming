@@ -1325,6 +1325,12 @@ app.post(
   createAttachmentUploadHandler({ kind: 'audio', store: attachmentUploadStore })
 );
 
+app.post(
+  routePath(BASE_PATH, '/api/attachments/resource'),
+  express.raw({ type: ['application/pdf', 'video/*'], limit: '12mb' }),
+  createAttachmentUploadHandler({ kind: 'resource', store: attachmentUploadStore })
+);
+
 app.use(routePath(BASE_PATH, '/api'), createProviderCatalogRouter({
   loadCodexModels: homePath => codexModelOptionsCache.get(homePath, { force: true }),
   loadClaudeModels: homePath => listClaudeModelOptions({ env: applyProviderHomeEnvironment({ ...process.env }, 'claude', homePath) }),

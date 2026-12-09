@@ -295,6 +295,7 @@ function toolOutputText(entry: DataRecord): string {
 
 function detailForTool(entry: DataRecord): string {
   const sections = [];
+  if (typeof entry.toolReviewDetail === 'string') sections.push(`Automatic review\n${entry.toolReviewDetail}`);
   const rawInput = jsonText(entry.rawInput).trim();
   const fields = acpNativeTerminalToolFields(entry.nativeTerminal, entry.content, entry.rawOutput);
   // Terminal blocks have a dedicated, live presentation populated by the ACP
@@ -527,6 +528,9 @@ function transcriptEntryWithCompactMedia(entry: DataRecord, options: TranscriptO
   const mediaPathPrefix = String(options.mediaPathPrefix || '').trim();
   if (!mediaPathPrefix || !Array.isArray(entry?.content)) return entry;
   const content = entry.content.map((block: unknown) => {
+    if (isDataRecord(block) && block.type === 'resource' && typeof dataRecord(block.resource).blob === 'string') {
+      return { ...block, resource: transcriptResource(block.resource) };
+    }
     const media = transcriptMediaValue(block);
     if (!media) return block;
     const projected = compactTranscriptMedia(media, entry, options);

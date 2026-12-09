@@ -9,6 +9,8 @@ import {
   type UsageHistoryResult,
 } from './usage-history-client.cjs';
 import { readCodexAccountQuota, type AccountQuota } from './codex-account-quota.cjs';
+import { agyExplicitHomeCliArgs } from './agy-conversation-store.cjs';
+import { parseCliVersion, compareCliVersions } from './executable-discovery.cjs';
 import {
   getProviderAdapter,
   listProviderAdapters,
@@ -1141,24 +1143,71 @@ async function collectClaudeUsage(options: CollectionOptions = {}) {
   };
 }
 
+async function readAgyAccountQuota(home: string, runner: CommandRunner): Promise<AccountQuota> {
+  const source = 'agy usage --json';
+  const sampledAt = Date.now();
+  const unavailable = (reasonCode: AccountQuota['reasonCode'], reason: string): AccountQuota => ({
+    available: false, source, sampledAt, reasonCode, reason,
+  });
+  let stdout: string;
+  try {
+    const options = { timeoutMs: COMMAND_TIMEOUT_MS, env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } };
+    const reported = await runner('agy', ['--version'], options);
+    const version = parseCliVersion(reported.stdout || reported.stderr);
+    if (!version || compareCliVersions(version, '1.5.22') < 0) {
+      return unavailable('unsupported', 'Antigravity 1.5.22 or newer is required for quota.');
+    }
+    const result = await runner('agy', [...agyExplicitHomeCliArgs(home), 'usage', '--json'], {
+      ...options, timeoutMs: 8_000,
+    });
+    stdout = result.stdout || '';
+  } catch (error) {
+    const message = commandUnavailable(error);
+    if (asRecord(error)?.code === 'ENOENT') return unavailable('unsupported', 'Antigravity CLI is unavailable.');
+    if (/sign in|not logged in|authentication required/i.test(message)) return unavailable('authentication', 'Sign in to this Antigravity Home to read quota.');
+    if (/unknown (?:command|subcommand)|not defined/.test(message)) return unavailable('unsupported', 'Antigravity 1.5.22 or newer is required for quota.');
+    if (asRecord(error)?.killed) return unavailable('timeout', 'Antigravity quota read timed out.');
+    return unavailable('process', 'Antigravity could not read quota for this Home.');
+  }
+  let payload: DataRecord | null;
+  try { payload = asRecord(JSON.parse(stdout)); } catch { payload = null; }
+  const command = asRecord(payload?.command);
+  const groups = asRecord(command?.data)?.groups;
+  const limits: NonNullable<AccountQuota['limits']> = [];
+  if (payload?.status === 'SUCCESS' && command?.name === 'usage' && Array.isArray(groups)) {
+    for (const group of groups) {
+      if (typeof group?.name !== 'string' || !Array.isArray(group.buckets)) continue;
+      for (const bucket of group.buckets) {
+        const remaining = bucket?.remaining_fraction;
+        if (typeof remaining !== 'number' || !Number.isFinite(remaining) || remaining < 0 || remaining > 1) continue;
+        if (typeof bucket.window !== 'string') continue;
+        const reset = Date.parse(bucket.reset_time);
+        limits.push({ label: [group.name, bucket.window].join(' · '), usedPercent: (1 - remaining) * 100,
+          windowMinutes: bucket.window === 'weekly' ? 10080 : /^(five.hour|5h)$/i.test(bucket.window) ? 300 : null,
+          resetsAt: Number.isFinite(reset) ? reset : null });
+      }
+    }
+  }
+  return limits.length ? { available: true, source, sampledAt, limits }
+    : unavailable('invalid-response', 'Antigravity did not return usable quota buckets for this Home.');
+}
+
 interface LiveProviderUsageCollector {
-  collect(options: CollectionOptions): Promise<{ quota: unknown; tokenUsage: unknown }>;
-  readAuth(commandRunner: CommandRunner): Promise<unknown>;
-  readQuota?: (home: string) => Promise<AccountQuota>;
+  readAuth?(commandRunner: CommandRunner): Promise<unknown>;
+  readQuota?: (home: string, runner: CommandRunner) => Promise<AccountQuota>;
 }
 
 const LIVE_PROVIDER_USAGE_COLLECTORS: Readonly<
   Record<ProviderUsageLiveCollector, LiveProviderUsageCollector>
 > = Object.freeze({
   'codex-cli': Object.freeze({
-    collect: collectCodexUsage,
     readAuth: readCodexAuthStatus,
-    readQuota: readCodexAccountQuota,
+    readQuota: (home: string) => readCodexAccountQuota(home),
   }),
   'claude-cli': Object.freeze({
-    collect: collectClaudeUsage,
     readAuth: readClaudeAuthStatus,
   }),
+  'agy-cli': Object.freeze({ readQuota: readAgyAccountQuota }),
 });
 
 function liveProviderUsageCollector(
@@ -1418,18 +1467,23 @@ class UsageMonitor {
             const configured = providerHomes?.[adapter.id]?.find(item => typeof item !== 'string' && item.path === home);
             const homeId = typeof configured === 'object' ? configured.id || path.basename(home) : path.basename(home);
             const scopedRunner: CommandRunner = (command, args, opts) => this.commandRunner(command, args, {
-              ...opts, env: { ...process.env, [adapter.homeEnvKey]: home },
+              ...opts, env: { ...process.env, ...opts?.env, [adapter.homeEnvKey]: home },
             });
-            const reader = collector.readQuota ? this.codexQuotaReader || collector.readQuota : null;
+            const reader = adapter.usage.liveCollector === 'codex-cli' && this.codexQuotaReader
+              ? this.codexQuotaReader : collector.readQuota;
             const [auth, quota] = await Promise.all([
-              collector.readAuth(scopedRunner),
-              reader ? reader(home).catch(() => ({ available: false, source: 'Account quota', sampledAt: now,
+              collector.readAuth?.(scopedRunner),
+              reader ? reader(home, scopedRunner).catch(() => ({ available: false, source: 'Account quota', sampledAt: now,
                 reasonCode: 'transport' as const, reason: 'Account quota could not be read.' })) : Promise.resolve({ available: false,
                 source: adapter.usage.source, sampledAt: now,
                 reasonCode: 'unsupported' as const,
                 reason: adapter.usage.quotaUnavailableReason || 'This provider does not expose account quota.' }),
             ]);
-            authResults.push(asRecord(auth) || {});
+            authResults.push(asRecord(auth) || {
+              available: quota.available || quota.reasonCode === 'authentication', loggedIn: quota.available,
+              status: quota.available ? 'Logged in' : quota.reasonCode === 'authentication' ? 'Login required' : 'Account status unavailable',
+              source: quota.source,
+            });
             accounts.push({ ...quota, homeId, homeLabel: homeId });
           }));
         }

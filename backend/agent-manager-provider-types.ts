@@ -206,6 +206,7 @@ export interface AcpTranscriptSession extends Record<string, unknown> {
 }
 
 export interface AcpRuntimeEvent extends Record<string, unknown> {
+  supportsBinaryPromptResources?: boolean;
   agentId: string;
   state?: string;
   error?: string;

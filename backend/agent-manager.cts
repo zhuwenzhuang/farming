@@ -2002,7 +2002,7 @@ class AgentManager extends EventEmitter {
     this.acpRuntime.on('submission-phase', (event: { agentId: string; clientPromptId: string; phase: ComposerSubmissionPhase }) => {
       this.composerAdmissionCoordinator.phase(event.agentId, event.clientPromptId, event.phase);
     });
-    this.acpRuntime.on('agent-runtime', ({ agentId, state, error, sessionId, stopReason, supportsSteer, canSteer, supportsFork, pendingPermission, pendingPermissions, pendingElicitation, pendingElicitations, activeElicitations, updatedAt, lastSettledTurnHandle, lastSettledTurnSummary, lastSettledTurnStopReason, chatTurn, detachedCommands }: AcpRuntimeEvent) => {
+    this.acpRuntime.on('agent-runtime', ({ agentId, state, error, sessionId, stopReason, supportsSteer, canSteer, supportsFork, supportsBinaryPromptResources, pendingPermission, pendingPermissions, pendingElicitation, pendingElicitations, activeElicitations, updatedAt, lastSettledTurnHandle, lastSettledTurnSummary, lastSettledTurnStopReason, chatTurn, detachedCommands }: AcpRuntimeEvent) => {
       const agent = this.agents.get(agentId);
       if (!agent) return;
       const runtime = runtimeBindingOf(agent, 'acp');
@@ -2029,6 +2029,7 @@ class AgentManager extends EventEmitter {
       if (typeof detachedCommands === 'number' && Number.isSafeInteger(detachedCommands) && detachedCommands > 0) runtime.detachedCommands = detachedCommands;
       else delete runtime.detachedCommands;
       runtime.supportsFork = supportsFork === true;
+      runtime.supportsBinaryPromptResources = supportsBinaryPromptResources === true;
       runtime.pendingPermission = pendingPermission || null;
       runtime.pendingPermissions = Array.isArray(pendingPermissions) ? pendingPermissions : [];
       runtime.pendingElicitation = pendingElicitation || null;

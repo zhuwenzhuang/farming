@@ -14,6 +14,7 @@ import type { AcpEntry, AcpUpdate } from './acp-session-state.cjs';
 type InternalUserScope = 'entry' | 'turn' | null;
 
 interface AcpSessionProviderPolicy {
+  toolReviewDetail?(metadata: unknown): string;
   commandOwnership: (entry: AcpEntry) => 'awaited' | 'detached' | null;
   backgroundReplyEndsWithUsage?: boolean;
   cancelStopsDetachedCommands?: boolean;
@@ -494,6 +495,10 @@ const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderP
   opencode: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, normalizeUpdate: normalizeOpenCodeUpdate },
   agy: {
     ...DEFAULT_ACP_SESSION_PROVIDER_POLICY,
+    toolReviewDetail(metadata) {
+      const review = dataRecord(dataRecord(dataRecord(metadata)?.antigravity)?.autoReview);
+      return review ? JSON.stringify(review, null, 2).slice(0, 4096) : '';
+    },
     isTransformedPromptEcho: isAgyTransformedPromptEcho,
     backgroundReplyEndsWithUsage: true,
     cancelStopsDetachedCommands: true,

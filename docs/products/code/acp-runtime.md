@@ -154,6 +154,13 @@ with the exact Agent Home and consumes its advertised models, thinking levels,
 permissions and Session lifecycle directly. Farming does not parse `agy models`
 or translate print-mode output into ACP. System context is appended through the
 native ACP metadata contract. Unsupported runtime capabilities remain unavailable.
+Chat can fork an idle Antigravity Session in the same worktree when the runtime
+advertises Fork, load and close. The child owns its process and inherits the
+source transcript. Native automatic review decisions and escalation details
+appear in tool and permission details. Client MCP servers require agy 1.5.26+
+to keep credentials out of saved conversations, and remote transports must be
+advertised by the running server. agy 1.5.27+ accepts video and PDF attachments
+as embedded resources. Audio follows the negotiated audio capability.
 Startup and recovery reject older or unverified Antigravity executables before
 opening a Session. At the adapter boundary, legacy saved reasoning settings map
 to the native configuration identity and are checked against its current choices;

@@ -21,6 +21,7 @@ export function attachmentPreviewUrl(path?: string) {
 }
 const mimeByExtension: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif',
+  pdf: 'application/pdf', mp4: 'video/mp4', mov: 'video/quicktime', mpeg: 'video/mpeg',
   mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', ogg: 'audio/ogg', webm: 'audio/webm',
 }
 export function normalizeAttachmentMime(file: File) {
@@ -67,14 +68,15 @@ async function prepareImage(file: File, signal: AbortSignal) {
 
 type Update = (fn: (state: AgentComposerState) => AgentComposerState) => void
 /** Reserve identity synchronously; completion can only update an existing item. */
-export function intakeComposerFile(raw: File, update: Update, updateExisting: Update) {
+export function intakeComposerFile(raw: File, update: Update, updateExisting: Update, binaryResources = false) {
   const file = normalizeAttachmentMime(raw)
   const id = createComposerAttachmentId(file)
-  const media = isImageFile(file) || isAudioFile(file)
+  const resource = binaryResources && (file.type === 'application/pdf' || file.type.startsWith('video/'))
+  const media = resource || isImageFile(file) || isAudioFile(file)
   const controller = new AbortController()
   pending.set(id, controller)
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
-  const initial: ComposerAttachment = { id, kind: isAudioFile(file) ? 'audio' : 'image', name: file.name || 'Pasted image', type: file.type, size: file.size, status: 'uploading' }
+  const initial: ComposerAttachment = { id, kind: resource ? 'resource' : isAudioFile(file) ? 'audio' : 'image', name: file.name || 'Attachment', type: file.type, size: file.size, status: 'uploading' }
   update(state => {
     return media ? { ...state, attachments: [...state.attachments, initial] }
       : { ...state, contextReferences: [...(state.contextReferences || []), { id, kind: 'document', label: file.name, status: 'uploading', type: file.type, size: file.size }] }
@@ -84,12 +86,13 @@ export function intakeComposerFile(raw: File, update: Update, updateExisting: Up
       signal.throwIfAborted()
       if (media) {
         const prepared = isImageFile(file) ? await prepareImage(file, signal) : file
+        if (resource && prepared.size > 12 * 1024 * 1024) throw new Error('File exceeds 12 MB. Split it before attaching.')
         if (prepared.size > 25 * 1024 * 1024) throw new Error('Audio exceeds 25 MB. Split it before attaching.')
         signal.throwIfAborted()
         const previewUrl = isImageFile(prepared) ? createImageAttachmentPreviewUrl(prepared) : undefined
         updateExisting(state => ({ ...state, attachments: state.attachments.map(item => item.id === id ? { ...item, previewUrl } : item) }))
         try {
-          const uploaded = await uploadImageAttachment(prepared, signal)
+          const uploaded = await uploadImageAttachment(prepared, signal, resource)
           updateExisting(state => ({ ...state, attachments: state.attachments.map(item => item.id === id ? { ...item, ...uploaded, name: prepared.name, status: 'ready', previewUrl: attachmentPreviewUrl(uploaded.path) } : item) }))
         } finally { if (previewUrl) URL.revokeObjectURL(previewUrl) }
       } else {

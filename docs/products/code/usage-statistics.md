@@ -22,6 +22,8 @@ signed-in account's authoritative quota; custom inference routes and session
 rate-limit events cannot substitute for it. Each Home retains its own result,
 source and observation time; percentages are never added across accounts.
 Unsupported, unauthenticated, malformed and timed-out reads show unavailable.
+Antigravity 1.5.22+ reports each model group's quota windows through
+`agy usage --json`. Code and CRT display each bucket under its own Home.
 Codex uses account/rateLimits/read, which authenticates the saved account itself,
 preferring the codex bucket in rateLimitsByLimitId. Inference-provider account
 visibility cannot gate this read. It never starts a turn or consumes a reset.

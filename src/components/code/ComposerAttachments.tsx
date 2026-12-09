@@ -9,7 +9,7 @@ import { QuotedContextCard } from './QuotedContextCard'
 
 export interface ComposerAttachmentView {
   id: string
-  kind: 'image' | 'audio'
+  kind: 'image' | 'audio' | 'resource'
   name: string
   status: 'uploading' | 'ready' | 'error'
   path?: string

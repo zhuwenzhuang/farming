@@ -175,6 +175,8 @@ interface ProviderAcpContract {
   childSessionFromToolResult?: (toolName: unknown, output: unknown) => string | undefined;
   clientCapabilityMetadata?: Readonly<Record<string, unknown>>;
   acceptsMcpServers?: boolean;
+  minimumClientMcpVersion?: string;
+  binaryPromptResourcesSince?: string;
   executablePolicy: 'managed' | 'system';
   packageName?: string;
   version: string;
@@ -220,7 +222,7 @@ type ProviderUsageCollection =
       kind: 'unavailable';
     };
 
-type ProviderUsageLiveCollector = 'codex-cli' | 'claude-cli';
+type ProviderUsageLiveCollector = 'codex-cli' | 'claude-cli' | 'agy-cli';
 
 interface ProviderUsageContract {
   collection: ProviderUsageCollection;
@@ -637,13 +639,13 @@ function piSessionPlan(rawArgs: string[], launchArgs: string[]): ProviderSession
 }
 
 function agySessionPlan(rawArgs: string[], launchArgs: string[]): ProviderSessionPlan | null {
-  const resumeSessionId = argValue(rawArgs, ['--conversation']);
+  const resumeSessionId = argValue(rawArgs, ['--conversation', '--resume', '-r']);
   if (resumeSessionId && isSafeProviderSessionId(resumeSessionId)) {
     return { id: resumeSessionId, temporary: false, source: 'resume' };
   }
   if (
     hasArg(rawArgs, [
-      '--conversation', '-r', '--continue', '-c',
+      '--conversation', '--resume', '-r', '--continue', '-c',
       '--print', '-p', '--help', '-h', '--version', '-v',
       '--input-format', '--output-format',
     ])
@@ -1233,12 +1235,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     freshAcpSessionSources: ['agy-session-id'],
     commands: ['agy'],
     supportedRuntimes: ['terminal', 'acp'],
-    continuesSession: args => args.some(arg => (
-      arg === '--conversation'
-      || arg.startsWith('--conversation=')
-      || arg === '--continue'
-      || arg === '-c'
-    )),
+    continuesSession: args => hasArg(args, ['--conversation', '--resume', '-r', '--continue', '-c']),
     planSession: agySessionPlan,
     terminalResumeArgs: (args, sessionId) => {
       const delimiterIndex = args.indexOf('--');
@@ -1253,7 +1250,8 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     acp: {
       executablePolicy: 'system',
       version: 'native',
-      acceptsMcpServers: false,
+      minimumClientMcpVersion: '1.5.26',
+      binaryPromptResourcesSince: '1.5.27',
       steering: { kind: 'concurrent-prompt', agentName: 'Antigravity ACP Server' },
       sharedRuntime: false,
       config: {
@@ -1269,10 +1267,10 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     usage: {
       collection: { kind: 'unavailable' },
       defaultHomeDirectory: '.gemini/antigravity',
+      liveCollector: 'agy-cli',
       source: 'local Antigravity conversations',
       coverageSource: 'local Antigravity sessions',
       authStatus: 'Local sessions',
-      quotaUnavailableReason: 'Antigravity quota telemetry is inspected per session via /quota.',
       tokenUnavailableReason: 'Antigravity transcript files do not expose aggregated token counts.',
     },
     capabilities: {
@@ -1284,7 +1282,9 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
       slashCommandDiscovery: true,
       goals: false,
       goalSubmission: { terminal: { kind: 'command', prefix: '/goal' }, acp: { kind: 'prompt' } },
-      conversationFork: {},
+      conversationFork: {
+        acp: { strategy: 'target-process', worktreeModes: ['same-worktree'], requiresRuntimeCapability: true },
+      },
     },
   },
 ]);

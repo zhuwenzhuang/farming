@@ -2,6 +2,7 @@ type RuntimeKind = 'terminal' | 'acp';
 type AgentRuntimeModeRequest = 'terminal' | 'acp' | 'chat';
 
 interface RuntimeBindingFields {
+  supportsBinaryPromptResources?: boolean;
   state?: string;
   error?: string;
   stopReason?: string;
@@ -42,6 +43,7 @@ interface AcpRuntimeBinding extends RuntimeBindingFields {
 type RuntimeBinding = TerminalRuntimeBinding | AcpRuntimeBinding;
 
 interface RuntimeBindingSource {
+  supportsBinaryPromptResources?: boolean;
   kind?: unknown;
   state?: string;
   error?: string;
@@ -106,6 +108,7 @@ function acpBinding(source: RuntimeBindingSource = {}): AcpRuntimeBinding {
     supportsSteer: source.supportsSteer === true,
     canSteer: source.canSteer === true,
     supportsFork: source.supportsFork === true,
+    ...(source.supportsBinaryPromptResources ? { supportsBinaryPromptResources: true } : {}),
     pendingPermission: source.pendingPermission || source.acpPendingPermission || null,
     pendingPermissions: source.pendingPermissions || source.acpPendingPermissions || [],
     pendingElicitation: source.pendingElicitation || source.acpPendingElicitation || null,

@@ -25,6 +25,7 @@ export interface AcpRuntimeBinding {
   state: string;
   stopReason: string;
   supportsFork: boolean;
+  supportsBinaryPromptResources?: boolean;
   supportsSteer: boolean;
   canSteer?: boolean;
 }

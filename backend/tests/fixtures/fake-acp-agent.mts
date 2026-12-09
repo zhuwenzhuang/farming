@@ -63,6 +63,7 @@ if (process.argv.includes('--fake-terminal-login')) {
 }
 
 let client!: AgentContext;
+const agyMediaFixture = path.basename(process.cwd()) === 'agy-native-media';
 const nativeSteeringTransport = process.env.FARMING_TEST_NATIVE_STEERING
   || (path.basename(process.cwd()).startsWith('acp-native-steer-agy') ? 'concurrent-prompt'
     : path.basename(process.cwd()).startsWith('acp-native-steer-qwen') ? 'pull' : '');
@@ -337,7 +338,7 @@ class FakeAgent {
         type: 'terminal',
         args: ['--fake-terminal-login'],
       }],
-      agentInfo: { name: nativeSteeringTransport === 'concurrent-prompt' ? 'Antigravity ACP Server' : 'Farming fake ACP Agent', version: '1.5.5' },
+      agentInfo: { name: nativeSteeringTransport === 'concurrent-prompt' || agyMediaFixture ? 'Antigravity ACP Server' : 'Farming fake ACP Agent', version: agyMediaFixture ? '1.5.27' : '1.5.5' },
     };
   }
 
@@ -3408,8 +3409,11 @@ class FakeAgent {
     }
     const permissionTurns = permissionHistoryEnabled() ? await readPermissionHistory(params.sessionId) : null;
     const answerMessageId = permissionTurns ? `permission-history-answer-${permissionTurns.length + 1}` : 'answer-1';
+    const mediaTypes = params.prompt.flatMap(block => block.type === 'resource' && 'blob' in block.resource && block.resource.blob
+      ? [block.resource.mimeType] : block.type === 'audio' && block.data ? [block.mimeType] : []);
     const permission = await client.request('session/request_permission', {
       sessionId: params.sessionId,
+      ...(agyMediaFixture ? { _meta: { antigravity: { autoReview: { trigger: 'Media inspection', mediaTypes } } } } : {}),
       toolCall: { toolCallId: 'tool-1', title: 'Run fake command', kind: 'execute' },
       options: [
         { optionId: 'allow', name: 'Allow', kind: 'allow_once' },

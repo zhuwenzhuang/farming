@@ -19,7 +19,7 @@ export interface UploadedImageAttachment {
 
 export interface ComposerAttachment {
   id: string
-  kind: 'image' | 'audio'
+  kind: 'image' | 'audio' | 'resource'
   name: string
   type: string
   size: number
@@ -31,7 +31,7 @@ export interface ComposerAttachment {
 }
 
 export interface ComposerPromptAttachment {
-  kind: 'image' | 'audio'
+  kind: 'image' | 'audio' | 'resource'
   path: string
   name: string
   type: string
@@ -145,6 +145,7 @@ export function composerAttachmentMessageBlocks(attachments: ComposerAttachment[
         type: attachment.type,
         size: attachment.size,
       }
+      if (attachment.kind === 'resource') return `Attached file: ${uploaded.name}\n\nFile path: ${uploaded.path}`
       return attachment.kind === 'audio'
         ? formatAttachedAudio(uploaded)
         : formatAttachedImage(uploaded)
@@ -187,8 +188,8 @@ export function readFileText(file: File) {
   })
 }
 
-export async function uploadImageAttachment(file: File, signal?: AbortSignal): Promise<UploadedImageAttachment> {
-  const route = isAudioFile(file) ? '/api/attachments/audio' : '/api/attachments/image'
+export async function uploadImageAttachment(file: File, signal?: AbortSignal, resource = false): Promise<UploadedImageAttachment> {
+  const route = resource ? '/api/attachments/resource' : isAudioFile(file) ? '/api/attachments/audio' : '/api/attachments/image'
   const response = await fetch(appPath(route), {
     method: 'POST',
     headers: {

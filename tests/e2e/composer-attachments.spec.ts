@@ -3,6 +3,43 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, openFarming, test } from './fixtures'
 
+test('agy sends original media and shows the native approval review', async ({ page, workspaceRoot }, testInfo) => {
+  const workspace = path.join(workspaceRoot, 'agy-native-media')
+  fs.mkdirSync(workspace, { recursive: true })
+  const response = await page.request.post('/farming/api/control/agents', { data: { command: 'agy', workspace, agentRuntimeMode: 'chat' } })
+  expect(response.ok()).toBeTruthy()
+  const { agentId } = await response.json()
+  try {
+    await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+    await openFarming(page)
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"] .code-agent-name`).click()
+    const input = page.getByTestId('code-acp-composer-input')
+    await input.fill('Review these attachments')
+    await input.evaluate(element => {
+      const transfer = new DataTransfer()
+      for (const [name, type] of [['report.pdf', 'application/pdf'], ['clip.mp4', 'video/mp4'], ['recording.wav', 'audio/wav']]) {
+        transfer.items.add(new File(['test-media'], name, { type }))
+      }
+      element.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }))
+    })
+    await expect(page.locator('.code-composer-attachment.ready')).toHaveCount(3)
+    await page.getByTestId('code-acp-composer-send').click()
+    const permission = page.getByTestId('code-acp-permission-request')
+    await permission.locator('summary').click()
+    for (const value of ['Media inspection', 'application/pdf', 'video/mp4', 'audio/wav']) {
+      await expect(permission.getByText(value, { exact: false }).last()).toBeVisible()
+    }
+    for (const appearance of ['light', 'dark', 'paper']) {
+      await page.evaluate(value => { document.body.dataset.appearance = value; document.documentElement.dataset.appearance = value }, appearance)
+      await permission.screenshot({ path: testInfo.outputPath(`agy-review-${appearance}.png`), animations: 'disabled' })
+    }
+    await permission.getByRole('button', { name: 'Reject' }).click()
+    await expect(permission).toHaveCount(0)
+  } finally {
+    await page.request.delete(`/farming/api/control/agents/${agentId}`)
+  }
+})
+
 test('pasting an image into the terminal opens its draft and keeps clipboard text out of the PTY', async ({ page, workspaceRoot }) => {
   const response = await page.request.post('/farming/api/control/agents', { data: {
     command: 'codex', workspace: workspaceRoot, agentRuntimeMode: 'terminal',

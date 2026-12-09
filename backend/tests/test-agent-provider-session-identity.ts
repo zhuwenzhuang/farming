@@ -568,7 +568,7 @@ async function run() {
     assert.strictEqual(agyAgent.providerSessionTemporary, false);
     assert.strictEqual(agyAgent.providerCapabilities.supportsChat, true);
     assert.strictEqual(agyAgent.providerCapabilities.terminalSessionFork, false);
-    assert.strictEqual(agyAgent.providerCapabilities.sessionFork, false);
+    assert.strictEqual(agyAgent.providerCapabilities.sessionFork, true);
     assert.strictEqual(captured.at(-1).env.AGY_HOME, providerHomes.agy[0].path);
     assert(captured.at(-1).args.includes('--gemini_dir'));
     assert(captured.at(-1).args.includes('--app_data_dir'));

@@ -343,6 +343,14 @@ async function run() {
   const calls = [];
   const commandRunner = async (command, args) => {
     calls.push([command, args]);
+    if (command === 'agy') {
+      if (args[0] === '--version') return { stdout: '1.5.23' };
+      assert.deepStrictEqual(args, ['--gemini_dir', root, '--app_data_dir', 'agy-home', 'usage', '--json']);
+      return { stdout: JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [
+        { name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-10T00:00:00Z' }] },
+        { name: 'Other models', buckets: [{ window: 'weekly', remaining_fraction: 0.75 }, { window: 'unknown' }] },
+      ] } } }) };
+    }
     if (command === 'codex') {
       return { stdout: 'Logged in using ChatGPT\n', stderr: '' };
     }
@@ -419,6 +427,7 @@ async function run() {
           { id: 'secondary', path: secondCodexHome },
         ],
         claude: [{ id: 'default', path: claudeHome }],
+        agy: [{ id: 'isolated', path: path.join(root, 'agy-home') }],
         opencode: [{ id: 'default', path: openCodeHome }],
         qoder: [{ id: 'default', path: qoderHome }],
       };
@@ -472,6 +481,11 @@ async function run() {
   assert.strictEqual(summary.providers.find(entry => entry.provider === 'qwen').tokenUsage.available, false);
   assert.strictEqual(summary.providers.find(entry => entry.provider === 'pi').tokenUsage.available, false);
   assert.strictEqual(summary.providers.find(entry => entry.provider === 'agy').tokenUsage.available, false);
+  const account = summary.providers.find(entry => entry.provider === 'agy').quota.accounts[0];
+  assert.strictEqual(account.homeId, 'isolated');
+  assert.deepStrictEqual(account.limits.map(limit => [limit.label, limit.usedPercent]), [
+    ['Gemini Models · weekly', 100], ['Other models · weekly', 25],
+  ]);
   assert.strictEqual(summary.agentUsage.estimatedTokensPerMinute, 2);
   assert.strictEqual(summary.systemStats.cpu, 12);
   const selectedDay = await monitor.getUsageDay(summary.daily.endDate, { now });

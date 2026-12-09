@@ -11,6 +11,7 @@ export interface AccountQuota {
   accountId?: string;
   planType?: string;
   limitId?: string;
+  limits?: { label: string; usedPercent: number; windowMinutes: number | null; resetsAt: number | null }[];
   primary?: { usedPercent: number; windowMinutes: number; resetsAt: number | null } | null;
   secondary?: { usedPercent: number; windowMinutes: number; resetsAt: number | null } | null;
 }

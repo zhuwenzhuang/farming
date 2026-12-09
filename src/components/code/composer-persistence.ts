@@ -39,7 +39,7 @@ interface ComposerCheckpointStorage {
 
 interface PersistedComposerAttachment {
   id?: string
-  kind: 'image' | 'audio'
+  kind: 'image' | 'audio' | 'resource'
   name: string
   type: string
   size: number
@@ -139,7 +139,7 @@ function validMessageId(value: unknown) {
 }
 
 function normalizeAttachment(value: unknown, includeId: boolean): PersistedComposerAttachment | null {
-  if (!isRecord(value) || (value.kind !== 'image' && value.kind !== 'audio')) return null
+  if (!isRecord(value) || (value.kind !== 'image' && value.kind !== 'audio' && value.kind !== 'resource')) return null
   const path = boundedString(value.path, MAX_ATTACHMENT_PATH_CHARS)
   const name = boundedString(value.name, MAX_ATTACHMENT_NAME_CHARS)
   const type = boundedString(value.type, MAX_ATTACHMENT_TYPE_CHARS)

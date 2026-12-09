@@ -45,6 +45,7 @@ import {
   type ProviderAcpExtensionEvent,
 } from './provider-adapters.cjs';
 import { isSafeProviderSessionId } from './provider-session-id.cjs';
+import { compareCliVersions, parseCliVersion } from './executable-discovery.cjs';
 import { configInstanceFingerprint as fingerprintConfigInstance } from './config-instance.cjs';
 import {
   registerConfigProcessGroup,
@@ -808,10 +809,28 @@ function acpSessionRequestOptions(options: PrepareAgentOptions = {}, cwd: string
   return result;
 }
 
-function promptContentForCapabilities(content: unknown, capabilities: InitializeResponse['agentCapabilities'] = {}) {
+function supportsConversationFork(binding: AcpBinding): boolean {
+  const caps = binding.initializeResponse?.agentCapabilities;
+  return Boolean(caps?.loadSession && caps.sessionCapabilities?.fork
+    && (caps.sessionCapabilities.close || providerConversationForkCapability(binding.provider, 'acp').strategy !== 'target-process'));
+}
+
+function supportsBinaryPromptResources(binding: AcpBinding): boolean {
+  const minimum = getProviderAdapter(binding.provider)?.acp.binaryPromptResourcesSince;
+  const version = parseCliVersion(recordValue(binding.initializeResponse?.agentInfo).version);
+  return Boolean(minimum && version && compareCliVersions(version, minimum) >= 0
+    && binding.initializeResponse?.agentCapabilities?.promptCapabilities?.embeddedContext === true);
+}
+
+function promptContentForCapabilities(content: unknown, binding: AcpBinding) {
+  const capabilities = binding.initializeResponse?.agentCapabilities;
   const promptCapabilities = capabilities?.promptCapabilities || {};
   return (Array.isArray(content) ? content : []).flatMap((block: PromptBlock) => {
     if (!block || typeof block !== 'object') return [];
+    if (block.type === 'resource' && typeof recordValue(block.resource).blob === 'string'
+      && getProviderAdapter(binding.provider)?.acp.binaryPromptResourcesSince && !supportsBinaryPromptResources(binding)) {
+      throw new Error('This ACP runtime does not support binary prompt resources.');
+    }
     if (!block.type || !['image', 'audio'].includes(block.type)) return [clone(block)];
     if (promptCapabilities[block.type] === true) return [clone(block)];
 
@@ -1805,7 +1824,7 @@ class AcpRuntime extends EventEmitter {
     // in the shared Home runtime. The resulting child Session joins the shared
     // pool on its next reconnect.
     const providerHomeIdentity = canonicalAcpHomePath(provider, options, bindingEnv);
-    const providerHomePath = forkSourceSessionId
+    const providerHomePath = forkSourceSessionId && providerSupportsSharedAcpRuntime(provider)
       ? ''
       : providerHomeIdentity;
     const sessionRequestOptions = acpSessionRequestOptions({
@@ -1947,6 +1966,20 @@ class AcpRuntime extends EventEmitter {
       this.requireOpenBinding(binding);
       binding.initializeResponse = runtime.initializeResponse;
       const connection = binding.connection;
+      const minimumMcpVersion = getProviderAdapter(provider)?.acp.minimumClientMcpVersion;
+      if (minimumMcpVersion && binding.sessionRequestOptions.mcpServers.length) {
+        const version = parseCliVersion(recordValue(binding.initializeResponse.agentInfo).version);
+        if (!version || compareCliVersions(version, minimumMcpVersion) < 0) {
+          throw new Error(`Client MCP servers require ${provider} ${minimumMcpVersion} or newer to keep credentials out of saved conversations.`);
+        }
+        const transports = recordValue(binding.initializeResponse.agentCapabilities?.mcpCapabilities);
+        for (const server of binding.sessionRequestOptions.mcpServers) {
+          if (server.type === undefined || server.type === 'stdio') continue;
+          if ((server.type !== 'http' && server.type !== 'sse') || transports[server.type] !== true) {
+            throw new Error(`${provider} did not advertise the requested MCP transport: ${String(server.type)}`);
+          }
+        }
+      }
 
       const completeSessionSetup = async () => {
         const sessionRequest: AcpSessionRequestOptions = { ...binding.sessionRequestOptions, sessionId: requestedSessionId };
@@ -3728,6 +3761,9 @@ class AcpRuntime extends EventEmitter {
     binding.interactionOrigins.set(requestId, binding.state);
     binding.state = 'waiting-for-permission';
     const pending = { ...JSON.parse(JSON.stringify(request)), requestId };
+    const reviewDetail = acpSessionProviderPolicy(binding.provider).toolReviewDetail;
+    const review = reviewDetail?.(request._meta) || reviewDetail?.(recordValue(request.toolCall)._meta);
+    if (review) pending.toolReviewDetail = review;
     pending.origin = String(request?.sessionId || '') && String(request.sessionId) !== binding.sessionId
       ? 'subagent'
       : 'agent';
@@ -3948,10 +3984,7 @@ class AcpRuntime extends EventEmitter {
       throw new Error(`ACP Agent is not ready (${binding.state})`);
     }
     const rawContent = Array.isArray(prompt) ? prompt : [{ type: 'text', text: String(prompt || '') }];
-    const content = promptContentForCapabilities(
-      rawContent,
-      binding.initializeResponse?.agentCapabilities || {},
-    );
+    const content = promptContentForCapabilities(rawContent, binding);
     const turn = this.beginTurn(binding);
     try {
       options.onTurnAdmitted?.({ previousState: String(turn.previousState || 'idle') });
@@ -4368,10 +4401,7 @@ class AcpRuntime extends EventEmitter {
       throw new Error(`${binding.provider} ACP Agent does not support steer`);
     }
     const rawContent = Array.isArray(prompt) ? prompt : [{ type: 'text', text: String(prompt || '') }];
-    const content = promptContentForCapabilities(
-      rawContent,
-      binding.initializeResponse?.agentCapabilities || {},
-    );
+    const content = promptContentForCapabilities(rawContent, binding);
     const turn = binding.activeTurn;
     this.requireCurrentTurn(binding, turn, ['running']);
     const clientMessageId = `farming-steer-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -5168,8 +5198,8 @@ class AcpRuntime extends EventEmitter {
         });
         const capabilities = binding.initializeResponse?.agentCapabilities?.sessionCapabilities;
         if (!capabilities?.fork) throw new Error(`${binding.provider} ACP Agent does not support session/fork`);
-        if (options.requireLoad === true && !binding.initializeResponse?.agentCapabilities?.loadSession) {
-          throw new Error(`${binding.provider} ACP Agent cannot load a forked conversation`);
+        if (options.requireLoad === true && !supportsConversationFork(binding)) {
+          throw new Error(`${binding.provider} ACP Agent cannot load a forked conversation or release its source`);
         }
         const activeTurnFork = supportsActiveTurn
           && binding.activeTurn?.phase === 'running'
@@ -5844,11 +5874,9 @@ class AcpRuntime extends EventEmitter {
       providerTurnId: binding.activeTurn?.providerInitiated ? String(binding.activeTurn.nativeTurnId) : null,
       supportsSteer: binding.supportsSteer === true,
       canSteer: this.canSteer(binding.agentId),
-      supportsFork: Boolean(
-        binding.initializeResponse?.agentCapabilities?.sessionCapabilities?.fork
-        && binding.initializeResponse?.agentCapabilities?.loadSession
-      ),
+      supportsFork: supportsConversationFork(binding),
       protocolVersion: binding.initializeResponse?.protocolVersion || null,
+      supportsBinaryPromptResources: supportsBinaryPromptResources(binding),
       agentInfo: binding.initializeResponse?.agentInfo || null,
       capabilities: binding.initializeResponse?.agentCapabilities || {},
       authMethods: binding.initializeResponse?.authMethods || [],
@@ -6354,10 +6382,8 @@ class AcpRuntime extends EventEmitter {
       providerTurnId: binding.activeTurn?.providerInitiated ? String(binding.activeTurn.nativeTurnId) : null,
       supportsSteer: binding.supportsSteer === true,
       canSteer: this.canSteer(binding.agentId),
-      supportsFork: Boolean(
-        binding.initializeResponse?.agentCapabilities?.sessionCapabilities?.fork
-        && binding.initializeResponse?.agentCapabilities?.loadSession
-      ),
+      supportsFork: supportsConversationFork(binding),
+      supportsBinaryPromptResources: supportsBinaryPromptResources(binding),
       pendingPermission: binding.pendingPermissions.values().next().value || null,
       pendingPermissions: [...binding.pendingPermissions.values()],
       pendingElicitation: binding.pendingElicitations.values().next().value || null,

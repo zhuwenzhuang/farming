@@ -118,6 +118,7 @@ export interface AcpPermissionOption {
 }
 
 export interface AcpPendingPermission {
+  toolReviewDetail?: string
   requestId: string
   sessionId: string
   origin?: 'agent' | 'subagent' | string
@@ -202,6 +203,7 @@ export interface AcpRuntimeBinding {
   supportsSteer: boolean
   canSteer?: boolean
   supportsFork?: boolean
+  supportsBinaryPromptResources?: boolean
   pendingPermission: AcpPendingPermission | null
   pendingPermissions: AcpPendingPermission[]
   pendingElicitation: AcpPendingElicitation | null
@@ -356,6 +358,7 @@ export interface SystemStats {
 }
 
 export interface ProviderQuotaLimit {
+  label?: string
   usedPercent: number | null
   windowMinutes: number | null
   resetsAt: number | null
@@ -379,6 +382,7 @@ export interface ProviderQuotaForecast {
 }
 
 export interface ProviderQuota {
+  limits?: ProviderQuotaLimit[]
   sampledAt?: number
   homeId?: string
   homeLabel?: string

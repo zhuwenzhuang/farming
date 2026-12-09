@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-type AttachmentKind = 'audio' | 'image';
+type AttachmentKind = 'audio' | 'image' | 'resource';
 
 interface AttachmentRequest {
   body: unknown;
@@ -54,6 +54,9 @@ const ATTACHMENT_EXTENSIONS: Record<AttachmentKind, Record<string, string>> = {
     'image/gif': 'gif',
     'image/webp': 'webp',
   },
+  resource: {
+    'application/pdf': 'pdf', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/mpeg': 'mpeg',
+  },
   audio: {
     'audio/aac': 'aac',
     'audio/flac': 'flac',
@@ -69,7 +72,7 @@ const ATTACHMENT_EXTENSIONS: Record<AttachmentKind, Record<string, string>> = {
 
 const DEFAULT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_GC_INTERVAL_MS = 60 * 60 * 1000;
-export const ATTACHMENT_FILENAME_RE = /^pasted-(?:image|audio|document)-\d+-[a-f0-9]{8,64}\.[a-z0-9]{1,12}$/;
+export const ATTACHMENT_FILENAME_RE = /^pasted-(?:image|audio|document|resource)-\d+-[a-f0-9]{8,64}\.[a-z0-9]{1,12}$/;
 const MAX_FILENAME_ATTEMPTS = 5;
 
 function processError(error: unknown): AttachmentError {

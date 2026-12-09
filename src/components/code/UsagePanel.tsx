@@ -122,11 +122,12 @@ function providerHasUsableTokenInfo(provider: UsageProviderSummary) {
 }
 
 function visibleUsageProviders(usageSummary: UsageSummary | null) {
-  return usageSummary?.providers.filter(providerHasUsableTokenInfo) ?? []
+  return usageSummary?.providers.filter(provider => providerHasUsableTokenInfo(provider)
+    || provider.quota.accounts?.some(quota => quota.reasonCode && quota.reasonCode !== 'unsupported')) ?? []
 }
 
 function providerLocalTokenRate(usageSummary: UsageSummary | null) {
-  const providers = visibleUsageProviders(usageSummary)
+  const providers = usageSummary?.providers.filter(providerHasUsableTokenInfo) ?? []
   if (!providers.length || providers.some(provider => provider.tokenUsage.available === false
     || typeof provider.tokenUsage.tokensPerMinute !== 'number'
     || !Number.isFinite(provider.tokenUsage.tokensPerMinute))) return null
@@ -156,10 +157,10 @@ function quotaLimitSortWeight(limit: ProviderQuotaLimit) {
 
 function providerQuotaLimits(provider: UsageProviderSummary) {
   return (provider.quota.accounts || [provider.quota]).filter(quota => quota.available).flatMap(quota =>
-    [quota.primary, quota.secondary].filter((limit): limit is ProviderQuotaLimit => Boolean(limit))
+    (quota.limits || [quota.primary, quota.secondary]).filter((limit): limit is ProviderQuotaLimit => Boolean(limit))
       .map(limit => ({ ...limit, homeLabel: provider.quota.accounts && provider.quota.accounts.length > 1 ? quota.homeLabel : undefined })))
     .map(limit => ({
-      label: [limit.homeLabel, formatUsageWindow(limit.windowMinutes)].filter(Boolean).join(' · '),
+      label: [limit.homeLabel, limit.label || formatUsageWindow(limit.windowMinutes)].filter(Boolean).join(' · '),
       limit,
       remaining: quotaRemainingPercent(limit),
       exhaustedAt: typeof limit.forecast?.projectedExhaustedAt === 'number' && Number.isFinite(limit.forecast.projectedExhaustedAt)
@@ -1277,9 +1278,9 @@ function ProviderUsage({
             <span>{label}Quota</span><strong>{status}</strong>
           </div>
         }
-        return [quota.primary, quota.secondary].filter((limit): limit is ProviderQuotaLimit => Boolean(limit)).map((limit, windowIndex) => (
+        return (quota.limits || [quota.primary, quota.secondary]).filter((limit): limit is ProviderQuotaLimit => Boolean(limit)).map((limit, windowIndex) => (
           <div key={`${quota.homeId || index}:${windowIndex}`} className="code-usage-row code-usage-subrow" title={formatQuotaLimitTitle(title, limit)}>
-            <span>{label}{formatUsageWindow(limit.windowMinutes)}</span><strong>{formatQuotaRemaining(limit)}</strong>
+            <span>{label}{limit.label || formatUsageWindow(limit.windowMinutes)}</span><strong>{formatQuotaRemaining(limit)}</strong>
           </div>
         ))
       })}

@@ -47,6 +47,7 @@ export function AcpPermissionCard({ request, onRespond, copy }: AcpPermissionCar
   const securityWarnings = request.securityWarnings || []
   const allowBlocked = securityWarnings.length > 0 && !riskAcknowledged
   const details: Array<[string, unknown]> = []
+  if (request.toolReviewDetail) details.push(['Automatic review', request.toolReviewDetail])
   if (request.toolCall?.rawInput !== undefined) details.push(['Input', request.toolCall.rawInput])
   if (request.toolCall?.content !== undefined) details.push(['Content', request.toolCall.content])
   if (request.toolCall?.locations !== undefined) details.push(['Locations', request.toolCall.locations])

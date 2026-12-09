@@ -16,6 +16,7 @@ const args = process.argv.slice(2);
 if (args[0] !== 'acp' || !args.includes('--stdio') || args.includes('-p') || args.includes('models')) process.exit(2);
 const home = path.join(args[args.indexOf('--gemini_dir')+1], args[args.indexOf('--app_data_dir')+1]);
 const models = JSON.parse(fs.readFileSync(path.join(home,'catalog.json')));
+const modern = path.basename(home) === 'two';
 const sessions = new Map(), pending = new Map(), permissions = new Map();
 const send = value => process.stdout.write(JSON.stringify({jsonrpc:'2.0',...value})+'\\n');
 const modeOptions = ['default','accept-edits','auto','plan'].filter(value=>value!=='default'||!fs.existsSync(path.join(home,'omit-default'))).map(value=>({value,name:value}));
@@ -31,12 +32,19 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
   if (promptId !== undefined) send({id:promptId,result:{stopReason:'end_turn'}});
   return;
  }
- if(req.method==='initialize') result={protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.5'},agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{},close:{}}}};
+ if(req.method==='initialize') result={protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:modern?'1.5.27':'1.5.5'},agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{},close:{},...(modern?{fork:{}}:{})},mcpCapabilities:{http:modern},promptCapabilities:{embeddedContext:true,audio:modern}}};
+ else if(req.method==='session/fork') {
+  const state=sessions.get(p.sessionId), id=require('crypto').randomUUID();
+  if(!modern || !state) throw Error('fork requires the loaded source');
+  sessions.set(id,{...state});fs.writeFileSync(path.join(home,id+'.json'),JSON.stringify(state));
+  result={sessionId:id,configOptions:config(state)};
+ }
  else if(['session/new','session/load','session/resume'].includes(req.method)) {
   const id=p.sessionId||require('crypto').randomUUID();
   const state=p.sessionId?JSON.parse(fs.readFileSync(path.join(home,id+'.json'))):{model:models[0],effort:'provider-effort',mode:'default'};
   if(p._meta?.antigravity?.systemPrompt?.append!=='native bootstrap') throw Error('missing native system metadata');
   sessions.set(id,state);fs.writeFileSync(path.join(home,id+'.json'),JSON.stringify(state));
+  if(p.mcpServers?.length) fs.writeFileSync(path.join(home,'received-mcp.json'),JSON.stringify(p.mcpServers));
   if(req.method==='session/load' && fs.existsSync(path.join(home,'late-replay'))) {
    setTimeout(()=>{
     send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Historical thought'}}}});
@@ -53,6 +61,13 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
   state[p.configId==='thought_level'?'effort':p.configId]=p.value;fs.writeFileSync(path.join(home,p.sessionId+'.json'),JSON.stringify(state));result={configOptions:config(state)};
   send({method:'session/update',params:{sessionId:p.sessionId,update:{sessionUpdate:'config_option_update',configOptions:config(state)}}});
  } else if(req.method==='session/prompt') {
+  if(p.prompt.some(block=>block.type==='resource')) {
+   fs.writeFileSync(path.join(home,'received-media.json'),JSON.stringify(p.prompt));
+   const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
+   update({sessionUpdate:'tool_call',toolCallId:'reviewed',title:'Inspect',kind:'read',status:'pending',_meta:{antigravity:{autoReview:{decision:'approved'}}}});
+   update({sessionUpdate:'tool_call_update',toolCallId:'reviewed',status:'completed',_meta:{}});
+   send({id:req.id,result:{stopReason:'end_turn'}});return;
+  }
   if(['native-auto','native-default','config-auto'].includes(p.prompt[0].text)) {
    const state=sessions.get(p.sessionId); state.mode=p.prompt[0].text==='native-default'?'default':'auto';
    send({method:'session/update',params:{sessionId:p.sessionId,update:p.prompt[0].text==='config-auto'
@@ -167,6 +182,31 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
       fs.mkdirSync(home);fs.writeFileSync(path.join(home, 'catalog.json'), JSON.stringify([`new-provider-model-${i}`, `another-model-${i}`]));
     }
     const sessions = await Promise.all(homes.map((home,i)=>prepare(`agy-${i}`,home)));
+    const mcpServers = [{ name: 'docs', type: 'http', url: 'https://example.test/mcp', headers: [] }];
+    const options = (agentId: string, home: string) => ({
+      agentId, provider: 'agy', providerHomePath: home, executable, cwd: root,
+      configDir: path.join(root, 'config'), farmingSystemPrompt: 'native bootstrap', mcpServers,
+    });
+    assert.equal(runtime.getSession('agy-0').supportsFork, false);
+    await assert.rejects(runtime.prepareAgent(options('old-mcp', homes[0])), /1.5.26/);
+    await assert.rejects(runtime.prepareAgent({ ...options('sse', homes[1]), mcpServers: [{ ...mcpServers[0], type: 'sse' }] }), /transport/);
+    const sourceId = sessions[1].sessionId;
+    const fork = await runtime.runWithForkReservation('agy-1', { requireLoad: true }, binding => runtime.prepareAgent({
+      ...options('child', homes[1]), forkSourceSessionId: sourceId, forkOriginSessionId: sourceId,
+      forkSourceCheckpoint: runtime.bindingCheckpoint(binding).exportCheckpoint(),
+    }));
+    assert.notEqual(fork.sessionId, sourceId);
+    assert.equal(runtime.getTranscriptSession('child').forkOrigin?.sourceSessionId, sourceId);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(homes[1], 'received-mcp.json'), 'utf8')), mcpServers);
+    const media = [{ type: 'audio', mimeType: 'audio/wav', data: 'YQ==' },
+      ...['application/pdf', 'video/mp4'].map(mimeType => ({ type: 'resource', resource: { mimeType, uri: 'file:///fixture', blob: 'Yg==' } }))];
+    assert.equal(runtime.getSession('child').supportsBinaryPromptResources, true);
+    await runtime.prompt('child', media);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(homes[1], 'received-media.json'), 'utf8')), media);
+    assert.match(String((await runtime.getToolEntry('child', 'reviewed'))?.toolReviewDetail), /approved/);
+    assert.equal(runtime.getSession('agy-0').supportsBinaryPromptResources, false);
+    await assert.rejects(runtime.prompt('agy-0', media), /binary prompt resources/);
+    await runtime.unregisterAgentAndWait('child');
     const value = (agent: string, id: string) => {
       const options = runtime.getSession(agent)?.configOptions;
       assert(Array.isArray(options));

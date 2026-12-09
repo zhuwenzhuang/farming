@@ -1169,6 +1169,8 @@ class AcpSessionState {
       this.toolEntries.set(id, entry);
     }
     if (entry.status === 'cancelled') return;
+    const review = acpSessionProviderPolicy(this.provider).toolReviewDetail?.(update._meta);
+    if (review) entry.toolReviewDetail = review;
     const terminal = applyAcpNativeTerminal(entry.nativeTerminal, update._meta, acpSessionProviderPolicy(this.provider).terminalOutputReplaces);
     if (terminal) entry.nativeTerminal = terminal;
     for (const field of ['name', 'title', 'kind', 'status', 'locations', 'rawInput']) {

@@ -1081,6 +1081,9 @@ const PROVIDER_SLASH_COMMANDS: Record<SupportedProvider, ProviderSlashCommandSpe
     { command: '/quit', label: 'Quit', description: 'Exit Qwen Code' },
   ],
   agy: [
+    { command: '/fork', label: 'Fork', description: 'Branch the current Antigravity conversation' },
+    { command: '/usage', label: 'Usage', description: 'Show account quota by model group' },
+    { command: '/resume', label: 'Resume', description: 'Open a saved conversation' },
     { command: '/boost', label: 'Boost', description: 'Deep thinking, strategic planning, multiple perspectives, and rigorous verification' },
     { command: '/teamwork', label: 'Teamwork', description: 'Coordinate a team of autonomous subagents to tackle a large project' },
     { command: '/goal', label: 'Goal', description: 'Run a thorough long-running task and do not stop until the goal is achieved' },

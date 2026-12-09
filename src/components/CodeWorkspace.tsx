@@ -2127,8 +2127,11 @@ export function CodeWorkspace({
   }, [activeComposerKey, updateActiveComposerState])
 
   const addMediaAttachment = useCallback((composerKey: string, file: File) => {
-    intakeComposerFile(file, update => updateComposerStateForKey(composerKey, update), update => updateExistingComposerStateForKey(composerKey, update))
-  }, [updateComposerStateForKey, updateExistingComposerStateForKey])
+    const owner = agents.find(agent => isAcpRuntime(agent) && acpComposerStateKeyForAgent(agent) === composerKey)
+    intakeComposerFile(file, update => updateComposerStateForKey(composerKey, update),
+      update => updateExistingComposerStateForKey(composerKey, update),
+      owner?.runtimeBinding.kind === 'acp' && owner.runtimeBinding.supportsBinaryPromptResources === true)
+  }, [agents, updateComposerStateForKey, updateExistingComposerStateForKey])
 
   const appendAttachmentFiles = useCallback(async (files: File[]) => {
     if (!activeComposerKey) return
