@@ -83,6 +83,9 @@ const TEST_TIMEOUT_OVERRIDES_MS = new Map<string, number>([
   // sockets, so it needs ~31s by construction. Four-way CI contention must not
   // turn that bounded deadline into a runner timeout.
   ['test-acp-runtime-host-backpressure.ts', 90_000],
+  // The composed Kanban workflow launches a real CLI process per command.
+  // Keep each command's own deadline and account for their combined runtime.
+  ['test-kanban-cli-integration.ts', 90_000],
   ['tests/desktop-backend.test.ts', 180_000],
   ['test-multi-config-isolation.ts', 90_000],
   ['test-native-session-engine-shell-profiles.ts', 90_000],
@@ -191,15 +194,19 @@ function changedSourcePaths(before: Map<string, string>, after: Map<string, stri
 
 function runTest({ args, label, timeoutMs }: TestRun): Promise<TestResult> {
   return new Promise(resolve => {
+    const deadline = Number(process.env.FARMING_TEST_TIMEOUT_MS) || timeoutMs || DEFAULT_TEST_TIMEOUT_MS;
     execFile(process.execPath, args, {
-      timeout: Number(process.env.FARMING_TEST_TIMEOUT_MS) || timeoutMs || DEFAULT_TEST_TIMEOUT_MS,
+      timeout: deadline,
       env: { ...process.env, NODE_ENV: 'test', NODE_OPTIONS: testNodeOptions }
     }, (error, stdout, stderr) => {
+      const timeout = error?.killed && error.signal === 'SIGTERM' && error.code === null
+        ? `Test process exceeded its ${deadline} ms deadline.`
+        : '';
       resolve({
         label,
         error: error as Error | null,
         stdout: String(stdout || '').trim(),
-        stderr: String(stderr || '').trim(),
+        stderr: [String(stderr || '').trim(), timeout].filter(Boolean).join('\n'),
       });
     });
   });

@@ -20,13 +20,17 @@ test('transferred session tags and note persist, filter History, and render in o
   await fs.mkdir(homePath, { recursive: true })
   const settingsResponse = await page.request.get('/farming/api/settings')
   expect(settingsResponse.ok()).toBeTruthy()
-  const { settings: originalSettings } = await settingsResponse.json() as { settings: { language: string; instanceName: string; agentHomes?: Record<string, Array<{ id: string; path: string }>>; agentHomeDiscoveryExcludedPaths?: Record<string, string[]> } }
-  const providerFixtureRoot = path.join(workspaceRoot, 'session-preview-provider-homes')
+  const { settings: originalSettings } = await settingsResponse.json() as { settings: { language: string; instanceName: string; agentHomes?: Record<string, Array<{ id: string; path: string }>> } }
+  const originalHomes = originalSettings.agentHomes ?? {}
   try {
-    const isolatedHomes = Object.fromEntries(Object.keys(originalSettings.agentHomes || {}).map(provider => [provider, [{ id: 'default', path: path.join(providerFixtureRoot, provider) }]]))
-    for (const homes of Object.values(isolatedHomes)) await fs.mkdir(homes[0].path, { recursive: true })
-    const excludedHomes = Object.fromEntries(Object.entries(originalSettings.agentHomes || {}).map(([provider, homes]) => [provider, [...(originalSettings.agentHomeDiscoveryExcludedPaths?.[provider] || []), ...homes.map(home => home.path)]]))
-    const configured = await page.request.post('/farming/api/settings', { data: { language: 'zh', instanceName: 'Farming demo', agentHomes: { ...isolatedHomes, codex: [...isolatedHomes.codex, { id: homeId, path: homePath }] }, agentHomeDiscoveryExcludedPaths: excludedHomes } })
+    // Other tests may already have persisted sessions bound to the default Home.
+    const configured = await page.request.post('/farming/api/settings', {
+      data: {
+        language: 'zh',
+        instanceName: 'Farming demo',
+        agentHomes: { ...originalHomes, codex: [...(originalHomes.codex || []), { id: homeId, path: homePath }] },
+      },
+    })
     expect(configured.ok(), await configured.text()).toBeTruthy()
     const rolloutLines = [
       JSON.stringify({
@@ -214,12 +218,14 @@ test('transferred session tags and note persist, filter History, and render in o
           const capture = await guest.screenshot({ path: testInfo.outputPath(`history-session-share-${appearance}.png`), animations: 'disabled' })
           expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1280, 800])
         }
+        await guest.goto(readOnlyUrl)
+        await expect(sharedPreview).toContainText(note)
+        await expect(sharedPreview.getByTestId('code-session-note-edit')).toHaveCount(0)
       } finally { await recipient.close() }
     }
   } finally {
     await page.request.patch(`/farming/api/agent-sessions/codex/${sessionId}`, { data: { providerHomeId: homeId, clearCuration: true } })
-    await page.request.post('/farming/api/settings', { data: { language: originalSettings.language, instanceName: originalSettings.instanceName, agentHomes: originalSettings.agentHomes, agentHomeDiscoveryExcludedPaths: originalSettings.agentHomeDiscoveryExcludedPaths || {} } })
+    await page.request.post('/farming/api/settings', { data: { language: originalSettings.language, instanceName: originalSettings.instanceName, agentHomes: originalHomes } })
     await fs.rm(homePath, { recursive: true, force: true })
-    await fs.rm(providerFixtureRoot, { recursive: true, force: true })
   }
 })
