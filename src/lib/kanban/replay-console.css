@@ -498,7 +498,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 440px;
+  max-width: min(100%, 440px);
+  box-sizing: border-box;
   min-width: 0;
   height: 22px;
   padding: 0 8px;
