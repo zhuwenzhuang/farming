@@ -1158,7 +1158,7 @@ async function run() {
   assert.deepStrictEqual(promptContentForCapabilities([
     { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png', path: '/tmp/screenshot.png' },
     { type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav', path: '/tmp/note.wav' },
-  ], { promptCapabilities: { image: true } }), [
+  ], { provider: 'codex', initializeResponse: { agentCapabilities: { promptCapabilities: { image: true } } } }), [
     { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png', path: '/tmp/screenshot.png' },
     { type: 'text', text: 'Attached audio: note.wav\n\nAudio path: /tmp/note.wav' },
   ]);
