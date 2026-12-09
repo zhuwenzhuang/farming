@@ -1,7 +1,7 @@
 import { boardGrid } from '@/lib/kanban/board-frame'
 import { reactBoardElement } from './board-element'
-import { useEffect, useMemo, useState } from 'react'
-import { replayTransport } from '@/lib/kanban/replay-transport.mjs'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { replayControls } from '@/lib/kanban/replay-transport.mjs'
 import type { KanbanDataAdapter } from '@/lib/kanban/adapter'
 import type { KanbanReplay as Replay } from '../../../shared/kanban'
 import { KanbanReplayFlow } from './KanbanReplayFlow'
@@ -37,12 +37,13 @@ function replayPreferences(key?: string) {
     until: localTime(params.has('until') ? params.get('until') || '' : typeof value.until === 'string' ? value.until : '') }
 }
 
-export function KanbanReplay({ read, zh, open, openAgent, storageKey }: {
-  read: NonNullable<KanbanDataAdapter['replay']>; zh: boolean; open: (id: string) => void; openAgent?: (id: string, cardId?: string) => void; storageKey?: string
+export function KanbanReplay({ read, zh, revision, open, openAgent, storageKey }: {
+  read: NonNullable<KanbanDataAdapter['replay']>; zh: boolean; revision: number; open: (id: string) => void; openAgent?: (id: string, cardId?: string) => void; storageKey?: string
 }) {
   const [history, setHistory] = useState<Replay>()
   const [error, setError] = useState('')
   const [frame, setFrame] = useState(0)
+  const initialFrameApplied = useRef(false)
   const [playing, play] = useState(false)
   const [preferences, setPreferences] = useState(() => replayPreferences(storageKey))
   const [shared, setShared] = useState('')
@@ -67,6 +68,9 @@ export function KanbanReplay({ read, zh, open, openAgent, storageKey }: {
     read(signal).then(result => {
       if (signal.aborted) return
       setHistory(result)
+      setError('')
+      if (initialFrameApplied.current) return
+      initialFrameApplied.current = true
       const at = new URLSearchParams(location.search).get('at')
       if (at && Number.isFinite(Date.parse(at))) setFrame(result.events.reduce((position, event, index) => Date.parse(event.at) <= Date.parse(at) ? index + 1 : position, 0))
       else if (new URLSearchParams(location.search).get('frame') === '0') setFrame(0)
@@ -74,7 +78,7 @@ export function KanbanReplay({ read, zh, open, openAgent, storageKey }: {
       if (!controller.signal.aborted) setError(zh ? '无法读取回放，请刷新重试。' : 'Could not load replay. Refresh to retry.')
     })
     return () => controller.abort()
-  }, [read, zh])
+  }, [read, zh, revision])
   useEffect(() => {
     if (!playing) return
     const next = eligible.find(index => index > frame)
@@ -135,14 +139,13 @@ export function KanbanReplay({ read, zh, open, openAgent, storageKey }: {
   }}>
     <div className="kb-rp-deck">
       <div className="kb-deck-main">
-        <div className="kb-deck-transport" onClick={e => {
-          const action = e.target instanceof Element ? e.target.closest('button')?.dataset : undefined
-          if (!action) return
-          if ('replayToggle' in action) toggle()
-          else if ('replayFirst' in action) seek(windowStart)
-          else if ('replayPrev' in action) step(-1)
-          else if ('replayNext' in action) step(1)
-        }} dangerouslySetInnerHTML={{ __html: replayTransport(playing, !eligible.length || invalidWindow, zh) }} />
+        <div className="kb-deck-transport">
+          {replayControls(playing, zh).map(({ action, className, title, content }) =>
+            <button type="button" key={action} className={className} title={title} disabled={!eligible.length || invalidWindow}
+              {...{ ['data-replay-' + action]: '' }}
+              onClick={{ first: () => seek(windowStart), prev: () => step(-1), toggle, next: () => step(1) }[action]}
+              dangerouslySetInnerHTML={{ __html: content }} />)}
+        </div>
         <input type="range" aria-label={label} min={windowStart} max={Math.max(windowStart, windowEnd)} value={frame} disabled={!eligible.length || invalidWindow}
           onChange={e => seek(Number(e.currentTarget.value))} />
         <output>{frame}/{count}</output>

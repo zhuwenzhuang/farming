@@ -1,4 +1,5 @@
 import { KanbanAgents } from './KanbanAgents'
+import { updateMarkupControl } from './update-markup-control'
 import { KanbanActivity } from './KanbanActivity'
 import { KanbanDocumentEditor } from './KanbanDocumentEditor'
 import { docTabs, type DocumentKind } from '@/lib/kanban/document-editor'
@@ -149,7 +150,7 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
     <div onClick={event => {
       const target = event.target instanceof Element ? event.target.closest<HTMLElement>('button') : null
       const tab = documentTabs.find(key => key === target?.dataset.detailTab)
-      if (tab) { select(tab); edit(null) }
+      if (tab) updateMarkupControl(event.currentTarget, 'data-detail-tab', tab, () => { select(tab); edit(null) })
       const type = target?.dataset.editDoc
       if (type === 'design' || type === 'walkthrough' || type === 'test_report') edit(type)
     }} dangerouslySetInnerHTML={{ __html: renderDocumentTabs(item, selected, zh, '', !!saveDocument && !editing) }} />
@@ -288,7 +289,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
       </div>
     </div>}
     {guidesOpen && <KanbanGuides adapter={adapter} zh={zh} close={() => showGuides(false)} />}
-    {!id && replay && adapter.replay ? <KanbanReplay key={revision} read={adapter.replay} zh={zh} open={select} openAgent={openAgent} storageKey={storageKey} /> : <KanbanRead key={JSON.stringify([id, revision, zh])} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
+    {!id && replay && adapter.replay ? <KanbanReplay revision={revision} read={adapter.replay} zh={zh} open={select} openAgent={openAgent} storageKey={storageKey} /> : <KanbanRead key={JSON.stringify([id, zh])} revision={revision} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
       paused={readingPaused || creating || agentsOpen || guidesOpen} pause={pauseReading} openAgent={openAgent}
       facets={facets} scopes={scopes} choices={setOptions}
       viewerLoaded={setViewer}
@@ -297,9 +298,9 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
   </div>
 }
 
-function KanbanRead({ adapter, id, zh, open, query, filter, onLoaded, paused, pause, openAgent, facets, scopes, choices, storageKey, viewerLoaded }: {
+function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, paused, pause, openAgent, facets, scopes, choices, storageKey, viewerLoaded }: {
   adapter: KanbanDataAdapter; id: string | null; zh: boolean; open: (id: string) => void
-  query: string; filter: string; onLoaded: () => void
+  query: string; filter: string; revision: number; onLoaded: () => void
   paused: boolean; pause: (value: boolean) => void; openAgent?: (id: string, cardId?: string) => void
   facets: Facets; choices: (options: Record<keyof Facets, string[]>) => void
   scopes: Scopes
@@ -346,7 +347,7 @@ function KanbanRead({ adapter, id, zh, open, query, filter, onLoaded, paused, pa
         : zh ? '无法读取看板，请检查数据源路径和登录状态。' : 'Could not load Kanban. Check the source path and your sign-in.') + status)
     })
     return () => controller.abort()
-  }, [adapter, id, zh, tick, paused])
+  }, [adapter, id, zh, tick, paused, revision])
   if (error) return <p role="alert">{error}</p>
   if (!result) return <p role="status">{zh ? '正在读取…' : 'Loading…'}</p>
   const columns = visibleColumns(result.columns, result.viewer, query, filter, facets, scopes)
