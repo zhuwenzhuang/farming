@@ -3024,12 +3024,12 @@ export function CodeWorkspace({
     if (view === 'plugins') {
       refreshBrowserCapability()
       refreshComputerCapability()
-    } else if (view === 'history') {
+    } else if (view === 'history' && activeView !== 'history') {
       invalidateAgentSessionsForHistory()
     }
     openWorkspaceView(view)
     closeSidebarForMobile()
-  }, [closeSidebarForMobile, invalidateAgentSessionsForHistory, openWorkspaceView, refreshBrowserCapability, refreshComputerCapability])
+  }, [activeView, closeSidebarForMobile, invalidateAgentSessionsForHistory, openWorkspaceView, refreshBrowserCapability, refreshComputerCapability])
 
   const toggleProject = useCallback((projectId: string) => {
     setCollapsedProjectIds(previous => {

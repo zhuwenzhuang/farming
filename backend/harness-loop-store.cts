@@ -74,14 +74,20 @@ export class HarnessLoopStore {
   readonly proposalsPath: string;
   readonly casesPath: string;
   readonly runsPath: string;
+  private readonly guideService: KanbanGuideService;
+  private readonly archiveStore: SessionArchiveStore;
+  private readonly resolveGuideService?: (scenario?: string) => KanbanGuideService;
   private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     configDir: string,
-    private readonly guideService: KanbanGuideService,
-    private readonly archiveStore: SessionArchiveStore,
-    private readonly resolveGuideService?: (scenario?: string) => KanbanGuideService,
+    guideService: KanbanGuideService,
+    archiveStore: SessionArchiveStore,
+    resolveGuideService?: (scenario?: string) => KanbanGuideService,
   ) {
+    this.guideService = guideService;
+    this.archiveStore = archiveStore;
+    this.resolveGuideService = resolveGuideService;
     this.rootDir = path.join(configDir, 'harness-loop');
     this.proposalsPath = path.join(this.rootDir, 'proposals.json');
     this.casesPath = path.join(this.rootDir, 'eval-cases.json');

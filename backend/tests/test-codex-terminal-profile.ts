@@ -203,7 +203,7 @@ async function run() {
   assert.strictEqual(uncertainIdentityInputs.length, 1, 'an uncertain /status write must not be replayed');
 
   const statusModal = (body: string) => [
-    '>_ Session status                                      v0.174.0',
+    '>_ Session status                                      v0.175.0',
     '  Overview   Configuration   Session',
     body,
     '  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close',

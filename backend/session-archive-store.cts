@@ -1205,21 +1205,13 @@ export class SessionArchiveStore {
       if (!canViewerMutateArchive(existing, viewer)) {
         throw new TransferConflictError(403, 'forbidden', 'Only the owner can curate this private session archive.');
       }
-      const nextCuration = patch
-        ? applySessionCurationPatch(
-          {
-            tags: existing.tags,
-            note: existing.note,
-            curatedUpdatedAt: existing.curatedUpdatedAt,
-          },
-          patch,
-          Date.now(),
-        )
-        : {
-          tags: existing.tags,
-          note: existing.note,
-          curatedUpdatedAt: existing.curatedUpdatedAt,
-        };
+      const now = Date.now();
+      const nextCuration = patch ? applySessionCurationPatch(existing, patch) : existing;
+      const curationChanged = nextCuration.note !== existing.note
+        || JSON.stringify(nextCuration.tags) !== JSON.stringify(existing.tags);
+      const curatedUpdatedAt = nextCuration.tags.length || nextCuration.note
+        ? (curationChanged ? now : existing.curatedUpdatedAt)
+        : undefined;
       const updated: SessionArchiveRecord = {
         ...existing,
         ...(nextTitle !== undefined ? { title: nextTitle } : {}),
@@ -1227,12 +1219,10 @@ export class SessionArchiveStore {
         ...(nextVisibility !== undefined ? { visibility: nextVisibility } : {}),
         tags: nextCuration.tags,
         note: nextCuration.note,
-        ...(nextCuration.curatedUpdatedAt !== undefined ? { curatedUpdatedAt: nextCuration.curatedUpdatedAt } : {}),
-        updatedAt: Date.now(),
+        updatedAt: now,
       };
-      if (nextCuration.curatedUpdatedAt === undefined) {
-        delete updated.curatedUpdatedAt;
-      }
+      if (curatedUpdatedAt === undefined) delete updated.curatedUpdatedAt;
+      else updated.curatedUpdatedAt = curatedUpdatedAt;
       index.archives[archiveId] = updated;
       await this.writeIndex(index);
       const dir = this.archiveDir(archiveId);

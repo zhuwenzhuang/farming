@@ -249,10 +249,9 @@ export function createStandaloneHarnessApp(options: StandaloneHarnessAppOptions)
       ? req.headers[IDENTITY_HEADER]
       : '';
     try {
-      let rawBody = Buffer.alloc(0);
-      if (!READ_METHODS.has(req.method)) {
-        rawBody = await readRawRequestBody(req, MAX_SIGNED_BODY);
-      }
+      const rawBody: Buffer = READ_METHODS.has(req.method)
+        ? Buffer.alloc(0)
+        : await readRawRequestBody(req, MAX_SIGNED_BODY);
       const verified = verifySignedIdentityHeader(key, headerVal, req.method, req.originalUrl, rawBody);
       hReq.verifiedIdentity = verified;
       hReq.authAccessMode = 'owner';

@@ -368,9 +368,9 @@ const SESSION_STEERING_METHOD = '_session/steering';
 const CODEX_ACP_PACKAGE = '@agentclientprotocol/codex-acp';
 const CODEX_ACP_VERSION = '2.13.0';
 const CLAUDE_ACP_PACKAGE = '@agentclientprotocol/claude-agent-acp';
-const CLAUDE_ACP_VERSION = '0.114.0';
+const CLAUDE_ACP_VERSION = '0.116.0';
 const PI_ACP_PACKAGE = 'pi-acp';
-const PI_ACP_VERSION = '0.0.35';
+const PI_ACP_VERSION = '0.0.36';
 const CODEX_ACP_VENDOR_ENTRY = path.join(
   __dirname,
   '..',

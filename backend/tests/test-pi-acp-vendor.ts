@@ -42,7 +42,7 @@ async function run(): Promise<void> {
   const globalHome = path.join(root, 'global-home');
   const fakePi = path.join(root, 'fake-pi.cjs');
   const launchLog = path.join(root, 'pi-launch.json');
-  const vendorEntry = path.resolve(__dirname, '..', '..', 'dist', 'acp', 'pi-acp-0.0.35.mjs');
+  const vendorEntry = path.resolve(__dirname, '..', '..', 'dist', 'acp', 'pi-acp-0.0.36.mjs');
   let child: ChildProcess | null = null;
   try {
     fs.mkdirSync(agentHome, { recursive: true });
@@ -389,7 +389,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
     let updateStart = updates.length;
     sendNative(...nativeRetryStart);
-    await waitFor(() => updates.slice(updateStart).some(update => (update.content as Record<string, unknown>)?.text === 'Retrying (attempt 1/3, waiting 1s)...'), 'retry feedback for the autonomous turn');
+    await waitFor(() => updates.slice(updateStart).some(update => {
+      const text = (update.content as Record<string, unknown>)?.text;
+      return typeof text === 'string' && text.startsWith('Retrying (attempt 1/3, waiting 1s)...');
+    }), 'retry feedback for the autonomous turn');
     assert.deepStrictEqual(wakeEvents().slice(4).map(event => event.status), ['started']);
     sendNative(startWake, { type: 'auto_retry_end', attempt: 1, success: true }, {
       type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Autonomous retry recovered.' },

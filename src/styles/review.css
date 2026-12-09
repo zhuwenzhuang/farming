@@ -1186,11 +1186,18 @@
   line-height: 1.2;
   padding: 3px 8px;
 }
-.review-notes-toggle:hover,
 .review-notes-toggle.active {
   background: var(--code-bg-hover);
   border-color: var(--code-border-strong);
   color: var(--code-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .review-notes-toggle:hover {
+    background: var(--code-bg-hover);
+    border-color: var(--code-border-strong);
+    color: var(--code-accent);
+  }
 }
 
 .review-file-notes-badge {

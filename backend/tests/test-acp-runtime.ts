@@ -82,8 +82,8 @@ async function run() {
     fs.readFileSync = readFileSync;
   }
   assert.strictEqual(resolveAcpLaunch('codex').version, '2.13.0');
-  assert.strictEqual(resolveAcpLaunch('claude').version, '0.114.0');
-  assert.strictEqual(resolveAcpLaunch('pi', piLaunchOptions).version, '0.0.35');
+  assert.strictEqual(resolveAcpLaunch('claude').version, '0.116.0');
+  assert.strictEqual(resolveAcpLaunch('pi', piLaunchOptions).version, '0.0.36');
   assert.strictEqual(resolveAcpLaunch('qwen').version, 'native');
   const codexAcpSource = fs.readFileSync(
     path.join(path.dirname(require.resolve('@agentclientprotocol/codex-acp/package.json')), 'dist', 'index.js'),

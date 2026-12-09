@@ -54,9 +54,9 @@ function buildDistillPrompt(options: { scope: string; tag?: string; since?: stri
     '2. Distill only durable, generalizable rules supported by concrete trace evidence. Explicitly list non-goals so rules do not overfit one incident.',
     '3. Create a proposal: `farming harness proposal create --file <proposal.json>`',
     '',
-    '## Step 4: Verify in Zero-Leak Sandbox Before Applying',
+    '## Step 4: Verify in a Dedicated Evaluation Environment Before Applying',
     '1. Extract minimal reproducible eval case(s) with deterministic sealed checks (`farming harness eval case add --file <case.json>`).',
-    '2. Run Baseline vs Candidate A/B evaluation:',
+    '2. Run Baseline vs Candidate A/B evaluation on a dedicated Farming installation configured for trusted evaluations:',
     '   `farming harness eval run --proposal <proposalId> --cases <caseId,...>`',
     '3. Apply only when verified (or leave as draft/verified for human review in Farming Kanban -> Harness).',
   ].join('\n');

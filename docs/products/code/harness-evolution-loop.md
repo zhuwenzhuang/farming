@@ -15,20 +15,22 @@ Farming provides a provider-neutral, project-agnostic closed loop for improving 
    - Farming's Kanban Harness composes shared chapters (`common/`) and owner chapters (`profiles/<owner>/`) across both `kanban` workflow stages (`design`, `implement`, `verify`) and `general` execution/review chapters (`general`, `review`).
    - Agents inspect raw archived traces directly, tag observed friction or feedback patterns (`farming session archive tag`), and submit structured `HarnessProposal` drafts (`draft -> verified -> applied | rejected`) citing exact `sourceTraceIds`, `observedPatterns`, `rationale`, and anti-overfitting `nonGoals`.
 
-3. **Zero-Leak Generalized Sandbox Verification**
+3. **Snapshot-Based Evaluation**
    - Evaluates **Baseline** vs **Candidate** Harness bundles against registered `SandboxEvalCase` fixtures or single-commit `git archive` snapshots (`type: 'git' | 'fixture'`).
-   - Isolates `HOME` and provider state so neither future commits, prior sessions, nor `sealedChecks` leak into the evaluated workspace.
+   - Starts each arm with a separate workspace snapshot and provider home. The initial workspace omits future commits, prior sessions, and sealed-check definitions.
+   - Host execution is disabled by default and unavailable on the standalone shared Harness server. An operator can set `FARMING_HARNESS_ALLOW_HOST_EVAL=1` on a dedicated, authenticated Farming installation for trusted cases and proposals. The runner and checks execute with the service user's host permissions.
    - Enforces bounded timeouts via single hard-stop process-group termination, captures duration, token usage, and git diff budgets, and runs deterministic `sealedChecks` after the runner exits.
    - Only proposals whose A/B evaluation reaches `verdict: 'improved'` auto-advance from `draft` to `verified`.
+   - A reduction in duration or output tokens alone counts as an improvement only when both arms pass every case.
 
 4. **Human-Observable UI & Provenance**
-   - Surfaced inside **Kanban → Workflow guides** via three focused tabs: **Guides** (active Kanban + General chapters with provenance), **Distillation** (archived trace summary, tag filters, observed patterns, Markdown preview/diff, and explicit Apply/Reject controls), and **Sandbox evals** (Baseline vs Candidate pass rate, duration, token delta, verdict, and per-check breakdown).
+   - The **Harness** workbench opens from Kanban. **Traces** supports search, filtering, and curation. **Distillation** shows evidence with each proposal and its diff. **Sandbox evals** compares pass rates, duration, tokens, and individual checks. **Guides** shows active Kanban and general chapters with provenance.
    - Applying a proposal records the proposal ID, source trace IDs, and eval run ID in the guide's `change_note` and increments its revision; resetting the overlay restores the source Harness without mutating Git files.
 
 ## 2. Verification Criteria
 
 - Single, identical (0-byte skip), incremental append, and batch `--since` archive uploads preserve byte-identical raw artifacts without touching live Provider Homes.
 - Owner-only authorization rejects guest/read-only tokens on archive and Harness loop routes.
-- Zero-leak `git` sandbox runs expose exactly one commit and zero future files or `sealedChecks`.
+- A Git evaluation starts with a one-commit snapshot without future files or sealed-check definitions. Standalone and authentication-disabled servers reject host execution.
 - A/B sandbox evaluation distinguishes Baseline vs Candidate outcomes, updates proposal status cleanly, and preserves guide provenance on Apply.
 - Browser E2E verifies Guides, Distillation, Sandbox evals, and Apply across Light, Dark, and Paper themes.

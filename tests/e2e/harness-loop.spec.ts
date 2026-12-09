@@ -3,7 +3,14 @@ import zlib from 'node:zlib'
 import { expect, openFarming, test } from './fixtures'
 
 test('Kanban Guides surfaces archived traces, distilled proposals, sandbox A/B evals, and applies to Harness across themes', async ({ page }, info) => {
+  test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1' || process.env.FARMING_HARNESS_ALLOW_HOST_EVAL !== '1',
+    'Runs against the dedicated authenticated Harness fixture via release:fast-screen:harness.')
   await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
+  const settings = await page.request.post('/farming/api/settings', {
+    data: { language: 'en', appearance: 'light', instanceName: 'farming-e2e-host' },
+  })
+  expect(settings.ok(), await settings.text()).toBe(true)
   await openFarming(page)
 
   // 1. Seed a real archived Codex session via the archive negotiate/blob/commit API
@@ -107,6 +114,7 @@ test('Kanban Guides surfaces archived traces, distilled proposals, sandbox A/B e
     },
   })
   expect(evalRes.ok(), await evalRes.text()).toBe(true)
+  expect(await evalRes.json()).toMatchObject({ status: 'completed', delta: { verdict: 'improved' } })
 
   // 3. Open Kanban -> dedicated Harness Workbench page and verify all 4 tabs
   await page.getByTestId('code-empty-home-kanban').click()

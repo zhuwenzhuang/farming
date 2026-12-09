@@ -95,10 +95,13 @@ test('preserves multi-digit line numbers, note gutter labels, and long non-wrapp
   expect(longMetrics.scrollWidth).toBeLessThanOrEqual(longMetrics.clientWidth + 1)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  const noteGutter = row.locator('.review-ai-note-gutter').first()
+  const unifiedRows = row.locator('.review-diff-row.unified')
+  const noteGutter = unifiedRows.locator('.review-ai-note-gutter').first()
+  const mobileLineBtn = unifiedRows.locator('button.review-line-number[data-review-line="2877"]')
   await expect(noteGutter).toBeVisible()
+  await expect(mobileLineBtn).toBeVisible()
   await checkNotLeftClipped(noteGutter)
-  await checkNotLeftClipped(lineBtn)
+  await checkNotLeftClipped(mobileLineBtn)
 })
 
 test('collapsing a sticky file keeps its header in the nested scroll viewport', async ({ page }) => {

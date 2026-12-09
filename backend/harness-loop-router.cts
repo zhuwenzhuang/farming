@@ -12,6 +12,7 @@ import {
 
 export interface HarnessLoopRouterOptions {
   authEnabled: () => boolean;
+  allowHostEvaluation?: boolean;
   store: HarnessLoopStore;
   resolveViewer?: (req: express.Request) => string;
 }
@@ -128,6 +129,10 @@ export function createHarnessLoopRouter(options: HarnessLoopRouterOptions): expr
   });
 
   router.post('/eval/runs', requireOwner, express.json({ limit: '256kb' }), async (req, res) => {
+    if (!options.allowHostEvaluation || !options.authEnabled()) {
+      res.status(403).json({ error: 'Host evaluation is disabled. Use an authenticated, dedicated Farming installation configured for trusted evaluations.' });
+      return;
+    }
     const input = sandboxEvalRunRequestSchema.parse(req.body || {});
     const result = await options.store.runEvaluation(input, viewerOf(req));
     res.status(201).json(result);

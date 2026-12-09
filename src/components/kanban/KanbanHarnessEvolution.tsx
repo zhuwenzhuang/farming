@@ -1346,7 +1346,7 @@ export function KanbanHarnessEvals({
       {overview.evalRuns.length === 0 ? (
         <div className="hw-empty">
           <strong>{zh ? '当前场景尚无沙箱 A/B 验证记录' : 'No sandbox A/B runs yet'}</strong>
-          <p>{zh ? '注册评测用例后运行 farming harness eval run --proposal <id>，即可在零泄漏沙箱中对比基线与候选 Harness 的通过率、耗时和 Token 消耗。' : 'Register eval cases and run farming harness eval run --proposal <id> to compare baseline vs candidate Harness in a zero-leak sandbox.'}</p>
+          <p>{zh ? '在专用、已启用评测的 Farming 实例中注册用例并运行 farming harness eval run --proposal <id>，对比基线与候选的通过率、耗时和 Token 消耗。' : 'Register cases and run farming harness eval run --proposal <id> on a dedicated Farming instance configured for evaluations to compare pass rate, duration, and token use.'}</p>
         </div>
       ) : (
         <div className="hw-split">

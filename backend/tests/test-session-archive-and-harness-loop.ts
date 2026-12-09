@@ -14,10 +14,12 @@ import { SessionArchiveStore } from '../session-archive-store.cjs';
 import { createSessionArchiveRouter } from '../session-archive-router.cjs';
 import { createKanbanGuideService, createKanbanGuidesRouter } from '../kanban-guides.cjs';
 import { HarnessLoopStore } from '../harness-loop-store.cjs';
+import { compareSandboxArms } from '../harness-sandbox.cjs';
 import { createHarnessLoopRouter } from '../harness-loop-router.cjs';
 import { runSessionCommand } from '../farming-session-cli.cjs';
 import { runHarnessCli } from '../harness-cli.cjs';
 import { buildLineDiff } from '../../shared/harness-loop.js';
+import type { SandboxEvalArmSummary } from '../../shared/harness-loop.js';
 
 interface HarnessTestFixture {
   tmpRoot: string;
@@ -31,7 +33,7 @@ interface HarnessTestFixture {
   close: () => Promise<void>;
 }
 
-async function createFixture(): Promise<HarnessTestFixture> {
+async function createFixture({ allowHostEvaluation = false } = {}): Promise<HarnessTestFixture> {
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'farming-harness-loop-test-'));
   const configDir = path.join(tmpRoot, 'config');
   const codexHome = path.join(tmpRoot, 'codex-home');
@@ -55,7 +57,7 @@ async function createFixture(): Promise<HarnessTestFixture> {
   });
   app.use('/farming/api/kanban', createKanbanGuidesRouter(configDir));
   app.use('/farming/api', createSessionArchiveRouter({ authEnabled: () => true, store: archiveStore }));
-  app.use('/farming/api/harness', createHarnessLoopRouter({ authEnabled: () => true, store: loopStore }));
+  app.use('/farming/api/harness', createHarnessLoopRouter({ authEnabled: () => true, allowHostEvaluation, store: loopStore }));
 
   const server: Server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -241,8 +243,8 @@ test('session archive supports single/batch incremental dedup upload, tagging, e
   }
 });
 
-test('generalized Harness loop distills proposals, runs zero-leak git & fixture sandbox A/B evals, and applies to Kanban guides', async () => {
-  const fx = await createFixture();
+test('generalized Harness loop distills proposals, compares Git and fixture snapshots, and applies to Kanban guides', async () => {
+  const fx = await createFixture({ allowHostEvaluation: true });
   try {
     const request = async <T>(route: string, options?: { method: string; body?: unknown }): Promise<T> => {
       const res = await fetch(`${fx.baseUrl}${route}`, {
@@ -599,6 +601,24 @@ test('standalone harness-server verifies HMAC signed identity, supports multi-sc
     // Health endpoint stays accessible
     assert.equal((await fetch(`${baseUrl}/healthz`)).status, 200);
 
+    const evalTarget = '/api/harness/eval/runs';
+    const evalBody = JSON.stringify({ runner: 'codex' });
+    const evalResponse = await fetch(`${baseUrl}${evalTarget}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Cleanroom-Identity': sign(alice, 'POST', evalTarget, evalBody),
+      },
+      body: evalBody,
+    });
+    assert.equal(evalResponse.status, 403);
+    assert.match(await evalResponse.text(), /Host evaluation is disabled/);
+    const evalRuns = await fetch(`${baseUrl}${evalTarget}`, {
+      headers: { 'X-Cleanroom-Identity': sign(alice, 'GET', evalTarget) },
+    });
+    assert.equal(evalRuns.status, 200);
+    assert.deepEqual(await evalRuns.json(), { runs: [] });
+
     // Multi-scenario guides work with dotted username wenzhuang.zwz
     const devGuidesRes = await fetch(`${baseUrl}/api/harness/guides?scenario=cleanroom-dev`, {
       headers: { 'X-Cleanroom-Identity': sign(alice, 'GET', '/api/harness/guides?scenario=cleanroom-dev') },
@@ -713,6 +733,36 @@ test('standalone harness-server verifies HMAC signed identity, supports multi-sc
     started.context.dispose();
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('evaluation measures efficiency gains only after both arms pass every case', () => {
+  function arm(label: string, passed: boolean, durationMs: number): SandboxEvalArmSummary {
+    return {
+      label,
+      harnessDigest: label,
+      passed: Number(passed),
+      total: 1,
+      passRate: Number(passed),
+      totalDurationMs: durationMs,
+      results: [{
+        caseId: 'case',
+        caseTitle: 'Fixture',
+        scope: 'general',
+        passed,
+        checks: [{ name: 'output', passed, detail: '' }],
+        exitCode: 0,
+        durationMs,
+        changedFiles: [],
+        diffLines: 0,
+        outputExcerpt: '',
+      }],
+    };
+  }
+
+  assert.equal(compareSandboxArms(arm('baseline', false, 1000), arm('candidate', false, 100)).verdict, 'neutral');
+  assert.equal(compareSandboxArms(arm('baseline', false, 1000), arm('candidate', true, 100)).verdict, 'improved');
+  assert.equal(compareSandboxArms(arm('baseline', true, 1000), arm('candidate', true, 100)).verdict, 'improved');
+  assert.equal(compareSandboxArms(arm('baseline', true, 1000), arm('candidate', false, 100)).verdict, 'regressed');
 });
 
 test('sandbox runner non-zero exit / 401 auth crash is marked failed + inconclusive, never neutral', async () => {

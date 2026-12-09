@@ -2379,6 +2379,7 @@ const kanbanGuideService = createKanbanGuideService(configManager.farmingDir);
 const harnessLoopStore = new HarnessLoopStore(configManager.farmingDir, kanbanGuideService, sessionArchiveStore);
 app.use(routePath(BASE_PATH, '/api/harness'), createHarnessLoopRouter({
   authEnabled: () => authEnabled,
+  allowHostEvaluation: process.env.FARMING_HARNESS_ALLOW_HOST_EVAL === '1',
   store: harnessLoopStore,
 }));
 

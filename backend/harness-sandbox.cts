@@ -664,6 +664,7 @@ export function compareSandboxArms(
   const baselineErrors = baseline.results.filter(r => Boolean(r.error));
   const candidateErrors = candidate.results.filter(r => Boolean(r.error));
   const hasRunnerErrors = baselineErrors.length > 0 || candidateErrors.length > 0;
+  const allCasesPassed = baseline.passed === baseline.total && candidate.passed === candidate.total;
 
   let verdict: SandboxEvalVerdict = 'neutral';
   if (hasRunnerErrors || candidate.total === 0) {
@@ -672,10 +673,10 @@ export function compareSandboxArms(
     verdict = 'improved';
   } else if (passRateDelta < 0) {
     verdict = 'regressed';
-  } else if (
+  } else if (allCasesPassed && (
     (outputTokensDelta !== undefined && baseline.totalOutputTokens && outputTokensDelta <= -0.15 * baseline.totalOutputTokens)
     || (baseline.totalDurationMs > 0 && durationDeltaMs <= -0.15 * baseline.totalDurationMs)
-  ) {
+  )) {
     verdict = 'improved';
   }
 

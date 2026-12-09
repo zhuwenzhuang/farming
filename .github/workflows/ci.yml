@@ -261,6 +261,11 @@ jobs:
         env:
           FARMING_PLAYWRIGHT_SKIP_BUILD: '1'
 
+      - name: Run authenticated Harness evaluation journey
+        run: npm run release:fast-screen:harness
+        env:
+          FARMING_PLAYWRIGHT_SKIP_BUILD: '1'
+
       - name: Upload critical behavior failure evidence
         if: failure()
         uses: actions/upload-artifact@v4
