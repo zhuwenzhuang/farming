@@ -2,7 +2,7 @@ import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import { writeClipboardText } from '@/lib/clipboard'
 import { replaceInteractionHistoryState } from '@/lib/interaction-layer'
 import { COMPACT_VIEWPORT_QUERY, isCompactViewport } from '@/lib/responsive-mode'
-import { Fragment, memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, memo, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -633,17 +633,119 @@ function renderIntralineHtml(text: string, ranges: NonNullable<ReviewDiffCell['i
   return html
 }
 
+function annotationIndentColumns(indent: string, tabSize: number): number {
+  let cols = 0
+  for (const ch of indent) cols += ch === '\t' ? tabSize : 1
+  return Math.min(cols, 12)
+}
+
+function displayColumnsForLine(text: string, tabSize: number): number {
+  let cols = 0
+  for (const ch of text) {
+    if (ch === '\t') {
+      cols += tabSize - (cols % tabSize)
+    } else {
+      const cp = ch.codePointAt(0) ?? 0
+      cols += (cp >= 0x1100 && (
+        cp <= 0x115f || cp === 0x2329 || cp === 0x232a
+        || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f)
+        || (cp >= 0xac00 && cp <= 0xd7a3)
+        || (cp >= 0xf900 && cp <= 0xfaff)
+        || (cp >= 0xfe10 && cp <= 0xfe6f)
+        || (cp >= 0xff00 && cp <= 0xff60)
+        || (cp >= 0xffe0 && cp <= 0xffe6)
+      )) ? 2 : 1
+    }
+  }
+  return cols
+}
+
+function maxDiffDisplayColumns(
+  file: ReviewFile,
+  tabSize: number,
+  expansions: Record<string, ContextGapExpansion>,
+  expansionPrefix: string,
+): number {
+  let maxCols = 0
+  const visitRows = (rows?: ReviewDiffRow[]) => {
+    if (!rows) return
+    for (const row of rows) {
+      if (row.left?.text) maxCols = Math.max(maxCols, displayColumnsForLine(row.left.text, tabSize))
+      if (row.right?.text) maxCols = Math.max(maxCols, displayColumnsForLine(row.right.text, tabSize))
+    }
+  }
+  for (const hunk of file.diff.hunks) {
+    visitRows(hunk.commonContext)
+    visitRows(hunk.rows)
+  }
+  for (const [key, expansion] of Object.entries(expansions)) {
+    if (!key.startsWith(expansionPrefix)) continue
+    visitRows(expansion.aboveRows)
+    visitRows(expansion.belowRows)
+  }
+  return Math.min(maxCols, 320)
+}
+
+function maxDiffLineNumberDigits(
+  file: ReviewFile,
+  expansions: Record<string, ContextGapExpansion>,
+  expansionPrefix: string,
+): number {
+  let maxLine = 1
+  const visitRows = (rows?: ReviewDiffRow[]) => {
+    if (!rows) return
+    for (const row of rows) {
+      if (row.left?.line && row.left.line > maxLine) maxLine = row.left.line
+      if (row.right?.line && row.right.line > maxLine) maxLine = row.right.line
+    }
+  }
+  for (const hunk of file.diff.hunks) {
+    if (hunk.oldStart + hunk.oldLines > maxLine) maxLine = hunk.oldStart + hunk.oldLines
+    if (hunk.newStart + hunk.newLines > maxLine) maxLine = hunk.newStart + hunk.newLines
+    visitRows(hunk.commonContext)
+    visitRows(hunk.rows)
+  }
+  for (const [key, expansion] of Object.entries(expansions)) {
+    if (!key.startsWith(expansionPrefix)) continue
+    visitRows(expansion.aboveRows)
+    visitRows(expansion.belowRows)
+  }
+  return String(maxLine).length
+}
+
+function nonWrappingDiffMinWidthPx(
+  file: ReviewFile,
+  mode: DiffMode,
+  preferences: DiffPreferences,
+  expansions: Record<string, ContextGapExpansion>,
+  expansionPrefix: string,
+  lineDigits: number,
+): number {
+  const contentCols = Math.max(
+    preferences.lineLength,
+    maxDiffDisplayColumns(file, preferences.tabSize, expansions, expansionPrefix),
+  )
+  const charPx = preferences.fontSize * 0.62
+  const gutterPx = Math.max(54, Math.ceil(lineDigits * charPx + 18))
+  const cellPx = Math.ceil(contentCols * charPx + 24)
+  return mode === 'split' ? 2 * (gutterPx + cellPx) : gutterPx + 16 + cellPx
+}
+
 function UnifiedAnnotationRows({
   comments,
   indent,
   language,
+  tabSize,
 }: {
   comments: string[]
   indent: string
   language: string
+  tabSize: number
 }) {
   const lines = comments.flatMap(c => formatAnnotationCommentLines(c, language, indent))
   if (!lines.length) return null
+  const hangingCols = annotationIndentColumns(indent, tabSize)
+  const noteStyle = hangingCols > 0 ? ({ '--review-note-hanging': `${hangingCols}ch` } as CSSProperties) : undefined
   return (
     <>
       {lines.map((lineText, idx) => (
@@ -651,7 +753,7 @@ function UnifiedAnnotationRows({
           <span className="review-line-number-blank review-ai-note-gutter">{idx === 0 ? 'note' : ''}</span>
           <span className="review-diff-sign" />
           <div className="review-diff-cell unified review-ai-note-cell">
-            <span className="review-ai-note-code">{lineText}</span>
+            <span className="review-ai-note-code" style={noteStyle}>{lineText}</span>
           </div>
         </div>
       ))}
@@ -664,14 +766,18 @@ function SplitAnnotationRows({
   indent,
   language,
   side,
+  tabSize,
 }: {
   comments: string[]
   indent: string
   language: string
   side: 'left' | 'right'
+  tabSize: number
 }) {
   const lines = comments.flatMap(c => formatAnnotationCommentLines(c, language, indent))
   if (!lines.length) return null
+  const hangingCols = annotationIndentColumns(indent, tabSize)
+  const noteStyle = hangingCols > 0 ? ({ '--review-note-hanging': `${hangingCols}ch` } as CSSProperties) : undefined
   return (
     <>
       {lines.map((lineText, idx) => (
@@ -680,13 +786,13 @@ function SplitAnnotationRows({
             {side === 'left' && idx === 0 ? 'note' : ''}
           </span>
           <div className={`review-diff-cell left${side === 'left' ? ' review-ai-note-cell' : ' blank'}`}>
-            {side === 'left' ? <span className="review-ai-note-code">{lineText}</span> : <span className="review-diff-blank" />}
+            {side === 'left' ? <span className="review-ai-note-code" style={noteStyle}>{lineText}</span> : <span className="review-diff-blank" />}
           </div>
           <span className={`review-line-number-blank${side === 'right' ? ' review-ai-note-gutter' : ''}`}>
             {side === 'right' && idx === 0 ? 'note' : ''}
           </span>
           <div className={`review-diff-cell right${side === 'right' ? ' review-ai-note-cell' : ' blank'}`}>
-            {side === 'right' ? <span className="review-ai-note-code">{lineText}</span> : <span className="review-diff-blank" />}
+            {side === 'right' ? <span className="review-ai-note-code" style={noteStyle}>{lineText}</span> : <span className="review-diff-blank" />}
           </div>
         </div>
       ))}
@@ -1072,7 +1178,7 @@ function DiffRows({
               const beforeNotes = beforeFor(noteSide, cell?.line)
               const indent = (cell?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
               return <Fragment key={key}>
-                {beforeNotes.length ? <UnifiedAnnotationRows comments={beforeNotes} indent={indent} language={language} /> : null}
+                {beforeNotes.length ? <UnifiedAnnotationRows comments={beforeNotes} indent={indent} language={language} tabSize={preferences.tabSize} /> : null}
                 <UnifiedRow baseLine={row.left?.line} eolComment={eolFor(noteSide, cell?.line)} intraline={cell?.intraline} kind="context" language={language} line={cell?.line} side={reviewCommentSideForUnifiedCell('context', Boolean(row.right))} text={cell?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
               </Fragment>
             }
@@ -1081,7 +1187,7 @@ function DiffRows({
               const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
               return <Fragment key={key}>
                 <UnifiedRow eolComment={eolFor('left', row.left?.line)} intraline={row.left?.intraline} kind="deleted" language={language} line={row.left?.line} side={reviewCommentSideForUnifiedCell('deleted', false)} text={row.left?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
-                {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} language={language} /> : null}
+                {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} language={language} tabSize={preferences.tabSize} /> : null}
                 <UnifiedRow eolComment={eolFor('right', row.right?.line)} intraline={row.right?.intraline} kind="added" language={language} line={row.right?.line} side={reviewCommentSideForUnifiedCell('added', true)} text={row.right?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
               </Fragment>
             }
@@ -1089,14 +1195,14 @@ function DiffRows({
               const leftBefore = beforeFor('left', row.left.line)
               const leftIndent = row.left.text.match(/^[ \t]*/)?.[0] ?? ''
               return <Fragment key={key}>
-                {leftBefore.length ? <UnifiedAnnotationRows comments={leftBefore} indent={leftIndent} language={language} /> : null}
+                {leftBefore.length ? <UnifiedAnnotationRows comments={leftBefore} indent={leftIndent} language={language} tabSize={preferences.tabSize} /> : null}
                 <UnifiedRow eolComment={eolFor('left', row.left.line)} intraline={row.left.intraline} kind="deleted" language={language} line={row.left.line} side={reviewCommentSideForUnifiedCell('deleted', false)} text={row.left.text} preferences={preferences} renderAttachment={renderAttachment} />
               </Fragment>
             }
             const rightBefore = beforeFor('right', row.right?.line)
             const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
             return <Fragment key={key}>
-              {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} language={language} /> : null}
+              {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} language={language} tabSize={preferences.tabSize} /> : null}
               <UnifiedRow eolComment={eolFor('right', row.right?.line)} intraline={row.right?.intraline} kind="added" language={language} line={row.right?.line} side={reviewCommentSideForUnifiedCell('added', Boolean(row.right))} text={row.right?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
             </Fragment>
           }
@@ -1106,8 +1212,8 @@ function DiffRows({
           const leftIndent = (row.left?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
           const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
           return <Fragment key={key}>
-            {leftBefore.length ? <SplitAnnotationRows comments={leftBefore} indent={leftIndent} language={language} side="left" /> : null}
-            {rightBefore.length ? <SplitAnnotationRows comments={rightBefore} indent={rightIndent} language={language} side="right" /> : null}
+            {leftBefore.length ? <SplitAnnotationRows comments={leftBefore} indent={leftIndent} language={language} side="left" tabSize={preferences.tabSize} /> : null}
+            {rightBefore.length ? <SplitAnnotationRows comments={rightBefore} indent={rightIndent} language={language} side="right" tabSize={preferences.tabSize} /> : null}
             <SplitRow kind={row.kind} language={language} leftEolComment={eolFor('left', row.left?.line)} leftIntraline={row.left?.intraline} leftLine={row.left?.line} leftText={row.left?.text} rightEolComment={eolFor('right', row.right?.line)} rightIntraline={row.right?.intraline} rightLine={row.right?.line} rightText={row.right?.text} preferences={preferences} renderAttachment={renderAttachment} />
           </Fragment>
         })}
@@ -3952,10 +4058,22 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                         <DiffStatusMessage row={rowModel} onRetry={() => applyReviewAction({ path: file.path, type: 'retry-file-diff' })} />
                       ) : (
                         <>
+                          {(() => {
+                            const expansionPrefix = `${reviewId}:${patchset}:${file.path}:`
+                            const lineDigits = maxDiffLineNumberDigits(file, contextGapExpansions, expansionPrefix)
+                            const diffCodeStyle = {
+                              '--review-line-digits': lineDigits,
+                              fontSize: `${diffPreferences.fontSize}px`,
+                              tabSize: diffPreferences.tabSize,
+                              minWidth: fitDiffToScreen
+                                ? undefined
+                                : `${nonWrappingDiffMinWidthPx(file, fileDiffMode, diffPreferences, contextGapExpansions, expansionPrefix, lineDigits)}px`,
+                            } as CSSProperties
+                            return (
                           <div
                             className="review-diff-code"
                             tabIndex={0}
-                            style={{ fontSize: `${diffPreferences.fontSize}px`, tabSize: diffPreferences.tabSize, minWidth: fitDiffToScreen ? undefined : `${Math.round(diffPreferences.lineLength * diffPreferences.fontSize * 0.62)}px` }}
+                            style={diffCodeStyle}
                             onMouseDown={event => {
                               const cell = codeCellForSelectionNode(event.target as Node, event.currentTarget)
                               if (cell) event.currentTarget.dataset.selectionSide = cell.dataset.reviewSide
@@ -3991,6 +4109,8 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                           >
                             <DiffRows annotations={showInlineNotes ? effectiveNotesByFile[file.path] : undefined} contextKeyPrefix={`${reviewId}:${patchset}`} contextGapExpansions={contextGapExpansions} file={file} mode={fileDiffMode} preferences={diffPreferences} renderAttachment={renderLineAttachment} onExpandContext={(gap, direction, range) => expandFileContext(file, gap, direction, range)} onExpandSkippedContext={(_gapKey, _hunkIndex, context) => expandRemoteContext(file.path, context)} />
                           </div>
+                            )
+                          })()}
                           {selectedCommentTarget?.filePath === file.path ? (
                             <button
                               ref={selectionActionRef}

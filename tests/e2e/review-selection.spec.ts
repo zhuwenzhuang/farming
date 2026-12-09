@@ -17,6 +17,90 @@ test('added files use the full width in a wrapping side-by-side diff', async ({ 
   await expect(diff).toHaveClass(/split/)
 })
 
+test('preserves multi-digit line numbers, note gutter labels, and long non-wrapping lines without clipping', async ({ page }) => {
+  await page.addInitScript(() => Object.assign(window, { __FARMING_BASE_PATH__: '/farming' }))
+  const base = '1'.repeat(40), head = '2'.repeat(40), root = '/workspace/demo'
+  const filePath = 'src/main/java/PotConverter.java'
+  const longCjkLine = '    // 放在 RuntimeTaskRewriter 之后、ToCalc 之前，才能看到破环克隆后暴露出的独占窄分支聚合，并返回 {@code null} 时使用 {@link DefaultPlanNode}。'
+  const noteBody = '挂载在 `RuntimeTaskRewriter` 之后、`ToCalc` 之前；进入前先清除 `ENHANCED_COLUMN_PRUNING_APPLIED`，防止规划重试复用同一 `OptimizerConfig` 时残留上一轮标记。'
+  await page.route('**/api/review-sessions', route => route.fulfill({ status: 503, json: { error: 'Capture unavailable' } }))
+  await page.route('**/api/reviews/**', async route => {
+    const pathname = new URL(route.request().url()).pathname
+    const source = { base, head, available: true }
+    const filePayload = {
+      path: filePath, added: 3, removed: 0, kind: 'modified', diffLoaded: true,
+      diff: {
+        hunks: [{
+          header: '@@ -2875,1 +2876,4 @@', oldStart: 2875, oldLines: 1, newStart: 2876, newLines: 4,
+          rows: [
+            { kind: 'context', left: { line: 2875, text: '' }, right: { line: 2876, text: '' } },
+            { kind: 'added', right: { line: 2877, text: '    // 规划重试复用同一 OptimizerConfig，每次进入前清零标记避免沿用上一轮结果。' } },
+            { kind: 'added', right: { line: 2878, text: '    config.remove(OptimizerConfig.InternalFlags.ENHANCED_COLUMN_PRUNING_APPLIED);' } },
+            { kind: 'added', right: { line: 2879, text: longCjkLine } },
+          ],
+        }],
+      },
+    }
+    const body = pathname.endsWith('/comparison-sources') ? {
+      root, currentBranch: 'main', uncommittedPaths: [], uncommittedPathsTruncated: false, branches: [], commits: [],
+      staged: { ...source, id: 'staged', label: 'Staged' }, unstaged: { ...source, id: 'unstaged', label: 'Unstaged' },
+    } : pathname.endsWith('/diff') ? filePayload
+      : pathname.endsWith('/git-range') ? {
+      root, basePatchset: base, patchset: head, reviewId: 'clip-review', source: 'git-range', isGitRepo: true, truncated: false,
+      files: [filePayload],
+    } : pathname.endsWith('/notes') ? {
+      notes: [{ id: 'n1', path: filePath, line: 2877, side: 'right', placement: 'before', body: noteBody }],
+    } : pathname.endsWith('/comments') ? { comments: [] } : []
+    await route.fulfill({ json: body, headers: { 'X-Farming-Review-Revision': '0' } })
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/farming/review?root=${root}&base=${base}&head=${head}`)
+  const row = page.locator(`[data-file-path="${filePath}"]`)
+  const lineBtn = row.locator('button.review-line-number[data-review-line="2877"]')
+  if (!(await lineBtn.isVisible())) {
+    await row.getByRole('button', { name: 'Expand file diff', exact: true }).click()
+  }
+  const checkNotLeftClipped = async (locator: ReturnType<typeof page.locator>) => {
+    const metrics = await locator.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const textRect = range.getBoundingClientRect()
+      const elRect = el.getBoundingClientRect()
+      return {
+        lineCount: range.getClientRects().length,
+        textLeft: textRect.left,
+        textRight: textRect.right,
+        elLeft: elRect.left,
+        elRight: elRect.right,
+      }
+    })
+    expect(metrics.lineCount).toBe(1)
+    expect(metrics.textLeft).toBeGreaterThanOrEqual(metrics.elLeft)
+    expect(metrics.textRight).toBeLessThanOrEqual(metrics.elRight)
+  }
+
+  await expect(lineBtn).toBeVisible()
+  await checkNotLeftClipped(lineBtn)
+  const noteCode = row.locator('.review-ai-note-code').first()
+  await expect(noteCode).toHaveCSS('padding-left', /^(?!8px$)/)
+
+  await page.getByRole('button', { name: 'Diff preferences', exact: true }).click()
+  await page.getByLabel('Fit to screen', { exact: true }).uncheck()
+  await page.getByLabel('Font size', { exact: true }).fill('16')
+  await page.getByRole('button', { name: 'SAVE', exact: true }).click()
+
+  await checkNotLeftClipped(lineBtn)
+  const longCode = row.locator('code[data-review-line="2879"]')
+  const longMetrics = await longCode.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+  expect(longMetrics.scrollWidth).toBeLessThanOrEqual(longMetrics.clientWidth + 1)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const noteGutter = row.locator('.review-ai-note-gutter').first()
+  await expect(noteGutter).toBeVisible()
+  await checkNotLeftClipped(noteGutter)
+  await checkNotLeftClipped(lineBtn)
+})
+
 test('collapsing a sticky file keeps its header in the nested scroll viewport', async ({ page }) => {
   await page.goto('/farming/review?fixture=1')
   const review = page.getByTestId('review-page')
