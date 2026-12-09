@@ -325,9 +325,14 @@ export function StandaloneHarnessApp({
                   }}
                 >
                   <span>{item.label}</span>
-                  {(item.counts.traces > 0 || item.counts.proposals > 0) && (
-                    <span className="hw-seg-count" aria-hidden="true">
-                      {item.counts.traces}/{item.counts.proposals}
+                  {(item.counts.proposals > 0 || item.counts.traces > 0) && (
+                    <span
+                      className="hw-seg-count"
+                      title={zh ? `${item.counts.traces} 条轨迹 · ${item.counts.proposals} 条提案` : `${item.counts.traces} traces · ${item.counts.proposals} proposals`}
+                    >
+                      {item.counts.proposals > 0
+                        ? (zh ? `${item.counts.proposals} 提案` : `${item.counts.proposals}P`)
+                        : (zh ? `${item.counts.traces} 轨迹` : `${item.counts.traces}T`)}
                     </span>
                   )}
                 </button>

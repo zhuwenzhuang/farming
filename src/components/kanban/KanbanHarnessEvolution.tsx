@@ -185,6 +185,45 @@ function cleanTurnPreviewText(text: string, isUser: boolean): string {
     .trim() || text
 }
 
+function TraceTurnCard({
+  turn,
+  zh,
+}: {
+  turn: { role: string; text: string; timestamp?: string }
+  zh: boolean
+}) {
+  const isUser = turn.role.toLowerCase() === 'user'
+  const cleaned = cleanTurnPreviewText(turn.text, isUser)
+  const isLong = cleaned.length > 520 || cleaned.split('\n').length > 9
+  const [expanded, setExpanded] = useState(false)
+  const displayText = isLong && !expanded ? `${cleaned.slice(0, 500).trimEnd()}…` : cleaned
+
+  return (
+    <div className={`hw-turn ${isUser ? 'is-user' : ''}`}>
+      <div className="hw-card-head">
+        <div className="hw-meta-row">
+          <span className={`hw-pill ${isUser ? 'accent' : 'neutral'}`}>
+            {isUser ? (zh ? '用户' : 'User') : (turn.role === 'assistant' ? 'Agent' : turn.role)}
+          </span>
+          {turn.timestamp && <span>{turn.timestamp}</span>}
+        </div>
+        {isLong && (
+          <button type="button" className="hw-btn sm" onClick={() => setExpanded(v => !v)}>
+            {expanded ? (zh ? '收起' : 'Collapse') : (zh ? '展开全文' : 'Expand')}
+          </button>
+        )}
+      </div>
+      {isUser ? (
+        <p className="hw-turn-body">{displayText}</p>
+      ) : (
+        <div className="hw-turn-md code-agent-transcript-assistant code-markdown-preview">
+          <MarkdownSurface>{displayText}</MarkdownSurface>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function TraceTurnsPreview({ detail, zh, maxTurns = 12 }: { detail: SessionArchiveDetailResponse; zh: boolean; maxTurns?: number }) {
   const [expanded, setExpanded] = useState(false)
   const turns = detail.preview?.turns || []
@@ -205,20 +244,7 @@ function TraceTurnsPreview({ detail, zh, maxTurns = 12 }: { detail: SessionArchi
       {shown.length === 0 ? (
         <p className="hw-meta-row">{zh ? '该归档暂无可预览对话轮次（原始文件已完整保留）。' : 'No previewable turns parsed (raw files preserved losslessly).'}</p>
       ) : (
-        shown.map((turn, idx) => {
-          const isUser = turn.role.toLowerCase() === 'user'
-          return (
-            <div key={idx} className={`hw-turn ${isUser ? 'is-user' : ''}`}>
-              <div className="hw-meta-row">
-                <span className={`hw-pill ${isUser ? 'accent' : 'neutral'}`}>
-                  {isUser ? (zh ? '用户' : 'User') : (turn.role === 'assistant' ? 'Agent' : turn.role)}
-                </span>
-                {turn.timestamp && <span>{turn.timestamp}</span>}
-              </div>
-              <p className="hw-turn-body">{cleanTurnPreviewText(turn.text, isUser)}</p>
-            </div>
-          )
-        })
+        shown.map((turn, idx) => <TraceTurnCard key={idx} turn={turn} zh={zh} />)
       )}
     </div>
   )
@@ -675,7 +701,17 @@ export function KanbanHarnessDistillation({
                         <span className={`hw-pill ${selectedEvalRun.delta ? verdictPill(selectedEvalRun.delta.verdict, zh).tone : 'neutral'}`}>
                           {selectedEvalRun.delta ? `${zh ? '沙箱验证' : 'Sandbox'}: ${verdictPill(selectedEvalRun.delta.verdict, zh).text}` : selectedEvalRun.status}
                         </span>
-                        <span>{selectedEvalRun.delta?.summary || selectedEvalRun.error || selectedEvalRun.id}</span>
+                        {selectedEvalRun.baseline && selectedEvalRun.candidate ? (
+                          <span className="hw-meta-row">
+                            <span>{zh ? '通过率' : 'Pass'} <strong>{selectedEvalRun.baseline.passed}/{selectedEvalRun.baseline.total} → {selectedEvalRun.candidate.passed}/{selectedEvalRun.candidate.total}</strong></span>
+                            <span>· {zh ? '耗时' : 'Time'} {fmtDuration(selectedEvalRun.baseline.totalDurationMs)} → {fmtDuration(selectedEvalRun.candidate.totalDurationMs)}</span>
+                            {selectedEvalRun.baseline.totalOutputTokens !== undefined && selectedEvalRun.candidate.totalOutputTokens !== undefined && (
+                              <span>· {zh ? '输出' : 'Out'} {selectedEvalRun.baseline.totalOutputTokens.toLocaleString()} → {selectedEvalRun.candidate.totalOutputTokens.toLocaleString()} tok</span>
+                            )}
+                          </span>
+                        ) : (
+                          <span>{selectedEvalRun.delta?.summary || selectedEvalRun.error || selectedEvalRun.id}</span>
+                        )}
                       </div>
                       <button type="button" className="hw-btn sm" onClick={() => onOpenEvalRun(selectedEvalRun.id)}>
                         {zh ? '查看 A/B 明细 →' : 'Inspect A/B run →'}
@@ -772,47 +808,52 @@ export function KanbanHarnessDistillation({
                       <ul className="hw-pattern-list">
                         {selectedProposal.observedPatterns.map((pat, index) => (
                           <li key={`${pat.tag}-${index}`} className="hw-pattern-item">
-                            <div className="hw-meta-row">
+                            <div className="hw-card-head">
                               <span className="hw-pill warn">#{pat.tag}</span>
-                              <strong>{pat.symptom}</strong>
+                              {pat.traceIds.length > 0 && (
+                                <div className="hw-meta-row">
+                                  {pat.traceIds.map(tid => (
+                                    <button
+                                      key={tid}
+                                      type="button"
+                                      className={`hw-chip-btn mono ${selectedTraceId === tid ? 'is-active' : ''}`}
+                                      onClick={() => setSelectedTraceId(prev => prev === tid ? '' : tid)}
+                                    >
+                                      {zh ? '查看轨迹' : 'Trace'} {tid}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                             </div>
+                            <p className="hw-pattern-symptom">{pat.symptom}</p>
                             {pat.evidence && pat.evidence !== pat.symptom && !pat.evidence.startsWith(pat.symptom) && (
                               <p>{pat.evidence}</p>
-                            )}
-                            {pat.traceIds.length > 0 && (
-                              <div className="hw-meta-row">
-                                {pat.traceIds.map(tid => (
-                                  <button
-                                    key={tid}
-                                    type="button"
-                                    className={`hw-chip-btn mono ${selectedTraceId === tid ? 'is-active' : ''}`}
-                                    onClick={() => setSelectedTraceId(prev => prev === tid ? '' : tid)}
-                                  >
-                                    {tid}
-                                  </button>
-                                ))}
-                              </div>
                             )}
                           </li>
                         ))}
                       </ul>
                     )}
 
-                    {selectedProposal.sourceTraceIds.length > 0 && (
-                      <div className="hw-meta-row">
-                        <span>{zh ? '点击查看来源轨迹' : 'Inspect source traces'}:</span>
-                        {selectedProposal.sourceTraceIds.map(tid => (
-                          <button
-                            key={tid}
-                            type="button"
-                            className={`hw-chip-btn mono ${selectedTraceId === tid ? 'is-active' : ''}`}
-                            onClick={() => setSelectedTraceId(prev => prev === tid ? '' : tid)}
-                          >
-                            {tid}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {(() => {
+                      const linkedInPatterns = new Set(selectedProposal.observedPatterns.flatMap(p => p.traceIds))
+                      const unlinkedTraces = selectedProposal.sourceTraceIds.filter(tid => !linkedInPatterns.has(tid))
+                      if (unlinkedTraces.length === 0) return null
+                      return (
+                        <div className="hw-meta-row">
+                          <span>{zh ? '其他来源轨迹' : 'Other source traces'}:</span>
+                          {unlinkedTraces.map(tid => (
+                            <button
+                              key={tid}
+                              type="button"
+                              className={`hw-chip-btn mono ${selectedTraceId === tid ? 'is-active' : ''}`}
+                              onClick={() => setSelectedTraceId(prev => prev === tid ? '' : tid)}
+                            >
+                              {tid}
+                            </button>
+                          ))}
+                        </div>
+                      )
+                    })()}
 
                     {selectedTraceId && (
                       <div className="hw-trace-peek">

@@ -756,6 +756,19 @@
   color: var(--kb-text-secondary);
 }
 
+.hw-pattern-item .hw-pattern-symptom {
+  color: var(--kb-text);
+  line-height: 1.55;
+}
+
+.hw-turn-md {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.hw-turn-md > :first-child { margin-top: 0; }
+.hw-turn-md > :last-child { margin-bottom: 0; }
+
 .hw-trace-peek {
   margin-top: 4px;
   padding: 14px 16px;
