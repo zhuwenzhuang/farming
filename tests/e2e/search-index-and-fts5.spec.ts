@@ -5,7 +5,6 @@ import { expect, openFarming, test } from './fixtures'
 interface SettingsResponse {
   settings?: {
     agentHomes?: Record<string, Array<{ id: string; path: string }>>
-    agentHomeDiscoveryExcludedPaths?: Record<string, string[]>
   }
 }
 
@@ -44,7 +43,7 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
       type: 'event_msg',
       payload: {
         type: 'user_message',
-        message: '排查 RangeHistoAlgo 内存暴涨和 slx_columnar_serialize_buffer OOM 根因',
+        message: '排查 RangeHistoAlgoFtsFixture 内存暴涨和 slx_columnar_serialize_buffer OOM 根因',
       },
     }),
     JSON.stringify({
@@ -82,25 +81,16 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
   expect(currentSettingsResponse.ok()).toBeTruthy()
   const currentSettings = (await currentSettingsResponse.json()) as SettingsResponse
   const originalAgentHomes = currentSettings.settings?.agentHomes ?? {}
-  const originalExcludedPaths = currentSettings.settings?.agentHomeDiscoveryExcludedPaths ?? {}
-  const fixtureHomes = Object.fromEntries(Object.keys(originalAgentHomes).map(provider => {
-    const emptyHome = path.join(workspaceRoot, 'search-provider-homes', provider)
-    fs.mkdirSync(emptyHome, { recursive: true })
-    return [provider, [{ id: 'default', path: emptyHome }]]
-  }))
-  const excludedPaths = Object.fromEntries(Object.entries(originalAgentHomes).map(([provider, homes]) => [
-    provider, [...new Set([...(originalExcludedPaths[provider] ?? []), ...homes.map(home => home.path)])],
-  ]))
+  const originalCodexHomes = originalAgentHomes.codex ?? []
   const tempHomeId = `fts5-e2e-${Date.now()}`
 
   try {
     const updateSettings = await page.request.post('/farming/api/settings', {
       data: {
         agentHomes: {
-          ...fixtureHomes,
-          codex: [...(fixtureHomes.codex ?? []), { id: tempHomeId, path: isolatedCodexHome }],
+          ...originalAgentHomes,
+          codex: [...originalCodexHomes, { id: tempHomeId, path: isolatedCodexHome }],
         },
-        agentHomeDiscoveryExcludedPaths: excludedPaths,
       },
     })
     expect(updateSettings.ok(), await updateSettings.text()).toBeTruthy()
@@ -154,13 +144,13 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
     // D. History Panel: FTS5 CJK 2-char query ("内存") finds the session and renders highlighted snippet.
     await page.getByTestId('code-nav-history').click()
     const historySearchInput = page.getByTestId('code-history-search-box').locator('input')
-    await historySearchInput.fill('RangeHistoAlgo 内存')
+    await historySearchInput.fill('RangeHistoAlgoFtsFixture 内存')
     const historyCards = page.getByTestId('code-session-history-card')
     await expect(historyCards).toHaveCount(1)
     await expect(historyCards.first()).toContainText('Weekly build triage')
     const historySnippet = historyCards.first().getByTestId('code-history-session-snippet')
     await expect(historySnippet).toBeVisible()
-    await expect(historySnippet).toContainText('RangeHistoAlgo')
+    await expect(historySnippet).toContainText('RangeHistoAlgoFtsFixture')
     await expect(historySnippet).toContainText('内存')
     await expect(historySnippet.locator('.code-history-highlight').first()).toBeVisible()
 
@@ -183,7 +173,7 @@ test('in-memory multi-token/fuzzy file search and SQLite FTS5 session search wor
     await expect(historyCards.nth(1).getByTestId('code-history-session-snippet')).toContainText('storage')
   } finally {
     await page.request.post('/farming/api/settings', {
-      data: { agentHomes: originalAgentHomes, agentHomeDiscoveryExcludedPaths: originalExcludedPaths },
+      data: { agentHomes: originalAgentHomes },
     }).catch(() => {})
     await page.request.get('/farming/api/agent-sessions?force=1').catch(() => {})
   }
