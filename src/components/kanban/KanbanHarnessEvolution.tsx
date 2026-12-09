@@ -175,6 +175,16 @@ function UnifiedDiffViewer({
   )
 }
 
+function cleanTurnPreviewText(text: string, isUser: boolean): string {
+  if (!isUser) return text
+  const userReq = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/)
+  if (userReq && userReq[1]?.trim()) return userReq[1].trim()
+  return text
+    .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, '')
+    .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, '')
+    .trim() || text
+}
+
 function TraceTurnsPreview({ detail, zh, maxTurns = 12 }: { detail: SessionArchiveDetailResponse; zh: boolean; maxTurns?: number }) {
   const [expanded, setExpanded] = useState(false)
   const turns = detail.preview?.turns || []
@@ -186,9 +196,11 @@ function TraceTurnsPreview({ detail, zh, maxTurns = 12 }: { detail: SessionArchi
         <span className="hw-meta-row">{detail.preview.note}</span>
       )}
       {turns.length > maxTurns && !expanded && (
-        <button type="button" className="hw-btn sm" onClick={() => setExpanded(true)}>
-          {zh ? `展开全部 ${turns.length} 轮摘要（当前显示最近 ${maxTurns} 轮）` : `Show all ${turns.length} turns (showing last ${maxTurns})`}
-        </button>
+        <div>
+          <button type="button" className="hw-btn sm" onClick={() => setExpanded(true)}>
+            {zh ? `展开全部 ${turns.length} 轮摘要（当前显示最近 ${maxTurns} 轮）` : `Show all ${turns.length} turns (showing last ${maxTurns})`}
+          </button>
+        </div>
       )}
       {shown.length === 0 ? (
         <p className="hw-meta-row">{zh ? '该归档暂无可预览对话轮次（原始文件已完整保留）。' : 'No previewable turns parsed (raw files preserved losslessly).'}</p>
@@ -203,7 +215,7 @@ function TraceTurnsPreview({ detail, zh, maxTurns = 12 }: { detail: SessionArchi
                 </span>
                 {turn.timestamp && <span>{turn.timestamp}</span>}
               </div>
-              <p className="hw-turn-body">{turn.text}</p>
+              <p className="hw-turn-body">{cleanTurnPreviewText(turn.text, isUser)}</p>
             </div>
           )
         })
