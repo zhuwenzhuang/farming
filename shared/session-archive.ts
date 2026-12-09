@@ -54,10 +54,16 @@ export const sessionArchiveTagCount = z.object({
 });
 export type SessionArchiveTagCount = z.output<typeof sessionArchiveTagCount>;
 
+export const sessionArchiveSort = z.enum(['updated', 'created', 'size']);
+export type SessionArchiveSort = z.output<typeof sessionArchiveSort>;
+
 export const sessionArchiveListResponse = z.object({
   archives: z.array(sessionArchiveRecord),
   tags: z.array(sessionArchiveTagCount),
   total: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative().optional(),
+  limit: z.number().int().positive().optional(),
+  hasMore: z.boolean().optional(),
 });
 export type SessionArchiveListResponse = z.output<typeof sessionArchiveListResponse>;
 

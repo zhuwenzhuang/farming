@@ -150,8 +150,11 @@ export interface ArchiveListQuery {
   tags?: string[];
   hasNote?: boolean;
   curated?: boolean;
+  uncurated?: boolean;
   sinceMs?: number;
   q?: string;
+  sort?: 'updated' | 'created' | 'size';
+  offset?: number;
   limit?: number;
 }
 
@@ -1066,6 +1069,7 @@ export class SessionArchiveStore {
       if (wantedWorkspace && !item.workspace.toLowerCase().includes(wantedWorkspace)) return false;
       if (query.hasNote && !item.note.trim()) return false;
       if (query.curated && item.tags.length === 0 && !item.note.trim()) return false;
+      if (query.uncurated && (item.tags.length > 0 || item.note.trim().length > 0)) return false;
       if (sinceMs !== undefined && item.updatedAt < sinceMs) return false;
       if (wantedTags.length > 0) {
         const set = new Set(item.tags);
@@ -1092,16 +1096,28 @@ export class SessionArchiveStore {
       return true;
     });
 
+    if (query.sort === 'created') {
+      filtered.sort((a, b) => b.createdAt - a.createdAt || a.archiveId.localeCompare(b.archiveId));
+    } else if (query.sort === 'size') {
+      filtered.sort((a, b) => b.totalBytes - a.totalBytes || b.updatedAt - a.updatedAt || a.archiveId.localeCompare(b.archiveId));
+    }
+
+    const offset = typeof query.offset === 'number' && Number.isInteger(query.offset) && query.offset >= 0
+      ? query.offset
+      : 0;
     const limit = typeof query.limit === 'number' && Number.isInteger(query.limit) && query.limit > 0
       ? Math.min(query.limit, 1000)
       : 200;
 
     return {
-      archives: filtered.slice(0, limit),
+      archives: filtered.slice(offset, offset + limit),
       tags: [...tagCounts.entries()]
         .map(([tag, count]) => ({ tag, count }))
         .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)),
       total: filtered.length,
+      offset,
+      limit,
+      hasMore: offset + limit < filtered.length,
     };
   }
 
@@ -1155,7 +1171,25 @@ export class SessionArchiveStore {
     if (!archiveIdPattern.test(archiveId)) {
       throw new TransferConflictError(400, 'invalid_archive_id', `Invalid archiveId "${archiveId}"`);
     }
-    const patch: SessionDisplayPatch = parseSessionDisplayPatch(rawPatch);
+    const rawObj = (rawPatch && typeof rawPatch === 'object' ? rawPatch : {}) as Record<string, unknown>;
+    const hasCurationField = ['tags', 'addTags', 'removeTags', 'note', 'clearNote'].some(k => k in rawObj);
+    const patch: SessionDisplayPatch | null = hasCurationField ? parseSessionDisplayPatch(rawPatch) : null;
+    const nextTitle = typeof rawObj.title === 'string' ? rawObj.title.trim().slice(0, 512) : undefined;
+    let nextScenario: string | undefined;
+    if (typeof rawObj.scenario === 'string') {
+      const cleaned = rawObj.scenario.trim();
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(cleaned)) {
+        throw new TransferConflictError(400, 'invalid_scenario', `Invalid scenario "${cleaned}"`);
+      }
+      nextScenario = cleaned;
+    }
+    let nextVisibility: ArchiveVisibility | undefined;
+    if (rawObj.visibility !== undefined) {
+      if (rawObj.visibility !== 'private' && rawObj.visibility !== 'shared') {
+        throw new TransferConflictError(400, 'invalid_visibility', 'visibility must be "private" or "shared"');
+      }
+      nextVisibility = rawObj.visibility;
+    }
     return this.enqueueIndex(async () => {
       const index = await this.readIndex();
       const raw = index.archives[archiveId];
@@ -1171,17 +1205,26 @@ export class SessionArchiveStore {
       if (!canViewerMutateArchive(existing, viewer)) {
         throw new TransferConflictError(403, 'forbidden', 'Only the owner can curate this private session archive.');
       }
-      const nextCuration = applySessionCurationPatch(
-        {
+      const nextCuration = patch
+        ? applySessionCurationPatch(
+          {
+            tags: existing.tags,
+            note: existing.note,
+            curatedUpdatedAt: existing.curatedUpdatedAt,
+          },
+          patch,
+          Date.now(),
+        )
+        : {
           tags: existing.tags,
           note: existing.note,
           curatedUpdatedAt: existing.curatedUpdatedAt,
-        },
-        patch,
-        Date.now(),
-      );
+        };
       const updated: SessionArchiveRecord = {
         ...existing,
+        ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+        ...(nextScenario !== undefined ? { scenario: nextScenario } : {}),
+        ...(nextVisibility !== undefined ? { visibility: nextVisibility } : {}),
         tags: nextCuration.tags,
         note: nextCuration.note,
         ...(nextCuration.curatedUpdatedAt !== undefined ? { curatedUpdatedAt: nextCuration.curatedUpdatedAt } : {}),

@@ -4,7 +4,15 @@ import { z } from 'zod'
 import { agentDirectory, directoryAgent, kanbanColumn, kanbanDetail, kanbanReplay, kanbanItemRevision, kanbanRecord, type KanbanReplay, type KanbanColumn, type KanbanDetail } from '../../../shared/kanban.ts'
 import { kanbanGuide, kanbanGuides, kanbanGuideReference, type KanbanGuideUpdate } from '../../../shared/kanban-guides'
 import { harnessOverviewResponseSchema, harnessProposalSchema, type HarnessOverviewResponse, type HarnessProposal } from '../../../shared/harness-loop'
-import { sessionArchiveDetailResponse, type SessionArchiveDetailResponse } from '../../../shared/session-archive'
+import {
+  sessionArchiveDetailResponse,
+  sessionArchiveListResponse,
+  sessionArchiveRecord,
+  type SessionArchiveDetailResponse,
+  type SessionArchiveListResponse,
+  type SessionArchiveRecord,
+  type SessionArchiveSort,
+} from '../../../shared/session-archive'
 export type { KanbanColumn, KanbanDetail, KanbanStage, KanbanStageBudget } from '../../../shared/kanban.ts'
 
 export type KanbanMutation =
@@ -36,6 +44,45 @@ export interface KanbanAgentDirectoryQuery {
   limit?: number
 }
 
+export interface ArchiveListQueryParams {
+  scenario?: string
+  provider?: string
+  visibility?: 'all' | 'private' | 'shared'
+  curated?: boolean
+  uncurated?: boolean
+  tags?: string[]
+  q?: string
+  sort?: SessionArchiveSort
+  offset?: number
+  limit?: number
+}
+
+export interface ArchiveUpdatePatch {
+  title?: string
+  note?: string
+  tags?: string[]
+  addTags?: string[]
+  removeTags?: string[]
+  scenario?: string
+  visibility?: 'private' | 'shared'
+}
+
+export interface HarnessFileEntry {
+  path: string
+  name: string
+  dir: string
+  size: number
+  updatedAt: number
+}
+
+export interface HarnessFileContent {
+  scenario: string
+  path: string
+  size: number
+  updatedAt: number
+  content: string
+}
+
 export interface KanbanDataAdapter {
   columns(signal: AbortSignal): Promise<KanbanColumn[]>
   item(id: string, signal: AbortSignal): Promise<KanbanDetail>
@@ -52,7 +99,13 @@ export interface KanbanDataAdapter {
   saveGuide?(slug: string, update: KanbanGuideUpdate): Promise<z.output<typeof kanbanGuide>>
   reference?(path: string, signal: AbortSignal): Promise<z.output<typeof kanbanGuideReference>>
   harnessOverview?(signal: AbortSignal): Promise<HarnessOverviewResponse>
+  archiveList?(query: ArchiveListQueryParams, signal: AbortSignal): Promise<SessionArchiveListResponse>
   archiveDetail?(archiveId: string, signal: AbortSignal): Promise<SessionArchiveDetailResponse>
+  updateArchive?(archiveId: string, patch: ArchiveUpdatePatch): Promise<SessionArchiveRecord>
+  deleteArchive?(archiveId: string): Promise<void>
+  archiveRawFileUrl?(archiveId: string, role: string): string
+  harnessFiles?(signal: AbortSignal): Promise<{ scenario: string; files: HarnessFileEntry[] }>
+  harnessFileContent?(filePath: string, signal: AbortSignal): Promise<HarnessFileContent>
   applyProposal?(id: string, note?: string): Promise<{ proposal: HarnessProposal; guide: z.output<typeof kanbanGuide> }>
   rejectProposal?(id: string, note?: string): Promise<HarnessProposal>
 }
@@ -168,6 +221,26 @@ export function kanbanHttpAdapter(path: string, { readOnly = false }: { readOnly
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         return harnessOverviewResponseSchema.parse(await response.json())
       },
+      async archiveList(query: ArchiveListQueryParams, signal: AbortSignal) {
+        const params = new URLSearchParams()
+        if (query.scenario && query.scenario !== 'all') params.set('scenario', query.scenario)
+        if (query.provider && query.provider !== 'all') params.set('provider', query.provider)
+        if (query.visibility && query.visibility !== 'all') params.set('visibility', query.visibility)
+        if (query.curated) params.set('curated', '1')
+        if (query.uncurated) params.set('uncurated', '1')
+        if (query.tags?.length) params.set('tags', query.tags.join(','))
+        if (query.q?.trim()) params.set('q', query.q.trim())
+        if (query.sort) params.set('sort', query.sort)
+        if (query.offset !== undefined) params.set('offset', String(query.offset))
+        if (query.limit !== undefined) params.set('limit', String(query.limit))
+        const qs = params.toString()
+        const response = await fetch(appPath('/api/session-archives' + (qs ? '?' + qs : '')), {
+          cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+          referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' }, signal,
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        return sessionArchiveListResponse.parse(await response.json())
+      },
       async archiveDetail(archiveId: string, signal: AbortSignal) {
         const response = await fetch(appPath('/api/session-archives/' + encodeURIComponent(archiveId)), {
           cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
@@ -176,6 +249,35 @@ export function kanbanHttpAdapter(path: string, { readOnly = false }: { readOnly
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         return sessionArchiveDetailResponse.parse(await response.json())
       },
+      archiveRawFileUrl(archiveId: string, role: string) {
+        return appPath('/api/session-archives/' + encodeURIComponent(archiveId) + '/files/' + encodeURIComponent(role))
+      },
+      ...(!readOnly && {
+        async updateArchive(archiveId: string, patch: ArchiveUpdatePatch) {
+          const response = await fetch(appPath('/api/session-archives/' + encodeURIComponent(archiveId) + '/curation'), {
+            method: 'PATCH', cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+            signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(patch),
+          })
+          const data: unknown = await response.json().catch(() => null)
+          if (!response.ok) {
+            const err = z.object({ error: z.string().optional() }).safeParse(data)
+            throw new KanbanWriteError(err.success && err.data.error || `HTTP ${response.status}`)
+          }
+          return z.object({ archive: sessionArchiveRecord }).parse(data).archive
+        },
+        async deleteArchive(archiveId: string) {
+          const response = await fetch(appPath('/api/session-archives/' + encodeURIComponent(archiveId)), {
+            method: 'DELETE', cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+            signal: AbortSignal.timeout(15000), headers: { Accept: 'application/json' },
+          })
+          if (!response.ok) {
+            const data: unknown = await response.json().catch(() => null)
+            const err = z.object({ error: z.string().optional() }).safeParse(data)
+            throw new KanbanWriteError(err.success && err.data.error || `HTTP ${response.status}`)
+          }
+        },
+      }),
       ...(!readOnly && {
         async applyProposal(id: string, note = '') {
           const response = await fetch(appPath('/api/harness/proposals/' + encodeURIComponent(id) + '/apply'), {

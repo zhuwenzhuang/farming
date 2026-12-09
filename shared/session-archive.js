@@ -1,7 +1,7 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sessionArchiveDetailResponse = exports.sessionArchivePreviewTurn = exports.sessionArchiveListResponse = exports.sessionArchiveTagCount = exports.sessionArchiveRecord = exports.sessionArchiveFileEntry = exports.archiveIdSchema = exports.archiveIdPattern = exports.archiveOwnerSchema = exports.archiveScenarioSchema = exports.archiveVisibility = exports.archiveProvider = void 0;
+exports.sessionArchiveDetailResponse = exports.sessionArchivePreviewTurn = exports.sessionArchiveListResponse = exports.sessionArchiveSort = exports.sessionArchiveTagCount = exports.sessionArchiveRecord = exports.sessionArchiveFileEntry = exports.archiveIdSchema = exports.archiveIdPattern = exports.archiveOwnerSchema = exports.archiveScenarioSchema = exports.archiveVisibility = exports.archiveProvider = void 0;
 const zod_1 = require("zod");
 exports.archiveProvider = zod_1.z.enum(['codex', 'agy', 'claude', 'opencode']);
 exports.archiveVisibility = zod_1.z.enum(['private', 'shared']);
@@ -45,10 +45,14 @@ exports.sessionArchiveTagCount = zod_1.z.object({
     tag: zod_1.z.string(),
     count: zod_1.z.number().int().nonnegative(),
 });
+exports.sessionArchiveSort = zod_1.z.enum(['updated', 'created', 'size']);
 exports.sessionArchiveListResponse = zod_1.z.object({
     archives: zod_1.z.array(exports.sessionArchiveRecord),
     tags: zod_1.z.array(exports.sessionArchiveTagCount),
     total: zod_1.z.number().int().nonnegative(),
+    offset: zod_1.z.number().int().nonnegative().optional(),
+    limit: zod_1.z.number().int().positive().optional(),
+    hasMore: zod_1.z.boolean().optional(),
 });
 exports.sessionArchivePreviewTurn = zod_1.z.object({
     role: zod_1.z.string(),

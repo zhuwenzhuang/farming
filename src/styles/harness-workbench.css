@@ -835,6 +835,7 @@
 }
 
 .hw-input,
+.hw-select,
 .hw-textarea {
   width: 100%;
   padding: 7px 11px;
@@ -843,6 +844,69 @@
   background: var(--kb-bg);
   color: var(--kb-text);
   font: 13px/1.45 inherit;
+}
+
+.hw-select {
+  width: auto;
+  background: var(--kb-surface);
+  cursor: pointer;
+  padding-right: 26px;
+}
+
+.hw-select:focus-visible {
+  outline: 2px solid var(--kb-accent);
+  outline-offset: 2px;
+}
+
+.hw-list-item.dense {
+  padding: 9px 12px;
+  gap: 4px;
+}
+
+.hw-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 2px 2px;
+  font-size: 12px;
+  color: var(--kb-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hw-edit-panel {
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--kb-surface-muted);
+  border: 1px solid var(--kb-border);
+  display: grid;
+  gap: 12px;
+}
+
+.hw-edit-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.hw-code-block {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--kb-code-bg);
+  border: 1px solid var(--kb-border);
+  font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--kb-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+}
+
+.hw-file-dir {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--kb-text-muted);
+  overflow-wrap: anywhere;
 }
 
 .hw-textarea {

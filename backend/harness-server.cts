@@ -319,6 +319,134 @@ export function createStandaloneHarnessApp(options: StandaloneHarnessAppOptions)
     }
   });
 
+  const resolveScenarioRoot = (scenarioId?: string): { scenario: HarnessScenarioConfig; rootDir: string } => {
+    const matched = scenarios.find(s => s.id === scenarioId) || scenarios.find(s => s.id === defaultScenario) || scenarios[0]!;
+    const rootDir = matched.guideRoot
+      ? path.resolve(matched.guideRoot)
+      : path.resolve(__dirname, 'data', 'kanban', 'harness');
+    return { scenario: matched, rootDir };
+  };
+
+  const IGNORED_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.pytest_cache', 'dist', 'build']);
+  const MAX_HARNESS_FILES = 300;
+  const MAX_HARNESS_FILE_BYTES = 512 * 1024;
+
+  const listScenarioFiles = (rootDir: string): Array<{ path: string; name: string; dir: string; size: number; updatedAt: number }> => {
+    if (!fs.existsSync(rootDir)) return [];
+    const realRoot = fs.realpathSync(rootDir);
+    const out: Array<{ path: string; name: string; dir: string; size: number; updatedAt: number }> = [];
+    const walk = (dirPath: string, relPrefix: string, depth: number) => {
+      if (depth > 5 || out.length >= MAX_HARNESS_FILES) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (out.length >= MAX_HARNESS_FILES) break;
+        if (entry.name.startsWith('.') || IGNORED_DIRS.has(entry.name)) continue;
+        const full = path.join(dirPath, entry.name);
+        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          walk(full, rel, depth + 1);
+        } else if (entry.isFile()) {
+          try {
+            const realFull = fs.realpathSync(full);
+            const relCheck = path.relative(realRoot, realFull);
+            if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) continue;
+            const st = fs.statSync(realFull);
+            out.push({
+              path: rel,
+              name: entry.name,
+              dir: relPrefix || '.',
+              size: st.size,
+              updatedAt: Math.round(st.mtimeMs),
+            });
+          } catch {
+            // Skip unreadable entries
+          }
+        }
+      }
+    };
+    walk(realRoot, '', 0);
+    return out;
+  };
+
+  app.get('/api/harness/files', (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const scenarioId = typeof req.query.scenario === 'string' && req.query.scenario.trim()
+        ? req.query.scenario.trim()
+        : defaultScenario;
+      const { scenario, rootDir } = resolveScenarioRoot(scenarioId);
+      const files = listScenarioFiles(rootDir);
+      res.json({ scenario: scenario.id, files });
+    } catch (caught) {
+      res.status(500).json({ error: caught instanceof Error ? caught.message : String(caught) });
+    }
+  });
+
+  app.get('/api/harness/files/content', (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const scenarioId = typeof req.query.scenario === 'string' && req.query.scenario.trim()
+        ? req.query.scenario.trim()
+        : defaultScenario;
+      const relPath = typeof req.query.path === 'string' ? req.query.path.trim().replace(/\\/g, '/') : '';
+      if (!relPath || relPath.startsWith('/') || relPath.split('/').some(seg => !seg || seg === '.' || seg === '..')) {
+        res.status(400).json({ error: 'Invalid file path' });
+        return;
+      }
+      const { scenario, rootDir } = resolveScenarioRoot(scenarioId);
+      if (!fs.existsSync(rootDir)) {
+        res.status(404).json({ error: 'Scenario directory not found' });
+        return;
+      }
+      const realRoot = fs.realpathSync(rootDir);
+      const candidate = path.resolve(realRoot, relPath);
+      const relCheck = path.relative(realRoot, candidate);
+      if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+        res.status(403).json({ error: 'Path escapes scenario root' });
+        return;
+      }
+      if (!fs.existsSync(candidate)) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+      const realFile = fs.realpathSync(candidate);
+      const realCheck = path.relative(realRoot, realFile);
+      if (!realCheck || realCheck.startsWith('..') || path.isAbsolute(realCheck)) {
+        res.status(403).json({ error: 'Symlink escapes scenario root' });
+        return;
+      }
+      const st = fs.statSync(realFile);
+      if (!st.isFile()) {
+        res.status(400).json({ error: 'Not a file' });
+        return;
+      }
+      if (st.size > MAX_HARNESS_FILE_BYTES) {
+        res.status(413).json({ error: 'File exceeds 512 KB preview limit' });
+        return;
+      }
+      const buf = fs.readFileSync(realFile);
+      if (buf.subarray(0, 8192).includes(0)) {
+        res.status(415).json({ error: 'Binary files cannot be previewed' });
+        return;
+      }
+      res.json({
+        scenario: scenario.id,
+        path: relPath,
+        size: st.size,
+        updatedAt: Math.round(st.mtimeMs),
+        content: buf.toString('utf8'),
+      });
+    } catch (caught) {
+      res.status(500).json({ error: caught instanceof Error ? caught.message : String(caught) });
+    }
+  });
+
   app.get('/api/harness/guides', async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store');

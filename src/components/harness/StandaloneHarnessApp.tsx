@@ -1,9 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { z } from 'zod'
 import { kanbanGuide, kanbanGuides, type KanbanGuide, type KanbanGuideUpdate } from '../../../shared/kanban-guides'
 import { harnessOverviewResponseSchema, harnessProposalSchema, type HarnessOverviewResponse } from '../../../shared/harness-loop'
-import { sessionArchiveDetailResponse } from '../../../shared/session-archive'
-import { KanbanWriteError, type KanbanDataAdapter } from '@/lib/kanban/adapter'
+import { sessionArchiveDetailResponse, sessionArchiveListResponse, sessionArchiveRecord } from '../../../shared/session-archive'
+import {
+  KanbanWriteError,
+  type ArchiveListQueryParams,
+  type ArchiveUpdatePatch,
+  type HarnessFileContent,
+  type HarnessFileEntry,
+  type KanbanDataAdapter,
+} from '@/lib/kanban/adapter'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import { HarnessTracesView, KanbanHarnessDistillation, KanbanHarnessEvals } from '../kanban/KanbanHarnessEvolution'
 import '../../styles/harness-workbench.css'
@@ -28,8 +35,27 @@ const scenariosResponseSchema = z.object({
   scenarios: z.array(scenarioEntrySchema),
 })
 
+const harnessFilesResponseSchema = z.object({
+  scenario: z.string(),
+  files: z.array(z.object({
+    path: z.string(),
+    name: z.string(),
+    dir: z.string(),
+    size: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative(),
+  })),
+})
+
+const harnessFileContentSchema = z.object({
+  scenario: z.string(),
+  path: z.string(),
+  size: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+  content: z.string(),
+})
+
 export type StandaloneHarnessScenario = z.output<typeof scenarioEntrySchema>
-type HarnessStageTab = 'traces' | 'proposals' | 'evals' | 'guides'
+type HarnessStageTab = 'traces' | 'proposals' | 'evals' | 'files'
 type HarnessTheme = 'light' | 'dark' | 'paper'
 
 export interface StandaloneHarnessAppProps {
@@ -40,9 +66,15 @@ export interface StandaloneHarnessAppProps {
   homeHref?: string
 }
 
+function fmtFileBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
 function createStandaloneHarnessAdapter(apiBase: string, scenario: string): KanbanDataAdapter {
   const base = apiBase.replace(/\/+$/, '')
-  const scenarioQs = `scenario=${encodeURIComponent(scenario)}`
+  const scenarioQs = scenario && scenario !== 'all' ? `scenario=${encodeURIComponent(scenario)}` : 'scenario=all'
   const readJson = async (url: string, signal: AbortSignal) => {
     const response = await fetch(`${base}${url}`, {
       cache: 'no-store',
@@ -88,8 +120,67 @@ function createStandaloneHarnessAdapter(apiBase: string, scenario: string): Kanb
     async harnessOverview(signal: AbortSignal) {
       return harnessOverviewResponseSchema.parse(await readJson(`/api/harness/overview?${scenarioQs}`, signal))
     },
+    async archiveList(query: ArchiveListQueryParams, signal: AbortSignal) {
+      const params = new URLSearchParams()
+      if (query.scenario && query.scenario !== 'all') params.set('scenario', query.scenario)
+      if (query.provider && query.provider !== 'all') params.set('provider', query.provider)
+      if (query.visibility && query.visibility !== 'all') params.set('visibility', query.visibility)
+      if (query.curated) params.set('curated', '1')
+      if (query.uncurated) params.set('uncurated', '1')
+      if (query.tags?.length) params.set('tags', query.tags.join(','))
+      if (query.q?.trim()) params.set('q', query.q.trim())
+      if (query.sort) params.set('sort', query.sort)
+      if (query.offset !== undefined) params.set('offset', String(query.offset))
+      if (query.limit !== undefined) params.set('limit', String(query.limit))
+      const qs = params.toString()
+      return sessionArchiveListResponse.parse(await readJson(`/api/session-archives${qs ? `?${qs}` : ''}`, signal))
+    },
     async archiveDetail(archiveId: string, signal: AbortSignal) {
       return sessionArchiveDetailResponse.parse(await readJson(`/api/session-archives/${encodeURIComponent(archiveId)}`, signal))
+    },
+    archiveRawFileUrl(archiveId: string, role: string) {
+      return `${base}/api/session-archives/${encodeURIComponent(archiveId)}/files/${encodeURIComponent(role)}`
+    },
+    async updateArchive(archiveId: string, patch: ArchiveUpdatePatch) {
+      const response = await fetch(`${base}/api/session-archives/${encodeURIComponent(archiveId)}/curation`, {
+        method: 'PATCH',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        mode: 'same-origin',
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      const data: unknown = await response.json().catch(() => null)
+      if (!response.ok) {
+        const err = z.object({ error: z.string().optional() }).safeParse(data)
+        throw new KanbanWriteError(err.success && err.data.error ? err.data.error : `HTTP ${response.status}`)
+      }
+      return z.object({ archive: sessionArchiveRecord }).parse(data).archive
+    },
+    async deleteArchive(archiveId: string) {
+      const response = await fetch(`${base}/api/session-archives/${encodeURIComponent(archiveId)}`, {
+        method: 'DELETE',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        mode: 'same-origin',
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+        headers: { Accept: 'application/json' },
+      })
+      if (!response.ok) {
+        const data: unknown = await response.json().catch(() => null)
+        const err = z.object({ error: z.string().optional() }).safeParse(data)
+        throw new KanbanWriteError(err.success && err.data.error ? err.data.error : `HTTP ${response.status}`)
+      }
+    },
+    async harnessFiles(signal: AbortSignal) {
+      return harnessFilesResponseSchema.parse(await readJson(`/api/harness/files?${scenarioQs}`, signal))
+    },
+    async harnessFileContent(filePath: string, signal: AbortSignal) {
+      const qs = `${scenarioQs}&path=${encodeURIComponent(filePath)}`
+      return harnessFileContentSchema.parse(await readJson(`/api/harness/files/content?${qs}`, signal))
     },
     async applyProposal(id: string, note = '') {
       const response = await fetch(`${base}/api/harness/proposals/${encodeURIComponent(id)}/apply`, {
@@ -130,6 +221,270 @@ function createStandaloneHarnessAdapter(apiBase: string, scenario: string): Kanb
   }
 }
 
+function HarnessFilesBrowser({
+  apiBase,
+  scenarioId,
+  scenarios,
+  onSelectScenario,
+  zh,
+}: {
+  apiBase: string
+  scenarioId: string
+  scenarios: StandaloneHarnessScenario[]
+  onSelectScenario: (id: string) => void
+  zh: boolean
+}) {
+  const effectiveScenario = scenarioId === 'all' ? (scenarios[0]?.id || 'general') : scenarioId
+  const fileAdapter = useMemo(() => createStandaloneHarnessAdapter(apiBase, effectiveScenario), [apiBase, effectiveScenario])
+  const [files, setFiles] = useState<HarnessFileEntry[] | null>(null)
+  const [fallbackGuides, setFallbackGuides] = useState<KanbanGuide[] | null>(null)
+  const [selectedPath, setSelectedPath] = useState('')
+  const [fileContent, setFileContent] = useState<HarnessFileContent | null>(null)
+  const [listError, setListError] = useState('')
+  const [contentLoading, setContentLoading] = useState(false)
+  const [contentError, setContentError] = useState('')
+  const [viewMode, setViewMode] = useState<'rendered' | 'raw'>('rendered')
+  const [fileFilter, setFileFilter] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setFiles(null)
+    setFallbackGuides(null)
+    setSelectedPath('')
+    setFileContent(null)
+    setListError('')
+    fileAdapter.harnessFiles?.(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setFiles(res.files)
+        setSelectedPath(res.files[0]?.path || '')
+      })
+      .catch(async () => {
+        // Graceful fallback if connected server does not expose /api/harness/files yet
+        try {
+          const g = await fileAdapter.guides?.(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+          if (!controller.signal.aborted && g) {
+            setFallbackGuides(g.guides)
+            setSelectedPath(g.guides[0]?.source_path || g.guides[0]?.slug || '')
+          }
+        } catch (err) {
+          if (!controller.signal.aborted) setListError(err instanceof Error ? err.message : String(err))
+        }
+      })
+    return () => controller.abort()
+  }, [fileAdapter])
+
+  useEffect(() => {
+    if (!files || !selectedPath) {
+      setFileContent(null)
+      setContentError('')
+      return
+    }
+    const controller = new AbortController()
+    setContentLoading(true)
+    setContentError('')
+    fileAdapter.harnessFileContent?.(selectedPath, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      .then((res) => { if (!controller.signal.aborted) setFileContent(res) })
+      .catch((err) => { if (!controller.signal.aborted) setContentError(err instanceof Error ? err.message : String(err)) })
+      .finally(() => { if (!controller.signal.aborted) setContentLoading(false) })
+    return () => controller.abort()
+  }, [fileAdapter, files, selectedPath])
+
+  const filteredFiles = useMemo(() => {
+    if (!files) return []
+    const q = fileFilter.trim().toLowerCase()
+    if (!q) return files
+    return files.filter(f => f.path.toLowerCase().includes(q))
+  }, [files, fileFilter])
+
+  const filteredGuides = useMemo(() => {
+    if (!fallbackGuides) return []
+    const q = fileFilter.trim().toLowerCase()
+    if (!q) return fallbackGuides
+    return fallbackGuides.filter(g => (g.source_path || g.slug).toLowerCase().includes(q) || g.title.toLowerCase().includes(q))
+  }, [fallbackGuides, fileFilter])
+
+  const activeGuide = fallbackGuides?.find(g => (g.source_path || g.slug) === selectedPath) || fallbackGuides?.[0]
+  const isMarkdown = selectedPath.toLowerCase().endsWith('.md') || Boolean(fallbackGuides)
+
+  return (
+    <div className="kb-harness-stack">
+      <div className="hw-toolbar">
+        {scenarioId === 'all' && scenarios.length > 0 && (
+          <div className="hw-seg" role="group" aria-label={zh ? '选择查看哪个场景的文件' : 'Choose scenario files'}>
+            {scenarios.map(s => (
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={effectiveScenario === s.id}
+                className={`hw-seg-btn ${effectiveScenario === s.id ? 'is-active' : ''}`}
+                onClick={() => onSelectScenario(s.id)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="hw-search">
+          <input
+            type="search"
+            className="hw-input"
+            value={fileFilter}
+            onChange={e => setFileFilter(e.target.value)}
+            placeholder={zh ? '按文件路径过滤…' : 'Filter by file path…'}
+          />
+        </div>
+      </div>
+
+      {listError && <p role="alert" className="hw-alert">{listError}</p>}
+
+      {!files && !fallbackGuides && !listError && (
+        <p role="status" className="hw-meta-row">{zh ? '正在加载 Harness 文件列表…' : 'Loading Harness files…'}</p>
+      )}
+
+      {files && files.length === 0 && (
+        <div className="hw-empty">
+          <p>{zh ? '当前场景目录下没有可查看的 Harness 文件。' : 'No Harness files found in this scenario.'}</p>
+        </div>
+      )}
+
+      {(files && files.length > 0) && (
+        <div className="hw-split">
+          <nav className="hw-rail" aria-label={zh ? 'Harness 文件列表' : 'Harness files'}>
+            <div className="hw-rail-header">
+              <span>{zh ? `文件列表 (${filteredFiles.length})` : `Files (${filteredFiles.length})`}</span>
+            </div>
+            {filteredFiles.map(file => (
+              <button
+                key={file.path}
+                type="button"
+                className="hw-list-item dense"
+                aria-current={selectedPath === file.path ? 'page' : undefined}
+                onClick={() => setSelectedPath(file.path)}
+              >
+                <span className="hw-item-title">{file.name}</span>
+                <div className="hw-meta-row">
+                  <span className="hw-file-dir">{file.path}</span>
+                  <span>· {fmtFileBytes(file.size)}</span>
+                </div>
+              </button>
+            ))}
+          </nav>
+
+          <div className="hw-detail">
+            <section className="hw-card">
+              <div className="hw-card-head">
+                <div className="hw-meta-row">
+                  <code className="hw-code-inline">{selectedPath}</code>
+                  {fileContent && <span>{fmtFileBytes(fileContent.size)}</span>}
+                </div>
+                {isMarkdown && (
+                  <div className="hw-seg" role="group" aria-label={zh ? '查看方式' : 'View mode'}>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'rendered'}
+                      className={`hw-seg-btn ${viewMode === 'rendered' ? 'is-active' : ''}`}
+                      onClick={() => setViewMode('rendered')}
+                    >
+                      {zh ? '渲染' : 'Rendered'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'raw'}
+                      className={`hw-seg-btn ${viewMode === 'raw' ? 'is-active' : ''}`}
+                      onClick={() => setViewMode('raw')}
+                    >
+                      {zh ? '原文' : 'Raw'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {contentLoading && <p role="status" className="hw-meta-row">{zh ? '正在读取文件…' : 'Loading file…'}</p>}
+              {contentError && <p role="alert" className="hw-alert">{contentError}</p>}
+              {!contentLoading && fileContent && (
+                isMarkdown && viewMode === 'rendered' ? (
+                  <div className="hw-prose code-agent-transcript-assistant code-markdown-preview">
+                    <MarkdownSurface>{fileContent.content}</MarkdownSurface>
+                  </div>
+                ) : (
+                  <pre className="hw-code-block">{fileContent.content}</pre>
+                )
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {!files && fallbackGuides && (
+        <div className="hw-split">
+          <nav className="hw-rail" aria-label={zh ? 'Harness 文件列表' : 'Harness files'}>
+            <div className="hw-rail-header">
+              <span>{zh ? `文件列表 (${filteredGuides.length})` : `Files (${filteredGuides.length})`}</span>
+            </div>
+            {filteredGuides.map(guide => {
+              const key = guide.source_path || guide.slug
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className="hw-list-item dense"
+                  aria-current={selectedPath === key ? 'page' : undefined}
+                  onClick={() => setSelectedPath(key)}
+                >
+                  <span className="hw-item-title">{guide.source_path ? guide.source_path.split('/').pop() : guide.slug}</span>
+                  <div className="hw-meta-row">
+                    <span className="hw-file-dir">{guide.source_path || guide.slug}</span>
+                    {guide.has_overlay && <span className="hw-pill accent">rev {guide.rev_no}</span>}
+                  </div>
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="hw-detail">
+            {activeGuide && (
+              <section className="hw-card">
+                <div className="hw-card-head">
+                  <div className="hw-meta-row">
+                    <code className="hw-code-inline">{activeGuide.source_path || activeGuide.slug}</code>
+                    <span>{activeGuide.title}</span>
+                  </div>
+                  <div className="hw-seg" role="group" aria-label={zh ? '查看方式' : 'View mode'}>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'rendered'}
+                      className={`hw-seg-btn ${viewMode === 'rendered' ? 'is-active' : ''}`}
+                      onClick={() => setViewMode('rendered')}
+                    >
+                      {zh ? '渲染' : 'Rendered'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'raw'}
+                      className={`hw-seg-btn ${viewMode === 'raw' ? 'is-active' : ''}`}
+                      onClick={() => setViewMode('raw')}
+                    >
+                      {zh ? '原文' : 'Raw'}
+                    </button>
+                  </div>
+                </div>
+                {viewMode === 'rendered' ? (
+                  <div className="hw-prose code-agent-transcript-assistant code-markdown-preview">
+                    <MarkdownSurface>{activeGuide.body_md}</MarkdownSurface>
+                  </div>
+                ) : (
+                  <pre className="hw-code-block">{activeGuide.body_md}</pre>
+                )}
+              </section>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function StandaloneHarnessApp({
   apiBase = '',
   zh = true,
@@ -139,9 +494,16 @@ export function StandaloneHarnessApp({
 }: StandaloneHarnessAppProps) {
   const [scenarios, setScenarios] = useState<StandaloneHarnessScenario[]>([])
   const [viewerName, setViewerName] = useState('')
-  const [scenario, setScenario] = useState(initialScenario)
+  const [scenario, setScenario] = useState(() => {
+    if (initialScenario) return initialScenario
+    try {
+      const q = new URLSearchParams(window.location.search).get('scenario') || ''
+      if (q) return q
+    } catch { /* ignore */ }
+    return 'all'
+  })
   const [scenarioError, setScenarioError] = useState('')
-  const [tab, setTab] = useState<HarnessStageTab>('proposals')
+  const [tab, setTab] = useState<HarnessStageTab>('traces')
   const [theme, setTheme] = useState<HarnessTheme>(() => {
     try {
       const saved = window.localStorage.getItem('ada-harness-theme')
@@ -149,20 +511,14 @@ export function StandaloneHarnessApp({
     } catch { /* ignore */ }
     return 'paper'
   })
-  const [guides, setGuides] = useState<KanbanGuide[]>()
   const [overview, setOverview] = useState<HarnessOverviewResponse>()
   const [overviewError, setOverviewError] = useState('')
-  const [guideError, setGuideError] = useState('')
-  const [selectedSlug, setSelectedSlug] = useState('')
-  const [editing, setEditing] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [focusedEvalRunId, setFocusedEvalRunId] = useState('')
   const [focusedTraceId, setFocusedTraceId] = useState('')
   const [focusedProposalId, setFocusedProposalId] = useState('')
   const [retry, setRetry] = useState(0)
   const [showCliHelp, setShowCliHelp] = useState(false)
   const [copiedCli, setCopiedCli] = useState(false)
-  const pending = useRef(false)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -191,10 +547,9 @@ export function StandaloneHarnessApp({
         setViewerName(data.viewer.name)
         setScenarioError('')
         setScenario((current) => {
+          if (current === 'all') return 'all'
           if (current && data.scenarios.some(s => s.id === current)) return current
-          const fromQuery = new URLSearchParams(window.location.search).get('scenario') || ''
-          if (fromQuery && data.scenarios.some(s => s.id === fromQuery)) return fromQuery
-          return data.defaultScenario
+          return 'all'
         })
       })
       .catch((err) => {
@@ -205,31 +560,11 @@ export function StandaloneHarnessApp({
     return () => controller.abort()
   }, [apiBase, retry])
 
-  const activeScenario = scenario || scenarios[0]?.id || 'general'
-  const activeScenarioMeta = scenarios.find(s => s.id === activeScenario)
+  const activeScenario = scenario || 'all'
+  const activeScenarioMeta = activeScenario === 'all' ? undefined : scenarios.find(s => s.id === activeScenario)
   const adapter = useMemo(() => createStandaloneHarnessAdapter(apiBase, activeScenario), [apiBase, activeScenario])
 
   useEffect(() => {
-    if (!activeScenario) return
-    const controller = new AbortController()
-    setGuides(undefined)
-    setGuideError('')
-    setEditing(false)
-    adapter.guides?.(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setGuides(res.guides)
-          setSelectedSlug(res.guides[0]?.slug || '')
-        }
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) setGuideError(err instanceof Error ? err.message : String(err))
-      })
-    return () => controller.abort()
-  }, [adapter, activeScenario, retry])
-
-  useEffect(() => {
-    if (!activeScenario) return
     const controller = new AbortController()
     setOverview(undefined)
     setOverviewError('')
@@ -246,10 +581,22 @@ export function StandaloneHarnessApp({
     return () => controller.abort()
   }, [adapter, activeScenario, retry])
 
-  const selectedGuide = guides?.find(g => g.slug === selectedSlug) || guides?.[0]
+  const totalAllTraces = useMemo(
+    () => scenarios.reduce((sum, s) => sum + s.counts.traces, 0),
+    [scenarios],
+  )
+  const totalAllProposals = useMemo(
+    () => scenarios.reduce((sum, s) => sum + s.counts.proposals, 0),
+    [scenarios],
+  )
+  const totalAllEvalRuns = useMemo(
+    () => scenarios.reduce((sum, s) => sum + s.counts.evalRuns, 0),
+    [scenarios],
+  )
 
+  const cliScenario = activeScenario === 'all' ? (scenarios[0]?.id || 'general') : activeScenario
   const cliSnippet = `farming session archive push --file <transcript.jsonl> \\
-  --provider agy --scenario ${activeScenario} --visibility private \\
+  --provider agy --scenario ${cliScenario} --visibility private \\
   --to ${window.location.origin} --token "$ODPS_ADA_TOKEN"`
 
   async function copyCliSnippet() {
@@ -260,40 +607,42 @@ export function StandaloneHarnessApp({
     } catch { /* ignore */ }
   }
 
-  async function saveGuide(fields?: FormData) {
-    if (!selectedGuide || !adapter.saveGuide || pending.current) return
-    pending.current = true
-    setBusy(true)
-    setGuideError('')
-    try {
-      const saved = await adapter.saveGuide(selectedGuide.slug, {
-        owner: selectedGuide.owner,
-        expected_rev: selectedGuide.rev_no,
-        expected_sha256: selectedGuide.sha256,
-        reset: !fields,
-        change_note: fields ? String(fields.get('change_note') || '') : 'Reset overlay',
-        ...(fields ? {
-          title: String(fields.get('title') || ''),
-          summary: String(fields.get('summary') || ''),
-          body_md: String(fields.get('body_md') || ''),
-        } : {}),
-      })
-      setGuides(prev => prev?.map(g => g.slug === saved.slug ? saved : g))
-      setEditing(false)
-      setRetry(v => v + 1)
-    } catch (err) {
-      setGuideError(err instanceof Error ? err.message : String(err))
-    } finally {
-      pending.current = false
-      setBusy(false)
-    }
+  function switchScenario(id: string) {
+    setScenario(id)
+    setFocusedProposalId('')
+    setFocusedTraceId('')
+    setFocusedEvalRunId('')
+    const url = new URL(window.location.href)
+    if (id === 'all') url.searchParams.delete('scenario')
+    else url.searchParams.set('scenario', id)
+    window.history.replaceState(null, '', url.toString())
   }
 
   const stages: Array<{ id: HarnessStageTab; step: string; label: string; count?: number }> = [
-    { id: 'traces', step: '1', label: zh ? '会话轨迹' : 'Traces', count: overview?.archiveStats.total ?? activeScenarioMeta?.counts.traces },
-    { id: 'proposals', step: '2', label: zh ? '提炼提案' : 'Proposals', count: overview?.proposals.length ?? activeScenarioMeta?.counts.proposals },
-    { id: 'evals', step: '3', label: zh ? '沙箱验证' : 'Sandbox Evals', count: overview?.evalRuns.length ?? activeScenarioMeta?.counts.evalRuns },
-    { id: 'guides', step: '4', label: zh ? '现行规范' : 'Active Harness', count: guides?.length ?? activeScenarioMeta?.counts.guides },
+    {
+      id: 'traces',
+      step: '1',
+      label: zh ? '会话轨迹' : 'Traces',
+      count: activeScenario === 'all' ? (overview?.archiveStats.total ?? totalAllTraces) : (overview?.archiveStats.total ?? activeScenarioMeta?.counts.traces),
+    },
+    {
+      id: 'proposals',
+      step: '2',
+      label: zh ? '提炼提案' : 'Proposals',
+      count: activeScenario === 'all' ? (overview?.proposals.length ?? totalAllProposals) : (overview?.proposals.length ?? activeScenarioMeta?.counts.proposals),
+    },
+    {
+      id: 'evals',
+      step: '3',
+      label: zh ? '沙箱验证' : 'Sandbox Evals',
+      count: activeScenario === 'all' ? (overview?.evalRuns.length ?? totalAllEvalRuns) : (overview?.evalRuns.length ?? activeScenarioMeta?.counts.evalRuns),
+    },
+    {
+      id: 'files',
+      step: '4',
+      label: zh ? 'Harness 文件' : 'Harness Files',
+      count: activeScenarioMeta?.counts.guides,
+    },
   ]
 
   return (
@@ -307,6 +656,16 @@ export function StandaloneHarnessApp({
             </a>
             <span className="hw-divider-v" aria-hidden="true" />
             <nav className="hw-seg" aria-label={zh ? '场景切换' : 'Scenarios'}>
+              <button
+                type="button"
+                data-testid="scenario-tab-all"
+                aria-pressed={activeScenario === 'all'}
+                className={`hw-seg-btn ${activeScenario === 'all' ? 'is-active' : ''}`}
+                onClick={() => switchScenario('all')}
+              >
+                <span>{zh ? '全部' : 'All'}</span>
+                {totalAllTraces > 0 && <span className="hw-seg-count">{totalAllTraces}</span>}
+              </button>
               {scenarios.map((item) => (
                 <button
                   key={item.id}
@@ -314,25 +673,15 @@ export function StandaloneHarnessApp({
                   data-testid={`scenario-tab-${item.id}`}
                   aria-pressed={activeScenario === item.id}
                   className={`hw-seg-btn ${activeScenario === item.id ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setScenario(item.id)
-                    setFocusedProposalId('')
-                    setFocusedTraceId('')
-                    setFocusedEvalRunId('')
-                    const url = new URL(window.location.href)
-                    url.searchParams.set('scenario', item.id)
-                    window.history.replaceState(null, '', url.toString())
-                  }}
+                  onClick={() => switchScenario(item.id)}
                 >
                   <span>{item.label}</span>
-                  {(item.counts.proposals > 0 || item.counts.traces > 0) && (
+                  {(item.counts.traces > 0 || item.counts.proposals > 0) && (
                     <span
                       className="hw-seg-count"
                       title={zh ? `${item.counts.traces} 条轨迹 · ${item.counts.proposals} 条提案` : `${item.counts.traces} traces · ${item.counts.proposals} proposals`}
                     >
-                      {item.counts.proposals > 0
-                        ? (zh ? `${item.counts.proposals} 提案` : `${item.counts.proposals}P`)
-                        : (zh ? `${item.counts.traces} 轨迹` : `${item.counts.traces}T`)}
+                      {item.counts.traces}
                     </span>
                   )}
                 </button>
@@ -381,7 +730,6 @@ export function StandaloneHarnessApp({
                   role="tab"
                   aria-selected={tab === st.id}
                   className="hw-stage-btn"
-                  disabled={editing || busy}
                   onClick={() => setTab(st.id)}
                 >
                   <span className="hw-stage-num" aria-hidden="true">{st.step}</span>
@@ -393,9 +741,9 @@ export function StandaloneHarnessApp({
             ))}
           </div>
 
-          {activeScenarioMeta?.description && (
-            <p className="hw-scenario-desc">{activeScenarioMeta.description}</p>
-          )}
+          <p className="hw-scenario-desc">
+            {activeScenarioMeta?.description || (zh ? '跨场景全量 Trace 管理、Harness 提炼与沙箱验证工作台' : 'Cross-scenario trace management, Harness distillation, and sandbox verification')}
+          </p>
         </div>
 
         {scenarioError && <p role="alert" className="hw-alert">{scenarioError}</p>}
@@ -405,8 +753,8 @@ export function StandaloneHarnessApp({
             <div className="hw-cli-head">
               <span className="hw-meta-row">
                 {zh
-                  ? `私密上传本机 Session 到「${activeScenarioMeta?.label || activeScenario}」（仅本人可见，SHA-256 增量去重）`
-                  : `Upload a local session privately to "${activeScenarioMeta?.label || activeScenario}" (owner-only, SHA-256 deduplicated)`}
+                  ? `私密上传本机 Session 到「${activeScenarioMeta?.label || cliScenario}」（仅本人可见，SHA-256 增量去重）`
+                  : `Upload a local session privately to "${activeScenarioMeta?.label || cliScenario}" (owner-only, SHA-256 deduplicated)`}
               </span>
               <button type="button" className="hw-btn sm" onClick={() => void copyCliSnippet()}>
                 {copiedCli ? (zh ? '已复制 ✓' : 'Copied ✓') : (zh ? '复制命令' : 'Copy')}
@@ -418,17 +766,16 @@ export function StandaloneHarnessApp({
 
         <main>
           {tab === 'traces' && (
-            overview
-              ? <HarnessTracesView
-                overview={overview}
-                adapter={adapter}
-                zh={zh}
-                initialTraceId={focusedTraceId}
-                onOpenProposal={(pid) => { setFocusedProposalId(pid); setTab('proposals') }}
-              />
-              : overviewError
-                ? <p role="alert" className="hw-alert">{overviewError}</p>
-                : <p role="status" className="hw-meta-row">{zh ? '正在加载归档轨迹…' : 'Loading traces…'}</p>
+            <HarnessTracesView
+              overview={overview}
+              adapter={adapter}
+              zh={zh}
+              scenario={activeScenario}
+              scenarios={scenarios.map(s => ({ id: s.id, label: s.label }))}
+              initialTraceId={focusedTraceId}
+              onMutated={() => setRetry(v => v + 1)}
+              onOpenProposal={(pid) => { setFocusedProposalId(pid); setTab('proposals') }}
+            />
           )}
 
           {tab === 'proposals' && (
@@ -437,7 +784,7 @@ export function StandaloneHarnessApp({
                 overview={overview}
                 adapter={adapter}
                 zh={zh}
-                busy={busy}
+                busy={false}
                 standalone
                 initialProposalId={focusedProposalId}
                 onMutated={() => setRetry(v => v + 1)}
@@ -462,114 +809,14 @@ export function StandaloneHarnessApp({
                 : <p role="status" className="hw-meta-row">{zh ? '正在加载沙箱验证记录…' : 'Loading sandbox evaluations…'}</p>
           )}
 
-          {tab === 'guides' && (
-            <>
-              {guideError && <p role="alert" className="hw-alert">{guideError}</p>}
-              {!guides && !guideError && <p role="status" className="hw-meta-row">{zh ? '正在读取规范章节…' : 'Loading guides…'}</p>}
-              {guides && guides.length === 0 && (
-                <div className="hw-empty">
-                  <p>{zh ? '当前场景暂无规范章节。' : 'No guides in this scenario.'}</p>
-                </div>
-              )}
-              {selectedGuide && (
-                <div className="hw-split">
-                  <nav className="hw-rail" aria-label={zh ? '规范目录' : 'Guide chapters'}>
-                    <div className="hw-rail-header">
-                      <span>{zh ? `规范章节 (${guides?.length || 0})` : `Chapters (${guides?.length || 0})`}</span>
-                    </div>
-                    {guides?.map(guide => (
-                      <button
-                        key={guide.slug}
-                        type="button"
-                        className="hw-list-item"
-                        aria-current={selectedGuide.slug === guide.slug ? 'page' : undefined}
-                        disabled={editing || busy}
-                        onClick={() => { setSelectedSlug(guide.slug); setGuideError('') }}
-                      >
-                        <span className="hw-item-title">{guide.title}</span>
-                        <div className="hw-meta-row">
-                          <code className="hw-code-inline">{guide.slug}</code>
-                          <span className="hw-pill neutral">{guide.scope === 'general' ? (zh ? '通用' : 'General') : 'Kanban'}</span>
-                          {guide.has_overlay && <span className="hw-pill accent">rev {guide.rev_no}</span>}
-                        </div>
-                      </button>
-                    ))}
-                  </nav>
-
-                  <div className="hw-detail">
-                    <section className="hw-card">
-                      <div className="hw-card-head">
-                        <div>
-                          <h2 className="hw-hero-title">{selectedGuide.title}</h2>
-                          <div className="hw-meta-row" style={{ marginTop: 6 }}>
-                            <code className="hw-code-inline">{selectedGuide.slug}</code>
-                            <span className="hw-pill neutral">{selectedGuide.scope === 'general' ? (zh ? '通用执行' : 'General') : 'Kanban'}</span>
-                            <span className={`hw-pill ${selectedGuide.has_overlay ? 'accent' : 'neutral'}`}>
-                              {selectedGuide.has_overlay ? (zh ? `个人覆盖 rev ${selectedGuide.rev_no}` : `Overlay rev ${selectedGuide.rev_no}`) : (zh ? `基线 rev ${selectedGuide.rev_no}` : `Source rev ${selectedGuide.rev_no}`)}
-                            </span>
-                            <span>{selectedGuide.updated_by}</span>
-                          </div>
-                        </div>
-                        {!editing && (
-                          <div className="hw-controls-group">
-                            <button type="button" className="hw-btn sm" disabled={busy} onClick={() => setEditing(true)}>
-                              {zh ? '编辑个人覆盖' : 'Edit overlay'}
-                            </button>
-                            {selectedGuide.has_overlay && (
-                              <button type="button" className="hw-btn sm danger-subtle" disabled={busy} onClick={() => void saveGuide()}>
-                                {zh ? '恢复基线' : 'Reset'}
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {selectedGuide.change_note && (
-                        <div className="hw-callout">
-                          <span className="hw-callout-label">{zh ? '最近变更说明' : 'Latest change note'}</span>
-                          <p>{selectedGuide.change_note}</p>
-                        </div>
-                      )}
-
-                      {editing ? (
-                        <form className="hw-detail" onSubmit={(e) => { e.preventDefault(); void saveGuide(new FormData(e.currentTarget)) }}>
-                          <label className="hw-field">
-                            {zh ? '标题' : 'Title'}
-                            <input className="hw-input" name="title" required defaultValue={selectedGuide.title} />
-                          </label>
-                          <label className="hw-field">
-                            {zh ? '摘要' : 'Summary'}
-                            <input className="hw-input" name="summary" defaultValue={selectedGuide.summary} />
-                          </label>
-                          <label className="hw-field">
-                            {zh ? '个人补充规则（Markdown）' : 'Personal overlay (Markdown)'}
-                            <textarea className="hw-textarea" name="body_md" defaultValue={selectedGuide.personal_md} />
-                          </label>
-                          <label className="hw-field">
-                            {zh ? '变更说明' : 'Change note'}
-                            <input className="hw-input" name="change_note" />
-                          </label>
-                          <div className="hw-controls-group">
-                            <button className="hw-btn primary" type="submit" disabled={busy}>{zh ? '保存覆盖' : 'Save overlay'}</button>
-                            <button className="hw-btn" type="button" disabled={busy} onClick={() => setEditing(false)}>{zh ? '取消' : 'Cancel'}</button>
-                          </div>
-                        </form>
-                      ) : (
-                        <>
-                          <div className="hw-prose code-agent-transcript-assistant code-markdown-preview">
-                            <MarkdownSurface>{selectedGuide.body_md}</MarkdownSurface>
-                          </div>
-                          <div className="hw-meta-row" style={{ paddingTop: 10, borderTop: '1px solid var(--kb-border)' }}>
-                            <span>{zh ? '维护来源' : 'Source'}:</span>
-                            <code className="hw-code-inline">{selectedGuide.source_path}</code>
-                          </div>
-                        </>
-                      )}
-                    </section>
-                  </div>
-                </div>
-              )}
-            </>
+          {tab === 'files' && (
+            <HarnessFilesBrowser
+              apiBase={apiBase}
+              scenarioId={activeScenario}
+              scenarios={scenarios}
+              onSelectScenario={switchScenario}
+              zh={zh}
+            />
           )}
         </main>
       </div>

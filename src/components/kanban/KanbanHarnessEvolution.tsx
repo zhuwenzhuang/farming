@@ -6,7 +6,11 @@ import {
   type HarnessProposal,
   type SandboxEvalRun,
 } from '../../../shared/harness-loop'
-import type { SessionArchiveDetailResponse } from '../../../shared/session-archive'
+import type {
+  SessionArchiveDetailResponse,
+  SessionArchiveListResponse,
+  SessionArchiveSort,
+} from '../../../shared/session-archive'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import '../../styles/harness-workbench.css'
 
@@ -224,9 +228,22 @@ function TraceTurnCard({
   )
 }
 
-function TraceTurnsPreview({ detail, zh, maxTurns = 12 }: { detail: SessionArchiveDetailResponse; zh: boolean; maxTurns?: number }) {
+function TraceTurnsPreview({
+  detail,
+  zh,
+  maxTurns = 12,
+  userOnly = false,
+}: {
+  detail: SessionArchiveDetailResponse
+  zh: boolean
+  maxTurns?: number
+  userOnly?: boolean
+}) {
   const [expanded, setExpanded] = useState(false)
-  const turns = detail.preview?.turns || []
+  const turns = useMemo(() => {
+    const allTurns = detail.preview?.turns || []
+    return userOnly ? allTurns.filter(t => t.role.toLowerCase() === 'user') : allTurns
+  }, [detail.preview?.turns, userOnly])
   const shown = expanded ? turns : turns.slice(-maxTurns)
 
   return (
@@ -237,12 +254,18 @@ function TraceTurnsPreview({ detail, zh, maxTurns = 12 }: { detail: SessionArchi
       {turns.length > maxTurns && !expanded && (
         <div>
           <button type="button" className="hw-btn sm" onClick={() => setExpanded(true)}>
-            {zh ? `展开全部 ${turns.length} 轮摘要（当前显示最近 ${maxTurns} 轮）` : `Show all ${turns.length} turns (showing last ${maxTurns})`}
+            {zh
+              ? `展开全部 ${turns.length} 轮${userOnly ? '用户输入' : '摘要'}（当前显示最近 ${maxTurns} 轮）`
+              : `Show all ${turns.length} ${userOnly ? 'user ' : ''}turns (showing last ${maxTurns})`}
           </button>
         </div>
       )}
       {shown.length === 0 ? (
-        <p className="hw-meta-row">{zh ? '该归档暂无可预览对话轮次（原始文件已完整保留）。' : 'No previewable turns parsed (raw files preserved losslessly).'}</p>
+        <p className="hw-meta-row">
+          {userOnly
+            ? (zh ? '该归档预览中未提取到用户输入轮次。' : 'No user turns found in preview.')
+            : (zh ? '该归档暂无可预览对话轮次（原始文件已完整保留）。' : 'No previewable turns parsed (raw files preserved losslessly).')}
+        </p>
       ) : (
         shown.map((turn, idx) => <TraceTurnCard key={idx} turn={turn} zh={zh} />)
       )}
@@ -250,34 +273,108 @@ function TraceTurnsPreview({ detail, zh, maxTurns = 12 }: { detail: SessionArchi
   )
 }
 
+const TRACE_PAGE_SIZE = 50
+
 export function HarnessTracesView({
   overview,
   adapter,
   zh,
+  scenario = 'all',
+  scenarios = [],
   initialTraceId,
+  onMutated,
   onOpenProposal,
 }: {
-  overview: HarnessOverviewResponse
+  overview?: HarnessOverviewResponse
   adapter: KanbanDataAdapter
   zh: boolean
+  scenario?: string
+  scenarios?: Array<{ id: string; label: string }>
   initialTraceId?: string
+  onMutated?: () => void
   onOpenProposal?: (proposalId: string) => void
 }) {
   const [activeTag, setActiveTag] = useState('')
+  const [showAllTags, setShowAllTags] = useState(false)
   const [query, setQuery] = useState('')
+  const [providerFilter, setProviderFilter] = useState('all')
+  const [curationFilter, setCurationFilter] = useState<'all' | 'curated' | 'uncurated'>('all')
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'private' | 'shared'>('all')
+  const [sortBy, setSortBy] = useState<SessionArchiveSort>('updated')
+  const [offset, setOffset] = useState(0)
+  const [listData, setListData] = useState<SessionArchiveListResponse | null>(null)
+  const [listLoading, setListLoading] = useState(false)
+  const [listError, setListError] = useState('')
+  const [refreshTick, setRefreshTick] = useState(0)
+
   const [selectedTraceId, setSelectedTraceId] = useState(initialTraceId || '')
   const [detail, setDetail] = useState<SessionArchiveDetailResponse | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [userOnlyTurns, setUserOnlyTurns] = useState(false)
+
+  const [editingCuration, setEditingCuration] = useState(false)
+  const [editTitle, setEditTitle] = useState('')
+  const [editNote, setEditNote] = useState('')
+  const [editTags, setEditTags] = useState('')
+  const [editScenario, setEditScenario] = useState('')
+  const [editVisibility, setEditVisibility] = useState<'private' | 'shared'>('private')
+  const [saveBusy, setSaveBusy] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
     if (initialTraceId) setSelectedTraceId(initialTraceId)
   }, [initialTraceId])
 
-  const filteredTraces = useMemo(() => {
+  useEffect(() => {
+    setOffset(0)
+    setActiveTag('')
+  }, [scenario])
+
+  useEffect(() => {
+    if (!adapter.archiveList) {
+      setListData(null)
+      return
+    }
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      setListLoading(true)
+      setListError('')
+      adapter.archiveList?.(
+        {
+          scenario,
+          provider: providerFilter,
+          visibility: visibilityFilter,
+          ...(curationFilter === 'curated' ? { curated: true } : {}),
+          ...(curationFilter === 'uncurated' ? { uncurated: true } : {}),
+          ...(activeTag ? { tags: [activeTag] } : {}),
+          ...(query.trim() ? { q: query.trim() } : {}),
+          sort: sortBy,
+          offset,
+          limit: TRACE_PAGE_SIZE,
+        },
+        AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+      )
+        .then((res) => { if (!controller.signal.aborted) setListData(res) })
+        .catch((err) => { if (!controller.signal.aborted) setListError(err instanceof Error ? err.message : String(err)) })
+        .finally(() => { if (!controller.signal.aborted) setListLoading(false) })
+    }, query ? 180 : 0)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [adapter, scenario, providerFilter, curationFilter, visibilityFilter, activeTag, query, sortBy, offset, refreshTick])
+
+  const fallbackTraces = useMemo(() => {
+    const items = overview?.archiveStats.recent || []
     const q = query.trim().toLowerCase()
-    return overview.archiveStats.recent.filter((item) => {
+    return items.filter((item) => {
       if (activeTag && !item.tags.includes(activeTag)) return false
+      if (providerFilter !== 'all' && item.provider !== providerFilter) return false
+      if (visibilityFilter !== 'all' && item.visibility !== visibilityFilter) return false
+      if (curationFilter === 'curated' && item.tags.length === 0 && !item.note.trim()) return false
+      if (curationFilter === 'uncurated' && (item.tags.length > 0 || item.note.trim().length > 0)) return false
       if (!q) return true
       return (
         item.archiveId.toLowerCase().includes(q)
@@ -286,40 +383,109 @@ export function HarnessTracesView({
         || item.tags.some(t => t.toLowerCase().includes(q))
       )
     })
-  }, [overview.archiveStats.recent, activeTag, query])
+  }, [overview?.archiveStats.recent, activeTag, providerFilter, visibilityFilter, curationFilter, query])
 
-  const activeTrace = filteredTraces.find(t => t.archiveId === selectedTraceId) || filteredTraces[0]
+  const traces = listData ? listData.archives : fallbackTraces
+  const totalCount = listData ? listData.total : fallbackTraces.length
+  const tagCounts = listData ? listData.tags : (overview?.archiveStats.tags || [])
+  const hasMore = listData ? Boolean(listData.hasMore) : false
+
+  const activeTrace = traces.find(t => t.archiveId === selectedTraceId) || traces[0]
   const activeTraceId = activeTrace?.archiveId || ''
+
+  useEffect(() => {
+    setEditingCuration(false)
+    setConfirmDelete(false)
+    setSaveError('')
+  }, [activeTraceId])
 
   useEffect(() => {
     if (!activeTraceId || !adapter.archiveDetail) {
       setDetail(null)
-      setError('')
+      setDetailError('')
       return
     }
     const controller = new AbortController()
-    setLoading(true)
-    setError('')
+    setDetailLoading(true)
+    setDetailError('')
     adapter.archiveDetail(activeTraceId, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
       .then((res) => { if (!controller.signal.aborted) setDetail(res) })
-      .catch((err) => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : String(err)) })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+      .catch((err) => { if (!controller.signal.aborted) setDetailError(err instanceof Error ? err.message : String(err)) })
+      .finally(() => { if (!controller.signal.aborted) setDetailLoading(false) })
     return () => controller.abort()
-  }, [adapter, activeTraceId])
+  }, [adapter, activeTraceId, refreshTick])
 
   const relatedProposals = useMemo(() => {
-    if (!activeTraceId) return []
+    if (!activeTraceId || !overview) return []
     return overview.proposals.filter(p => p.sourceTraceIds.includes(activeTraceId))
-  }, [overview.proposals, activeTraceId])
+  }, [overview, activeTraceId])
 
-  if (overview.archiveStats.recent.length === 0) {
-    return (
-      <div className="hw-empty">
-        <strong>{zh ? '当前场景还没有归档 Session 轨迹' : 'No archived session traces in this scenario yet'}</strong>
-        <p>{zh ? '点击右上角「上传 CLI」把本地高摩擦会话私密同步上来，即可开始打标与 Harness 提炼。' : 'Click "Upload CLI" in the top bar to archive local sessions privately and start distilling Harness rules.'}</p>
-      </div>
-    )
+  function startEditCuration() {
+    if (!activeTrace) return
+    setEditTitle(activeTrace.title || '')
+    setEditNote(activeTrace.note || '')
+    setEditTags(activeTrace.tags.join(', '))
+    setEditScenario(activeTrace.scenario || 'default')
+    setEditVisibility(activeTrace.visibility === 'shared' ? 'shared' : 'private')
+    setSaveError('')
+    setEditingCuration(true)
   }
+
+  async function submitCuration(e: React.FormEvent) {
+    e.preventDefault()
+    if (!activeTrace || !adapter.updateArchive || saveBusy) return
+    setSaveBusy(true)
+    setSaveError('')
+    try {
+      const tags = editTags
+        .split(/[,，\n]+/)
+        .map(s => s.trim().replace(/^#/, ''))
+        .filter(Boolean)
+      await adapter.updateArchive(activeTrace.archiveId, {
+        title: editTitle.trim(),
+        note: editNote.trim(),
+        tags,
+        scenario: editScenario,
+        visibility: editVisibility,
+      })
+      setEditingCuration(false)
+      setRefreshTick(v => v + 1)
+      onMutated?.()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaveBusy(false)
+    }
+  }
+
+  async function handleDeleteArchive() {
+    if (!activeTrace || !adapter.deleteArchive || saveBusy) return
+    setSaveBusy(true)
+    setSaveError('')
+    try {
+      await adapter.deleteArchive(activeTrace.archiveId)
+      setConfirmDelete(false)
+      setSelectedTraceId('')
+      setRefreshTick(v => v + 1)
+      onMutated?.()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaveBusy(false)
+    }
+  }
+
+  const scenarioLabelMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const s of scenarios) map.set(s.id, s.label)
+    return map
+  }, [scenarios])
+
+  const pageNum = Math.floor(offset / TRACE_PAGE_SIZE) + 1
+  const totalPages = Math.max(1, Math.ceil(totalCount / TRACE_PAGE_SIZE))
+  const rangeStart = totalCount === 0 ? 0 : offset + 1
+  const rangeEnd = Math.min(offset + traces.length, totalCount)
+  const visibleTags = showAllTags ? tagCounts : tagCounts.slice(0, 10)
 
   return (
     <div>
@@ -329,144 +495,341 @@ export function HarnessTracesView({
             type="search"
             className="hw-input"
             value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder={zh ? '搜索轨迹标题、备注、ID 或标签…' : 'Search trace title, note, ID, or tag…'}
+            onChange={(e) => { setQuery(e.target.value); setOffset(0) }}
+            placeholder={zh ? '搜索标题、备注、目录、ID 或 #标签…' : 'Search title, note, workspace, ID, or #tag…'}
           />
         </div>
-        {overview.archiveStats.tags.length > 0 && (
-          <div className="hw-meta-row" role="group" aria-label={zh ? '按标签筛选轨迹' : 'Filter traces by tag'}>
-            <button
-              type="button"
-              className={`hw-chip-btn ${activeTag === '' ? 'is-active' : ''}`}
-              onClick={() => setActiveTag('')}
-            >
-              {zh ? `全部 (${overview.archiveStats.total})` : `All (${overview.archiveStats.total})`}
-            </button>
-            {overview.archiveStats.tags.slice(0, 10).map(t => (
-              <button
-                key={t.tag}
-                type="button"
-                className={`hw-chip-btn ${activeTag === t.tag ? 'is-active' : ''}`}
-                onClick={() => setActiveTag(prev => prev === t.tag ? '' : t.tag)}
-              >
-                #{t.tag} <span>({t.count})</span>
-              </button>
-            ))}
-          </div>
-        )}
+
+        <select
+          className="hw-select"
+          aria-label={zh ? '按来源工具筛选' : 'Filter by provider'}
+          value={providerFilter}
+          onChange={(e) => { setProviderFilter(e.target.value); setOffset(0) }}
+        >
+          <option value="all">{zh ? '全部来源' : 'All providers'}</option>
+          <option value="agy">AGY</option>
+          <option value="codex">Codex</option>
+          <option value="claude">Claude</option>
+          <option value="opencode">OpenCode</option>
+        </select>
+
+        <select
+          className="hw-select"
+          aria-label={zh ? '按整理状态筛选' : 'Filter by curation status'}
+          value={curationFilter}
+          onChange={(e) => { setCurationFilter(e.target.value as 'all' | 'curated' | 'uncurated'); setOffset(0) }}
+        >
+          <option value="all">{zh ? '全部状态' : 'All status'}</option>
+          <option value="uncurated">{zh ? '待整理' : 'Uncurated'}</option>
+          <option value="curated">{zh ? '已整理' : 'Curated'}</option>
+        </select>
+
+        <select
+          className="hw-select"
+          aria-label={zh ? '按可见性筛选' : 'Filter by visibility'}
+          value={visibilityFilter}
+          onChange={(e) => { setVisibilityFilter(e.target.value as 'all' | 'private' | 'shared'); setOffset(0) }}
+        >
+          <option value="all">{zh ? '全部可见性' : 'All visibility'}</option>
+          <option value="private">{zh ? '仅本人可见' : 'Private only'}</option>
+          <option value="shared">{zh ? '共享' : 'Shared'}</option>
+        </select>
+
+        <select
+          className="hw-select"
+          aria-label={zh ? '排序方式' : 'Sort order'}
+          value={sortBy}
+          onChange={(e) => { setSortBy(e.target.value as SessionArchiveSort); setOffset(0) }}
+        >
+          <option value="updated">{zh ? '最近更新' : 'Recently updated'}</option>
+          <option value="created">{zh ? '最近上传' : 'Recently uploaded'}</option>
+          <option value="size">{zh ? '体积最大' : 'Largest size'}</option>
+        </select>
       </div>
 
-      <div className="hw-split is-wide-rail">
-        <nav className="hw-rail" aria-label={zh ? '归档轨迹列表' : 'Archived traces'}>
-          <div className="hw-rail-header">
-            <span>{zh ? `已归档会话 (${filteredTraces.length})` : `Archived sessions (${filteredTraces.length})`}</span>
-          </div>
-          {filteredTraces.map(item => (
+      {tagCounts.length > 0 && (
+        <div className="hw-meta-row" style={{ marginBottom: 14 }} role="group" aria-label={zh ? '按标签筛选轨迹' : 'Filter traces by tag'}>
+          <button
+            type="button"
+            className={`hw-chip-btn ${activeTag === '' ? 'is-active' : ''}`}
+            onClick={() => { setActiveTag(''); setOffset(0) }}
+          >
+            {zh ? `全部标签 (${totalCount})` : `All tags (${totalCount})`}
+          </button>
+          {visibleTags.map(t => (
             <button
-              key={item.archiveId}
+              key={t.tag}
               type="button"
-              className="hw-list-item"
-              aria-current={activeTraceId === item.archiveId ? 'page' : undefined}
-              onClick={() => setSelectedTraceId(item.archiveId)}
+              className={`hw-chip-btn ${activeTag === t.tag ? 'is-active' : ''}`}
+              onClick={() => { setActiveTag(prev => prev === t.tag ? '' : t.tag); setOffset(0) }}
             >
-              <span className="hw-item-title">{item.title || item.sessionId}</span>
-              <div className="hw-meta-row">
-                <span className="hw-pill neutral">{item.provider.toUpperCase()}</span>
-                <span>{fmtBytes(item.totalBytes)}</span>
-                {item.visibility === 'private' && (
-                  <span className="hw-pill warn">{zh ? '仅本人可见' : 'Private'}</span>
-                )}
-              </div>
-              {item.note && <span className="hw-item-sub">{item.note}</span>}
-              {item.tags.length > 0 && (
-                <div className="hw-meta-row">
-                  {item.tags.slice(0, 4).map(t => (
-                    <span key={t} className="hw-pill neutral">#{t}</span>
-                  ))}
-                  {item.tags.length > 4 && <span>+{item.tags.length - 4}</span>}
-                </div>
-              )}
+              #{t.tag} <span>({t.count})</span>
             </button>
           ))}
-        </nav>
-
-        <div className="hw-detail">
-          {activeTrace ? (
-            <>
-              <section className="hw-card">
-                <div className="hw-card-head">
-                  <h2 className="hw-hero-title">{activeTrace.title || activeTrace.sessionId}</h2>
-                  {activeTrace.visibility === 'private' && (
-                    <span className="hw-pill warn">{zh ? '仅本人可见' : 'Private'}</span>
-                  )}
-                </div>
-                <div className="hw-meta-row">
-                  <code className="hw-code-inline">{activeTrace.archiveId}</code>
-                  <span className="hw-pill neutral">{activeTrace.provider.toUpperCase()}</span>
-                  <span>{activeTrace.sourceHost}</span>
-                  <span>· {fmtBytes(activeTrace.totalBytes)}</span>
-                  {detail?.fileRoles?.length ? <span>· {zh ? '原始文件' : 'Files'}: {detail.fileRoles.join(', ')}</span> : null}
-                </div>
-                {detail?.archive.workspace && (
-                  <div className="hw-meta-row">
-                    <span>{zh ? '工作目录' : 'Workspace'}:</span>
-                    <code className="hw-code-inline">{detail.archive.workspace}</code>
-                  </div>
-                )}
-                {activeTrace.note && (
-                  <div className="hw-callout">
-                    <span className="hw-callout-label">{zh ? '复盘备注' : 'Curator note'}</span>
-                    <p>{activeTrace.note}</p>
-                  </div>
-                )}
-                {activeTrace.tags.length > 0 && (
-                  <div className="hw-meta-row">
-                    {activeTrace.tags.map(t => (
-                      <button
-                        key={t}
-                        type="button"
-                        className={`hw-chip-btn ${activeTag === t ? 'is-active' : ''}`}
-                        onClick={() => setActiveTag(prev => prev === t ? '' : t)}
-                      >
-                        #{t}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {relatedProposals.length > 0 && onOpenProposal && (
-                  <div className="hw-meta-row">
-                    <span>{zh ? '已提炼提案' : 'Distilled proposals'}:</span>
-                    {relatedProposals.map(p => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className="hw-chip-btn"
-                        onClick={() => onOpenProposal(p.id)}
-                      >
-                        {p.title} →
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <section className="hw-card">
-                <div className="hw-card-head">
-                  <h3 className="hw-card-title">{zh ? '原始轨迹对话预览' : 'Raw trace preview'}</h3>
-                  <span className="hw-meta-row">{zh ? '只读保真归档 · 最佳努力预览' : 'Immutable raw archive · Best-effort preview'}</span>
-                </div>
-                {loading && <p role="status" className="hw-meta-row">{zh ? '正在加载轨迹预览…' : 'Loading trace preview…'}</p>}
-                {error && <p role="alert" className="hw-alert">{error}</p>}
-                {!loading && detail && <TraceTurnsPreview detail={detail} zh={zh} maxTurns={14} />}
-              </section>
-            </>
-          ) : (
-            <div className="hw-empty">
-              <p>{zh ? '没有匹配筛选条件的轨迹。' : 'No traces match the current filter.'}</p>
-            </div>
+          {tagCounts.length > 10 && (
+            <button type="button" className="hw-chip-btn" onClick={() => setShowAllTags(v => !v)}>
+              {showAllTags ? (zh ? '收起标签' : 'Less') : (zh ? `展开全部 ${tagCounts.length} 个标签` : `All ${tagCounts.length} tags`)}
+            </button>
           )}
         </div>
-      </div>
+      )}
+
+      {listError && <p role="alert" className="hw-alert" style={{ marginBottom: 12 }}>{listError}</p>}
+
+      {!listLoading && totalCount === 0 ? (
+        <div className="hw-empty">
+          <strong>{zh ? '当前筛选条件下没有归档 Session 轨迹' : 'No archived session traces match'}</strong>
+          <p>{zh ? '调整筛选条件，或点击右上角「上传 Trace CLI」将本机历史会话批量/增量同步上来。' : 'Adjust filters or click "Upload CLI" to archive local sessions.'}</p>
+        </div>
+      ) : (
+        <div className="hw-split is-wide-rail">
+          <nav className="hw-rail" aria-label={zh ? '归档轨迹列表' : 'Archived traces'}>
+            <div className="hw-rail-header">
+              <span>
+                {listLoading
+                  ? (zh ? '正在加载轨迹…' : 'Loading traces…')
+                  : (zh ? `共 ${totalCount} 条（显示 ${rangeStart}–${rangeEnd}）` : `${totalCount} traces (${rangeStart}–${rangeEnd})`)}
+              </span>
+            </div>
+            {traces.map(item => (
+              <button
+                key={item.archiveId}
+                type="button"
+                className="hw-list-item dense"
+                aria-current={activeTraceId === item.archiveId ? 'page' : undefined}
+                onClick={() => setSelectedTraceId(item.archiveId)}
+              >
+                <span className="hw-item-title">{item.title || item.sessionId}</span>
+                <div className="hw-meta-row">
+                  <span className="hw-pill neutral">{item.provider.toUpperCase()}</span>
+                  <span>{fmtBytes(item.totalBytes)}</span>
+                  {scenario === 'all' && item.scenario && (
+                    <span className="hw-pill accent">{scenarioLabelMap.get(item.scenario) || item.scenario}</span>
+                  )}
+                  {item.visibility === 'private' && (
+                    <span className="hw-pill warn">{zh ? '仅本人' : 'Private'}</span>
+                  )}
+                  {item.tags.slice(0, 2).map(t => (
+                    <span key={t} className="hw-pill neutral">#{t}</span>
+                  ))}
+                  {item.tags.length > 2 && <span>+{item.tags.length - 2}</span>}
+                </div>
+              </button>
+            ))}
+
+            {totalCount > TRACE_PAGE_SIZE && (
+              <div className="hw-pager">
+                <button
+                  type="button"
+                  className="hw-btn sm"
+                  disabled={offset === 0 || listLoading}
+                  onClick={() => setOffset(prev => Math.max(0, prev - TRACE_PAGE_SIZE))}
+                >
+                  {zh ? '上一页' : 'Prev'}
+                </button>
+                <span>{zh ? `第 ${pageNum} / ${totalPages} 页` : `Page ${pageNum} / ${totalPages}`}</span>
+                <button
+                  type="button"
+                  className="hw-btn sm"
+                  disabled={!hasMore || listLoading}
+                  onClick={() => setOffset(prev => prev + TRACE_PAGE_SIZE)}
+                >
+                  {zh ? '下一页' : 'Next'}
+                </button>
+              </div>
+            )}
+          </nav>
+
+          <div className="hw-detail">
+            {activeTrace && (
+              <>
+                <section className="hw-card">
+                  <div className="hw-card-head">
+                    <h2 className="hw-hero-title">{activeTrace.title || activeTrace.sessionId}</h2>
+                    <div className="hw-controls-group">
+                      {adapter.updateArchive && !editingCuration && (
+                        <button type="button" className="hw-btn sm" onClick={startEditCuration}>
+                          {zh ? '编辑整理' : 'Edit'}
+                        </button>
+                      )}
+                      {adapter.deleteArchive && !confirmDelete && (
+                        <button type="button" className="hw-btn sm danger-subtle" onClick={() => setConfirmDelete(true)}>
+                          {zh ? '删除' : 'Delete'}
+                        </button>
+                      )}
+                      {confirmDelete && (
+                        <>
+                          <button type="button" className="hw-btn sm danger-subtle" disabled={saveBusy} onClick={() => void handleDeleteArchive()}>
+                            {zh ? '确认删除' : 'Confirm delete'}
+                          </button>
+                          <button type="button" className="hw-btn sm" disabled={saveBusy} onClick={() => setConfirmDelete(false)}>
+                            {zh ? '取消' : 'Cancel'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="hw-meta-row">
+                    <code className="hw-code-inline">{activeTrace.archiveId}</code>
+                    <span className="hw-pill neutral">{activeTrace.provider.toUpperCase()}</span>
+                    <span className={`hw-pill ${activeTrace.visibility === 'private' ? 'warn' : 'ok'}`}>
+                      {activeTrace.visibility === 'private' ? (zh ? '仅本人可见' : 'Private') : (zh ? '共享' : 'Shared')}
+                    </span>
+                    <span className="hw-pill accent">{scenarioLabelMap.get(activeTrace.scenario) || activeTrace.scenario}</span>
+                    <span>{activeTrace.sourceHost}</span>
+                    <span>· {fmtBytes(activeTrace.totalBytes)}</span>
+                    {detail?.fileRoles?.map(role => (
+                      adapter.archiveRawFileUrl ? (
+                        <a key={role} className="hw-chip-btn mono" href={adapter.archiveRawFileUrl(activeTrace.archiveId, role)} download>
+                          ↓ {role}
+                        </a>
+                      ) : (
+                        <span key={role} className="hw-code-inline">{role}</span>
+                      )
+                    ))}
+                  </div>
+
+                  {detail?.archive.workspace && (
+                    <div className="hw-meta-row">
+                      <span>{zh ? '工作目录' : 'Workspace'}:</span>
+                      <code className="hw-code-inline">{detail.archive.workspace}</code>
+                    </div>
+                  )}
+
+                  {saveError && <p role="alert" className="hw-alert">{saveError}</p>}
+
+                  {editingCuration ? (
+                    <form className="hw-edit-panel" onSubmit={(e) => void submitCuration(e)}>
+                      <label className="hw-field">
+                        {zh ? '标题' : 'Title'}
+                        <input className="hw-input" value={editTitle} onChange={e => setEditTitle(e.target.value)} />
+                      </label>
+                      <div className="hw-edit-row">
+                        <label className="hw-field">
+                          {zh ? '所属场景' : 'Scenario'}
+                          <select className="hw-input" value={editScenario} onChange={e => setEditScenario(e.target.value)}>
+                            {scenarios.length > 0 ? scenarios.map(s => (
+                              <option key={s.id} value={s.id}>{s.label} ({s.id})</option>
+                            )) : <option value={editScenario}>{editScenario}</option>}
+                            {scenarios.length > 0 && !scenarios.some(s => s.id === editScenario) && (
+                              <option value={editScenario}>{editScenario}</option>
+                            )}
+                          </select>
+                        </label>
+                        <label className="hw-field">
+                          {zh ? '可见性' : 'Visibility'}
+                          <select
+                            className="hw-input"
+                            value={editVisibility}
+                            onChange={e => setEditVisibility(e.target.value === 'shared' ? 'shared' : 'private')}
+                          >
+                            <option value="private">{zh ? '仅本人可见 (private)' : 'Private'}</option>
+                            <option value="shared">{zh ? '团队共享 (shared)' : 'Shared'}</option>
+                          </select>
+                        </label>
+                      </div>
+                      <label className="hw-field">
+                        {zh ? '标签（逗号分隔）' : 'Tags (comma-separated)'}
+                        <input
+                          className="hw-input"
+                          value={editTags}
+                          onChange={e => setEditTags(e.target.value)}
+                          placeholder="code-quality, human-steer, verify-gap"
+                        />
+                      </label>
+                      <label className="hw-field">
+                        {zh ? '复盘备注' : 'Curator note'}
+                        <textarea
+                          className="hw-textarea"
+                          style={{ minHeight: 84 }}
+                          value={editNote}
+                          onChange={e => setEditNote(e.target.value)}
+                          placeholder={zh ? '记录这条会话的关键现象或纠偏原因…' : 'Key friction observation…'}
+                        />
+                      </label>
+                      <div className="hw-controls-group">
+                        <button type="submit" className="hw-btn primary sm" disabled={saveBusy}>
+                          {zh ? '保存更改' : 'Save'}
+                        </button>
+                        <button type="button" className="hw-btn sm" disabled={saveBusy} onClick={() => setEditingCuration(false)}>
+                          {zh ? '取消' : 'Cancel'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      {activeTrace.note && (
+                        <div className="hw-callout">
+                          <span className="hw-callout-label">{zh ? '复盘备注' : 'Curator note'}</span>
+                          <p>{activeTrace.note}</p>
+                        </div>
+                      )}
+                      {activeTrace.tags.length > 0 && (
+                        <div className="hw-meta-row">
+                          {activeTrace.tags.map(t => (
+                            <button
+                              key={t}
+                              type="button"
+                              className={`hw-chip-btn ${activeTag === t ? 'is-active' : ''}`}
+                              onClick={() => { setActiveTag(prev => prev === t ? '' : t); setOffset(0) }}
+                            >
+                              #{t}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {relatedProposals.length > 0 && onOpenProposal && (
+                    <div className="hw-meta-row">
+                      <span>{zh ? '已关联提案' : 'Linked proposals'}:</span>
+                      {relatedProposals.map(p => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="hw-chip-btn"
+                          onClick={() => onOpenProposal(p.id)}
+                        >
+                          {p.title} →
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="hw-card">
+                  <div className="hw-card-head">
+                    <h3 className="hw-card-title">{zh ? '原始轨迹对话预览' : 'Raw trace preview'}</h3>
+                    <div className="hw-seg" role="group" aria-label={zh ? '对话显示模式' : 'Turn filter'}>
+                      <button
+                        type="button"
+                        aria-pressed={!userOnlyTurns}
+                        className={`hw-seg-btn ${!userOnlyTurns ? 'is-active' : ''}`}
+                        onClick={() => setUserOnlyTurns(false)}
+                      >
+                        {zh ? '完整对话' : 'All turns'}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={userOnlyTurns}
+                        className={`hw-seg-btn ${userOnlyTurns ? 'is-active' : ''}`}
+                        onClick={() => setUserOnlyTurns(true)}
+                      >
+                        {zh ? '只看用户输入' : 'User prompts only'}
+                      </button>
+                    </div>
+                  </div>
+                  {detailLoading && <p role="status" className="hw-meta-row">{zh ? '正在加载轨迹预览…' : 'Loading trace preview…'}</p>}
+                  {detailError && <p role="alert" className="hw-alert">{detailError}</p>}
+                  {!detailLoading && detail && <TraceTurnsPreview detail={detail} zh={zh} maxTurns={20} userOnly={userOnlyTurns} />}
+                </section>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

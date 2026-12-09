@@ -178,7 +178,10 @@ export function createSessionArchiveRouter(options: SessionArchiveRouterOptions)
     try {
       res.setHeader('Cache-Control', 'no-store');
       const sinceRaw = typeof req.query.sinceMs === 'string' ? Number(req.query.sinceMs) : undefined;
+      const offsetRaw = typeof req.query.offset === 'string' ? Number(req.query.offset) : undefined;
       const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+      const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : undefined;
+      const sort = sortRaw === 'updated' || sortRaw === 'created' || sortRaw === 'size' ? sortRaw : undefined;
       const visRaw = typeof req.query.visibility === 'string' ? req.query.visibility : undefined;
       const visibility = visRaw === 'private' || visRaw === 'shared' || visRaw === 'all' ? visRaw : undefined;
       const reply = await options.store.listArchives({
@@ -192,8 +195,11 @@ export function createSessionArchiveRouter(options: SessionArchiveRouterOptions)
         tags: queryTags(req.query),
         hasNote: req.query.hasNote === '1' || req.query.hasNote === 'true',
         curated: req.query.curated === '1' || req.query.curated === 'true',
+        uncurated: req.query.uncurated === '1' || req.query.uncurated === 'true',
         sinceMs: Number.isFinite(sinceRaw) ? sinceRaw : undefined,
         q: typeof req.query.q === 'string' ? req.query.q : undefined,
+        sort,
+        offset: Number.isFinite(offsetRaw) ? offsetRaw : undefined,
         limit: Number.isFinite(limitRaw) ? limitRaw : undefined,
       });
       res.json(reply);
