@@ -223,7 +223,7 @@ test('mobile navigation is a modal keyboard loop and desktop navigation remains 
   expect(shareTicketPosts).toBe(2)
 })
 
-test('mobile share owns focus and Escape without closing the underlying view', async ({ page }) => {
+test('mobile share owns focus and Escape without closing the underlying view', async ({ page, workspaceRoot }) => {
   await page.route('**/api/share/qr-ticket', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -251,6 +251,20 @@ test('mobile share owns focus and Escape without closing the underlying view', a
 
   const optionsTrigger = page.getByTestId('code-mobile-more')
   await optionsTrigger.click()
+  const optionsMenu = page.getByTestId('code-options-menu')
+  await expect(optionsMenu).toBeVisible()
+  const workspace = path.join(workspaceRoot, 'menu-inventory-refresh')
+  fs.mkdirSync(workspace)
+  const started = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'bash', workspace, name: 'Background inventory change' },
+  })
+  expect(started.ok(), await started.text()).toBeTruthy()
+  const { agentId } = await started.json() as { agentId: string }
+  const markedUnread = await page.request.patch(`/farming/api/agents/${agentId}`, { data: { unread: true } })
+  expect(markedUnread.ok(), await markedUnread.text()).toBeTruthy()
+  const project = page.getByTestId('code-project-group').filter({ hasText: 'menu-inventory-refresh' })
+  await expect(project).toHaveAttribute('data-project-unread-count', '1')
+  await expect(optionsMenu).toBeVisible({ timeout: 2_000 })
   const ticketResponse = page.waitForResponse(response => (
     response.request().method() === 'POST'
     && response.url().includes('/api/share/qr-ticket')

@@ -5785,11 +5785,14 @@ export function CodeWorkspace({
       clearSearch()
     }
 
-    if (activeView === 'projects') return
+    if (activeView !== 'projects') closeActiveComposerMenus()
+  }, [activeView, clearSearch, closeActiveComposerMenus, searchOpen])
 
-    closeContextMenu()
-    closeActiveComposerMenus()
-  }, [activeView, clearSearch, closeActiveComposerMenus, closeContextMenu, searchOpen])
+  useEffect(() => {
+    // Close on navigation. Background updates to the Composer's Agent list
+    // must not dismiss an open workspace menu on the same view.
+    if (activeView !== 'projects') closeContextMenu()
+  }, [activeView, closeContextMenu])
 
   useEffect(() => {
     if (!dialogOpen) return
