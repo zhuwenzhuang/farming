@@ -1537,7 +1537,7 @@ export function KanbanHarnessEvals({
       <section className="hw-card" aria-label={zh ? '已注册沙箱用例' : 'Registered sandbox eval cases'}>
         <div className="hw-card-head">
           <h3 className="hw-card-title">{zh ? `沙箱评测用例库 (${overview.evalCases.length})` : `Sandbox eval cases (${overview.evalCases.length})`}</h3>
-          <span className="hw-meta-row">{zh ? '零泄漏单提交快照 + 密封检查' : 'Zero-leak single-commit snapshots + sealed checks'}</span>
+          <span className="hw-meta-row">{zh ? '工作区快照与密封检查' : 'Workspace snapshots and sealed checks'}</span>
         </div>
         {overview.evalCases.length === 0 ? (
           <p className="hw-meta-row">{zh ? '尚无评测用例。运行 farming harness eval case add 注册用例。' : 'No eval cases yet. Run farming harness eval case add to register one.'}</p>
