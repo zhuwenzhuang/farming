@@ -4,9 +4,9 @@ import type { HarnessOverviewResponse } from '../../../shared/harness-loop'
 import { KanbanWriteError, type KanbanDataAdapter } from '@/lib/kanban/adapter'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import { KanbanDialog } from './KanbanDialog'
-import { KanbanHarnessDistillation, KanbanHarnessEvals } from './KanbanHarnessEvolution'
+import { HarnessTracesView, KanbanHarnessDistillation, KanbanHarnessEvals } from './KanbanHarnessEvolution'
 
-type GuideModalTab = 'guides' | 'distillation' | 'evals'
+type GuideModalTab = 'guides' | 'traces' | 'distillation' | 'evals'
 
 export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapter; close: () => void; zh: boolean }) {
   const [tab, setTab] = useState<GuideModalTab>('guides')
@@ -14,6 +14,8 @@ export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapte
   const [overview, setOverview] = useState<HarnessOverviewResponse>()
   const [overviewError, setOverviewError] = useState('')
   const [focusedEvalRunId, setFocusedEvalRunId] = useState('')
+  const [focusedTraceId, setFocusedTraceId] = useState('')
+  const [focusedProposalId, setFocusedProposalId] = useState('')
   const [slug, select] = useState('')
   const [editing, edit] = useState(false)
   const [error, setError] = useState('')
@@ -81,6 +83,10 @@ export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapte
         disabled={editing || busy} onClick={() => setTab('guides')}>
         {zh ? '规范章节' : 'Guides'}{guides ? ` (${guides.length})` : ''}
       </button>
+      <button type="button" role="tab" aria-selected={tab === 'traces'} className={tab === 'traces' ? 'kb-btn sm is-active' : 'kb-btn sm'}
+        disabled={editing || busy} onClick={() => setTab('traces')}>
+        {zh ? '会话轨迹' : 'Traces'}{overview ? ` (${overview.archiveStats.total})` : ''}
+      </button>
       <button type="button" role="tab" aria-selected={tab === 'distillation'} className={tab === 'distillation' ? 'kb-btn sm is-active' : 'kb-btn sm'}
         disabled={editing || busy} onClick={() => setTab('distillation')}>
         {zh ? '提炼与反馈' : 'Distillation'}{overview ? ` (${overview.proposals.length})` : ''}
@@ -140,10 +146,23 @@ export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapte
       </div>
     </div>}
     </>}
+    {tab === 'traces' && (
+      <HarnessTracesView
+        overview={overview}
+        adapter={adapter}
+        zh={zh}
+        scenario="all"
+        initialTraceId={focusedTraceId}
+        onMutated={() => refresh(v => v + 1)}
+        onOpenProposal={(pid) => { setFocusedProposalId(pid); setTab('distillation') }}
+      />
+    )}
     {tab === 'distillation' && (
       overview
         ? <KanbanHarnessDistillation overview={overview} adapter={adapter} zh={zh} busy={busy}
+          initialProposalId={focusedProposalId}
           onMutated={() => refresh(v => v + 1)}
+          onOpenTrace={(tid) => { setFocusedTraceId(tid); setTab('traces') }}
           onOpenEvalRun={(runId) => { setFocusedEvalRunId(runId); setTab('evals') }} />
         : overviewError
           ? <p role="alert">{overviewError}</p>
@@ -151,7 +170,8 @@ export function KanbanGuides({ adapter, close, zh }: { adapter: KanbanDataAdapte
     )}
     {tab === 'evals' && (
       overview
-        ? <KanbanHarnessEvals overview={overview} zh={zh} initialRunId={focusedEvalRunId} />
+        ? <KanbanHarnessEvals overview={overview} zh={zh} initialRunId={focusedEvalRunId}
+          onOpenProposal={(pid) => { setFocusedProposalId(pid); setTab('distillation') }} />
         : overviewError
           ? <p role="alert">{overviewError}</p>
           : <p role="status">{zh ? '正在读取沙箱验证记录…' : 'Loading sandbox evaluations…'}</p>
