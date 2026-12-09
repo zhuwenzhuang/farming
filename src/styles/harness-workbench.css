@@ -764,6 +764,14 @@
 .hw-turn-md {
   font-size: 13px;
   line-height: 1.6;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.hw-turn-md pre {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .hw-turn-md > :first-child { margin-top: 0; }
@@ -783,6 +791,7 @@
 .hw-turns {
   display: grid;
   gap: 10px;
+  min-width: 0;
 }
 
 .hw-turn {
@@ -792,6 +801,9 @@
   background: var(--kb-surface-muted);
   display: grid;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .hw-turn.is-user {
