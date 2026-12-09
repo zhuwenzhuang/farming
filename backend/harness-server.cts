@@ -71,6 +71,9 @@ export function verifySignedIdentityHeader(
   body: Buffer = Buffer.alloc(0),
   nowSeconds: number = Date.now() / 1000,
 ): VerifiedProxyIdentity {
+  if (key.length === 0) {
+    throw new Error('Harness identity signing key is empty');
+  }
   if (!headerValue || headerValue.length > 4096) {
     throw new Error('Missing identity header');
   }

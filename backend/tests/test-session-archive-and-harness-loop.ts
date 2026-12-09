@@ -551,7 +551,8 @@ test('strict owner/visibility private isolation and scenario scoping prevent cro
 });
 
 test('standalone harness-server verifies HMAC signed identity, supports multi-scenario guides, dotted usernames, and agy transcript preview', async () => {
-  const { startStandaloneHarnessServer } = await import('../harness-server.cjs');
+  const { startStandaloneHarnessServer, verifySignedIdentityHeader } = await import('../harness-server.cjs');
+  assert.throws(() => verifySignedIdentityHeader(Buffer.alloc(0), '', 'GET', '/api/harness/scenarios'), /signing key is empty/);
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'farming-standalone-harness-test-'));
   const configDir = path.join(tmpRoot, 'state');
   const devGuides = path.join(tmpRoot, 'dev-guides');
