@@ -298,6 +298,7 @@ export function AcpModelControl({
             currentReasoning={reasoning?.currentValue || ''}
             fastAvailable={Boolean(fastMode)}
             fast={fastMode?.currentValue === true}
+            language={copy.modelAndReasoning === '模型与推理' ? 'zh' : 'en'}
             serviceTiers={tier ? {
               label: copy.speed, value: tier.currentValue,
               options: selectOptions(tier).map(option => ({ value: option.value, label: copy.serviceTierLabel(option.value, option.name) })),

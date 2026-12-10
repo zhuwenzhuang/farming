@@ -1448,3 +1448,142 @@ for (const runtime of ['chat', 'terminal'] as const) {
     }
   })
 }
+
+test('Gemini element catalog shows the quantum excited-state scope without unsupported Ultra or Fast controls', async ({ page, workspaceRoot }, testInfo) => {
+  const workspace = path.join(workspaceRoot, 'gemini-quantum-matrix')
+  fs.mkdirSync(workspace, { recursive: true })
+  const agentId = await createAcpAgent(page, workspace, 'agy')
+
+  const geminiModels = [
+    { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+    { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+    { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+    { value: 'orchestrator-1', name: 'Orchestrator' },
+    { value: 'orchestrator-2', name: 'Orchestrator' },
+    { value: 'orchestrator-3', name: 'Orchestrator' },
+    { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+    { value: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+  ]
+  const geminiReasoning = [
+    { value: 'low', name: 'Low' },
+    { value: 'medium', name: 'Medium' },
+    { value: 'high', name: 'High' },
+    { value: 'xhigh', name: 'XHigh' },
+  ]
+  let currentModel = 'gemini-4-neon'
+  let currentReasoning = 'high'
+
+  const snapshot = () => ({
+    provider: 'agy',
+    sessionId: 'gemini-quantum-session',
+    state: 'ready',
+    error: '',
+    stopReason: '',
+    availableCommands: [],
+    currentModeId: '',
+    modes: null,
+    configOptions: [
+      { id: 'model', name: 'Model', type: 'select', currentValue: currentModel, options: geminiModels },
+      { id: 'reasoning', name: 'Reasoning', type: 'select', currentValue: currentReasoning, options: geminiReasoning },
+    ],
+    usage: null,
+  })
+
+  await page.route(/\/farming\/api\/agents\/[^/]+\/acp-session(?:\?includeEntries=0)?$/, async route => {
+    if (route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON() as {
+        configId?: string
+        value?: string
+        configOptions?: Array<{ configId?: string; value?: string }>
+      }
+      const changes = Array.isArray(body.configOptions)
+        ? body.configOptions
+        : body.configId ? [{ configId: body.configId, value: body.value }] : []
+      for (const change of changes) {
+        if (change.configId === 'model' && typeof change.value === 'string') currentModel = change.value
+        if (change.configId === 'reasoning' && typeof change.value === 'string') currentReasoning = change.value
+      }
+      await route.fulfill({ json: { sessionId: 'gemini-quantum-session', configOptions: snapshot().configOptions } })
+      return
+    }
+    await route.fulfill({ json: { session: snapshot() } })
+  })
+
+  await page.request.post('/farming/api/settings', { data: { appearance: 'paper', language: 'zh' } })
+  await openFarming(page)
+  await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+
+  const picker = page.getByTestId('code-acp-model-picker')
+  await expect(picker).toBeEnabled()
+  await picker.click()
+
+  const menu = page.getByTestId('code-acp-model-menu')
+  const matrix = page.getByTestId('code-model-matrix-picker')
+  const scope = page.getByTestId('code-model-matrix-scope')
+  await expect(menu).toBeVisible()
+  await expect(matrix).toHaveAttribute('data-quantum', 'on')
+  await expect(matrix).toHaveAttribute('data-boosts', 'hidden')
+  await expect(matrix).toHaveAttribute('data-neon-glow', 'on')
+  await expect(scope).toBeVisible()
+  await expect(scope).toHaveAttribute('data-quantum-kind', 'neon')
+  await expect(scope).toHaveAttribute('data-quantum-mode', 'ne-2')
+  await expect(scope).toHaveAttribute('data-quantum-preview', 'false')
+
+  // Unsupported Ultra and Fast controls are omitted for Gemini element catalogs
+  await expect(matrix.locator('.code-model-matrix-rocker')).toHaveCount(0)
+  await expect(matrix.locator('.code-model-matrix-fast')).toHaveCount(0)
+
+  // Hovering previews Carbon valence state in the quantum scope without mutating selection
+  const carbonHigh = matrix.getByRole('radio', { name: 'Gemini 4 Carbon, 高', exact: true })
+  await carbonHigh.hover()
+  await expect(scope).toHaveAttribute('data-quantum-kind', 'carbon')
+  await expect(scope).toHaveAttribute('data-quantum-mode', 'c-2')
+  await expect(scope).toHaveAttribute('data-quantum-preview', 'true')
+  await expect(scope).toContainText('2s¹ 2p³')
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
+
+  // Clicking commits in one gesture and updates active state
+  await carbonHigh.click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-carbon:high')
+  await expect(scope).toHaveAttribute('data-quantum-preview', 'false')
+  await expect(matrix).toHaveAttribute('data-neon-glow', 'off')
+
+  // Return to Neon high and verify layout & visual capture across Light, Dark, and Paper at desktop and compact widths
+  await matrix.getByRole('radio', { name: 'Gemini 4 Neon, 高', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
+  await expect(matrix).toHaveAttribute('data-neon-glow', 'on')
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const appearance of ['light', 'dark', 'paper']) {
+      await page.evaluate(value => {
+        document.documentElement.dataset.appearance = value
+        document.body.dataset.appearance = value
+      }, appearance)
+      await page.mouse.move(10, 10)
+      await expect(menu).toBeVisible()
+      const menuBox = await menu.boundingBox()
+      const scopeBox = await scope.boundingBox()
+      const surfaceBox = await matrix.locator('.code-model-matrix-surface').boundingBox()
+      expect(menuBox!.x).toBeGreaterThanOrEqual(0)
+      expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(width)
+      expect(scopeBox!.width).toBeGreaterThan(80)
+      expect(surfaceBox!.width).toBeGreaterThan(100)
+      if (width === 1440) {
+        expect(scopeBox!.x + scopeBox!.width).toBeLessThanOrEqual(surfaceBox!.x)
+      } else {
+        expect(scopeBox!.y + scopeBox!.height).toBeLessThanOrEqual(surfaceBox!.y)
+      }
+      const capturePath = testInfo.outputPath(`gemini-quantum-${width}-${appearance}.png`)
+      await menu.screenshot({ path: capturePath, animations: 'disabled' })
+      await testInfo.attach(`gemini-quantum-${width}-${appearance}`, { path: capturePath, contentType: 'image/png' })
+    }
+  }
+
+  // Advanced toggle still collapses to 280px and returns cleanly
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByTestId('code-model-matrix-advanced-toggle').click()
+  await expect.poll(async () => Math.round((await menu.boundingBox())?.width ?? 0)).toBe(280)
+  await page.getByTestId('code-model-matrix-advanced-toggle').click()
+  await expect.poll(async () => Math.round((await menu.boundingBox())?.width ?? 0)).toBe(452)
+})

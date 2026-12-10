@@ -1070,6 +1070,7 @@ export function CodeComposer({
                     currentReasoning={agentReasoningEffort}
                     fastAvailable={showServiceTierPicker && currentServiceTierOptions.some(option => option.value === 'priority')}
                     fast={agentServiceTier === 'priority'}
+                    language={copy.modelAndReasoning === '模型与推理' ? 'zh' : 'en'}
                     serviceTiers={hasMultipleBoostTiers ? {
                       label: copy.speed, value: agentServiceTier,
                       options: currentServiceTierOptions.map(option => ({ value: option.value, label: copy.serviceTierLabel(option.value, option.label) })),
