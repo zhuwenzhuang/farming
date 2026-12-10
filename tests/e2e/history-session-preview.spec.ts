@@ -186,27 +186,31 @@ test('transferred session tags and note persist, filter History, and render in o
       const capture = await page.screenshot({ path: testInfo.outputPath(`history-session-tags-note-${appearance}.png`), animations: 'disabled' })
       expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1280, 800])
     }
-    const share = await page.request.post('/farming/api/share/qr-ticket', { data: { target: { kind: 'session', provider: 'codex', sessionId, providerHomeId: homeId } } })
-    const ownerTranscriptResponse = await page.request.get(`/farming/api/agent-sessions/codex/${sessionId}/transcript?providerHomeId=${homeId}`)
+    const transcriptPath = `/farming/api/agent-sessions/codex/${sessionId}/transcript?providerHomeId=${homeId}`
+    const ownerTranscriptResponse = await page.request.get(transcriptPath)
     expect(ownerTranscriptResponse.ok()).toBeTruthy()
     const ownerTranscript = await ownerTranscriptResponse.json() as { providerHomeId: string; tags: string[]; note: string }
     expect(ownerTranscript.providerHomeId).toBe(homeId)
     expect(ownerTranscript.tags).toEqual(['review-case', '中文/案例'])
     expect(ownerTranscript.note).toBe(note)
-    expect(share.ok(), await share.text()).toBeTruthy()
-    const { readOnlyUrl } = await share.json() as { readOnlyUrl: string }
     if (process.env.FARMING_PLAYWRIGHT_AUTH === '1') {
+      const share = await page.request.post('/farming/api/share/qr-ticket', {
+        data: { target: { kind: 'session', provider: 'codex', sessionId, providerHomeId: homeId } },
+      })
+      expect(share.ok(), await share.text()).toBeTruthy()
+      const { readOnlyUrl } = await share.json() as { readOnlyUrl: string }
       const recipient = await browser.newContext({ viewport: { width: 1280, height: 800 } })
       try {
         const guest = await recipient.newPage()
-        const transcriptResponse = guest.waitForResponse(response => response.url().includes(`/agent-sessions/codex/${sessionId}/transcript`) && response.request().method() === 'GET')
         await guest.goto(readOnlyUrl)
-        const sharedTranscript = await (await transcriptResponse).json() as { providerHomeId: string; tags: string[]; note: string }
+        const sharedPreview = guest.getByTestId('code-history-session-preview')
+        await expect(sharedPreview).toContainText(note)
+        const transcriptResponse = await guest.request.get(transcriptPath)
+        expect(transcriptResponse.ok(), await transcriptResponse.text()).toBeTruthy()
+        const sharedTranscript = await transcriptResponse.json() as { providerHomeId: string; tags: string[]; note: string }
         expect(sharedTranscript.providerHomeId).toBe(homeId)
         expect(sharedTranscript.tags).toEqual(['review-case', '中文/案例'])
         expect(sharedTranscript.note).toBe(note)
-        const sharedPreview = guest.getByTestId('code-history-session-preview')
-        await expect(sharedPreview).toContainText(note)
         await expect(sharedPreview.getByTestId('code-session-tags')).toContainText('review-case')
         await expect(sharedPreview.getByTestId('code-session-add-tag')).toHaveCount(0)
         await expect(sharedPreview.getByTestId('code-session-note-edit')).toHaveCount(0)

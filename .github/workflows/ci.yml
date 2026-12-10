@@ -266,6 +266,11 @@ jobs:
         env:
           FARMING_PLAYWRIGHT_SKIP_BUILD: '1'
 
+      - name: Run authenticated History share journey
+        run: npm run release:fast-screen:session-curation
+        env:
+          FARMING_PLAYWRIGHT_SKIP_BUILD: '1'
+
       - name: Upload critical behavior failure evidence
         if: failure()
         uses: actions/upload-artifact@v4
