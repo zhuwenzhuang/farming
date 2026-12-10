@@ -143,6 +143,8 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(design).toHaveAttribute('aria-expanded', 'false')
   await expect(design).toBeFocused()
   await expect(building.locator('.kb-refine-tray')).toHaveCount(0)
+  await building.locator('.kb-node-line').first().click()
+  await expect(page).toHaveURL(/\/kanban$/)
   const board = page.getByRole('region', { name: 'Agent Kanban board' })
   for (const [width, columns] of [[1512, 4], [1090, 2], [620, 1]]) {
     await page.setViewportSize({ width, height: initialViewport.height })
@@ -506,7 +508,7 @@ test('native Kanban reconciles concurrent Agents without losing human drafts or 
     await page.getByRole('searchbox', { name: 'Search cards' }).fill(id)
     const card = page.getByRole('link', { name: id + ' · Concurrent Agent investigation', exact: true })
     await expect(card.locator('.kb-bee-head')).toHaveCount(2)
-    await card.click()
+    await card.locator('.kb-card-title').click()
     await page.getByRole('button', { name: 'Edit card', exact: true }).click()
     const edit = page.getByRole('dialog', { name: 'Edit card', exact: true })
     await edit.getByLabel('Title', { exact: true }).fill('Human draft retained after concurrent review')

@@ -31,7 +31,11 @@ function CardButton({ card, column, open, zh, openAgent, hit, focused }: { hit?:
     if (!cardLink) return
     event.preventDefault()
     const control = event.target.closest('button')
-    if (!control) { open(card.id); return }
+    if (!control) {
+      // The stage track and Agent chips are not card links; missing a small dot must not open the card.
+      if (!event.target.closest('.kb-node-track, [data-agent-id]')) open(card.id)
+      return
+    }
     const key = control.dataset.peekStage
     const defaultStage = card.stage_budget?.active_substage_stage
     if (key) {

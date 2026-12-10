@@ -93,6 +93,8 @@
 .kb-bee-chip{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 8px 4px 5px;border-radius:7px;background:var(--kb-surface-muted);border:1px solid var(--kb-border);color:var(--kb-text-secondary)}
 .kb-bee-chip.is-working{background:var(--kb-surface);border-color:var(--kb-border-strong)}
 .kb-bee-chip.is-resting{background:var(--kb-surface-muted);border-style:dashed}
+.kb-bee-chip.is-linked{cursor:pointer;transition:border-color .12s ease}
+.kb-bee-chip.is-linked:hover{border-color:var(--kb-accent)}
 .kb-bee-avatar{position:relative;flex:0 0 34px;width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:var(--bee-bg, rgba(148, 163, 184, .14));border:1px solid var(--bee-bd, rgba(148, 163, 184, .28));overflow:visible}
 .kb-bee-provider-badge{position:absolute;right:-4px;bottom:-3px;width:16px;height:16px;border-radius:5px;background:var(--kb-surface);border:1px solid var(--kb-border-strong);box-shadow:0 1px 2px #0f172a24;display:inline-flex;align-items:center;justify-content:center;color:var(--kb-text);z-index:2}
 .kb-bee-title-group{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden}
@@ -182,7 +184,7 @@
 @media (prefers-reduced-motion: reduce) { .kb-bee-dot { animation: none !important; } }
 
 .kb-mini-stages{display:flex;align-items:center;gap:9px;margin-top:7px}
-.kb-node-track{flex:1;min-width:86px;display:flex;align-items:center}
+.kb-node-track{flex:1;min-width:86px;display:flex;align-items:center;cursor:default}
 .kb-node-dot{width:7px;height:7px;border-radius:999px;box-sizing:border-box;background:var(--kb-surface);border:1.5px solid var(--kb-stage-track);flex-shrink:0}
 .kb-node-dot.is-done{width:8px;height:8px;background:var(--kb-ok-fg);border-color:var(--kb-ok-fg)}
 .kb-node-dot.is-current{width:10px;height:10px;background:var(--kb-surface);border:2.5px solid var(--kb-accent);box-shadow:0 0 0 2px var(--kb-accent-soft)}
@@ -271,6 +273,8 @@
 .kb-subtray-close:hover { color: var(--kb-text); }
 .kb-node-dot[data-peek-stage] { cursor: pointer; transition: transform 0.12s ease; }
 .kb-node-dot[data-peek-stage]:hover { transform: scale(1.35); }
+button.kb-node-dot { position: relative; padding: 0; }
+button.kb-node-dot::before { content: ''; position: absolute; inset: -6px; border-radius: 999px; }
 .kb-node-dot.is-peeking { box-shadow: 0 0 0 2px var(--kb-surface), 0 0 0 3.5px var(--kb-rev-fg); }
 .kb-node-dot.is-just-done {
   box-shadow: 0 0 0 0 rgba(22, 163, 74, .65);

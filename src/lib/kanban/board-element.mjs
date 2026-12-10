@@ -1,7 +1,7 @@
 import { replayReturnControls, replayShortcut } from './replay-transport.mjs';
 import { replayPeople, renderMilestoneRibbonHtml } from './replay-stations.mjs';
 import { createBoardControls } from './board-controls.mjs';
-import { directoryContents, copyCoordinate } from './agent-directory.mjs';
+import { agentRecordView, directoryContents, copyCoordinate } from './agent-directory.mjs';
 import { buildClientTimeline, filterTimeline, renderActivityTabs, timelineParts } from './timeline.mjs';
 import { fmtReplayClock, REPLAY_SPEEDS, REPLAY_TIME_MODES, REPLAY_ZOOM_MODES } from './replay-element.mjs';
 import { createReplayView } from './replay-view.mjs';
@@ -113,6 +113,7 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
       const hasCardResourcePill = activeAgents.slice(0, 2).some(a => a.resources?.length);
       const beesHtml = renderCardBees(activeAgents, {
         id: it.id, formatName: replayWorkflow?.formatAgentName || agentShortName, formatModel, cleanFocus,
+        agentLinks: !this.replay?.active,
         renderResources: resources => renderBeeResourceBadges(resources, {useButton: true, fresh: isResourceHit}),
       });
 
@@ -339,9 +340,12 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
         loading: Boolean(this.agentsLoading),
         formatModel,
         renderBeeResourceBadges,
+        context: this.selectedAgentContext || '',
+        recordScope: this.agentRecordScope || null,
       });
-      const records = this.selectedAgent && (this.selectedAgent.records || []).length
-        ? `<div class="kb-agent-records">${this.selectedAgent.records.map(record => this.renderRecord(record, { showItem: true })).join('')}</div>`
+      const shownRecords = this.selectedAgent ? agentRecordView(this.selectedAgent, this.selectedAgentContext || '', this.agentRecordScope || null).records : [];
+      const records = shownRecords.length
+        ? `<div class="kb-agent-records">${shownRecords.map(record => this.renderRecord(record, { showItem: true })).join('')}</div>`
         : '';
       return `<div class="kb-modal-backdrop" data-agents-bg><div class="kb-modal kb-agent-dialog" role="dialog" aria-modal="true" aria-label="Agent 目录与贡献">
         <div class="kb-modal-head">${heading}</div>${toolbar}<div class="kb-agent-scroll">${body}${records}</div></div></div>`;
@@ -588,8 +592,10 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
         }
       };
 
-      const openAgentProfile = async (agentId) => {
+      const openAgentProfile = async (agentId, context = '') => {
         if (!agentId) return;
+        this.selectedAgentContext = context;
+        this.agentRecordScope = null;
         this.agentsLoading = true;
         try {
           this.selectedAgent = await kbApi('/agents/' + encodeURIComponent(agentId));
@@ -611,8 +617,15 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
           loadAgents({ filter: mode, query: '' });
         };
       });
+      qa('[data-agent-record-scope]').forEach(b => {
+        b.onclick = () => {
+          this.agentRecordScope = b.dataset.agentRecordScope === 'item' ? 'item' : 'all';
+          this.render();
+        };
+      });
       qa('[data-back-agents]').forEach(b => {
         b.onclick = () => {
+          this.selectedAgentContext = '';
           if (Array.isArray(this.agents) && this.agents.length) {
             this.selectedAgent = null;
             this.render();
@@ -659,17 +672,21 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
         const target = b.dataset.navHref;
         if (target) globalThis.location.href = target;
       }; });
+      // Agents clicked on a card or on the open detail page show their activity scoped to that card.
+      const agentContext = b => b.closest('[data-open-item]')?.getAttribute('data-open-item')
+        || (b.closest('.kb-agent-dialog') ? '' : this.activeItemId || '');
       qa('[data-agent-id]').forEach(b => {
         b.onclick = e => {
           const inner = e.target instanceof Element ? e.target.closest('a, button') : null;
-          if (inner && inner !== b) return;
-          openAgentProfile(b.dataset.agentId);
+          if (inner && inner !== b && b.contains(inner)) return;
+          e.preventDefault();
+          openAgentProfile(b.dataset.agentId, agentContext(b));
         };
         if (b.tagName !== 'BUTTON') {
           b.onkeydown = e => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              openAgentProfile(b.dataset.agentId);
+              openAgentProfile(b.dataset.agentId, agentContext(b));
             }
           };
         }
@@ -891,6 +908,9 @@ export function createKanbanBoardElement({ kbApi, renderMarkdown, replayWorkflow
         el.onclick = e => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
           e.preventDefault();
+          // Agent chips and the stage track inside a card have their own meaning; never fall through to opening the card.
+          const inert = e.target instanceof Element ? e.target.closest('[data-agent-id], .kb-node-track') : null;
+          if (inert && inert !== el && el.contains(inert)) return;
           const id = el.getAttribute('data-open-item') || el.getAttribute('data-jump-item');
           if (!id) return;
           if (this.replay?.active) {

@@ -112,7 +112,11 @@ tabs in a stable order. Published documents display their revision.
 
 The stage rail and bee artwork, six palettes, working/resting motion and
 provider badges are shared across hosts. An embedded host consumes Farming's
-renderer and presentation styles. Each workflow moves its readers and writer
+renderer and presentation styles. On a board card, only stage dots and the
+card body are targets: the track between dots is inert, and an Agent chip opens
+that Agent instead of the card. Without a host session view, the Agent profile
+opens scoped to the card it came from, with its state and heartbeat on that
+card and its records filtered to the card or shown in full. Each workflow moves its readers and writer
 to Farming together after checking gate decisions, record counts, history
 and permissions. The migration does not synchronize two writable boards.
 

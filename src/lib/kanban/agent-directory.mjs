@@ -72,6 +72,33 @@ function renderAgentRow(v, { zh, formatModel, renderBeeResourceBadges }) {
   </div>`;
 }
 
+// A profile opened from a card is scoped to that card only when the Agent has actually worked on it.
+export function agentRecordView(agent, context = '', scope = null) {
+  const records = Array.isArray(agent?.records) ? agent.records : [];
+  const involved = Boolean(context) && (
+    (agent?.active_issues || []).some(x => x.issue_id === context)
+    || (agent?.issue_ids || []).includes(context)
+    || records.some(r => (r.item_id || r.issue_id) === context));
+  const ctx = involved ? context : '';
+  const itemRecords = ctx ? records.filter(r => (r.item_id || r.issue_id) === ctx) : [];
+  const effScope = ctx && (scope === 'item' || (scope !== 'all' && itemRecords.length)) ? 'item' : 'all';
+  return { context: ctx, scope: effScope, records: effScope === 'item' ? itemRecords : records, itemCount: itemRecords.length, allCount: records.length };
+}
+
+function renderContextActivity(act, ctx, a, zh) {
+  if (!act) {
+    const last = fmtShortTime(a.last_contribution_at || a.last_activity_at);
+    return `<div class="kb-agent-context is-idle">
+      <div class="kb-agent-context-head">${issueLink(ctx)}<span>${zh ? '当前未在此卡上跟进' : 'Not currently working on this card'}</span>${last ? `<span class="kb-agent-row-time">${zh ? '最近活跃' : 'Last active'} ${esc(last)}</span>` : ''}</div>
+    </div>`;
+  }
+  const mode = act.mode === 'resting' ? 'resting' : 'working';
+  return `<div class="kb-agent-context">
+    <div class="kb-agent-context-head">${issueLink(ctx, true)}${renderBeeRoleBadge(act.role || 'author', zh)}${beeStatusBadge(mode, zh)}${act.updated_at ? `<span class="kb-agent-row-time">${zh ? '心跳' : 'Heartbeat'} ${esc(fmtShortTime(act.updated_at))}</span>` : ''}</div>
+    ${act.focus ? `<div class="kb-agent-context-focus">${esc(act.focus)}</div>` : ''}
+  </div>`;
+}
+
 export function directoryContents({
   agents,
   selected: a,
@@ -83,6 +110,8 @@ export function directoryContents({
   zh = true,
   formatModel = agentModelShort,
   renderBeeResourceBadges = () => '',
+  context = '',
+  recordScope = null,
 }) {
   if (a) {
     const mdl = formatModel(a);
@@ -96,6 +125,15 @@ export function directoryContents({
     const recCount = Number(a.record_count) || 0;
     const shownRecs = Array.isArray(a.records) ? a.records.length : 0;
     const lastTime = fmtShortTime(a.last_activity_at || a.last_contribution_at || a.created_at) || '—';
+    const view = agentRecordView(a, context, recordScope);
+    const ctx = view.context;
+    const ctxAct = ctx ? activeIssues.find(x => x.issue_id === ctx) : null;
+    const otherIssues = ctx ? activeIssues.filter(x => x.issue_id !== ctx) : activeIssues;
+    const showFocus = a.alive && a.focus && !(ctxAct && ctxAct.focus === a.focus);
+    const scopeTab = (key, label, count) => `<button type="button" role="tab" aria-selected="${view.scope === key}" class="kb-agent-tab${view.scope === key ? ' is-active' : ''}" data-agent-record-scope="${key}">${label} <span class="kb-agent-tab-count">${count}</span></button>`;
+    const recordsHead = ctx
+      ? `<div class="kb-agent-section-head"><span>${zh ? '最近贡献' : 'Recent records'}</span><div class="kb-agent-tabs" role="tablist" aria-label="${zh ? '贡献范围' : 'Record scope'}">${scopeTab('item', zh ? '本卡' : 'This card', view.itemCount)}${scopeTab('all', zh ? '全部' : 'All', view.allCount)}</div></div>${view.records.length ? '' : `<div class="kb-agent-empty-inline">${zh ? '本卡暂无贡献记录' : 'No records on this card yet'}</div>`}`
+      : shownRecs > 0 ? `<div class="kb-agent-section-head"><span>${zh ? '最近贡献' : 'Recent records'}</span><span class="kb-agent-section-count">${shownRecs}${recCount > shownRecs ? ` / ${recCount}` : ''}${zh ? ' 条' : ''}</span></div>` : `<div class="kb-agent-empty-inline">${zh ? '暂无贡献记录' : 'No contribution records yet'}</div>`;
 
     const heading = `<div class="kb-agent-head-main">
       <button type="button" class="kb-btn sm ghost" data-back-agents>${zh ? '← 返回列表' : '← Back'}</button>
@@ -122,14 +160,15 @@ export function directoryContents({
           </div>
         </div>
       </div>
-      ${a.alive && a.focus ? `<div class="kb-agent-focus-box"><strong>${zh ? '当前焦点' : 'Current focus'}</strong><span>${esc(a.focus)}</span></div>` : ''}
+      ${ctx ? renderContextActivity(ctxAct, ctx, a, zh) : ''}
+      ${showFocus ? `<div class="kb-agent-focus-box"><strong>${zh ? '当前焦点' : 'Current focus'}</strong><span>${esc(a.focus)}</span></div>` : ''}
       ${(a.provider_session_id || a.worktree) ? `<div class="kb-coord-row">
         ${a.provider_session_id ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(a.provider_session_id)}" title="${zh ? '点击复制原生 session_id' : 'Copy session ID'}">session_id: ${esc(a.provider_session_id)}</button>` : ''}
         ${a.worktree ? `<button type="button" class="kb-coord-chip" data-copy-text="${esc(a.worktree)}" title="${zh ? '点击复制 worktree 路径' : 'Copy worktree path'}">worktree: ${esc(a.worktree)}</button>` : ''}
       </div>` : ''}
-      ${activeIssues.length ? `<div class="kb-agent-profile-section">
-        <div class="kb-agent-profile-label">${zh ? '正在跟进' : 'Active issues'}</div>
-        <div class="kb-agent-active-issues">${activeIssues.map(act => `<div class="kb-agent-active-issue-item">
+      ${otherIssues.length ? `<div class="kb-agent-profile-section">
+        <div class="kb-agent-profile-label">${ctx ? (zh ? '同时跟进' : 'Also working on') : (zh ? '正在跟进' : 'Active issues')}</div>
+        <div class="kb-agent-active-issues">${otherIssues.map(act => `<div class="kb-agent-active-issue-item">
           ${issueLink(act.issue_id, true)}
           ${renderBeeRoleBadge(act.role || 'author', zh)}
           ${act.focus ? `<span class="kb-agent-active-issue-focus">${esc(act.focus)}</span>` : ''}
@@ -141,7 +180,7 @@ export function directoryContents({
         <div class="kb-agent-issue-list">${allIssueIds.map(id => issueLink(id, activeIds.has(id))).join('')}</div>
       </div>` : ''}
     </div>
-    ${shownRecs > 0 ? `<div class="kb-agent-section-head"><span>${zh ? '最近贡献' : 'Recent records'}</span><span class="kb-agent-section-count">${shownRecs}${recCount > shownRecs ? ` / ${recCount}` : ''}${zh ? ' 条' : ''}</span></div>` : `<div class="kb-agent-empty-inline">${zh ? '暂无贡献记录' : 'No contribution records yet'}</div>`}`;
+    ${recordsHead}`;
 
     return { heading, toolbar: '', body };
   }

@@ -100,7 +100,7 @@ export function renderCardBees(activeAgents, { id, zh = true, agentLinks = false
           a.worktree ? `worktree: ${a.worktree}` : '',
           a.updated_at ? `${zh ? '心跳' : 'Heartbeat'} ${fmtShortTime(a.updated_at)}` : '',
         ].filter(Boolean).join(' · ');
-        return `<div class="kb-bee-chip is-${md}" title="${esc(tip)}">
+        return `<div class="kb-bee-chip is-${md}${agentLinks ? ' is-linked' : ''}"${agentLinks ? ` data-agent-id="${esc(a.agent_id)}"` : ''} title="${esc(tip)}">
           ${beeBadgeAvatar(a.bee_color, md, a.provider)}
           <div class="kb-bee-body">
             <div class="kb-bee-head">
