@@ -1458,9 +1458,9 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
     { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
     { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
     { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
-    { value: 'orchestrator-1', name: 'Orchestrator' },
-    { value: 'orchestrator-2', name: 'Orchestrator' },
-    { value: 'orchestrator-3', name: 'Orchestrator' },
+    { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+    { value: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+    { value: 'gemini-pro-orchestrator-argon', name: 'Orchestrator (Argon)' },
     { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
     { value: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
   ]
@@ -1520,37 +1520,83 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
   const menu = page.getByTestId('code-acp-model-menu')
   const matrix = page.getByTestId('code-model-matrix-picker')
   const scope = page.getByTestId('code-model-matrix-scope')
+  const orchestrator = page.getByTestId('code-model-matrix-orchestrator')
   await expect(menu).toBeVisible()
   await expect(matrix).toHaveAttribute('data-quantum', 'on')
   await expect(matrix).toHaveAttribute('data-boosts', 'hidden')
+  await expect(matrix).toHaveAttribute('data-orchestrator', 'off')
   await expect(matrix).toHaveAttribute('data-neon-glow', 'on')
   await expect(scope).toBeVisible()
   await expect(scope).toHaveAttribute('data-quantum-kind', 'neon')
   await expect(scope).toHaveAttribute('data-quantum-mode', 'ne-2')
-  await expect(scope).toHaveAttribute('data-quantum-preview', 'false')
+  await expect(scope.locator('.code-model-matrix-scope-status')).toHaveText('高')
+  await expect(matrix.locator('.code-model-matrix-label-text')).toHaveText([
+    '4 Neon',
+    '4 Carbon',
+    '4 Hydrogen',
+    'Argon',
+    'Opus 5.5',
+    'Sonnet 5.5',
+  ])
 
   // Unsupported Ultra and Fast controls are omitted for Gemini element catalogs
   await expect(matrix.locator('.code-model-matrix-rocker')).toHaveCount(0)
   await expect(matrix.locator('.code-model-matrix-fast')).toHaveCount(0)
 
-  // Hovering previews Carbon valence state in the quantum scope without mutating selection
+  // Low/xhigh energy meter hits exact 0% and 100% bounds
+  await matrix.getByRole('radio', { name: 'Gemini 4 Neon, 低', exact: true }).hover()
+  await expect(scope.locator('.code-model-matrix-scope-meter-fill')).toHaveAttribute('style', /width:\s*0%/)
+  await matrix.getByRole('radio', { name: 'Gemini 4 Neon, 超高', exact: true }).hover()
+  await expect(scope.locator('.code-model-matrix-scope-meter-fill')).toHaveAttribute('style', /width:\s*100%/)
+
+  // Opus uses clean step labels instead of fake percentages
+  await matrix.getByRole('radio', { name: 'Claude Opus 5.5, 超高', exact: true }).hover()
+  await expect(scope.locator('.code-model-matrix-scope-energy')).toHaveText('4 / 4')
+  await expect(scope.locator('.code-model-matrix-scope-meter-fill')).toHaveAttribute('style', /width:\s*100%/)
+
+  // Hovering previews Carbon valence state without mutating selection
   const carbonHigh = matrix.getByRole('radio', { name: 'Gemini 4 Carbon, 高', exact: true })
   await carbonHigh.hover()
   await expect(scope).toHaveAttribute('data-quantum-kind', 'carbon')
   await expect(scope).toHaveAttribute('data-quantum-mode', 'c-2')
   await expect(scope).toHaveAttribute('data-quantum-preview', 'true')
+  await expect(scope.locator('.code-model-matrix-scope-status')).toHaveText('高')
   await expect(scope).toContainText('2s¹ 2p³')
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
 
-  // Clicking commits in one gesture and updates active state
-  await carbonHigh.click()
-  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-carbon:high')
-  await expect(scope).toHaveAttribute('data-quantum-preview', 'false')
-  await expect(matrix).toHaveAttribute('data-neon-glow', 'off')
+  // Independent Orchestrator toggle enables Orchestrator (Neon) and keeps ON when switching to Carbon
+  await expect(orchestrator).toBeEnabled()
+  await expect(orchestrator).toHaveAttribute('aria-pressed', 'false')
+  await orchestrator.click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-neon:high')
+  await expect(matrix).toHaveAttribute('data-orchestrator', 'on')
+  await expect(orchestrator).toHaveAttribute('aria-pressed', 'true')
+  await expect(scope).toHaveAttribute('data-quantum-kind', 'molecule')
+  await expect(scope.locator('.code-model-matrix-scope-badge')).toHaveText('Mol · Ne')
 
-  // Return to Neon high and verify layout & visual capture across Light, Dark, and Paper at desktop and compact widths
-  await matrix.getByRole('radio', { name: 'Gemini 4 Neon, 高', exact: true }).click()
+  await matrix.getByRole('radio', { name: 'Orchestrator (Carbon), 高', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator:high')
+  await expect(scope.locator('.code-model-matrix-scope-badge')).toHaveText('Mol · C')
+
+  // Switching to Hydrogen cleanly exits Orchestrator and disables the toggle
+  await matrix.getByRole('radio', { name: 'Gemini 4 Hydrogen, 高', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-hydrogen:high')
+  await expect(orchestrator).toBeDisabled()
+  await expect(orchestrator).toHaveAttribute('aria-pressed', 'false')
+
+  // Selecting Argon activates Orchestrator-only locked state
+  await matrix.getByRole('radio', { name: 'Orchestrator (Argon), 高', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-argon:high')
+  await expect(orchestrator).toBeDisabled()
+  await expect(orchestrator).toHaveAttribute('aria-pressed', 'true')
+  await expect(scope.locator('.code-model-matrix-scope-badge')).toHaveText('Mol · Ar')
+
+  // Return to Neon (via Orchestrator Neon -> toggle OFF) and verify layout across appearances and viewports
+  await matrix.getByRole('radio', { name: 'Orchestrator (Neon), 高', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-neon:high')
+  await orchestrator.click()
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
+  await expect(matrix).toHaveAttribute('data-orchestrator', 'off')
   await expect(matrix).toHaveAttribute('data-neon-glow', 'on')
 
   for (const width of [1440, 390]) {
@@ -1574,6 +1620,10 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
       } else {
         expect(scopeBox!.y + scopeBox!.height).toBeLessThanOrEqual(surfaceBox!.y)
       }
+      await expect.poll(() => matrix.evaluate(element => (
+        Array.from(element.querySelectorAll('.code-model-matrix-label-text'))
+          .every(node => node.scrollWidth <= node.clientWidth)
+      ))).toBe(true)
       const capturePath = testInfo.outputPath(`gemini-quantum-${width}-${appearance}.png`)
       await menu.screenshot({ path: capturePath, animations: 'disabled' })
       await testInfo.attach(`gemini-quantum-${width}-${appearance}`, { path: capturePath, contentType: 'image/png' })

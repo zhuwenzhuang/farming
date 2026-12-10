@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { modelMatrixFamily } from '../src/components/code/ModelMatrixPicker'
-import { isQuantumElementCatalog, resolveQuantumScopeState } from '../src/components/code/ModelMatrixQuantumScope'
+import {
+  groupOrchestratorMatrixRows,
+  isQuantumElementCatalog,
+  resolveQuantumScopeState,
+} from '../src/components/code/ModelMatrixQuantumScope'
 
 test('matrix inventory preserves provider ordering, unfamiliar identities and model-specific efforts', () => {
   const models = [
@@ -18,6 +22,7 @@ test('matrix inventory preserves provider ordering, unfamiliar identities and mo
   assert.deepEqual(rows.map(row => row.reasoning), models.map(model => model.reasoning))
   assert.deepEqual(modelMatrixFamily(models, 'gpt-6-astra'), rows)
   assert.equal(isQuantumElementCatalog(rows), false)
+  assert.equal(groupOrchestratorMatrixRows(rows).hasOrchestrator, false)
 })
 
 test('matrix does not invent cells for missing reasoning capabilities or a missing current model', () => {
@@ -32,7 +37,7 @@ test('matrix does not invent cells for missing reasoning capabilities or a missi
   assert.equal(modelMatrixFamily(models, 'plain'), null)
 })
 
-test('quantum scope classifies Gemini element excited states, orchestrator molecules, and external models', () => {
+test('quantum scope groups Orchestrator twins, normalizes 0-100% energy bounds, and classifies all rows', () => {
   const reasoning = [
     { value: 'low', label: '低' },
     { value: 'medium', label: '中' },
@@ -43,42 +48,64 @@ test('quantum scope classifies Gemini element excited states, orchestrator molec
     { value: 'gemini-4-neon', label: 'Gemini 4 Neon', reasoning },
     { value: 'gemini-4-carbon', label: 'Gemini 4 Carbon', reasoning },
     { value: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', reasoning },
-    { value: 'orch-1', label: 'Orchestrator (Fast)', reasoning },
-    { value: 'orch-2', label: 'Orchestrator (Balanced)', reasoning },
-    { value: 'orch-3', label: 'Orchestrator (Deep)', reasoning },
+    { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', reasoning },
+    { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', reasoning },
+    { value: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)', reasoning },
     { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', reasoning },
     { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', reasoning },
   ]
   const rows = modelMatrixFamily(models, 'gemini-4-neon')!
   assert.equal(isQuantumElementCatalog(rows), true)
-  assert.deepEqual(rows.slice(3, 6).map(row => row.shortLabel), [
-    'Orchestrator (Fast)',
-    'Orchestrator (Balanced)',
-    'Orchestrator (Deep)',
-  ])
 
-  const neonLow = resolveQuantumScopeState(rows[0]!, 0, rows, 'low', 0, 4)
-  const neonHigh = resolveQuantumScopeState(rows[0]!, 0, rows, 'high', 2, 4)
+  const grouped = groupOrchestratorMatrixRows(rows)
+  assert.equal(grouped.hasOrchestrator, true)
+  assert.deepEqual(grouped.rows.map(row => row.shortLabel), [
+    '4 Neon',
+    '4 Carbon',
+    '4 Hydrogen',
+    'Argon',
+    'Opus 5.5',
+    'Sonnet 5.5',
+  ])
+  assert.equal(grouped.rows[0]?.orchestrator?.value, 'gemini-pro-orchestrator-neon')
+  assert.equal(grouped.rows[1]?.orchestrator?.value, 'gemini-pro-orchestrator')
+  assert.equal(grouped.rows[2]?.orchestrator, null)
+  assert.equal(grouped.rows[3]?.base, null)
+  assert.equal(grouped.rows[3]?.orchestrator?.value, 'gemini-pro-orchestrator-argon')
+
+  const neonLow = resolveQuantumScopeState(rows[0]!, 'low', 0, 4)
+  const neonHigh = resolveQuantumScopeState(rows[0]!, 'high', 2, 4)
+  const neonXHigh = resolveQuantumScopeState(rows[0]!, 'xhigh', 3, 4)
   assert.equal(neonLow.badge, '10 Ne')
-  assert.equal(neonLow.configEn, '2s² 2p⁶')
+  assert.equal(neonLow.energyPercent, 0)
   assert.equal(neonLow.neonGlow, false)
   assert.equal(neonHigh.configEn, '2p⁵ 3p¹')
   assert.equal(neonHigh.neonGlow, true)
+  assert.equal(neonXHigh.energyPercent, 100)
 
-  const carbonHigh = resolveQuantumScopeState(rows[1]!, 1, rows, 'high', 2, 4)
+  const carbonHigh = resolveQuantumScopeState(rows[1]!, 'high', 2, 4)
   assert.equal(carbonHigh.badge, '6 C')
   assert.equal(carbonHigh.configEn, '2s¹ 2p³')
-  assert.equal(carbonHigh.visualMode, 'c-2')
 
-  const hydroXHigh = resolveQuantumScopeState(rows[2]!, 2, rows, 'xhigh', 3, 4)
-  assert.equal(hydroXHigh.badge, '1 H')
+  const hydroLow = resolveQuantumScopeState(rows[2]!, 'low', 0, 4)
+  const hydroXHigh = resolveQuantumScopeState(rows[2]!, 'xhigh', 3, 4)
+  assert.equal(hydroLow.energyPercent, 0)
+  assert.equal(hydroXHigh.energyPercent, 100)
   assert.equal(hydroXHigh.configEn, '4f¹')
-  assert.equal(hydroXHigh.visualMode, 'h-3')
 
-  assert.deepEqual(
-    [3, 4, 5].map(idx => resolveQuantumScopeState(rows[idx]!, idx, rows, 'high', 2, 4).badge),
-    ['Mol-2', 'Mol-3', 'Mol-4'],
-  )
-  assert.equal(resolveQuantumScopeState(rows[6]!, 6, rows, 'high', 2, 4).kind, 'opus')
-  assert.equal(resolveQuantumScopeState(rows[7]!, 7, rows, 'medium', 1, 4).kind, 'sonnet')
+  const orchNeon = resolveQuantumScopeState(rows[3]!, 'high', 2, 4)
+  const orchArgon = resolveQuantumScopeState(rows[5]!, 'xhigh', 3, 4)
+  assert.equal(orchNeon.kind, 'molecule')
+  assert.equal(orchNeon.badge, 'Mol · Ne')
+  assert.equal(orchNeon.neonGlow, true)
+  assert.equal(orchArgon.badge, 'Mol · Ar')
+  assert.equal(orchArgon.indexBadge, '18')
+  assert.equal(orchArgon.energyPercent, 100)
+
+  const opusLow = resolveQuantumScopeState(rows[6]!, 'low', 0, 4)
+  const opusXHigh = resolveQuantumScopeState(rows[6]!, 'xhigh', 3, 4)
+  assert.equal(opusLow.energyPercent, 0)
+  assert.equal(opusLow.energyLabel, '1 / 4')
+  assert.equal(opusXHigh.energyPercent, 100)
+  assert.equal(opusXHigh.energyLabel, '4 / 4')
 })

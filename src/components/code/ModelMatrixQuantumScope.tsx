@@ -82,29 +82,162 @@ function resolveEffortTier(effortValue: string, effortIndex: number, effortCount
   return Math.max(0, Math.min(3, scaled)) as 0 | 1 | 2 | 3
 }
 
-function orchestratorOrdinal(models: QuantumModelInput[], rowIndex: number) {
-  let total = 0
-  let position = 0
-  models.forEach((candidate, idx) => {
-    if (!/\borchestrator\b/i.test(combinedIdentity(candidate))) return
-    if (idx === rowIndex) position = total
-    total += 1
-  })
-  return { position, total }
+export interface OrchestratorGroupedRow<T extends QuantumModelInput> {
+  id: string
+  shortLabel: string
+  base: T | null
+  orchestrator: T | null
 }
 
-const ROMAN_INDICES = ['I', 'II', 'III', 'IV', 'V']
+function normalizeOrchestratorKey(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:gemini|gpt|claude)[-\s]+/i, '')
+    .replace(/^\d+(?:\.\d+)?[-\s]+/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+function extractOrchestratorTarget(model: QuantumModelInput): string | null {
+  const fromParens = model.label.trim().match(/^orchestrator\s*\(([^)]+)\)$/i)?.[1]?.trim()
+  if (fromParens) return fromParens
+  if (!/\borchestrator\b/i.test(model.label)) return null
+  const stripped = model.label.trim().replace(/^orchestrator[\s:-]*/i, '').trim()
+  return stripped || null
+}
+
+export function groupOrchestratorMatrixRows<T extends QuantumModelInput & { shortLabel: string }>(
+  rows: T[],
+): { rows: Array<OrchestratorGroupedRow<T>>; hasOrchestrator: boolean } {
+  const orchIndices = new Set<number>()
+  const baseEntries: Array<{ row: T; key: string; shortKey: string }> = []
+
+  rows.forEach((row, index) => {
+    if (extractOrchestratorTarget(row) !== null) {
+      orchIndices.add(index)
+    } else {
+      baseEntries.push({
+        row,
+        key: normalizeOrchestratorKey(row.label),
+        shortKey: normalizeOrchestratorKey(row.shortLabel),
+      })
+    }
+  })
+
+  if (orchIndices.size === 0) {
+    return {
+      rows: rows.map(row => ({ id: row.value, shortLabel: row.shortLabel, base: row, orchestrator: null })),
+      hasOrchestrator: false,
+    }
+  }
+
+  const matchedOrchestrators = new Map<string, T>()
+  const standaloneOrchestrators: Array<{ insertIndex: number; row: T; targetLabel: string }> = []
+
+  rows.forEach((row, index) => {
+    if (!orchIndices.has(index)) return
+    const rawTarget = extractOrchestratorTarget(row) || row.shortLabel
+    const targetKey = normalizeOrchestratorKey(rawTarget)
+    const match = baseEntries.find(candidate => (
+      !matchedOrchestrators.has(candidate.row.value)
+      && (
+        candidate.key === targetKey
+        || candidate.shortKey === targetKey
+        || candidate.key.endsWith(` ${targetKey}`)
+        || targetKey.endsWith(` ${candidate.key}`)
+      )
+    ))
+    if (match) {
+      matchedOrchestrators.set(match.row.value, row)
+    } else {
+      const compactTarget = rawTarget
+        .replace(/^(?:gemini|gpt|claude)[-\s]+/i, '')
+        .trim() || row.shortLabel
+      standaloneOrchestrators.push({ insertIndex: index, row, targetLabel: compactTarget })
+    }
+  })
+
+  const grouped: Array<OrchestratorGroupedRow<T>> = []
+  const standaloneByIndex = new Map(standaloneOrchestrators.map(item => [item.insertIndex, item]))
+  rows.forEach((row, index) => {
+    if (!orchIndices.has(index)) {
+      grouped.push({
+        id: row.value,
+        shortLabel: row.shortLabel,
+        base: row,
+        orchestrator: matchedOrchestrators.get(row.value) ?? null,
+      })
+      return
+    }
+    const standalone = standaloneByIndex.get(index)
+    if (standalone) {
+      grouped.push({
+        id: row.value,
+        shortLabel: standalone.targetLabel,
+        base: null,
+        orchestrator: row,
+      })
+    }
+  })
+
+  return { rows: grouped, hasOrchestrator: true }
+}
 
 export function resolveQuantumScopeState(
   model: QuantumModelInput,
-  rowIndex: number,
-  allModels: QuantumModelInput[],
   effortValue: string,
   effortIndex: number,
   effortCount: number,
 ): QuantumScopeState {
   const text = combinedIdentity(model)
   const tier = resolveEffortTier(effortValue, effortIndex, effortCount)
+  const stepPercent = effortCount <= 1
+    ? 100
+    : Math.round((Math.max(0, Math.min(effortIndex, effortCount - 1)) / (effortCount - 1)) * 100)
+  const stepLabel = `${Math.min(effortCount, Math.max(1, effortIndex + 1))} / ${Math.max(1, effortCount)}`
+
+  if (/\borchestrator\b/i.test(text)) {
+    const nodes = 3
+    const tagsZh = ['轻度路由', '协作编排', '深度协同', '全量并行'] as const
+    const tagsEn = ['Light Route', 'Coordinated', 'Deep Mesh', 'Full Swarm'] as const
+    const extraElement = matchExtraElement(model)
+    const elementSym = /\bneon\b/i.test(text)
+      ? 'Ne'
+      : /\bcarbon\b/i.test(text)
+        ? 'C'
+        : /\bhydrogen\b/i.test(text)
+          ? 'H'
+          : (extraElement?.symbol || '')
+    const elementZ = /\bneon\b/i.test(text)
+      ? '10'
+      : /\bcarbon\b/i.test(text)
+        ? '6'
+        : /\bhydrogen\b/i.test(text)
+          ? '1'
+          : (extraElement ? String(extraElement.z) : '◈')
+    const cfgZh = elementSym
+      ? `多核共价 · ${elementSym}`
+      : '三核共价环'
+    const cfgEn = elementSym ? `Covalent · ${elementSym}` : '3-Node Covalent'
+    return {
+      kind: 'molecule',
+      badge: elementSym ? `Mol · ${elementSym}` : 'Mol-3',
+      indexBadge: elementZ,
+      coreSymbol: elementSym,
+      tagEn: tagsEn[tier],
+      tagZh: tagsZh[tier],
+      configEn: cfgEn,
+      configZh: cfgZh,
+      energyLabel: stepLabel,
+      ceilingLabel: `n=${tier + 1}`,
+      energyPercent: stepPercent,
+      visualMode: `mol-${nodes}-${tier}`,
+      neonGlow: elementSym === 'Ne' && tier >= 2,
+      moleculeNodes: nodes,
+      effortTier: tier,
+    }
+  }
 
   if (/\bneon\b/i.test(text)) {
     const levels = [
@@ -124,8 +257,8 @@ export function resolveQuantumScopeState(
       configEn: st.config,
       configZh: st.config,
       energyLabel: `${st.eV.toFixed(2)} eV`,
-      ceilingLabel: '/ 21.6',
-      energyPercent: Math.max(8, Math.round((st.eV / 21.56) * 100)),
+      ceilingLabel: `n=${tier + 1}`,
+      energyPercent: Math.round((st.eV / 20.30) * 100),
       visualMode: `ne-${tier}`,
       neonGlow: st.glow,
       effortTier: tier,
@@ -150,8 +283,8 @@ export function resolveQuantumScopeState(
       configEn: st.config,
       configZh: st.config,
       energyLabel: `${st.eV.toFixed(2)} eV`,
-      ceilingLabel: '/ 11.3',
-      energyPercent: Math.max(8, Math.round((st.eV / 11.26) * 100)),
+      ceilingLabel: `n=${tier + 1}`,
+      energyPercent: Math.round((st.eV / 9.70) * 100),
       visualMode: `c-${tier}`,
       neonGlow: false,
       effortTier: tier,
@@ -176,8 +309,8 @@ export function resolveQuantumScopeState(
       configEn: st.config,
       configZh: st.config,
       energyLabel: `${st.eV.toFixed(2)} eV`,
-      ceilingLabel: '/ 13.6',
-      energyPercent: Math.max(8, Math.round((st.eV / 13.60) * 100)),
+      ceilingLabel: `n=${tier + 1}`,
+      energyPercent: Math.round((st.eV / 12.75) * 100),
       visualMode: `h-${tier}`,
       neonGlow: false,
       effortTier: tier,
@@ -200,43 +333,15 @@ export function resolveQuantumScopeState(
       configEn: extra.configs[tier],
       configZh: extra.configs[tier],
       energyLabel: `${eV.toFixed(2)} eV`,
-      ceilingLabel: `/ ${extra.ie.toFixed(1)}`,
-      energyPercent: Math.max(8, Math.round(fractions[tier] * 100)),
+      ceilingLabel: `n=${tier + 1}`,
+      energyPercent: Math.round((fractions[tier] / 0.92) * 100),
       visualMode: `el-${tier}`,
       neonGlow: false,
       effortTier: tier,
     }
   }
 
-  if (/\borchestrator\b/i.test(text)) {
-    const { position, total } = orchestratorOrdinal(allModels, rowIndex)
-    const nodes = total <= 1 ? 3 : Math.min(4, position + 2)
-    const pct = ([28, 55, 82, 98] as const)[tier]
-    const tagsZh = ['轻度路由', '协作编排', '深度协同', '全量并行'] as const
-    const tagsEn = ['Light Route', 'Coordinated', 'Deep Mesh', 'Full Swarm'] as const
-    const cfgZh = nodes === 2 ? '双核共价键' : nodes === 3 ? '三核共价环' : '四核共价网'
-    const cfgEn = `${nodes}-Node Covalent`
-    return {
-      kind: 'molecule',
-      badge: `Mol-${nodes}`,
-      indexBadge: total > 1 ? (ROMAN_INDICES[position] || '◈') : '◈',
-      coreSymbol: '',
-      tagEn: tagsEn[tier],
-      tagZh: tagsZh[tier],
-      configEn: cfgEn,
-      configZh: cfgZh,
-      energyLabel: `${pct}%`,
-      ceilingLabel: '/ 100%',
-      energyPercent: pct,
-      visualMode: `mol-${nodes}-${tier}`,
-      neonGlow: false,
-      moleculeNodes: nodes,
-      effortTier: tier,
-    }
-  }
-
   if (/\bopus\b/i.test(text)) {
-    const pct = ([25, 52, 80, 96] as const)[tier]
     const tagsZh = ['基频乐章', '复调谐振', '交响深思', '全谱共振'] as const
     const tagsEn = ['Fundamental', 'Polyphonic', 'Symphonic', 'Full Harmonic'] as const
     return {
@@ -248,9 +353,9 @@ export function resolveQuantumScopeState(
       tagZh: tagsZh[tier],
       configEn: `Harmonic ${tier + 1}`,
       configZh: `谐波 ${tier + 1}`,
-      energyLabel: `${pct}%`,
-      ceilingLabel: '/ 100%',
-      energyPercent: pct,
+      energyLabel: stepLabel,
+      ceilingLabel: '',
+      energyPercent: stepPercent,
       visualMode: `opus-${tier}`,
       neonGlow: false,
       effortTier: tier,
@@ -258,7 +363,6 @@ export function resolveQuantumScopeState(
   }
 
   if (/\bsonnet\b/i.test(text)) {
-    const pct = ([22, 48, 76, 94] as const)[tier]
     const tagsZh = ['轻快节拍', '均衡韵律', '精密推演', '高密精炼'] as const
     const tagsEn = ['Cadence', 'Balanced', 'Measured', 'Distilled'] as const
     return {
@@ -270,16 +374,15 @@ export function resolveQuantumScopeState(
       tagZh: tagsZh[tier],
       configEn: `Stanza ${tier + 1}`,
       configZh: `韵律 ${tier + 1}`,
-      energyLabel: `${pct}%`,
-      ceilingLabel: '/ 100%',
-      energyPercent: pct,
+      energyLabel: stepLabel,
+      ceilingLabel: '',
+      energyPercent: stepPercent,
       visualMode: `sonnet-${tier}`,
       neonGlow: false,
       effortTier: tier,
     }
   }
 
-  const pct = ([25, 50, 75, 95] as const)[tier]
   const tagsZh = ['基态', '标准态', '深度态', '高能态'] as const
   const tagsEn = ['Ground', 'Standard', 'Deep', 'Peak'] as const
   return {
@@ -291,9 +394,9 @@ export function resolveQuantumScopeState(
     tagZh: tagsZh[tier],
     configEn: `Shell n=${tier + 1}`,
     configZh: `能级 n=${tier + 1}`,
-    energyLabel: `${pct}%`,
-    ceilingLabel: '/ 100%',
-    energyPercent: pct,
+    energyLabel: stepLabel,
+    ceilingLabel: '',
+    energyPercent: stepPercent,
     visualMode: `gen-${tier}`,
     neonGlow: false,
     effortTier: tier,
@@ -649,18 +752,21 @@ function renderScopeFrame(
     drawDots(ctx, radii[tier]!, tier + 2, phase * 0.9, 2.7, ink.fg, 0.88)
   }
 
-  // Porcelain core for atomic elements
+  // Porcelain core for atomic elements (and subtle center symbol for element-backed molecules)
   if (scope.coreSymbol) {
+    const coreR = scope.kind === 'molecule' ? 10 : 12
     ctx.save()
     ctx.fillStyle = ink.card
-    ctx.strokeStyle = ink.graphite
+    ctx.strokeStyle = scope.neonGlow ? ink.neon : ink.graphite
     ctx.lineWidth = 1.25
     ctx.beginPath()
-    ctx.arc(CX, CY, 12, 0, Math.PI * 2)
+    ctx.arc(CX, CY, coreR, 0, Math.PI * 2)
     ctx.fill()
     ctx.stroke()
     ctx.fillStyle = ink.fg
-    ctx.font = '700 11px system-ui, -apple-system, sans-serif'
+    ctx.font = scope.kind === 'molecule'
+      ? '600 10px system-ui, -apple-system, sans-serif'
+      : '700 11px system-ui, -apple-system, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(scope.coreSymbol, CX, CY + 0.5)
@@ -689,7 +795,6 @@ export function ModelMatrixQuantumScope({
   const isZh = language === 'zh'
   const tag = isZh ? scope.tagZh : scope.tagEn
   const config = isZh ? scope.configZh : scope.configEn
-  const statusPrefix = preview ? (isZh ? '预览' : 'Preview') : (isZh ? '当前' : 'Active')
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -763,9 +868,7 @@ export function ModelMatrixQuantumScope({
     >
       <div className="code-model-matrix-scope-head">
         <span className="code-model-matrix-scope-badge">{scope.badge}</span>
-        <span className="code-model-matrix-scope-status">
-          {effortLabel ? `${statusPrefix} · ${effortLabel}` : statusPrefix}
-        </span>
+        {effortLabel && <span className="code-model-matrix-scope-status">{effortLabel}</span>}
       </div>
       <canvas
         ref={canvasRef}
@@ -785,7 +888,7 @@ export function ModelMatrixQuantumScope({
         </div>
         <div className="code-model-matrix-scope-energy">
           <span>{scope.energyLabel}</span>
-          <span>{scope.ceilingLabel}</span>
+          {scope.ceilingLabel && <span>{scope.ceilingLabel}</span>}
         </div>
       </div>
     </div>

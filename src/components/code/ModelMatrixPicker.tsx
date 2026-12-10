@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { CheckGlyph, ChevronDownGlyph, SpeedGlyph } from '@/components/IconGlyphs'
 import {
+  groupOrchestratorMatrixRows,
   isQuantumElementCatalog,
   ModelMatrixQuantumScope,
   resolveQuantumScopeState,
@@ -50,8 +51,10 @@ export function ComposerSpeedIndicator({ label }: { label?: string }) {
 
 function compactMatrixModelLabel(label: string, keepParenthetical = false) {
   const trimmed = label.trim()
-  const withoutParens = keepParenthetical ? trimmed : trimmed.replace(/\s*\([^)]*\)$/, '')
-  return withoutParens
+  const normalized = keepParenthetical
+    ? trimmed.replace(/\(\s*(?:gemini|gpt|claude)[-\s]+(?:\d+(?:\.\d+)?[-\s]+)?/i, '(')
+    : trimmed.replace(/\s*\([^)]*\)$/, '')
+  return normalized
     .replace(/^(?:gpt|gemini|claude)[-\s]+/i, '')
     .trim()
 }
@@ -220,6 +223,8 @@ export function ModelMatrixPicker({
   advanced: ReactNode
 }) {
   const family = modelMatrixFamily(models, currentModel)
+  const groupedCatalog = family ? groupOrchestratorMatrixRows(family) : null
+  const hasOrchestrator = Boolean(groupedCatalog?.hasOrchestrator)
   const hasQuantumScope = Boolean(family && isQuantumElementCatalog(family))
   const hasAnyUltra = Boolean(family?.some(model => model.reasoning.some(option => option.value === 'ultra')))
   const showBoostControls = !hasQuantumScope || hasAnyUltra || fastAvailable
@@ -327,9 +332,9 @@ export function ModelMatrixPicker({
     }, MATRIX_STAGE_TRANSITION_MS + 40)
     window.addEventListener('resize', syncStageHeight)
     return () => window.removeEventListener('resize', syncStageHeight)
-  }, [advancedOpen, family?.length, serviceTierCount, hasQuantumScope, showBoostControls])
+  }, [advancedOpen, groupedCatalog?.rows.length, serviceTierCount, hasQuantumScope, showBoostControls, hasOrchestrator])
 
-  if (!family) return advanced
+  if (!family || !groupedCatalog) return advanced
 
   const current = family.find(model => model.value === currentModel) ?? family[0]!
   const reasoning = current.reasoning.filter(option => option.value !== 'ultra')
@@ -350,13 +355,32 @@ export function ModelMatrixPicker({
     onSelect(model.value, effort)
   }
 
-  const matrixRows = family.map(model => ({
-    model,
-    reasoning: model.reasoning.filter(option => option.value !== 'ultra'),
-  }))
-  const selectedRow = Math.max(0, matrixRows.findIndex(row => row.model.value === currentModel))
+  const activeModelValue = pendingProfile?.model ?? currentModel
+  const activeGroup = groupedCatalog.rows.find(group => (
+    group.base?.value === activeModelValue || group.orchestrator?.value === activeModelValue
+  )) ?? groupedCatalog.rows[0]!
+  const orchestratorActive = Boolean(hasOrchestrator && activeGroup.orchestrator?.value === activeModelValue)
+
+  const matrixRows = groupedCatalog.rows.map(group => {
+    const model = (orchestratorActive && group.orchestrator)
+      ? group.orchestrator
+      : (group.base ?? group.orchestrator!)
+    return {
+      id: group.id,
+      shortLabel: group.shortLabel,
+      base: group.base,
+      orchestrator: group.orchestrator,
+      model,
+      reasoning: model.reasoning.filter(option => option.value !== 'ultra'),
+    }
+  })
+  const selectedRow = Math.max(0, matrixRows.findIndex(row => (
+    row.base?.value === currentModel || row.orchestrator?.value === currentModel
+  )))
   const selectedColumn = Math.max(0, matrixRows[selectedRow]?.reasoning.findIndex(option => option.value === effectiveReasoning) ?? 0)
-  const pendingRow = pendingProfile ? matrixRows.findIndex(row => row.model.value === pendingProfile.model) : -1
+  const pendingRow = pendingProfile
+    ? matrixRows.findIndex(row => row.base?.value === pendingProfile.model || row.orchestrator?.value === pendingProfile.model)
+    : -1
   const pendingColumn = pendingRow >= 0
     ? matrixRows[pendingRow]?.reasoning.findIndex(option => option.value === pendingProfile?.reasoning) ?? -1
     : -1
@@ -380,8 +404,6 @@ export function ModelMatrixPicker({
   const activeScopeState = hasQuantumScope
     ? resolveQuantumScopeState(
       visibleRow.model,
-      visibleSelection.row,
-      family,
       visibleReasoning?.value || '',
       visibleColumn,
       visibleRow.reasoning.length,
@@ -391,8 +413,6 @@ export function ModelMatrixPicker({
     ? (isHoverPreview
       ? resolveQuantumScopeState(
         scopeRow.model,
-        scopeSelection.row,
-        family,
         scopeReasoning?.value || '',
         scopeColumn,
         scopeRow.reasoning.length,
@@ -400,7 +420,7 @@ export function ModelMatrixPicker({
       : activeScopeState)
     : null
   const rowIndexBadges = hasQuantumScope
-    ? family.map((model, rowIndex) => resolveQuantumScopeState(model, rowIndex, family, '', 0, 1).indexBadge)
+    ? matrixRows.map(row => resolveQuantumScopeState(row.base ?? row.model, '', 0, 1).indexBadge)
     : null
   const controlModel = pendingProfile
     ? family.find(model => model.value === pendingProfile.model) ?? current
@@ -416,6 +436,13 @@ export function ModelMatrixPicker({
   const ultraActive = Boolean(ultraOption) && controlReasoning === 'ultra'
   const visibleFast = pendingFast ?? fast
   const activeNeonGlow = Boolean(activeScopeState?.neonGlow && !ultraActive)
+  const orchestratorUnavailable = hasOrchestrator && !activeGroup.orchestrator
+  const orchestratorLocked = hasOrchestrator && Boolean(activeGroup.orchestrator) && !activeGroup.base
+  const orchestratorTitle = orchestratorUnavailable
+    ? (resolvedLanguage === 'zh' ? '当前模型不支持 Orchestrator 模式' : 'Orchestrator is not offered for this model.')
+    : orchestratorLocked
+      ? (resolvedLanguage === 'zh' ? '该模型仅支持 Orchestrator 模式' : 'This model runs in Orchestrator mode only.')
+      : undefined
   const hoverRowObj = isHoverPreview && hoverSelection ? matrixRows[hoverSelection.row] : null
   const hoverColumn = hoverRowObj && hoverSelection
     ? Math.min(hoverSelection.column, Math.max(0, hoverRowObj.reasoning.length - 1))
@@ -480,6 +507,20 @@ export function ModelMatrixPicker({
     onSelect(controlModel.value, reasoningValue)
   }
 
+  function changeOrchestrator(enabled: boolean) {
+    if (disabled || !hasOrchestrator || orchestratorActive === enabled) return
+    const targetModel = enabled ? activeGroup.orchestrator : activeGroup.base
+    if (!targetModel) return
+    const targetOptions = targetModel.reasoning.filter(option => option.value !== 'ultra')
+    const desiredEffort = controlReasoning === 'ultra' ? controlBaseReasoning : controlReasoning
+    const resolvedEffort = targetOptions.some(option => option.value === desiredEffort)
+      ? desiredEffort
+      : (targetOptions[Math.min(visibleColumn, Math.max(0, targetOptions.length - 1))]?.value
+        || targetOptions[targetOptions.length - 1]?.value
+        || desiredEffort)
+    selectCell(targetModel, resolvedEffort)
+  }
+
   function queueDragSelection(selection: MatrixSelection) {
     queuedDragSelectionRef.current = selection
     if (dragFrameRef.current !== null) return
@@ -526,6 +567,7 @@ export function ModelMatrixPicker({
       data-ultra={ultraActive ? 'on' : 'off'}
       data-quantum={hasQuantumScope ? 'on' : 'off'}
       data-boosts={showBoostControls ? 'shown' : 'hidden'}
+      data-orchestrator={hasOrchestrator ? (orchestratorActive ? 'on' : 'off') : 'none'}
       data-neon-glow={activeNeonGlow ? 'on' : 'off'}
       style={{ '--matrix-rows': matrixRows.length } as CSSProperties}
     >
@@ -557,12 +599,12 @@ export function ModelMatrixPicker({
               aria-hidden="true"
               onPointerLeave={() => { if (hasQuantumScope) setHoverSelection(null) }}
             >
-              {matrixRows.map(({ model, reasoning: rowReasoning }, rowIndex) => {
-                const isSelectedRow = model.value === visibleRow.model.value
+              {matrixRows.map(({ id, shortLabel, model, reasoning: rowReasoning }, rowIndex) => {
+                const isSelectedRow = rowIndex === visibleSelection.row
                 const isHoveredRow = isHoverPreview && hoverSelection?.row === rowIndex
                 return (
                   <span
-                    key={model.value}
+                    key={id}
                     className={`${isSelectedRow ? 'selected' : ''} ${isHoveredRow ? 'is-hovered' : ''}`.trim()}
                     data-variant={model.variant}
                     title={hasQuantumScope ? undefined : model.label}
@@ -577,7 +619,9 @@ export function ModelMatrixPicker({
                     }}
                   >
                     {rowIndexBadges && <em className="code-model-matrix-index">{rowIndexBadges[rowIndex]}</em>}
-                    {model.shortLabel}
+                    {hasQuantumScope
+                      ? <span className="code-model-matrix-label-text">{shortLabel}</span>
+                      : shortLabel}
                   </span>
                 )
               })}
@@ -691,6 +735,25 @@ export function ModelMatrixPicker({
               unavailableReason="Fast is not offered for this model by the active Codex CLI."
               onChange={changeFast}
             />}
+            {hasOrchestrator && (
+              <button
+                type="button"
+                className={`code-model-matrix-orchestrator ${orchestratorActive ? 'is-active' : ''} ${orchestratorUnavailable ? 'is-disabled' : ''} ${orchestratorLocked ? 'is-locked' : ''}`.trim()}
+                data-testid="code-model-matrix-orchestrator"
+                aria-pressed={orchestratorActive}
+                disabled={disabled || orchestratorUnavailable || orchestratorLocked}
+                title={orchestratorTitle}
+                onClick={() => changeOrchestrator(!orchestratorActive)}
+              >
+                <span className="code-model-matrix-orchestrator-label">
+                  <span className="code-model-matrix-orchestrator-glyph" aria-hidden="true">◈</span>
+                  <span>Orchestrator</span>
+                </span>
+                <span className="code-model-matrix-orchestrator-switch" aria-hidden="true">
+                  <span className="code-model-matrix-orchestrator-thumb" />
+                </span>
+              </button>
+            )}
             <span className="code-model-matrix-current" aria-live="polite">
               {dragSelection
                 ? `${visibleRow.model.label} · ${visibleReasoning?.label || ''}`
