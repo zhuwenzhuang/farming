@@ -132,7 +132,7 @@ export function directoryContents({
     const showFocus = a.alive && a.focus && !(ctxAct && ctxAct.focus === a.focus);
     const scopeTab = (key, label, count) => `<button type="button" role="tab" aria-selected="${view.scope === key}" class="kb-agent-tab${view.scope === key ? ' is-active' : ''}" data-agent-record-scope="${key}">${label} <span class="kb-agent-tab-count">${count}</span></button>`;
     const recordsHead = ctx
-      ? `<div class="kb-agent-section-head"><span>${zh ? '最近贡献' : 'Recent records'}</span><div class="kb-agent-tabs" role="tablist" aria-label="${zh ? '贡献范围' : 'Record scope'}">${scopeTab('item', zh ? '本卡' : 'This card', view.itemCount)}${scopeTab('all', zh ? '全部' : 'All', view.allCount)}</div></div>${view.records.length ? '' : `<div class="kb-agent-empty-inline">${zh ? '本卡暂无贡献记录' : 'No records on this card yet'}</div>`}`
+      ? `<div class="kb-agent-section-head"><span>${zh ? '最近贡献' : 'Recent records'}</span><div class="kb-agent-tabs" role="tablist" aria-label="${zh ? '贡献范围' : 'Record scope'}">${scopeTab('item', zh ? '本卡' : 'This card', view.itemCount)}${scopeTab('all', zh ? '全部' : 'All', view.allCount)}</div></div>${view.records.length ? '' : `<div class="kb-agent-empty-inline">${view.scope === 'item' ? (zh ? '本卡暂无贡献记录' : 'No records on this card yet') : (zh ? '暂无贡献记录' : 'No contribution records yet')}</div>`}`
       : shownRecs > 0 ? `<div class="kb-agent-section-head"><span>${zh ? '最近贡献' : 'Recent records'}</span><span class="kb-agent-section-count">${shownRecs}${recCount > shownRecs ? ` / ${recCount}` : ''}${zh ? ' 条' : ''}</span></div>` : `<div class="kb-agent-empty-inline">${zh ? '暂无贡献记录' : 'No contribution records yet'}</div>`;
 
     const heading = `<div class="kb-agent-head-main">
