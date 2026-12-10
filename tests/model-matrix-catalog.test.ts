@@ -46,16 +46,17 @@ test('quantum scope groups Orchestrator twins, normalizes 0-100% energy bounds, 
   ]
   const models = [
     { value: 'gemini-4-neon', label: 'Gemini 4 Neon', reasoning },
-    { value: 'gemini-4-carbon', label: 'Gemini 4 Carbon', reasoning },
+    { value: 'gemini-4-carbon', label: 'Gemini 4 Carbon', reasoning: reasoning.slice(0, 3) },
     { value: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', reasoning },
-    { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', reasoning },
-    { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', reasoning },
-    { value: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)', reasoning },
-    { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', reasoning },
-    { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', reasoning },
+    { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', reasoning: [] },
+    { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', reasoning: [] },
+    { value: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)', reasoning: [] },
+    { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', reasoning: reasoning.slice(0, 3) },
+    { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', reasoning: reasoning.slice(0, 3) },
   ]
-  const rows = modelMatrixFamily(models, 'gemini-4-neon')!
+  const rows = modelMatrixFamily(models, 'gemini-pro-orchestrator-neon')!
   assert.equal(isQuantumElementCatalog(rows), true)
+  assert.equal(rows.length, 8)
 
   const grouped = groupOrchestratorMatrixRows(rows)
   assert.equal(grouped.hasOrchestrator, true)
@@ -83,9 +84,12 @@ test('quantum scope groups Orchestrator twins, normalizes 0-100% energy bounds, 
   assert.equal(neonHigh.neonGlow, true)
   assert.equal(neonXHigh.energyPercent, 100)
 
-  const carbonHigh = resolveQuantumScopeState(rows[1]!, 'high', 2, 4)
+  const carbonLow = resolveQuantumScopeState(rows[1]!, 'low', 0, 3)
+  const carbonHigh = resolveQuantumScopeState(rows[1]!, 'high', 2, 3)
+  assert.equal(carbonLow.energyPercent, 0)
   assert.equal(carbonHigh.badge, '6 C')
   assert.equal(carbonHigh.configEn, '2s¹ 2p³')
+  assert.equal(carbonHigh.energyPercent, 100)
 
   const hydroLow = resolveQuantumScopeState(rows[2]!, 'low', 0, 4)
   const hydroXHigh = resolveQuantumScopeState(rows[2]!, 'xhigh', 3, 4)
@@ -93,19 +97,21 @@ test('quantum scope groups Orchestrator twins, normalizes 0-100% energy bounds, 
   assert.equal(hydroXHigh.energyPercent, 100)
   assert.equal(hydroXHigh.configEn, '4f¹')
 
-  const orchNeon = resolveQuantumScopeState(rows[3]!, 'high', 2, 4)
-  const orchArgon = resolveQuantumScopeState(rows[5]!, 'xhigh', 3, 4)
+  const orchNeon = resolveQuantumScopeState(rows[3]!, '', 0, 0)
+  const orchArgon = resolveQuantumScopeState(rows[5]!, '', 0, 0)
   assert.equal(orchNeon.kind, 'molecule')
   assert.equal(orchNeon.badge, 'Mol · Ne')
   assert.equal(orchNeon.neonGlow, true)
+  assert.equal(orchNeon.energyLabel, '')
+  assert.equal(orchNeon.energyPercent, -1)
   assert.equal(orchArgon.badge, 'Mol · Ar')
   assert.equal(orchArgon.indexBadge, '18')
-  assert.equal(orchArgon.energyPercent, 100)
+  assert.equal(orchArgon.energyLabel, '')
 
-  const opusLow = resolveQuantumScopeState(rows[6]!, 'low', 0, 4)
-  const opusXHigh = resolveQuantumScopeState(rows[6]!, 'xhigh', 3, 4)
+  const opusLow = resolveQuantumScopeState(rows[6]!, 'low', 0, 3)
+  const opusHigh = resolveQuantumScopeState(rows[6]!, 'high', 2, 3)
   assert.equal(opusLow.energyPercent, 0)
-  assert.equal(opusLow.energyLabel, '1 / 4')
-  assert.equal(opusXHigh.energyPercent, 100)
-  assert.equal(opusXHigh.energyLabel, '4 / 4')
+  assert.equal(opusLow.energyLabel, '1 / 3')
+  assert.equal(opusHigh.energyPercent, 100)
+  assert.equal(opusHigh.energyLabel, '3 / 3')
 })

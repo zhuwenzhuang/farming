@@ -192,6 +192,9 @@ export function resolveQuantumScopeState(
 ): QuantumScopeState {
   const text = combinedIdentity(model)
   const tier = resolveEffortTier(effortValue, effortIndex, effortCount)
+  const ceilingTier = effortCount > 0
+    ? Math.max(tier, Math.min(3, effortCount - 1))
+    : 3
   const stepPercent = effortCount <= 1
     ? 100
     : Math.round((Math.max(0, Math.min(effortIndex, effortCount - 1)) / (effortCount - 1)) * 100)
@@ -199,8 +202,10 @@ export function resolveQuantumScopeState(
 
   if (/\borchestrator\b/i.test(text)) {
     const nodes = 3
-    const tagsZh = ['轻度路由', '协作编排', '深度协同', '全量并行'] as const
-    const tagsEn = ['Light Route', 'Coordinated', 'Deep Mesh', 'Full Swarm'] as const
+    const autoEffort = effortCount === 0 || !effortValue
+    const effectiveTier = autoEffort ? 2 : tier
+    const tagsZh = ['轻度路由', '协作编排', '多核协同', '全量并行'] as const
+    const tagsEn = ['Light Route', 'Coordinated', 'Multi-Agent', 'Full Swarm'] as const
     const extraElement = matchExtraElement(model)
     const elementSym = /\bneon\b/i.test(text)
       ? 'Ne'
@@ -225,17 +230,17 @@ export function resolveQuantumScopeState(
       badge: elementSym ? `Mol · ${elementSym}` : 'Mol-3',
       indexBadge: elementZ,
       coreSymbol: elementSym,
-      tagEn: tagsEn[tier],
-      tagZh: tagsZh[tier],
+      tagEn: tagsEn[effectiveTier],
+      tagZh: tagsZh[effectiveTier],
       configEn: cfgEn,
       configZh: cfgZh,
-      energyLabel: stepLabel,
-      ceilingLabel: `n=${tier + 1}`,
-      energyPercent: stepPercent,
-      visualMode: `mol-${nodes}-${tier}`,
-      neonGlow: elementSym === 'Ne' && tier >= 2,
+      energyLabel: autoEffort ? '' : stepLabel,
+      ceilingLabel: autoEffort ? '' : `n=${tier + 1}`,
+      energyPercent: autoEffort ? -1 : stepPercent,
+      visualMode: `mol-${nodes}-${effectiveTier}`,
+      neonGlow: elementSym === 'Ne' && effectiveTier >= 2,
       moleculeNodes: nodes,
-      effortTier: tier,
+      effortTier: effectiveTier,
     }
   }
 
@@ -247,6 +252,7 @@ export function resolveQuantumScopeState(
       { tagZh: '高激发放电', tagEn: 'Rydberg Discharge', config: '2p⁵ 4s/3d', eV: 20.30, glow: true },
     ] as const
     const st = levels[tier]
+    const maxEv = levels[ceilingTier]!.eV || 20.30
     return {
       kind: 'neon',
       badge: '10 Ne',
@@ -258,7 +264,7 @@ export function resolveQuantumScopeState(
       configZh: st.config,
       energyLabel: `${st.eV.toFixed(2)} eV`,
       ceilingLabel: `n=${tier + 1}`,
-      energyPercent: Math.round((st.eV / 20.30) * 100),
+      energyPercent: Math.round((st.eV / maxEv) * 100),
       visualMode: `ne-${tier}`,
       neonGlow: st.glow,
       effortTier: tier,
@@ -273,6 +279,7 @@ export function resolveQuantumScopeState(
       { tagZh: '里德堡高轨', tagEn: 'Rydberg 3d', config: '2p¹ 3d¹', eV: 9.70 },
     ] as const
     const st = levels[tier]
+    const maxEv = levels[ceilingTier]!.eV || 9.70
     return {
       kind: 'carbon',
       badge: '6 C',
@@ -284,7 +291,7 @@ export function resolveQuantumScopeState(
       configZh: st.config,
       energyLabel: `${st.eV.toFixed(2)} eV`,
       ceilingLabel: `n=${tier + 1}`,
-      energyPercent: Math.round((st.eV / 9.70) * 100),
+      energyPercent: Math.round((st.eV / maxEv) * 100),
       visualMode: `c-${tier}`,
       neonGlow: false,
       effortTier: tier,
@@ -299,6 +306,7 @@ export function resolveQuantumScopeState(
       { tagZh: '膨胀里德堡', tagEn: 'Rydberg 4f', config: '4f¹', eV: 12.75 },
     ] as const
     const st = levels[tier]
+    const maxEv = levels[ceilingTier]!.eV || 12.75
     return {
       kind: 'hydrogen',
       badge: '1 H',
@@ -310,7 +318,7 @@ export function resolveQuantumScopeState(
       configZh: st.config,
       energyLabel: `${st.eV.toFixed(2)} eV`,
       ceilingLabel: `n=${tier + 1}`,
-      energyPercent: Math.round((st.eV / 12.75) * 100),
+      energyPercent: Math.round((st.eV / maxEv) * 100),
       visualMode: `h-${tier}`,
       neonGlow: false,
       effortTier: tier,
@@ -323,6 +331,7 @@ export function resolveQuantumScopeState(
     const tagsZh = ['基态', '第一激发态', '核心激发态', '里德堡高轨'] as const
     const tagsEn = ['Ground State', '1st Excited', 'Active Excited', 'Rydberg Shell'] as const
     const eV = extra.ie * fractions[tier]
+    const maxFraction = fractions[ceilingTier] || 0.92
     return {
       kind: 'element',
       badge: `${extra.z} ${extra.symbol}`,
@@ -334,7 +343,7 @@ export function resolveQuantumScopeState(
       configZh: extra.configs[tier],
       energyLabel: `${eV.toFixed(2)} eV`,
       ceilingLabel: `n=${tier + 1}`,
-      energyPercent: Math.round((fractions[tier] / 0.92) * 100),
+      energyPercent: Math.round((fractions[tier] / maxFraction) * 100),
       visualMode: `el-${tier}`,
       neonGlow: false,
       effortTier: tier,
@@ -868,7 +877,11 @@ export function ModelMatrixQuantumScope({
     >
       <div className="code-model-matrix-scope-head">
         <span className="code-model-matrix-scope-badge">{scope.badge}</span>
-        {effortLabel && <span className="code-model-matrix-scope-status">{effortLabel}</span>}
+        {(effortLabel || scope.energyPercent < 0) && (
+          <span className="code-model-matrix-scope-status">
+            {effortLabel || (isZh ? '自动' : 'Auto')}
+          </span>
+        )}
       </div>
       <canvas
         ref={canvasRef}
@@ -880,16 +893,20 @@ export function ModelMatrixQuantumScope({
       <div className="code-model-matrix-scope-meta">
         <div className="code-model-matrix-scope-tag">{tag}</div>
         <div className="code-model-matrix-scope-config">{config}</div>
-        <div className="code-model-matrix-scope-meter" aria-hidden="true">
-          <span
-            className="code-model-matrix-scope-meter-fill"
-            style={{ width: `${scope.energyPercent}%` }}
-          />
-        </div>
-        <div className="code-model-matrix-scope-energy">
-          <span>{scope.energyLabel}</span>
-          {scope.ceilingLabel && <span>{scope.ceilingLabel}</span>}
-        </div>
+        {scope.energyPercent >= 0 && (
+          <div className="code-model-matrix-scope-meter" aria-hidden="true">
+            <span
+              className="code-model-matrix-scope-meter-fill"
+              style={{ width: `${scope.energyPercent}%` }}
+            />
+          </div>
+        )}
+        {(scope.energyLabel || scope.ceilingLabel) && (
+          <div className="code-model-matrix-scope-energy">
+            <span>{scope.energyLabel}</span>
+            {scope.ceilingLabel && <span>{scope.ceilingLabel}</span>}
+          </div>
+        )}
       </div>
     </div>
   )

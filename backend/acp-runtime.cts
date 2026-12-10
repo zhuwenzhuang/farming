@@ -414,6 +414,45 @@ function normalizeSessionConfigChanges(value: unknown): SessionConfigChange[] {
   return [...changes.values()];
 }
 
+const REASONING_VALUE_RANK: Record<string, number> = {
+  none: 0,
+  off: 0,
+  minimal: 1,
+  low: 2,
+  medium: 3,
+  med: 3,
+  default: 3,
+  high: 4,
+  xhigh: 5,
+  extra: 5,
+  max: 6,
+  ultra: 7,
+};
+
+function isReasoningConfigOption(configId: string, option?: SessionConfigOption) {
+  return /(reasoning|thought)/i.test(`${configId} ${option?.name || ''} ${option?.category || ''}`);
+}
+
+function nearestReasoningValue(desired: string, allowed: string[]): string {
+  if (allowed.includes(desired)) return desired;
+  const desiredRank = REASONING_VALUE_RANK[desired.trim().toLowerCase()];
+  if (desiredRank === undefined) return desired;
+  let bestValue: string | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const candidate of allowed) {
+    const rank = REASONING_VALUE_RANK[candidate.trim().toLowerCase()];
+    if (rank === undefined) continue;
+    const distance = Math.abs(rank - desiredRank);
+    if (distance < bestDistance || (distance === bestDistance && rank < bestRank)) {
+      bestDistance = distance;
+      bestRank = rank;
+      bestValue = candidate;
+    }
+  }
+  return bestValue ?? desired;
+}
+
 function sessionConfigSelectValues(option: SessionConfigOption): string[] {
   if (option.type !== 'select') return [];
   return (Array.isArray(option.options) ? option.options : []).flatMap(entry => {
@@ -5426,11 +5465,20 @@ class AcpRuntime extends EventEmitter {
     for (const change of normalizeSessionConfigChanges(changes)) {
       merged.set(change.configId, change);
     }
+    const hasModelChange = changes.some(change => this.isSessionModelOverride(binding, change));
     const tierId = providerAcpConfigPolicy(binding.provider)?.serviceTier?.configId;
-    if (tierId && merged.has(tierId) && changes.some(change => this.isSessionModelOverride(binding, change))) {
+    if (tierId && merged.has(tierId) && hasModelChange) {
       const tier = binding.configOptions.find(option => option.id === tierId)?.currentValue;
       if (tier === undefined) merged.delete(tierId);
       else merged.set(tierId, { configId: tierId, value: tier });
+    }
+    if (hasModelChange) {
+      for (const [configId] of [...merged.entries()]) {
+        const option = binding.configOptions.find(candidate => candidate.id === configId);
+        if (!isReasoningConfigOption(configId, option)) continue;
+        if (!option || option.currentValue === undefined) merged.delete(configId);
+        else merged.set(configId, { configId, value: option.currentValue });
+      }
     }
     const configOverrides = [...merged.values()];
     binding.restartOptions = { ...binding.restartOptions, configOverrides };
@@ -5533,6 +5581,10 @@ class AcpRuntime extends EventEmitter {
       const incompatibility = this.sessionConfigOverrideCompatibility(binding, change);
       if (incompatibility) {
         const isModel = this.isSessionModelOverride(binding, change);
+        const option = binding.configOptions?.find(candidate => candidate.id === change.configId);
+        if (!isModel && modelOverrides.length > 0 && !option && isReasoningConfigOption(change.configId)) {
+          continue;
+        }
         // An advertised catalog may be a fallback after a failed refresh. Its
         // omissions cannot authorize deleting the user's selected model.
         if (isModel) retained.push(change);
@@ -5579,15 +5631,48 @@ class AcpRuntime extends EventEmitter {
     }
   }
 
+  private validateSessionConfigBatch(binding: AcpBinding, normalized: SessionConfigChange[]) {
+    const configById = new Map<string, SessionConfigOption>(
+      (binding.configOptions || []).map(option => [option.id, option]),
+    );
+    const modelChange = normalized.find(change => {
+      const option = configById.get(change.configId);
+      return option?.type === 'select'
+        && this.isSessionModelOverride(binding, change);
+    });
+    const reasoningChange = normalized.find(change => (
+      change !== modelChange && isReasoningConfigOption(change.configId, configById.get(change.configId))
+    ));
+    const coupleModelAndReasoning = providerAcpConfigPolicy(binding.provider)?.coupleModelAndReasoning === true;
+
+    for (const change of normalized) {
+      if (!coupleModelAndReasoning && modelChange && change === reasoningChange) {
+        if (typeof change.value !== 'string' || !change.value) {
+          throw new Error(`ACP config option ${change.configId} requires a string value`);
+        }
+        continue;
+      }
+      this.requireSessionConfigOption(binding, change.configId, change.value);
+    }
+
+    return { modelChange, reasoningChange, coupleModelAndReasoning };
+  }
+
   async deferSessionConfigChanges(binding: AcpBinding, changes: SessionConfigChange[]) {
     const normalized = Array.isArray(changes)
       ? changes.filter(change => change && typeof change.configId === 'string' && change.configId)
       : [];
     if (normalized.length === 0) throw new Error('ACP config options are required');
-    for (const change of normalized) {
-      this.requireSessionConfigOption(binding, change.configId, change.value);
-    }
+    const { modelChange, reasoningChange } = this.validateSessionConfigBatch(binding, normalized);
     const accepted = normalized.map(change => ({ configId: change.configId, value: change.value }));
+    if (modelChange && !reasoningChange) {
+      for (const configId of [...binding.deferredConfigChanges.keys()]) {
+        const option = binding.configOptions?.find(candidate => candidate.id === configId);
+        if (isReasoningConfigOption(configId, option)) {
+          binding.deferredConfigChanges.delete(configId);
+        }
+      }
+    }
     for (const change of accepted) binding.deferredConfigChanges.set(change.configId, change);
     this.scheduleCheckpoint(binding);
     binding.updatedAt = new Date().toISOString();
@@ -5663,31 +5748,16 @@ class AcpRuntime extends EventEmitter {
   }
 
   async applySessionConfigOptionsNow(binding: AcpBinding, normalized: SessionConfigChange[]) {
-    for (const change of normalized) {
-      this.requireSessionConfigOption(binding, change.configId, change.value);
-    }
-    const configById = new Map<string, SessionConfigOption>(
-      (binding.configOptions || []).map(option => [option.id, option]),
-    );
-    const modelChange = normalized.find(change => {
-      const option = configById.get(change.configId);
-      return option?.type === 'select'
-        && this.isSessionModelOverride(binding, change);
-    });
-    const reasoningChange = normalized.find(change => {
-      const option = configById.get(change.configId);
-      return option?.type === 'select'
-        && /(reasoning|thought)/i.test(`${option.id} ${option.name || ''} ${option.category || ''}`);
-    });
+    const { modelChange, reasoningChange, coupleModelAndReasoning } = this.validateSessionConfigBatch(binding, normalized);
 
     let response;
-    const handled = new Set();
-    if (providerAcpConfigPolicy(binding.provider)?.coupleModelAndReasoning && modelChange && reasoningChange) {
+    const handled = new Set<SessionConfigChange>();
+    if (coupleModelAndReasoning && modelChange && reasoningChange) {
       await this.applySessionConfigOption(binding, modelChange.configId, modelChange.value, { emit: false });
       await this.applySessionConfigOption(binding, reasoningChange.configId, reasoningChange.value, { emit: false });
       const currentReasoning = binding.configOptions?.find(candidate => (
         candidate.type === 'select'
-        && /(reasoning|thought)/i.test(`${candidate.id} ${candidate.name || ''} ${candidate.category || ''}`)
+        && isReasoningConfigOption(candidate.id, candidate)
       ));
       await this.refreshCodexSessionModel(
         binding,
@@ -5696,6 +5766,26 @@ class AcpRuntime extends EventEmitter {
       );
       response = await this.applySessionConfigOption(binding, modelChange.configId, modelChange.value, { force: true });
       handled.add(modelChange);
+      handled.add(reasoningChange);
+    } else if (modelChange && reasoningChange) {
+      response = await this.setSessionConfigOptionNow(binding, modelChange.configId, modelChange.value, { emit: false });
+      handled.add(modelChange);
+      const postSwitchReasoning = binding.configOptions?.find(candidate => (
+        candidate.id === reasoningChange.configId
+        || (candidate.type === 'select' && isReasoningConfigOption(candidate.id, candidate))
+      ));
+      if (postSwitchReasoning) {
+        let targetValue = reasoningChange.value;
+        if (postSwitchReasoning.type === 'select' && typeof targetValue === 'string') {
+          const allowed = sessionConfigSelectValues(postSwitchReasoning);
+          if (allowed.length > 0 && !allowed.includes(targetValue)) {
+            targetValue = nearestReasoningValue(targetValue, allowed);
+          }
+        }
+        response = await this.setSessionConfigOptionNow(binding, postSwitchReasoning.id, targetValue);
+      } else {
+        this.emitSession(binding);
+      }
       handled.add(reasoningChange);
     }
     for (const change of normalized) {

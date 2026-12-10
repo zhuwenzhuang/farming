@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { CheckGlyph, ChevronDownGlyph, ChevronRightGlyph, HandGlyph, SpeedGlyph } from '@/components/IconGlyphs'
 import type { CodeCopy } from '../copy'
 import type {
@@ -8,6 +9,7 @@ import type {
   AcpSessionSnapshot,
 } from './types'
 import { ComposerSpeedIndicator, ModelMatrixPicker, modelMatrixFamily } from '../ModelMatrixPicker'
+import { isQuantumElementCatalog } from '../ModelMatrixQuantumScope'
 
 export type AcpComposerMenu = 'commands' | 'mode' | 'model' | null
 
@@ -17,7 +19,7 @@ function selectOptions(option: AcpSessionConfigSelect) {
   ))
 }
 
-function modelReasoningOptions(model: AcpSessionConfigSelectOption, reasoning: AcpSessionConfigSelect) {
+function modelExplicitReasoningOptions(model: AcpSessionConfigSelectOption) {
   const farming = model._meta?.farming
   const config = farming && typeof farming === 'object' && 'modelConfig' in farming
     ? farming.modelConfig : null
@@ -28,8 +30,15 @@ function modelReasoningOptions(model: AcpSessionConfigSelectOption, reasoning: A
       && 'value' in option && typeof option.value === 'string'
       && 'name' in option && typeof option.name === 'string'
     ))) return config.reasoningOptions as AcpSessionConfigSelectOption[]
-  return selectOptions(reasoning)
+  return null
 }
+
+const DEFAULT_QUANTUM_REASONING: AcpSessionConfigSelectOption[] = [
+  { value: 'low', name: 'Low' },
+  { value: 'medium', name: 'Medium' },
+  { value: 'high', name: 'High' },
+  { value: 'xhigh', name: 'Extra' },
+]
 
 function optionMatches(option: AcpSessionConfigOption, pattern: RegExp) {
   return pattern.test(`${option.id} ${option.name} ${option.category || ''}`)
@@ -236,13 +245,45 @@ export function AcpModelControl({
   onToggle: () => void
   onSetPane: (pane: 'model' | 'speed' | null) => void
   onSetConfigOption: (configId: string, value: string | boolean) => void
-  onSetProfile: (modelId: string, modelValue: string, reasoningId: string, reasoningValue: string) => void
+  onSetProfile: (modelId: string, modelValue: string, reasoningId?: string, reasoningValue?: string) => void
   onSetSpeedInline: (configId: string, value: string | boolean) => void
 }) {
   const model = findSelectOption(session, /(^|[\s_-])model([\s_-]|$)/i)
   const reasoning = findSelectOption(session, /(reasoning|thought)/i)
   const fastMode = findBooleanOption(session, /(fast|speed)/i)
   const tier = findSelectOption(session, /(^|[\s_-])(fast|speed|service[\s_-]?tier)([\s_-]|$)/i)
+  const observedReasoningRef = useRef<{
+    sessionId: string
+    reasoningId: string
+    widestOptions: AcpSessionConfigSelectOption[]
+    byModel: Map<string, AcpSessionConfigSelectOption[]>
+  }>({
+    sessionId: '',
+    reasoningId: '',
+    widestOptions: [],
+    byModel: new Map(),
+  })
+  if (observedReasoningRef.current.sessionId !== session.sessionId) {
+    observedReasoningRef.current = {
+      sessionId: session.sessionId,
+      reasoningId: '',
+      widestOptions: [],
+      byModel: new Map(),
+    }
+  }
+  const observed = observedReasoningRef.current
+  if (model?.currentValue) {
+    if (reasoning) {
+      const currentOptions = selectOptions(reasoning)
+      observed.reasoningId = reasoning.id
+      observed.byModel.set(model.currentValue, currentOptions)
+      if (currentOptions.length >= observed.widestOptions.length) {
+        observed.widestOptions = currentOptions
+      }
+    } else {
+      observed.byModel.set(model.currentValue, [])
+    }
+  }
   const selectedTier = currentSelectOption(tier)
   const selectedTierLabel = selectedTier && copy.serviceTierLabel(selectedTier.value, selectedTier.name)
   const extraOptions = session.configOptions.filter(option => (
@@ -254,15 +295,29 @@ export function AcpModelControl({
   ))
   const currentModel = currentSelectOption(model)
   const currentReasoning = currentSelectOption(reasoning)
-  const matrixModels = model && reasoning
-    ? selectOptions(model).map(candidate => ({
-      value: candidate.value,
-      label: candidate.name,
-      reasoning: modelReasoningOptions(candidate, reasoning).map(option => ({
-        value: option.value,
-        label: copy.reasoningOptionLabel(option.value, option.name),
-      })),
-    }))
+  const modelCandidates = model ? selectOptions(model) : []
+  const quantumCatalog = modelCandidates.length >= 2 && isQuantumElementCatalog(
+    modelCandidates.map(candidate => ({ value: candidate.value, label: candidate.name })),
+  )
+  const fallbackReasoningOptions = observed.widestOptions.length > 0
+    ? observed.widestOptions
+    : (reasoning ? selectOptions(reasoning) : DEFAULT_QUANTUM_REASONING)
+  const matrixModels = model && (reasoning || quantumCatalog)
+    ? modelCandidates.map(candidate => {
+      const explicit = modelExplicitReasoningOptions(candidate)
+      const cached = observed.byModel.get(candidate.value)
+      const candidateOptions = explicit
+        ?? cached
+        ?? (quantumCatalog && /\borchestrator\b/i.test(candidate.name) ? [] : fallbackReasoningOptions)
+      return {
+        value: candidate.value,
+        label: candidate.name,
+        reasoning: candidateOptions.map(option => ({
+          value: option.value,
+          label: copy.reasoningOptionLabel(option.value, option.name),
+        })),
+      }
+    })
     : []
   const hasMatrix = Boolean(modelMatrixFamily(matrixModels, model?.currentValue || ''))
   if (!model && !reasoning && !fastMode && extraOptions.length === 0) return null
@@ -306,7 +361,13 @@ export function AcpModelControl({
             } : undefined}
             disabled={disabled}
             onSelect={(modelValue, reasoningValue) => {
-              if (model && reasoning) onSetProfile(model.id, modelValue, reasoning.id, reasoningValue)
+              if (!model) return
+              if (!reasoningValue) {
+                onSetProfile(model.id, modelValue)
+                return
+              }
+              const targetReasoningId = reasoning?.id || observed.reasoningId || 'thought_level'
+              onSetProfile(model.id, modelValue, targetReasoningId, reasoningValue)
             }}
             onFastChange={value => {
               if (fastMode) onSetSpeedInline(fastMode.id, value)

@@ -1464,31 +1464,54 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
     { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
     { value: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
   ]
-  const geminiReasoning = [
+  const fourLevels = [
     { value: 'low', name: 'Low' },
     { value: 'medium', name: 'Medium' },
     { value: 'high', name: 'High' },
-    { value: 'xhigh', name: 'XHigh' },
+    { value: 'xhigh', name: 'Extra' },
   ]
+  const threeLevels = fourLevels.slice(0, 3)
   let currentModel = 'gemini-4-neon'
-  let currentReasoning = 'high'
+  let currentThought = 'high'
 
-  const snapshot = () => ({
-    provider: 'agy',
-    sessionId: 'gemini-quantum-session',
-    state: 'ready',
-    error: '',
-    stopReason: '',
-    availableCommands: [],
-    currentModeId: '',
-    modes: null,
-    configOptions: [
-      { id: 'model', name: 'Model', type: 'select', currentValue: currentModel, options: geminiModels },
-      { id: 'reasoning', name: 'Reasoning', type: 'select', currentValue: currentReasoning, options: geminiReasoning },
-    ],
-    usage: null,
-  })
+  // Faithfully mirrors real agy ACP: Orchestrator models omit thought_level,
+  // while Carbon/Opus/Sonnet advertise only low/medium/high.
+  const levelsForModel = (model: string) => {
+    if (model.includes('orchestrator')) return null
+    if (model === 'gemini-4-carbon' || model === 'claude-opus-5-5' || model === 'claude-sonnet-5-5') return threeLevels
+    return fourLevels
+  }
+  const snapshot = () => {
+    const levels = levelsForModel(currentModel)
+    const configOptions: Array<Record<string, unknown>> = [
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: currentModel, options: geminiModels },
+    ]
+    if (levels) {
+      if (!levels.some(option => option.value === currentThought)) currentThought = 'high'
+      configOptions.push({
+        id: 'thought_level',
+        name: 'Thinking Level',
+        category: 'thought_level',
+        type: 'select',
+        currentValue: currentThought,
+        options: levels,
+      })
+    }
+    return {
+      provider: 'agy',
+      sessionId: 'gemini-quantum-session',
+      state: 'ready',
+      error: '',
+      stopReason: '',
+      availableCommands: [],
+      currentModeId: '',
+      modes: null,
+      configOptions,
+      usage: null,
+    }
+  }
 
+  const patchPayloads: Array<Array<{ configId?: string; value?: string }>> = []
   await page.route(/\/farming\/api\/agents\/[^/]+\/acp-session(?:\?includeEntries=0)?$/, async route => {
     if (route.request().method() === 'PATCH') {
       const body = route.request().postDataJSON() as {
@@ -1499,9 +1522,20 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
       const changes = Array.isArray(body.configOptions)
         ? body.configOptions
         : body.configId ? [{ configId: body.configId, value: body.value }] : []
+      patchPayloads.push(changes)
       for (const change of changes) {
-        if (change.configId === 'model' && typeof change.value === 'string') currentModel = change.value
-        if (change.configId === 'reasoning' && typeof change.value === 'string') currentReasoning = change.value
+        if (change.configId === 'model' && typeof change.value === 'string') {
+          currentModel = change.value
+          const nextLevels = levelsForModel(currentModel)
+          if (nextLevels && !nextLevels.some(option => option.value === currentThought)) currentThought = 'medium'
+        } else if (change.configId === 'thought_level' && typeof change.value === 'string') {
+          const levels = levelsForModel(currentModel)
+          if (!levels) {
+            await route.fulfill({ status: 400, json: { error: 'ACP Agent did not advertise config option thought_level' } })
+            return
+          }
+          currentThought = levels.some(option => option.value === change.value) ? change.value : 'high'
+        }
       }
       await route.fulfill({ json: { sessionId: 'gemini-quantum-session', configOptions: snapshot().configOptions } })
       return
@@ -1564,37 +1598,43 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
   await expect(scope).toContainText('2s¹ 2p³')
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
 
-  // Independent Orchestrator toggle enables Orchestrator (Neon) and keeps ON when switching to Carbon
+  // Independent Orchestrator toggle switches to Orchestrator (Neon) with model-only payload (no thought_level!)
   await expect(orchestrator).toBeEnabled()
   await expect(orchestrator).toHaveAttribute('aria-pressed', 'false')
   await orchestrator.click()
-  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-neon:high')
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-neon:')
+  expect(patchPayloads[patchPayloads.length - 1]).toEqual([
+    { configId: 'model', value: 'gemini-pro-orchestrator-neon' },
+  ])
+  // Quantum matrix stays open even when agy removes thought_level for Orchestrator models!
+  await expect(matrix).toBeVisible()
   await expect(matrix).toHaveAttribute('data-orchestrator', 'on')
+  await expect(matrix).toHaveAttribute('data-row-reasoning', 'auto')
   await expect(orchestrator).toHaveAttribute('aria-pressed', 'true')
   await expect(scope).toHaveAttribute('data-quantum-kind', 'molecule')
   await expect(scope.locator('.code-model-matrix-scope-badge')).toHaveText('Mol · Ne')
+  await expect(matrix.locator('.code-model-matrix-current')).toHaveText('Orchestrator (Neon)')
+  await menu.screenshot({ path: testInfo.outputPath('gemini-quantum-orchestrator-paper.png'), animations: 'disabled' })
 
-  await matrix.getByRole('radio', { name: 'Orchestrator (Carbon), 高', exact: true }).click()
-  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator:high')
+  await matrix.getByRole('radio', { name: 'Orchestrator (Carbon)', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator:')
   await expect(scope.locator('.code-model-matrix-scope-badge')).toHaveText('Mol · C')
 
-  // Switching to Hydrogen cleanly exits Orchestrator and disables the toggle
+  // Selecting Argon activates Orchestrator-only locked state without sending thought_level
+  await matrix.getByRole('radio', { name: 'Orchestrator (Argon)', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-argon:')
+  await expect(orchestrator).toBeDisabled()
+  await expect(orchestrator).toHaveAttribute('aria-pressed', 'true')
+  await expect(scope.locator('.code-model-matrix-scope-badge')).toHaveText('Mol · Ar')
+
+  // Clicking Hydrogen directly from Orchestrator cleanly exits Orchestrator and restores thought_level
   await matrix.getByRole('radio', { name: 'Gemini 4 Hydrogen, 高', exact: true }).click()
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-hydrogen:high')
   await expect(orchestrator).toBeDisabled()
   await expect(orchestrator).toHaveAttribute('aria-pressed', 'false')
 
-  // Selecting Argon activates Orchestrator-only locked state
-  await matrix.getByRole('radio', { name: 'Orchestrator (Argon), 高', exact: true }).click()
-  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-argon:high')
-  await expect(orchestrator).toBeDisabled()
-  await expect(orchestrator).toHaveAttribute('aria-pressed', 'true')
-  await expect(scope.locator('.code-model-matrix-scope-badge')).toHaveText('Mol · Ar')
-
-  // Return to Neon (via Orchestrator Neon -> toggle OFF) and verify layout across appearances and viewports
-  await matrix.getByRole('radio', { name: 'Orchestrator (Neon), 高', exact: true }).click()
-  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-neon:high')
-  await orchestrator.click()
+  // Return to Neon high and verify layout across appearances and viewports
+  await matrix.getByRole('radio', { name: 'Gemini 4 Neon, 高', exact: true }).click()
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
   await expect(matrix).toHaveAttribute('data-orchestrator', 'off')
   await expect(matrix).toHaveAttribute('data-neon-glow', 'on')

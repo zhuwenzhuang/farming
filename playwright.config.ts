@@ -78,7 +78,7 @@ const playwrightServerEnv = {
 
 export default defineConfig({
   testDir: './tests/e2e',
-  ...(useRealAgy ? { testMatch: '**/internal/real-agy-background-stop.spec.ts' } : {}),
+  ...(useRealAgy ? { testMatch: '**/internal/real-agy-*.spec.ts' } : {}),
   ...(outputDir ? { outputDir } : {}),
   testIgnore: includeInternalTests || useRealAgy ? [] : ['**/internal/**'],
   fullyParallel: false,

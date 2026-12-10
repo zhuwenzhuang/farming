@@ -1775,6 +1775,39 @@
   pointer-events: none;
 }
 
+.code-model-matrix-hover-fill.is-full-row {
+  right: 6px;
+}
+
+.code-model-matrix-shell[data-row-reasoning='auto'] .code-model-matrix-fill {
+  right: 6px;
+}
+
+.code-model-matrix-shell[data-row-reasoning='auto'] .code-model-matrix-thumb {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(.72);
+}
+
+.code-model-matrix-cells button.code-model-matrix-auto-cell::before {
+  width: 42%;
+  height: 2px;
+  border-radius: 999px;
+  opacity: .42;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .code-model-matrix-cells button.code-model-matrix-auto-cell:hover::before {
+    transform: translate(-50%, -50%) scaleX(1.12);
+    opacity: .68;
+  }
+}
+
+.code-model-matrix-cells button.code-model-matrix-auto-cell.selected::before {
+  width: 34%;
+  background: var(--code-bg-raised);
+  opacity: .75;
+}
+
 .code-model-matrix-shell[data-neon-glow='on'] .code-model-matrix-fill {
   color: color-mix(in srgb, var(--matrix-neon) 48%, var(--code-text-quiet) 52%);
   box-shadow:

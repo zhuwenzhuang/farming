@@ -63,7 +63,10 @@ export function modelMatrixFamily(models: ModelMatrixModelOption[], currentModel
   // Inventory and ordering belong to the provider. Identity colors must never
   // become an allowlist or restrict the picker to the current model generation.
   const rows: MatrixFamilyModel[] = models
-    .filter(model => model.reasoning.some(option => option.value !== 'ultra'))
+    .filter(model => (
+      model.reasoning.some(option => option.value !== 'ultra')
+      || /\borchestrator\b/i.test(model.label)
+    ))
     .map(model => {
       const suffix = model.value.match(/[-\s](astra|sol|terra|luna)$/i)?.[1]?.toLowerCase()
       const variant = suffix === 'astra' || suffix === 'sol' || suffix === 'terra' || suffix === 'luna'
@@ -83,7 +86,8 @@ export function modelMatrixFamily(models: ModelMatrixModelOption[], currentModel
       row.shortLabel = compactMatrixModelLabel(row.label, true) || row.value
     }
   }
-  return rows.length >= 2 && rows.some(model => model.value === currentModel) ? rows : null
+  const reasoningRowCount = rows.filter(model => model.reasoning.some(option => option.value !== 'ultra')).length
+  return reasoningRowCount >= 2 && rows.some(model => model.value === currentModel) ? rows : null
 }
 
 function MatrixRocker({
@@ -231,8 +235,13 @@ export function ModelMatrixPicker({
   const resolvedLanguage: 'en' | 'zh' = language
     ?? (family?.some(model => model.reasoning.some(option => /[\u4e00-\u9fff]/.test(option.label))) ? 'zh' : 'en')
   const serviceTierCount = serviceTiers?.options.length ?? 0
+  const currentFamilyModel = family?.find(model => model.value === currentModel)
   const matrixSupportsCurrent = Boolean(
-    family?.find(model => model.value === currentModel)?.reasoning.some(option => option.value === currentReasoning)
+    currentFamilyModel
+    && (
+      currentFamilyModel.reasoning.length === 0
+      || currentFamilyModel.reasoning.some(option => option.value === currentReasoning)
+    )
   )
   const [advancedOpen, setAdvancedOpen] = useState(!matrixSupportsCurrent)
   const [dragSelection, setDragSelection] = useState<MatrixSelection | null>(null)
@@ -262,13 +271,26 @@ export function ModelMatrixPicker({
 
   useEffect(() => {
     if (!pendingProfile) return undefined
-    if (currentModel === pendingProfile.model && currentReasoning === pendingProfile.reasoning) {
+    const settledModel = family?.find(model => model.value === currentModel)
+    const pendingReasoningUnsupported = Boolean(
+      settledModel
+      && pendingProfile.reasoning
+      && !settledModel.reasoning.some(option => option.value === pendingProfile.reasoning)
+    )
+    if (
+      currentModel === pendingProfile.model
+      && (
+        currentReasoning === pendingProfile.reasoning
+        || !pendingProfile.reasoning
+        || pendingReasoningUnsupported
+      )
+    ) {
       setPendingProfile(null)
       return undefined
     }
     const timeout = window.setTimeout(() => setPendingProfile(null), 5000)
     return () => window.clearTimeout(timeout)
-  }, [currentModel, currentReasoning, pendingProfile])
+  }, [currentModel, currentReasoning, family, pendingProfile])
 
   useEffect(() => {
     if (pendingFast === null) return undefined
@@ -351,8 +373,12 @@ export function ModelMatrixPicker({
   function selectCell(model: MatrixFamilyModel, effort: string) {
     if (disabled) return
     setPendingProfile({ model: model.value, reasoning: effort })
-    lastStandardReasoningRef.current.set(model.value, effort)
+    if (effort) lastStandardReasoningRef.current.set(model.value, effort)
     onSelect(model.value, effort)
+  }
+
+  function formatCurrentCaption(label: string, effortLabel: string) {
+    return effortLabel ? `${label} · ${effortLabel}` : label
   }
 
   const activeModelValue = pendingProfile?.model ?? currentModel
@@ -374,6 +400,14 @@ export function ModelMatrixPicker({
       reasoning: model.reasoning.filter(option => option.value !== 'ultra'),
     }
   })
+  const headerReasoning = matrixRows.reduce<ModelMatrixReasoningOption[]>((widest, row) => (
+    row.reasoning.length > widest.length ? row.reasoning : widest
+  ), [])
+  const headerColumnCount = Math.max(1, headerReasoning.length)
+  const headerColumnIndex = (option: ModelMatrixReasoningOption, fallbackIndex: number) => {
+    const idx = headerReasoning.findIndex(candidate => candidate.value === option.value)
+    return idx >= 0 ? idx : fallbackIndex
+  }
   const selectedRow = Math.max(0, matrixRows.findIndex(row => (
     row.base?.value === currentModel || row.orchestrator?.value === currentModel
   )))
@@ -382,25 +416,33 @@ export function ModelMatrixPicker({
     ? matrixRows.findIndex(row => row.base?.value === pendingProfile.model || row.orchestrator?.value === pendingProfile.model)
     : -1
   const pendingColumn = pendingRow >= 0
-    ? matrixRows[pendingRow]?.reasoning.findIndex(option => option.value === pendingProfile?.reasoning) ?? -1
+    ? (matrixRows[pendingRow]?.reasoning.length === 0
+      ? 0
+      : matrixRows[pendingRow]?.reasoning.findIndex(option => option.value === pendingProfile?.reasoning) ?? -1)
     : -1
   const pendingSelection: MatrixSelection | null = pendingRow >= 0 && pendingColumn >= 0
     ? { row: pendingRow, column: pendingColumn }
     : null
   const visibleSelection: MatrixSelection = dragSelection ?? pendingSelection ?? { row: selectedRow, column: selectedColumn }
   const visibleRow = matrixRows[visibleSelection.row] ?? matrixRows[0]!
-  const visibleColumn = Math.min(visibleSelection.column, Math.max(0, visibleRow.reasoning.length - 1))
-  const visibleReasoning = visibleRow.reasoning[visibleColumn]
+  const visibleRowAuto = visibleRow.reasoning.length === 0
+  const visibleColumn = visibleRowAuto ? 0 : Math.min(visibleSelection.column, Math.max(0, visibleRow.reasoning.length - 1))
+  const visibleReasoning = visibleRowAuto ? undefined : visibleRow.reasoning[visibleColumn]
+  const visibleHeaderColumn = visibleReasoning ? headerColumnIndex(visibleReasoning, visibleColumn) : 0
   const isHoverPreview = Boolean(
     hasQuantumScope
     && !dragSelection
     && hoverSelection
-    && (hoverSelection.row !== visibleSelection.row || hoverSelection.column !== visibleColumn)
+    && (
+      hoverSelection.row !== visibleSelection.row
+      || (!visibleRowAuto && hoverSelection.column !== visibleColumn)
+    )
   )
   const scopeSelection = isHoverPreview && hoverSelection ? hoverSelection : visibleSelection
   const scopeRow = matrixRows[scopeSelection.row] ?? matrixRows[0]!
-  const scopeColumn = Math.min(scopeSelection.column, Math.max(0, scopeRow.reasoning.length - 1))
-  const scopeReasoning = scopeRow.reasoning[scopeColumn]
+  const scopeRowAuto = scopeRow.reasoning.length === 0
+  const scopeColumn = scopeRowAuto ? 0 : Math.min(scopeSelection.column, Math.max(0, scopeRow.reasoning.length - 1))
+  const scopeReasoning = scopeRowAuto ? undefined : scopeRow.reasoning[scopeColumn]
   const activeScopeState = hasQuantumScope
     ? resolveQuantumScopeState(
       visibleRow.model,
@@ -444,11 +486,14 @@ export function ModelMatrixPicker({
       ? (resolvedLanguage === 'zh' ? '该模型仅支持 Orchestrator 模式' : 'This model runs in Orchestrator mode only.')
       : undefined
   const hoverRowObj = isHoverPreview && hoverSelection ? matrixRows[hoverSelection.row] : null
-  const hoverColumn = hoverRowObj && hoverSelection
+  const hoverRowAuto = Boolean(hoverRowObj && hoverRowObj.reasoning.length === 0)
+  const hoverColumn = hoverRowObj && hoverSelection && !hoverRowAuto
     ? Math.min(hoverSelection.column, Math.max(0, hoverRowObj.reasoning.length - 1))
     : 0
+  const hoverOption = hoverRowObj && !hoverRowAuto ? hoverRowObj.reasoning[hoverColumn] : undefined
+  const hoverHeaderCol = hoverOption ? headerColumnIndex(hoverOption, hoverColumn) : 0
   const hoverX = hoverRowObj
-    ? `${((hoverColumn + .5) / Math.max(1, hoverRowObj.reasoning.length)) * 100}%`
+    ? (hoverRowAuto ? '100%' : `${((hoverHeaderCol + .5) / headerColumnCount) * 100}%`)
     : '0%'
   const hoverRowTop = hoverRowObj && hoverSelection
     ? `${(hoverSelection.row / Math.max(1, matrixRows.length)) * 100}%`
@@ -456,7 +501,7 @@ export function ModelMatrixPicker({
   const selectionX = `${(
     typeof visibleSelection.x === 'number'
       ? visibleSelection.x
-      : (visibleColumn + .5) / Math.max(1, visibleRow.reasoning.length)
+      : (visibleRowAuto ? 0.5 : (visibleHeaderColumn + .5) / headerColumnCount)
   ) * 100}%`
   const selectionYValue = typeof visibleSelection.y === 'number'
     ? visibleSelection.y
@@ -475,22 +520,44 @@ export function ModelMatrixPicker({
     const row = Math.max(0, Math.min(matrixRows.length - 1, Math.floor(
       rawY * matrixRows.length
     )))
-    const columns = matrixRows[row]?.reasoning.length || 1
-    const column = Math.max(0, Math.min(columns - 1, Math.floor(
-      rawX * columns
-    )))
+    const rowReasoning = matrixRows[row]?.reasoning || []
+    if (rowReasoning.length === 0) {
+      return {
+        row,
+        column: 0,
+        x: 0.5,
+        y: Math.max(.5 / matrixRows.length, Math.min(1 - (.5 / matrixRows.length), rawY)),
+      }
+    }
+    const targetHeaderColumn = Math.max(0, Math.min(headerColumnCount - 1, Math.floor(rawX * headerColumnCount)))
+    let column = 0
+    let bestDistance = Number.POSITIVE_INFINITY
+    rowReasoning.forEach((option, optionIdx) => {
+      const dist = Math.abs(headerColumnIndex(option, optionIdx) - targetHeaderColumn)
+      if (dist < bestDistance) {
+        bestDistance = dist
+        column = optionIdx
+      }
+    })
+    const maxHeaderCol = rowReasoning.reduce((max, option, idx) => Math.max(max, headerColumnIndex(option, idx)), 0)
+    const minHeaderCol = rowReasoning.reduce((min, option, idx) => Math.min(min, headerColumnIndex(option, idx)), headerColumnCount - 1)
     return {
       row,
       column,
-      x: Math.max(.5 / columns, Math.min(1 - (.5 / columns), rawX)),
+      x: Math.max((minHeaderCol + .5) / headerColumnCount, Math.min((maxHeaderCol + .5) / headerColumnCount, rawX)),
       y: Math.max(.5 / matrixRows.length, Math.min(1 - (.5 / matrixRows.length), rawY)),
     }
   }
 
   function commitSelection(selection: MatrixSelection) {
     const row = matrixRows[selection.row]
-    const option = row?.reasoning[selection.column]
-    if (row && option) selectCell(row.model, option.value)
+    if (!row) return
+    if (row.reasoning.length === 0) {
+      selectCell(row.model, '')
+      return
+    }
+    const option = row.reasoning[selection.column]
+    if (option) selectCell(row.model, option.value)
   }
 
   function changeFast(value: boolean) {
@@ -512,12 +579,21 @@ export function ModelMatrixPicker({
     const targetModel = enabled ? activeGroup.orchestrator : activeGroup.base
     if (!targetModel) return
     const targetOptions = targetModel.reasoning.filter(option => option.value !== 'ultra')
-    const desiredEffort = controlReasoning === 'ultra' ? controlBaseReasoning : controlReasoning
+    if (targetOptions.length === 0) {
+      selectCell(targetModel, '')
+      return
+    }
+    const remembered = lastStandardReasoningRef.current.get(targetModel.value)
+    const desiredEffort = remembered || (controlReasoning === 'ultra' ? controlBaseReasoning : controlReasoning)
+    if (!desiredEffort) {
+      selectCell(targetModel, '')
+      return
+    }
     const resolvedEffort = targetOptions.some(option => option.value === desiredEffort)
       ? desiredEffort
       : (targetOptions[Math.min(visibleColumn, Math.max(0, targetOptions.length - 1))]?.value
         || targetOptions[targetOptions.length - 1]?.value
-        || desiredEffort)
+        || '')
     selectCell(targetModel, resolvedEffort)
   }
 
@@ -568,6 +644,7 @@ export function ModelMatrixPicker({
       data-quantum={hasQuantumScope ? 'on' : 'off'}
       data-boosts={showBoostControls ? 'shown' : 'hidden'}
       data-orchestrator={hasOrchestrator ? (orchestratorActive ? 'on' : 'off') : 'none'}
+      data-row-reasoning={visibleRowAuto ? 'auto' : 'steps'}
       data-neon-glow={activeNeonGlow ? 'on' : 'off'}
       style={{ '--matrix-rows': matrixRows.length } as CSSProperties}
     >
@@ -581,7 +658,7 @@ export function ModelMatrixPicker({
             {scopeState && (
               <ModelMatrixQuantumScope
                 scope={scopeState}
-                effortLabel={scopeReasoning?.label || ''}
+                effortLabel={scopeRowAuto ? '' : (scopeReasoning?.label || '')}
                 preview={isHoverPreview}
                 paused={advancedOpen}
                 language={resolvedLanguage}
@@ -589,10 +666,10 @@ export function ModelMatrixPicker({
             )}
             <div
               className="code-model-matrix-head"
-              style={{ '--matrix-columns': visibleRow.reasoning.length } as CSSProperties}
+              style={{ '--matrix-columns': headerColumnCount } as CSSProperties}
               aria-hidden="true"
             >
-              {visibleRow.reasoning.map(option => <span key={option.value}>{option.label}</span>)}
+              {headerReasoning.map(option => <span key={option.value}>{option.label}</span>)}
             </div>
             <div
               className="code-model-matrix-labels"
@@ -610,10 +687,19 @@ export function ModelMatrixPicker({
                     title={hasQuantumScope ? undefined : model.label}
                     onPointerEnter={event => {
                       if (!hasQuantumScope || disabled || event.pointerType !== 'mouse') return
-                      setHoverSelection({ row: rowIndex, column: Math.min(visibleColumn, Math.max(0, rowReasoning.length - 1)) })
+                      setHoverSelection({ row: rowIndex, column: rowReasoning.length === 0 ? 0 : Math.min(visibleColumn, Math.max(0, rowReasoning.length - 1)) })
                     }}
                     onClick={() => {
                       if (!hasQuantumScope || disabled) return
+                      if (rowReasoning.length === 0) {
+                        selectCell(model, '')
+                        return
+                      }
+                      if (visibleRowAuto) {
+                        const remembered = lastStandardReasoningRef.current.get(model.value)
+                        selectCell(model, remembered && rowReasoning.some(opt => opt.value === remembered) ? remembered : '')
+                        return
+                      }
                       const option = rowReasoning[Math.min(visibleColumn, Math.max(0, rowReasoning.length - 1))]
                       if (option) selectCell(model, option.value)
                     }}
@@ -631,7 +717,7 @@ export function ModelMatrixPicker({
               role="radiogroup"
               aria-label="Model and reasoning"
               style={{
-                '--matrix-columns': reasoning.length,
+                '--matrix-columns': headerColumnCount,
                 '--matrix-rows': matrixRows.length,
                 '--matrix-selection-x': selectionX,
                 '--matrix-selection-y': selectionY,
@@ -672,47 +758,89 @@ export function ModelMatrixPicker({
                 setDragSelection(null)
               }}
             >
-              {isHoverPreview && <span className="code-model-matrix-hover-fill" aria-hidden="true" />}
+              {isHoverPreview && (
+                <span className={`code-model-matrix-hover-fill ${hoverRowAuto ? 'is-full-row' : ''}`.trim()} aria-hidden="true" />
+              )}
               <span className="code-model-matrix-fill" data-variant={visibleRow.model.variant} aria-hidden="true" />
               <div className="code-model-matrix-cells">
-                {matrixRows.flatMap(({ model, reasoning: rowReasoning }, row) => rowReasoning.map((option, column) => {
-                  const positioned = row === visibleSelection.row && column === visibleColumn
-                  const selected = positioned && !ultraActive
-                  return (
-                    <button
-                      key={`${model.value}:${option.value}`}
-                      type="button"
-                      className={positioned ? 'selected' : ''}
-                      role="radio"
-                      data-matrix-cell
-                      data-testid={`code-model-matrix-cell-${model.variant === 'neutral' ? model.value : model.variant}-${option.value}`}
-                      data-model={model.value}
-                      aria-label={`${model.label}, ${option.label}`}
-                      aria-checked={selected}
-                      disabled={disabled}
-                      style={{
-                        '--matrix-cell-left': `${(column / Math.max(1, rowReasoning.length)) * 100}%`,
-                        '--matrix-cell-top': `${(row / Math.max(1, matrixRows.length)) * 100}%`,
-                        '--matrix-cell-width': `${100 / Math.max(1, rowReasoning.length)}%`,
-                        '--matrix-cell-height': `${100 / Math.max(1, matrixRows.length)}%`,
-                      } as CSSProperties}
-                      onPointerEnter={event => {
-                        if (hasQuantumScope && !disabled && event.pointerType === 'mouse') {
-                          setHoverSelection({ row, column })
-                        }
-                      }}
-                      onFocus={() => {
-                        if (hasQuantumScope && !disabled) setHoverSelection({ row, column })
-                      }}
-                      onBlur={() => {
-                        if (hasQuantumScope) setHoverSelection(null)
-                      }}
-                      onClick={event => {
-                        if (event.detail === 0) selectCell(model, option.value)
-                      }}
-                    />
-                  )
-                }))}
+                {matrixRows.flatMap(({ model, reasoning: rowReasoning }, row) => {
+                  if (rowReasoning.length === 0) {
+                    const positioned = row === visibleSelection.row
+                    return [(
+                      <button
+                        key={`${model.value}:auto`}
+                        type="button"
+                        className={`code-model-matrix-auto-cell ${positioned ? 'selected' : ''}`.trim()}
+                        role="radio"
+                        data-matrix-cell
+                        data-testid={`code-model-matrix-cell-${model.value}-auto`}
+                        data-model={model.value}
+                        aria-label={model.label}
+                        aria-checked={positioned}
+                        disabled={disabled}
+                        style={{
+                          '--matrix-cell-left': '0%',
+                          '--matrix-cell-top': `${(row / Math.max(1, matrixRows.length)) * 100}%`,
+                          '--matrix-cell-width': '100%',
+                          '--matrix-cell-height': `${100 / Math.max(1, matrixRows.length)}%`,
+                        } as CSSProperties}
+                        onPointerEnter={event => {
+                          if (hasQuantumScope && !disabled && event.pointerType === 'mouse') {
+                            setHoverSelection({ row, column: 0 })
+                          }
+                        }}
+                        onFocus={() => {
+                          if (hasQuantumScope && !disabled) setHoverSelection({ row, column: 0 })
+                        }}
+                        onBlur={() => {
+                          if (hasQuantumScope) setHoverSelection(null)
+                        }}
+                        onClick={event => {
+                          if (event.detail === 0) selectCell(model, '')
+                        }}
+                      />
+                    )]
+                  }
+                  return rowReasoning.map((option, column) => {
+                    const headerCol = headerColumnIndex(option, column)
+                    const positioned = row === visibleSelection.row && column === visibleColumn
+                    const selected = positioned && !ultraActive
+                    return (
+                      <button
+                        key={`${model.value}:${option.value}`}
+                        type="button"
+                        className={positioned ? 'selected' : ''}
+                        role="radio"
+                        data-matrix-cell
+                        data-testid={`code-model-matrix-cell-${model.variant === 'neutral' ? model.value : model.variant}-${option.value}`}
+                        data-model={model.value}
+                        aria-label={`${model.label}, ${option.label}`}
+                        aria-checked={selected}
+                        disabled={disabled}
+                        style={{
+                          '--matrix-cell-left': `${(headerCol / headerColumnCount) * 100}%`,
+                          '--matrix-cell-top': `${(row / Math.max(1, matrixRows.length)) * 100}%`,
+                          '--matrix-cell-width': `${100 / headerColumnCount}%`,
+                          '--matrix-cell-height': `${100 / Math.max(1, matrixRows.length)}%`,
+                        } as CSSProperties}
+                        onPointerEnter={event => {
+                          if (hasQuantumScope && !disabled && event.pointerType === 'mouse') {
+                            setHoverSelection({ row, column })
+                          }
+                        }}
+                        onFocus={() => {
+                          if (hasQuantumScope && !disabled) setHoverSelection({ row, column })
+                        }}
+                        onBlur={() => {
+                          if (hasQuantumScope) setHoverSelection(null)
+                        }}
+                        onClick={event => {
+                          if (event.detail === 0) selectCell(model, option.value)
+                        }}
+                      />
+                    )
+                  })
+                })}
               </div>
               <span className="code-model-matrix-thumb" data-variant={visibleRow.model.variant} aria-hidden="true" />
             </div>
@@ -756,12 +884,12 @@ export function ModelMatrixPicker({
             )}
             <span className="code-model-matrix-current" aria-live="polite">
               {dragSelection
-                ? `${visibleRow.model.label} · ${visibleReasoning?.label || ''}`
+                ? formatCurrentCaption(visibleRow.model.label, visibleReasoning?.label || '')
                 : isHoverPreview
-                  ? `${scopeRow.model.label} · ${scopeReasoning?.label || ''}`
+                  ? formatCurrentCaption(scopeRow.model.label, scopeReasoning?.label || '')
                 : pendingProfile
-                  ? `${controlModel.label} · ${controlReasoningLabel}`
-                : `${current.label} · ${currentReasoningLabel || reasoning[currentReasoningIndex]?.label}`}
+                  ? formatCurrentCaption(controlModel.label, controlReasoningLabel)
+                : formatCurrentCaption(current.label, currentReasoningLabel || reasoning[currentReasoningIndex]?.label || '')}
             </span>
             {serviceTiers && (
               <div className="code-model-matrix-tiers" role="group" aria-label={serviceTiers.label}>

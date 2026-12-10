@@ -770,10 +770,13 @@ export function AcpComposer({
                 void setConfigOption(configId, value)
               }}
               onSetProfile={(modelId, modelValue, reasoningId, reasoningValue) => {
-                void setConfigOptions([
+                const changes: Array<{ configId: string; value: string }> = [
                   { configId: modelId, value: modelValue },
-                  { configId: reasoningId, value: reasoningValue },
-                ])
+                ]
+                if (reasoningId && reasoningValue) {
+                  changes.push({ configId: reasoningId, value: reasoningValue })
+                }
+                void setConfigOptions(changes)
               }}
               onSetSpeedInline={(configId, value) => {
                 void setConfigOption(configId, value)

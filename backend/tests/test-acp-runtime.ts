@@ -3708,6 +3708,137 @@ async function run() {
     const recoveredBeforeExitEvent = await runtime.reconnectAgent('agent-acp-reconnect-before-exit-event');
     assert.strictEqual(recoveredBeforeExitEvent.reconnected, true);
     assert.strictEqual(runtime.getSession('agent-acp-reconnect-before-exit-event').state, 'idle');
+
+    // Dynamic post-model reasoning reconciliation (e.g. agy Orchestrator drops thought_level;
+    // Carbon/Opus/Sonnet advertise low/medium/high without xhigh).
+    const dynamicBinding = runtime.bindings.get('agent-acp-new');
+    const dynamicOrigProvider = dynamicBinding.provider;
+    const dynamicOrigSetConfig = dynamicBinding.connection.setSessionConfigOption;
+    const dynamicOrigOptions = JSON.parse(JSON.stringify(dynamicBinding.configOptions));
+    const dynamicOrigOverrides = JSON.parse(JSON.stringify(dynamicBinding.restartOptions.configOverrides || []));
+    try {
+      dynamicBinding.provider = 'agy';
+      let dynModel = 'gemini-4-neon';
+      let dynThought = 'xhigh';
+      const dynModels = [
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+        { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+      ];
+      const buildDynOptions = () => {
+        const opts: Array<Record<string, unknown>> = [
+          { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: dynModel, options: dynModels },
+        ];
+        if (!dynModel.includes('orchestrator')) {
+          const levels = dynModel === 'gemini-4-carbon'
+            ? [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }]
+            : [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }];
+          if (!levels.some(l => l.value === dynThought)) dynThought = 'medium';
+          opts.push({ id: 'thought_level', name: 'Thinking Level', category: 'thought_level', type: 'select', currentValue: dynThought, options: levels });
+        }
+        return opts;
+      };
+      dynamicBinding.configOptions = buildDynOptions();
+      dynamicBinding.connection.setSessionConfigOption = async (request: { configId: string; value: string }) => {
+        if (request.configId === 'model') {
+          dynModel = request.value;
+          return { configOptions: buildDynOptions() };
+        }
+        if (request.configId === 'thought_level') {
+          if (dynModel.includes('orchestrator')) {
+            throw new Error('ACP Agent did not advertise config option thought_level');
+          }
+          if (dynModel === 'gemini-4-carbon' && request.value === 'xhigh') {
+            throw new Error('Thinking level "xhigh" is not offered for model "Gemini 4 Carbon"');
+          }
+          dynThought = request.value;
+          return { configOptions: buildDynOptions() };
+        }
+        throw new Error(`Unexpected configId ${request.configId}`);
+      };
+
+      // 1. Switching to Orchestrator with a companion thought_level skips thought_level cleanly
+      await runtime.setSessionConfigOptions('agent-acp-new', [
+        { configId: 'model', value: 'gemini-pro-orchestrator-neon' },
+        { configId: 'thought_level', value: 'xhigh' },
+      ]);
+      assert.strictEqual(dynModel, 'gemini-pro-orchestrator-neon');
+      assert.strictEqual(
+        dynamicBinding.restartOptions.configOverrides.some((entry: { configId: string }) => entry.configId === 'thought_level'),
+        false,
+        'switching to an Orchestrator model must clear stale thought_level overrides',
+      );
+
+      // 2. Standalone thought_level mutation while on Orchestrator must still reject
+      await assert.rejects(
+        runtime.setSessionConfigOption('agent-acp-new', 'thought_level', 'high'),
+        /did not advertise config option thought_level/,
+      );
+
+      // 3. Switching FROM Orchestrator (no thought_level advertised) to Neon + xhigh succeeds in one batch
+      await runtime.setSessionConfigOptions('agent-acp-new', [
+        { configId: 'model', value: 'gemini-4-neon' },
+        { configId: 'thought_level', value: 'xhigh' },
+      ]);
+      assert.strictEqual(dynModel, 'gemini-4-neon');
+      assert.strictEqual(dynThought, 'xhigh');
+
+      // 4. Switching from Neon (xhigh) to Carbon (caps at high) clamps xhigh -> high without error
+      await runtime.setSessionConfigOptions('agent-acp-new', [
+        { configId: 'model', value: 'gemini-4-carbon' },
+        { configId: 'thought_level', value: 'xhigh' },
+      ]);
+      assert.strictEqual(dynModel, 'gemini-4-carbon');
+      assert.strictEqual(dynThought, 'high');
+      assert.strictEqual(
+        dynamicBinding.restartOptions.configOverrides.find((entry: { configId: string }) => entry.configId === 'thought_level')?.value,
+        'high',
+      );
+
+      // 5. Switching from Carbon (only low/medium/high) to Neon + xhigh succeeds in one batch
+      await runtime.setSessionConfigOptions('agent-acp-new', [
+        { configId: 'model', value: 'gemini-4-neon' },
+        { configId: 'thought_level', value: 'xhigh' },
+      ]);
+      assert.strictEqual(dynModel, 'gemini-4-neon');
+      assert.strictEqual(dynThought, 'xhigh');
+
+      // 6. Unknown garbage reasoning value is still rejected instead of clamped and rolls back model
+      await assert.rejects(
+        runtime.setSessionConfigOptions('agent-acp-new', [
+          { configId: 'model', value: 'gemini-4-carbon' },
+          { configId: 'thought_level', value: 'bogus-level' },
+        ]),
+        /did not confirm|not valid|Invalid|not offered/,
+      );
+      assert.strictEqual(dynModel, 'gemini-4-neon');
+
+      // 7. Busy-turn deferred switches across narrower/reasoning-less models succeed cleanly
+      await runtime.setSessionConfigOptions('agent-acp-new', [
+        { configId: 'model', value: 'gemini-4-carbon' },
+        { configId: 'thought_level', value: 'high' },
+      ]);
+      const deferredFromCarbon = await runtime.deferSessionConfigChanges(dynamicBinding, [
+        { configId: 'model', value: 'gemini-4-neon' },
+        { configId: 'thought_level', value: 'xhigh' },
+      ]);
+      assert.deepStrictEqual(deferredFromCarbon.deferredConfigOptions, [
+        { configId: 'model', value: 'gemini-4-neon' },
+        { configId: 'thought_level', value: 'xhigh' },
+      ]);
+      const deferredToOrch = await runtime.deferSessionConfigChanges(dynamicBinding, [
+        { configId: 'model', value: 'gemini-pro-orchestrator-neon' },
+      ]);
+      assert.deepStrictEqual(deferredToOrch.deferredConfigOptions, [
+        { configId: 'model', value: 'gemini-pro-orchestrator-neon' },
+      ]);
+      dynamicBinding.deferredConfigChanges.clear();
+    } finally {
+      dynamicBinding.provider = dynamicOrigProvider;
+      dynamicBinding.connection.setSessionConfigOption = dynamicOrigSetConfig;
+      dynamicBinding.configOptions = dynamicOrigOptions;
+      dynamicBinding.restartOptions = { ...dynamicBinding.restartOptions, configOverrides: dynamicOrigOverrides };
+    }
   } finally {
     await runtime.dispose();
     fs.rmSync(testProviderHomesRoot, { recursive: true, force: true });
