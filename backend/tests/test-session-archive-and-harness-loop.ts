@@ -816,3 +816,180 @@ test('sandbox runner non-zero exit / 401 auth crash is marked failed + inconclus
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('session archive auto-classifies human vs autonomous participation, respects uncurated uploads, and supports filtering/sorting', async () => {
+  const fx = await createFixture();
+  try {
+    const pushTrace = async (opts: {
+      provider: 'codex' | 'agy';
+      sessionId: string;
+      title: string;
+      lines: unknown[];
+      tags?: string[];
+      note?: string;
+      curated?: boolean;
+    }): Promise<string> => {
+      const raw = Buffer.from(opts.lines.map(l => JSON.stringify(l)).join('\n') + '\n', 'utf8');
+      const role = opts.provider === 'codex' ? 'codex-rollout' : 'agy-transcript';
+      const sha = crypto.createHash('sha256').update(raw).digest('hex');
+      const opId = `part_${crypto.randomBytes(8).toString('hex')}`;
+      const negRes = await fetch(`${fx.baseUrl}/api/session-archives/negotiate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${fx.ownerToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          operationId: opId,
+          sourceHost: 'mac-dev',
+          scenario: 'cleanroom-dev',
+          title: opts.title,
+          ...(opts.tags ? { tags: opts.tags } : {}),
+          ...(opts.note !== undefined ? { note: opts.note } : {}),
+          ...(typeof opts.curated === 'boolean' ? { curated: opts.curated } : {}),
+          manifest: {
+            provider: opts.provider,
+            sessionId: opts.sessionId,
+            title: opts.title,
+            sourceHost: 'mac-dev',
+            sourceWorkspace: '/workspace/demo',
+            createdAt: '2026-12-10T01:00:00.000Z',
+            updatedAt: '2026-12-10T01:05:00.000Z',
+            files: [{ role, mode: 'append', size: raw.length, sha256: sha }],
+          },
+        }),
+      });
+      assert.equal(negRes.status, 200);
+      const blobRes = await fetch(`${fx.baseUrl}/api/session-archives/${opId}/blob?role=${role}&kind=whole`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${fx.ownerToken}`, 'Content-Type': 'application/octet-stream' },
+        body: raw,
+      });
+      assert.equal(blobRes.status, 200);
+      const commitRes = await fetch(`${fx.baseUrl}/api/session-archives/${opId}/commit`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${fx.ownerToken}` },
+      });
+      assert.equal(commitRes.status, 200);
+      const committed = await commitRes.json() as { archiveId: string };
+      return committed.archiveId;
+    };
+
+    const codexHumanId = await pushTrace({
+      provider: 'codex',
+      sessionId: 'codex-human-1',
+      title: 'Human Codex Desktop session',
+      tags: ['auto-tag'],
+      note: 'batch note',
+      curated: false,
+      lines: [
+        { timestamp: '2026-12-10T01:00:00.000Z', type: 'session_meta', payload: { id: 'codex-human-1', source: 'vscode', originator: 'Codex Desktop' } },
+        { timestamp: '2026-12-10T01:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>ignored</environment_context>' }] } },
+        { timestamp: '2026-12-10T01:00:02.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'First real human turn' }] } },
+        { timestamp: '2026-12-10T01:00:10.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Second steer turn' }] } },
+      ],
+    });
+
+    const codexExecId = await pushTrace({
+      provider: 'codex',
+      sessionId: 'codex-exec-1',
+      title: 'Cold-start exec reviewer',
+      tags: ['agent-run'],
+      curated: false,
+      lines: [
+        { timestamp: '2026-12-10T02:00:00.000Z', type: 'session_meta', payload: { id: 'codex-exec-1', source: 'exec', originator: 'codex_exec' } },
+        { timestamp: '2026-12-10T02:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'You are an independent reviewer' }] } },
+      ],
+    });
+
+    const codexSubId = await pushTrace({
+      provider: 'codex',
+      sessionId: 'codex-sub-1',
+      title: 'Forked Codex explorer subagent',
+      lines: [
+        { timestamp: '2026-12-10T02:10:00.000Z', type: 'session_meta', payload: { id: 'codex-sub-1', source: { subagent: { thread_spawn: { depth: 1 } } }, originator: 'Codex Desktop' } },
+        { timestamp: '2026-12-10T02:10:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Inherited parent turn' }] } },
+      ],
+    });
+
+    const agyHumanId = await pushTrace({
+      provider: 'agy',
+      sessionId: 'agy-human-1',
+      title: 'Deep human AGY session',
+      tags: ['human-steer'],
+      note: 'Reviewed by human',
+      lines: [
+        { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-10T03:00:00Z', content: '<USER_REQUEST>\nHelp me debug this\n</USER_REQUEST>' },
+        { step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-10T03:05:00Z', content: '<USER_REQUEST>\nNo, check the root cause\n</USER_REQUEST>' },
+        { step_index: 4, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-10T03:10:00Z', content: '<USER_REQUEST>\nKeep the fix minimal\n</USER_REQUEST>' },
+      ],
+    });
+
+    const agyBrowserSubId = await pushTrace({
+      provider: 'agy',
+      sessionId: 'agy-sub-1',
+      title: 'AGY: bd72aeb8',
+      lines: [
+        { step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', created_at: '2026-12-10T03:20:00Z', content: 'The following is a <SYSTEM_MESSAGE>' },
+        { step_index: 1, source: 'MODEL', type: 'GENERIC', created_at: '2026-12-10T03:20:05Z', content: '[Browser Step 2] {"ok":true}' },
+      ],
+    });
+
+    const agyJudgeId = await pushTrace({
+      provider: 'agy',
+      sessionId: 'agy-judge-1',
+      title: 'AGY judge run',
+      lines: [
+        { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-10T03:30:00Z', content: '<USER_REQUEST>\n你是 agy 独立技术编辑。不要用工具。\n</USER_REQUEST>' },
+      ],
+    });
+
+    const humanList = await (await fetch(`${fx.baseUrl}/api/session-archives?scenario=cleanroom-dev&participation=human&sort=turns`, {
+      headers: { Authorization: `Bearer ${fx.ownerToken}` },
+    })).json() as {
+      archives: Array<{ archiveId: string; participation?: string; humanTurnCount?: number; sessionOrigin?: string; curated?: boolean }>;
+      participationCounts?: { human: number; autonomous: number };
+      tags: Array<{ tag: string; count: number }>;
+    };
+    assert.deepEqual(humanList.participationCounts, { human: 2, autonomous: 4 });
+    assert.deepEqual(humanList.archives.map(a => a.archiveId), [agyHumanId, codexHumanId]);
+    assert.equal(humanList.archives[0].humanTurnCount, 3);
+    assert.equal(humanList.archives[1].humanTurnCount, 2);
+    assert.equal(humanList.archives[1].sessionOrigin, 'Codex Desktop');
+    assert.equal(humanList.archives[1].curated, false);
+    // Tag counts in human view should not leak autonomous-only tags like agent-run
+    assert.ok(!humanList.tags.some(t => t.tag === 'agent-run'));
+
+    const autoList = await (await fetch(`${fx.baseUrl}/api/session-archives?scenario=cleanroom-dev&participation=autonomous`, {
+      headers: { Authorization: `Bearer ${fx.ownerToken}` },
+    })).json() as { archives: Array<{ archiveId: string; participation?: string; sessionOrigin?: string }> };
+    assert.equal(autoList.archives.length, 4);
+    assert.deepEqual(
+      new Set(autoList.archives.map(a => a.archiveId)),
+      new Set([codexExecId, codexSubId, agyBrowserSubId, agyJudgeId]),
+    );
+    assert.equal(autoList.archives.find(a => a.archiveId === agyBrowserSubId)?.sessionOrigin, 'agy-browser-subagent');
+    assert.equal(autoList.archives.find(a => a.archiveId === agyJudgeId)?.sessionOrigin, 'agy-automated-eval');
+
+    // Uncurated vs curated filter respects explicit curated=false on bulk imports
+    const curatedOnly = await (await fetch(`${fx.baseUrl}/api/session-archives?scenario=cleanroom-dev&participation=human&curated=1`, {
+      headers: { Authorization: `Bearer ${fx.ownerToken}` },
+    })).json() as { archives: Array<{ archiveId: string }> };
+    assert.deepEqual(curatedOnly.archives.map(a => a.archiveId), [agyHumanId]);
+
+    const uncuratedOnly = await (await fetch(`${fx.baseUrl}/api/session-archives?scenario=cleanroom-dev&participation=human&uncurated=1`, {
+      headers: { Authorization: `Bearer ${fx.ownerToken}` },
+    })).json() as { archives: Array<{ archiveId: string }> };
+    assert.deepEqual(uncuratedOnly.archives.map(a => a.archiveId), [codexHumanId]);
+
+    // Manual curation flips curated=true and allows overriding participation
+    const patchRes = await fetch(`${fx.baseUrl}/api/session-archives/${codexExecId}/curation`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${fx.ownerToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ participation: 'human', note: 'Manually reclassified' }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json() as { archive: { participation: string; curated: boolean } };
+    assert.equal(patched.archive.participation, 'human');
+    assert.equal(patched.archive.curated, true);
+  } finally {
+    await fx.close();
+  }
+});

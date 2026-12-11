@@ -204,6 +204,8 @@ exports.harnessOverviewResponseSchema = zod_1.z.object({
     archiveStats: zod_1.z.object({
         total: zod_1.z.number().int().nonnegative(),
         curated: zod_1.z.number().int().nonnegative(),
+        humanCount: zod_1.z.number().int().nonnegative().optional(),
+        autonomousCount: zod_1.z.number().int().nonnegative().optional(),
         tags: zod_1.z.array(session_archive_js_1.sessionArchiveTagCount),
         recent: zod_1.z.array(session_archive_js_1.sessionArchiveRecord),
     }),

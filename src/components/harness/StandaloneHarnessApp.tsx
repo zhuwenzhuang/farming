@@ -23,6 +23,8 @@ const scenarioEntrySchema = z.object({
   counts: z.object({
     guides: z.number().int().nonnegative(),
     traces: z.number().int().nonnegative(),
+    humanTraces: z.number().int().nonnegative().optional(),
+    autonomousTraces: z.number().int().nonnegative().optional(),
     proposals: z.number().int().nonnegative(),
     evalCases: z.number().int().nonnegative(),
     evalRuns: z.number().int().nonnegative(),
@@ -123,6 +125,7 @@ function createStandaloneHarnessAdapter(apiBase: string, scenario: string): Kanb
     async archiveList(query: ArchiveListQueryParams, signal: AbortSignal) {
       const params = new URLSearchParams()
       if (query.scenario && query.scenario !== 'all') params.set('scenario', query.scenario)
+      if (query.participation && query.participation !== 'all') params.set('participation', query.participation)
       if (query.provider && query.provider !== 'all') params.set('provider', query.provider)
       if (query.visibility && query.visibility !== 'all') params.set('visibility', query.visibility)
       if (query.curated) params.set('curated', '1')
@@ -582,7 +585,7 @@ export function StandaloneHarnessApp({
   }, [adapter, activeScenario, retry])
 
   const totalAllTraces = useMemo(
-    () => scenarios.reduce((sum, s) => sum + s.counts.traces, 0),
+    () => scenarios.reduce((sum, s) => sum + (s.counts.humanTraces ?? s.counts.traces), 0),
     [scenarios],
   )
   const totalAllProposals = useMemo(
@@ -623,7 +626,9 @@ export function StandaloneHarnessApp({
       id: 'traces',
       step: '1',
       label: zh ? '会话轨迹' : 'Traces',
-      count: activeScenario === 'all' ? (overview?.archiveStats.total ?? totalAllTraces) : (overview?.archiveStats.total ?? activeScenarioMeta?.counts.traces),
+      count: activeScenario === 'all'
+        ? (overview?.archiveStats.humanCount ?? overview?.archiveStats.total ?? totalAllTraces)
+        : (overview?.archiveStats.humanCount ?? overview?.archiveStats.total ?? activeScenarioMeta?.counts.humanTraces ?? activeScenarioMeta?.counts.traces),
     },
     {
       id: 'proposals',
@@ -679,9 +684,17 @@ export function StandaloneHarnessApp({
                   {(item.counts.traces > 0 || item.counts.proposals > 0) && (
                     <span
                       className="hw-seg-count"
-                      title={zh ? `${item.counts.traces} 条轨迹 · ${item.counts.proposals} 条提案` : `${item.counts.traces} traces · ${item.counts.proposals} proposals`}
+                      title={
+                        item.counts.humanTraces !== undefined && item.counts.autonomousTraces !== undefined
+                          ? (zh
+                            ? `人直接参与 ${item.counts.humanTraces} · 人未直接参与 ${item.counts.autonomousTraces} · 提案 ${item.counts.proposals}`
+                            : `${item.counts.humanTraces} human · ${item.counts.autonomousTraces} autonomous · ${item.counts.proposals} proposals`)
+                          : (zh
+                            ? `${item.counts.traces} 条轨迹 · ${item.counts.proposals} 条提案`
+                            : `${item.counts.traces} traces · ${item.counts.proposals} proposals`)
+                      }
                     >
-                      {item.counts.traces}
+                      {item.counts.humanTraces ?? item.counts.traces}
                     </span>
                   )}
                 </button>

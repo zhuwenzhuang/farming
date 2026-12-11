@@ -6,6 +6,9 @@ export type ArchiveProvider = z.output<typeof archiveProvider>;
 export const archiveVisibility = z.enum(['private', 'shared']);
 export type ArchiveVisibility = z.output<typeof archiveVisibility>;
 
+export const archiveParticipation = z.enum(['human', 'autonomous']);
+export type ArchiveParticipation = z.output<typeof archiveParticipation>;
+
 export const archiveScenarioSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/);
 export const archiveOwnerSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,127}$/);
 
@@ -30,6 +33,9 @@ export const sessionArchiveRecord = z.object({
   owner: archiveOwnerSchema.default('default'),
   visibility: archiveVisibility.default('shared'),
   scenario: archiveScenarioSchema.default('default'),
+  participation: archiveParticipation.optional(),
+  humanTurnCount: z.number().int().nonnegative().optional(),
+  sessionOrigin: z.string().max(64).optional(),
   sourceHost: z.string().min(1).max(128),
   providerHomeId: z.string().min(1).max(128),
   sessionId: z.string().min(1).max(256),
@@ -38,6 +44,7 @@ export const sessionArchiveRecord = z.object({
   gitRemote: z.string().max(512).default(''),
   tags: z.array(z.string()).default([]),
   note: z.string().max(2000).default(''),
+  curated: z.boolean().optional(),
   curatedUpdatedAt: z.number().int().nonnegative().optional(),
   revision: z.number().int().nonnegative(),
   createdAt: z.number().int().nonnegative(),
@@ -48,18 +55,40 @@ export const sessionArchiveRecord = z.object({
 });
 export type SessionArchiveRecord = z.output<typeof sessionArchiveRecord>;
 
+export function archiveParticipationOf(record: Pick<SessionArchiveRecord, 'participation' | 'humanTurnCount'>): ArchiveParticipation {
+  if (record.participation === 'human' || record.participation === 'autonomous') {
+    return record.participation;
+  }
+  if (typeof record.humanTurnCount === 'number') {
+    return record.humanTurnCount > 0 ? 'human' : 'autonomous';
+  }
+  return 'human';
+}
+
+export function isArchiveCurated(record: Pick<SessionArchiveRecord, 'curated' | 'tags' | 'note'>): boolean {
+  if (typeof record.curated === 'boolean') return record.curated;
+  return record.tags.length > 0 || Boolean(record.note.trim());
+}
+
 export const sessionArchiveTagCount = z.object({
   tag: z.string(),
   count: z.number().int().nonnegative(),
 });
 export type SessionArchiveTagCount = z.output<typeof sessionArchiveTagCount>;
 
-export const sessionArchiveSort = z.enum(['updated', 'created', 'size']);
+export const sessionArchiveParticipationCounts = z.object({
+  human: z.number().int().nonnegative(),
+  autonomous: z.number().int().nonnegative(),
+});
+export type SessionArchiveParticipationCounts = z.output<typeof sessionArchiveParticipationCounts>;
+
+export const sessionArchiveSort = z.enum(['updated', 'created', 'size', 'turns']);
 export type SessionArchiveSort = z.output<typeof sessionArchiveSort>;
 
 export const sessionArchiveListResponse = z.object({
   archives: z.array(sessionArchiveRecord),
   tags: z.array(sessionArchiveTagCount),
+  participationCounts: sessionArchiveParticipationCounts.optional(),
   total: z.number().int().nonnegative(),
   offset: z.number().int().nonnegative().optional(),
   limit: z.number().int().positive().optional(),

@@ -54,11 +54,13 @@ import {
   type PushCommitResponse,
   type PushNegotiateResponse,
 } from './session-transfer-store.cjs';
-import type {
-  ArchivePushCommitResponse,
-  ArchivePushNegotiateResponse,
+import {
+  analyzeSessionFileParticipation,
+  type ArchivePushCommitResponse,
+  type ArchivePushNegotiateResponse,
 } from './session-archive-store.cjs';
 import type {
+  ArchiveParticipation,
   SessionArchiveDetailResponse,
   SessionArchiveListResponse,
   SessionArchiveRecord,
@@ -950,6 +952,8 @@ async function archiveLocatedSourceToRemote(options: {
   owner?: string;
   visibility?: 'private' | 'shared';
   scenario?: string;
+  participation?: ArchiveParticipation;
+  curated?: boolean;
   curation?: { tags?: string[]; note?: string };
   fillNoteOnly?: boolean;
 }): Promise<ArchivePushCommitResponse> {
@@ -983,6 +987,8 @@ async function archiveLocatedSourceToRemote(options: {
         ...(options.owner ? { owner: options.owner } : {}),
         ...(options.visibility ? { visibility: options.visibility } : {}),
         ...(options.scenario ? { scenario: options.scenario } : {}),
+        ...(options.participation ? { participation: options.participation } : {}),
+        ...(typeof options.curated === 'boolean' ? { curated: options.curated } : {}),
         title: source.title,
         ...(options.curation?.tags?.length ? { tags: options.curation.tags } : {}),
         ...(options.curation?.note !== undefined ? { note: options.curation.note } : {}),
@@ -1083,12 +1089,12 @@ function sessionUsage(): string {
   farming session push --since <duration> [--to <remote|url>] [--provider <p>] [--provider-home <dir>] [--workspace <dir>] [--json]
   farming session pull <id> [--from <remote|url>] [--provider <p>] [--provider-home <dir>] [--remote-home <id>] [--workspace <dir>] [--fork] [--force] [--json]
   farming session share <id|path> [--to <remote|url>] [--provider <p>] [--provider-home <dir>] [--remote-home <id>] [--workspace <dir>] [--json]
-  farming session archive push <id|path> [--to <remote|url>] [--provider <p>] [--provider-home <dir>] [--scenario <id>] [--visibility private|shared] [--owner <id>] [--tag <a,b>] [--note <text>] [--source-host <name>] [--json]
-  farming session archive push --file <path> [--provider <p>] [--session-id <id>] [--title <text>] [--workspace <dir>] [--to <remote|url>] [--scenario <id>] [--visibility private|shared] [--owner <id>] [--tag <a,b>] [--note <text>] [--source-host <name>] [--json]
-  farming session archive push --since <duration> [--to <remote|url>] [--provider <p>] [--provider-home <dir>] [--workspace <substr>] [--scenario <id>] [--visibility private|shared] [--owner <id>] [--tag <a,b>] [--limit <n>] [--source-host <name>] [--json]
-  farming session archive list [--remote <name|url>] [--scenario <id>] [--visibility private|shared|all] [--provider <p>] [--workspace <substr>] [--tag <a,b>] [--has-note] [--since <duration>] [--q <text>] [--limit <n>] [--json]
+  farming session archive push <id|path> [--to <remote|url>] [--provider <p>] [--provider-home <dir>] [--scenario <id>] [--visibility private|shared] [--participation human|autonomous] [--uncurated] [--owner <id>] [--tag <a,b>] [--note <text>] [--source-host <name>] [--json]
+  farming session archive push --file <path> [--provider <p>] [--session-id <id>] [--title <text>] [--workspace <dir>] [--to <remote|url>] [--scenario <id>] [--visibility private|shared] [--participation human|autonomous] [--uncurated] [--owner <id>] [--tag <a,b>] [--note <text>] [--source-host <name>] [--json]
+  farming session archive push --since <duration> [--to <remote|url>] [--provider <p>] [--provider-home <dir>] [--workspace <substr>] [--scenario <id>] [--visibility private|shared] [--participation human|autonomous] [--uncurated] [--owner <id>] [--tag <a,b>] [--limit <n>] [--source-host <name>] [--json]
+  farming session archive list [--remote <name|url>] [--scenario <id>] [--visibility private|shared|all] [--participation human|autonomous|all] [--provider <p>] [--workspace <substr>] [--tag <a,b>] [--has-note] [--curated|--uncurated] [--sort updated|created|size|turns] [--since <duration>] [--q <text>] [--limit <n>] [--json]
   farming session archive show <archiveId> [--remote <name|url>] [--json]
-  farming session archive tag <archiveId> [--add <a,b>] [--remove <a,b>] [--set <a,b>] [--note <text>] [--clear-note] [--clear] [--remote <name|url>] [--json]
+  farming session archive tag <archiveId> [--add <a,b>] [--remove <a,b>] [--set <a,b>] [--note <text>] [--clear-note] [--clear] [--participation human|autonomous] [--scenario <id>] [--remote <name|url>] [--json]
   farming session archive export <archiveId> --out <dir> [--remote <name|url>] [--json]`;
 }
 
@@ -1271,6 +1277,12 @@ export async function runSessionCommand(argv: readonly string[], ctx: SessionCli
         throw new Error(`Invalid --visibility "${visRaw}". Expected "private" or "shared".`);
       }
       const visibility = visRaw ? (visRaw as 'private' | 'shared') : undefined;
+      const partRaw = strFlag(flags, 'participation');
+      if (partRaw && partRaw !== 'human' && partRaw !== 'autonomous') {
+        throw new Error(`Invalid --participation "${partRaw}". Expected "human" or "autonomous".`);
+      }
+      const participation = partRaw ? (partRaw as ArchiveParticipation) : undefined;
+      const curatedOverride = boolFlag(flags, 'uncurated') ? false : undefined;
       const limit = Number(strFlag(flags, 'limit') || 200);
 
       if (sinceArg) {
@@ -1316,6 +1328,17 @@ export async function runSessionCommand(argv: readonly string[], ctx: SessionCli
             });
             if (!located) continue;
             try {
+              if (participation) {
+                const primaryFile = located.files.find(f => (
+                  f.role === 'codex-rollout' || f.role === 'agy-transcript' || f.role === 'agy-transcript-full' || f.role === 'claude-transcript'
+                ));
+                if (primaryFile) {
+                  const analyzed = await analyzeSessionFileParticipation(prov, primaryFile.filePath);
+                  if (analyzed.participation !== participation) {
+                    continue;
+                  }
+                }
+              }
               const commit = await archiveLocatedSourceToRemote({
                 source: located,
                 remote,
@@ -1324,6 +1347,7 @@ export async function runSessionCommand(argv: readonly string[], ctx: SessionCli
                 owner,
                 visibility,
                 scenario,
+                curated: curatedOverride,
                 curation: await sourceCuration(configDir, located, flags, false),
               });
               results.push({
@@ -1415,6 +1439,8 @@ export async function runSessionCommand(argv: readonly string[], ctx: SessionCli
           owner,
           visibility,
           scenario,
+          participation,
+          curated: curatedOverride,
           curation: rawTags.length || rawNote !== undefined
             ? { ...(rawTags.length ? { tags: rawTags } : {}), ...(rawNote !== undefined ? { note: rawNote } : {}) }
             : undefined,
@@ -1450,6 +1476,8 @@ export async function runSessionCommand(argv: readonly string[], ctx: SessionCli
             owner,
             visibility,
             scenario,
+            participation,
+            curated: curatedOverride,
             curation: await sourceCuration(configDir, source, flags, false),
           });
           if (jsonOut) {
@@ -1479,12 +1507,15 @@ export async function runSessionCommand(argv: readonly string[], ctx: SessionCli
       const params = new URLSearchParams();
       if (strFlag(flags, 'scenario')) params.set('scenario', strFlag(flags, 'scenario'));
       if (strFlag(flags, 'visibility')) params.set('visibility', strFlag(flags, 'visibility'));
+      if (strFlag(flags, 'participation')) params.set('participation', strFlag(flags, 'participation'));
       if (strFlag(flags, 'owner')) params.set('owner', strFlag(flags, 'owner'));
       if (strFlag(flags, 'provider')) params.set('provider', strFlag(flags, 'provider'));
       if (strFlag(flags, 'workspace')) params.set('workspace', strFlag(flags, 'workspace'));
       if (strFlag(flags, 'tag')) params.set('tags', strFlag(flags, 'tag'));
       if (boolFlag(flags, 'has-note')) params.set('hasNote', '1');
       if (boolFlag(flags, 'curated')) params.set('curated', '1');
+      if (boolFlag(flags, 'uncurated')) params.set('uncurated', '1');
+      if (strFlag(flags, 'sort')) params.set('sort', strFlag(flags, 'sort'));
       if (strFlag(flags, 'since')) params.set('sinceMs', String(Date.now() - parseDurationMs(strFlag(flags, 'since'))));
       if (strFlag(flags, 'q')) params.set('q', strFlag(flags, 'q'));
       if (strFlag(flags, 'limit')) params.set('limit', strFlag(flags, 'limit'));
@@ -1536,7 +1567,15 @@ export async function runSessionCommand(argv: readonly string[], ctx: SessionCli
         strFlag(flags, 'token'),
         ctx,
       );
-      const patch = curationFlags(flags);
+      const patch = curationFlags(flags) as Record<string, unknown>;
+      const partFlag = strFlag(flags, 'participation');
+      if (partFlag) {
+        if (partFlag !== 'human' && partFlag !== 'autonomous') {
+          throw new Error(`Invalid --participation "${partFlag}". Expected "human" or "autonomous".`);
+        }
+        patch.participation = partFlag;
+      }
+      if (strFlag(flags, 'scenario')) patch.scenario = strFlag(flags, 'scenario');
       const res = await apiJson<{ archive: SessionArchiveRecord }>(
         remote,
         `/api/session-archives/${encodeURIComponent(archiveId)}/curation`,

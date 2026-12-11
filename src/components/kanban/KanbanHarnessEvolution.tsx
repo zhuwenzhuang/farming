@@ -6,10 +6,13 @@ import {
   type HarnessProposal,
   type SandboxEvalRun,
 } from '../../../shared/harness-loop'
-import type {
-  SessionArchiveDetailResponse,
-  SessionArchiveListResponse,
-  SessionArchiveSort,
+import {
+  archiveParticipationOf,
+  isArchiveCurated,
+  type ArchiveParticipation,
+  type SessionArchiveDetailResponse,
+  type SessionArchiveListResponse,
+  type SessionArchiveSort,
 } from '../../../shared/session-archive'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import '../../styles/harness-workbench.css'
@@ -297,6 +300,7 @@ export function HarnessTracesView({
   const [activeTag, setActiveTag] = useState('')
   const [showAllTags, setShowAllTags] = useState(false)
   const [query, setQuery] = useState('')
+  const [participationFilter, setParticipationFilter] = useState<'human' | 'autonomous' | 'all'>('human')
   const [providerFilter, setProviderFilter] = useState('all')
   const [curationFilter, setCurationFilter] = useState<'all' | 'curated' | 'uncurated'>('all')
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'private' | 'shared'>('all')
@@ -319,13 +323,25 @@ export function HarnessTracesView({
   const [editTags, setEditTags] = useState('')
   const [editScenario, setEditScenario] = useState('')
   const [editVisibility, setEditVisibility] = useState<'private' | 'shared'>('private')
+  const [editParticipation, setEditParticipation] = useState<ArchiveParticipation>('human')
   const [saveBusy, setSaveBusy] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
-    if (initialTraceId) setSelectedTraceId(initialTraceId)
-  }, [initialTraceId])
+    if (!initialTraceId) return
+    setSelectedTraceId(initialTraceId)
+    if (!adapter.archiveDetail) return
+    const controller = new AbortController()
+    adapter.archiveDetail(initialTraceId, AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]))
+      .then((res) => {
+        if (controller.signal.aborted) return
+        const targetPart = archiveParticipationOf(res.archive)
+        setParticipationFilter(prev => (prev === 'all' || prev === targetPart ? prev : targetPart))
+      })
+      .catch(() => { /* ignore lookup failure */ })
+    return () => controller.abort()
+  }, [adapter, initialTraceId])
 
   useEffect(() => {
     setOffset(0)
@@ -344,6 +360,7 @@ export function HarnessTracesView({
       adapter.archiveList?.(
         {
           scenario,
+          participation: participationFilter,
           provider: providerFilter,
           visibility: visibilityFilter,
           ...(curationFilter === 'curated' ? { curated: true } : {}),
@@ -364,17 +381,18 @@ export function HarnessTracesView({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [adapter, scenario, providerFilter, curationFilter, visibilityFilter, activeTag, query, sortBy, offset, refreshTick])
+  }, [adapter, scenario, participationFilter, providerFilter, curationFilter, visibilityFilter, activeTag, query, sortBy, offset, refreshTick])
 
   const fallbackTraces = useMemo(() => {
     const items = overview?.archiveStats.recent || []
     const q = query.trim().toLowerCase()
     return items.filter((item) => {
+      if (participationFilter !== 'all' && archiveParticipationOf(item) !== participationFilter) return false
       if (activeTag && !item.tags.includes(activeTag)) return false
       if (providerFilter !== 'all' && item.provider !== providerFilter) return false
       if (visibilityFilter !== 'all' && item.visibility !== visibilityFilter) return false
-      if (curationFilter === 'curated' && item.tags.length === 0 && !item.note.trim()) return false
-      if (curationFilter === 'uncurated' && (item.tags.length > 0 || item.note.trim().length > 0)) return false
+      if (curationFilter === 'curated' && !isArchiveCurated(item)) return false
+      if (curationFilter === 'uncurated' && isArchiveCurated(item)) return false
       if (!q) return true
       return (
         item.archiveId.toLowerCase().includes(q)
@@ -383,7 +401,19 @@ export function HarnessTracesView({
         || item.tags.some(t => t.toLowerCase().includes(q))
       )
     })
-  }, [overview?.archiveStats.recent, activeTag, providerFilter, visibilityFilter, curationFilter, query])
+  }, [overview?.archiveStats.recent, participationFilter, activeTag, providerFilter, visibilityFilter, curationFilter, query])
+
+  const participationCounts = useMemo(() => {
+    if (listData?.participationCounts) return listData.participationCounts
+    const items = overview?.archiveStats.recent || []
+    let human = overview?.archiveStats.humanCount
+    let autonomous = overview?.archiveStats.autonomousCount
+    if (human === undefined || autonomous === undefined) {
+      human = items.filter(i => archiveParticipationOf(i) === 'human').length
+      autonomous = items.length - human
+    }
+    return { human, autonomous }
+  }, [listData?.participationCounts, overview?.archiveStats])
 
   const traces = listData ? listData.archives : fallbackTraces
   const totalCount = listData ? listData.total : fallbackTraces.length
@@ -427,6 +457,7 @@ export function HarnessTracesView({
     setEditTags(activeTrace.tags.join(', '))
     setEditScenario(activeTrace.scenario || 'default')
     setEditVisibility(activeTrace.visibility === 'shared' ? 'shared' : 'private')
+    setEditParticipation(archiveParticipationOf(activeTrace))
     setSaveError('')
     setEditingCuration(true)
   }
@@ -447,6 +478,7 @@ export function HarnessTracesView({
         tags,
         scenario: editScenario,
         visibility: editVisibility,
+        participation: editParticipation,
       })
       setEditingCuration(false)
       setRefreshTick(v => v + 1)
@@ -490,6 +522,39 @@ export function HarnessTracesView({
   return (
     <div>
       <div className="hw-toolbar">
+        <div className="hw-seg" role="group" aria-label={zh ? '按人工参与度筛选' : 'Filter by participation'}>
+          <button
+            type="button"
+            data-testid="trace-participation-human"
+            aria-pressed={participationFilter === 'human'}
+            className={`hw-seg-btn ${participationFilter === 'human' ? 'is-active' : ''}`}
+            onClick={() => { setParticipationFilter('human'); setActiveTag(''); setOffset(0) }}
+          >
+            <span>{zh ? '人直接参与' : 'Human-involved'}</span>
+            <span className="hw-seg-count">{participationCounts.human}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="trace-participation-autonomous"
+            aria-pressed={participationFilter === 'autonomous'}
+            className={`hw-seg-btn ${participationFilter === 'autonomous' ? 'is-active' : ''}`}
+            onClick={() => { setParticipationFilter('autonomous'); setActiveTag(''); setOffset(0) }}
+          >
+            <span>{zh ? '人未直接参与' : 'Autonomous'}</span>
+            <span className="hw-seg-count">{participationCounts.autonomous}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="trace-participation-all"
+            aria-pressed={participationFilter === 'all'}
+            className={`hw-seg-btn ${participationFilter === 'all' ? 'is-active' : ''}`}
+            onClick={() => { setParticipationFilter('all'); setActiveTag(''); setOffset(0) }}
+          >
+            <span>{zh ? '全部' : 'All'}</span>
+            <span className="hw-seg-count">{participationCounts.human + participationCounts.autonomous}</span>
+          </button>
+        </div>
+
         <div className="hw-search">
           <input
             type="search"
@@ -542,6 +607,7 @@ export function HarnessTracesView({
           onChange={(e) => { setSortBy(e.target.value as SessionArchiveSort); setOffset(0) }}
         >
           <option value="updated">{zh ? '最近更新' : 'Recently updated'}</option>
+          <option value="turns">{zh ? '人工轮次最多' : 'Most human turns'}</option>
           <option value="created">{zh ? '最近上传' : 'Recently uploaded'}</option>
           <option value="size">{zh ? '体积最大' : 'Largest size'}</option>
         </select>
@@ -578,8 +644,20 @@ export function HarnessTracesView({
 
       {!listLoading && totalCount === 0 ? (
         <div className="hw-empty">
-          <strong>{zh ? '当前筛选条件下没有归档 Session 轨迹' : 'No archived session traces match'}</strong>
-          <p>{zh ? '调整筛选条件，或点击右上角「上传 Trace CLI」将本机历史会话批量/增量同步上来。' : 'Adjust filters or click "Upload CLI" to archive local sessions.'}</p>
+          <strong>
+            {participationFilter === 'human' && participationCounts.autonomous > 0
+              ? (zh ? '当前条件下没有「人直接参与」的会话轨迹' : 'No human-involved session traces match')
+              : (zh ? '当前筛选条件下没有归档 Session 轨迹' : 'No archived session traces match')}
+          </strong>
+          <p>
+            {participationFilter === 'human' && participationCounts.autonomous > 0
+              ? (zh
+                ? `可切换查看「人未直接参与 (${participationCounts.autonomous})」，或调整搜索与筛选条件。`
+                : `Switch to "Autonomous (${participationCounts.autonomous})" or adjust filters.`)
+              : (zh
+                ? '调整筛选条件，或点击右上角「上传 Trace CLI」将本机历史会话批量/增量同步上来。'
+                : 'Adjust filters or click "Upload CLI" to archive local sessions.')}
+          </p>
         </div>
       ) : (
         <div className="hw-split is-wide-rail">
@@ -591,31 +669,40 @@ export function HarnessTracesView({
                   : (zh ? `共 ${totalCount} 条（显示 ${rangeStart}–${rangeEnd}）` : `${totalCount} traces (${rangeStart}–${rangeEnd})`)}
               </span>
             </div>
-            {traces.map(item => (
-              <button
-                key={item.archiveId}
-                type="button"
-                className="hw-list-item dense"
-                aria-current={activeTraceId === item.archiveId ? 'page' : undefined}
-                onClick={() => setSelectedTraceId(item.archiveId)}
-              >
-                <span className="hw-item-title">{item.title || item.sessionId}</span>
-                <div className="hw-meta-row">
-                  <span className="hw-pill neutral">{item.provider.toUpperCase()}</span>
-                  <span>{fmtBytes(item.totalBytes)}</span>
-                  {scenario === 'all' && item.scenario && (
-                    <span className="hw-pill accent">{scenarioLabelMap.get(item.scenario) || item.scenario}</span>
-                  )}
-                  {item.visibility === 'private' && (
-                    <span className="hw-pill warn">{zh ? '仅本人' : 'Private'}</span>
-                  )}
-                  {item.tags.slice(0, 2).map(t => (
-                    <span key={t} className="hw-pill neutral">#{t}</span>
-                  ))}
-                  {item.tags.length > 2 && <span>+{item.tags.length - 2}</span>}
-                </div>
-              </button>
-            ))}
+            {traces.map(item => {
+              const part = archiveParticipationOf(item)
+              return (
+                <button
+                  key={item.archiveId}
+                  type="button"
+                  className="hw-list-item dense"
+                  aria-current={activeTraceId === item.archiveId ? 'page' : undefined}
+                  onClick={() => setSelectedTraceId(item.archiveId)}
+                >
+                  <span className="hw-item-title">{item.title || item.sessionId}</span>
+                  <div className="hw-meta-row">
+                    <span className="hw-pill neutral">{item.provider.toUpperCase()}</span>
+                    {part === 'human' ? (
+                      <span className="hw-pill ok">
+                        {item.humanTurnCount !== undefined
+                          ? (zh ? `人参与 · ${item.humanTurnCount}轮` : `Human · ${item.humanTurnCount}t`)
+                          : (zh ? '人直接参与' : 'Human')}
+                      </span>
+                    ) : (
+                      <span className="hw-pill neutral">{zh ? '无人参与' : 'Autonomous'}</span>
+                    )}
+                    <span>{fmtBytes(item.totalBytes)}</span>
+                    {scenario === 'all' && item.scenario && (
+                      <span className="hw-pill accent">{scenarioLabelMap.get(item.scenario) || item.scenario}</span>
+                    )}
+                    {item.tags.slice(0, 2).map(t => (
+                      <span key={t} className="hw-pill neutral">#{t}</span>
+                    ))}
+                    {item.tags.length > 2 && <span>+{item.tags.length - 2}</span>}
+                  </div>
+                </button>
+              )
+            })}
 
             {totalCount > TRACE_PAGE_SIZE && (
               <div className="hw-pager">
@@ -673,6 +760,18 @@ export function HarnessTracesView({
                   <div className="hw-meta-row">
                     <code className="hw-code-inline">{activeTrace.archiveId}</code>
                     <span className="hw-pill neutral">{activeTrace.provider.toUpperCase()}</span>
+                    {archiveParticipationOf(activeTrace) === 'human' ? (
+                      <span className="hw-pill ok">
+                        {activeTrace.humanTurnCount !== undefined
+                          ? (zh ? `人直接参与 · ${activeTrace.humanTurnCount} 轮` : `Human · ${activeTrace.humanTurnCount} turns`)
+                          : (zh ? '人直接参与' : 'Human-involved')}
+                      </span>
+                    ) : (
+                      <span className="hw-pill neutral">{zh ? '人未直接参与' : 'Autonomous'}</span>
+                    )}
+                    {activeTrace.sessionOrigin && (
+                      <span className="hw-code-inline">{activeTrace.sessionOrigin}</span>
+                    )}
                     <span className={`hw-pill ${activeTrace.visibility === 'private' ? 'warn' : 'ok'}`}>
                       {activeTrace.visibility === 'private' ? (zh ? '仅本人可见' : 'Private') : (zh ? '共享' : 'Shared')}
                     </span>
@@ -726,6 +825,17 @@ export function HarnessTracesView({
                           >
                             <option value="private">{zh ? '仅本人可见 (private)' : 'Private'}</option>
                             <option value="shared">{zh ? '团队共享 (shared)' : 'Shared'}</option>
+                          </select>
+                        </label>
+                        <label className="hw-field">
+                          {zh ? '参与类型' : 'Participation'}
+                          <select
+                            className="hw-input"
+                            value={editParticipation}
+                            onChange={e => setEditParticipation(e.target.value === 'autonomous' ? 'autonomous' : 'human')}
+                          >
+                            <option value="human">{zh ? '人直接参与 (human)' : 'Human-involved'}</option>
+                            <option value="autonomous">{zh ? '人未直接参与 (autonomous)' : 'Autonomous'}</option>
                           </select>
                         </label>
                       </div>

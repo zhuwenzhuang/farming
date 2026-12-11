@@ -13,6 +13,7 @@ import { createSessionArchiveRouter } from './session-archive-router.cjs';
 import { HarnessLoopStore } from './harness-loop-store.cjs';
 import { createHarnessLoopRouter } from './harness-loop-router.cjs';
 import { kanbanGuideScope, kanbanGuideUpdate } from '../shared/kanban-guides.js';
+import { archiveParticipationOf } from '../shared/session-archive.js';
 
 export interface HarnessScenarioConfig {
   id: string;
@@ -286,14 +287,17 @@ export function createStandaloneHarnessApp(options: StandaloneHarnessAppOptions)
       const hReq = req as HarnessRequest;
       const viewer = resolveViewer(hReq);
       const [allArchives, allProposals, allCases, allRuns] = await Promise.all([
-        archiveStore.listArchives({ viewer, limit: 1000 }),
+        archiveStore.listArchives({ viewer, limit: 5000 }),
         harnessLoopStore.listProposals({ viewer }),
         harnessLoopStore.listEvalCases('all', { viewer }),
         harnessLoopStore.listEvalRuns(200, { viewer }),
       ]);
       const items = await Promise.all(scenarios.map(async (scenario) => {
         const guides = await resolveGuideService(scenario.id).listGuides(viewer, 'all').catch(() => []);
-        const traceCount = allArchives.archives.filter(a => (a.scenario || 'default') === scenario.id).length;
+        const scenarioTraces = allArchives.archives.filter(a => (a.scenario || 'default') === scenario.id);
+        const traceCount = scenarioTraces.length;
+        const humanTraceCount = scenarioTraces.filter(a => archiveParticipationOf(a) === 'human').length;
+        const autonomousTraceCount = traceCount - humanTraceCount;
         const proposalCount = allProposals.filter(p => (p.scenario || 'default') === scenario.id).length;
         const evalCaseCount = allCases.filter(c => (c.scenario || 'default') === scenario.id).length;
         const evalRunCount = allRuns.filter(r => (r.scenario || 'default') === scenario.id).length;
@@ -305,6 +309,8 @@ export function createStandaloneHarnessApp(options: StandaloneHarnessAppOptions)
           counts: {
             guides: guides.length,
             traces: traceCount,
+            humanTraces: humanTraceCount,
+            autonomousTraces: autonomousTraceCount,
             proposals: proposalCount,
             evalCases: evalCaseCount,
             evalRuns: evalRunCount,

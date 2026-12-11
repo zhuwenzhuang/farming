@@ -9,6 +9,7 @@ import {
   sessionArchiveDetailResponse,
   sessionArchiveListResponse,
   sessionArchiveRecord,
+  type ArchiveParticipation,
   type SessionArchiveDetailResponse,
   type SessionArchiveListResponse,
   type SessionArchiveRecord,
@@ -47,6 +48,7 @@ export interface KanbanAgentDirectoryQuery {
 
 export interface ArchiveListQueryParams {
   scenario?: string
+  participation?: 'all' | ArchiveParticipation
   provider?: string
   visibility?: 'all' | 'private' | 'shared'
   curated?: boolean
@@ -66,6 +68,8 @@ export interface ArchiveUpdatePatch {
   removeTags?: string[]
   scenario?: string
   visibility?: 'private' | 'shared'
+  participation?: ArchiveParticipation
+  curated?: boolean
 }
 
 export interface HarnessFileEntry {
@@ -225,6 +229,7 @@ export function kanbanHttpAdapter(path: string, { readOnly = false }: { readOnly
       async archiveList(query: ArchiveListQueryParams, signal: AbortSignal) {
         const params = new URLSearchParams()
         if (query.scenario && query.scenario !== 'all') params.set('scenario', query.scenario)
+        if (query.participation && query.participation !== 'all') params.set('participation', query.participation)
         if (query.provider && query.provider !== 'all') params.set('provider', query.provider)
         if (query.visibility && query.visibility !== 'all') params.set('visibility', query.visibility)
         if (query.curated) params.set('curated', '1')

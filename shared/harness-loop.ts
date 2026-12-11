@@ -238,6 +238,8 @@ export const harnessOverviewResponseSchema = z.object({
   archiveStats: z.object({
     total: z.number().int().nonnegative(),
     curated: z.number().int().nonnegative(),
+    humanCount: z.number().int().nonnegative().optional(),
+    autonomousCount: z.number().int().nonnegative().optional(),
     tags: z.array(sessionArchiveTagCount),
     recent: z.array(sessionArchiveRecord),
   }),

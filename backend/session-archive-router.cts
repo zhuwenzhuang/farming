@@ -181,14 +181,17 @@ export function createSessionArchiveRouter(options: SessionArchiveRouterOptions)
       const offsetRaw = typeof req.query.offset === 'string' ? Number(req.query.offset) : undefined;
       const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
       const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : undefined;
-      const sort = sortRaw === 'updated' || sortRaw === 'created' || sortRaw === 'size' ? sortRaw : undefined;
+      const sort = sortRaw === 'updated' || sortRaw === 'created' || sortRaw === 'size' || sortRaw === 'turns' ? sortRaw : undefined;
       const visRaw = typeof req.query.visibility === 'string' ? req.query.visibility : undefined;
       const visibility = visRaw === 'private' || visRaw === 'shared' || visRaw === 'all' ? visRaw : undefined;
+      const partRaw = typeof req.query.participation === 'string' ? req.query.participation : undefined;
+      const participation = partRaw === 'human' || partRaw === 'autonomous' || partRaw === 'all' ? partRaw : undefined;
       const reply = await options.store.listArchives({
         viewer: viewerOf(req),
         owner: typeof req.query.owner === 'string' ? req.query.owner : undefined,
         visibility,
         scenario: typeof req.query.scenario === 'string' ? req.query.scenario : undefined,
+        participation,
         provider: typeof req.query.provider === 'string' ? req.query.provider : undefined,
         sourceHost: typeof req.query.sourceHost === 'string' ? req.query.sourceHost : undefined,
         workspace: typeof req.query.workspace === 'string' ? req.query.workspace : undefined,

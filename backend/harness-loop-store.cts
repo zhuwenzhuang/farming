@@ -29,6 +29,7 @@ import {
   type SandboxEvalRunRequest,
 } from '../shared/harness-loop.js';
 import type { KanbanGuide } from '../shared/kanban-guides.js';
+import { archiveParticipationOf, isArchiveCurated } from '../shared/session-archive.js';
 
 export class HarnessLoopError extends Error {
   readonly status: number;
@@ -534,8 +535,8 @@ export class HarnessLoopStore {
     const filterScenario = options?.scenario && options.scenario !== 'all' ? options.scenario : undefined;
     const guideOwner = this.safeGuideOwner(owner);
     const [allVisibleArchives, archiveListing, guides, allVisibleProposals, proposals, evalCases, evalRuns] = await Promise.all([
-      this.archiveStore.listArchives({ viewer, limit: 200 }),
-      this.archiveStore.listArchives({ viewer, scenario: filterScenario, limit: 40 }),
+      this.archiveStore.listArchives({ viewer, limit: 5000 }),
+      this.archiveStore.listArchives({ viewer, scenario: filterScenario, limit: 5000 }),
       this.guidesForScenario(filterScenario).listGuides(guideOwner, 'all'),
       this.listProposals({ viewer }),
       this.listProposals({ viewer, scenario: filterScenario }),
@@ -546,7 +547,11 @@ export class HarnessLoopStore {
     for (const a of allVisibleArchives.archives) scenarioSet.add(a.scenario || 'default');
     for (const p of allVisibleProposals) scenarioSet.add(p.scenario || 'default');
     for (const c of evalCases) scenarioSet.add(c.scenario || 'default');
-    const curatedCount = archiveListing.archives.filter(a => a.tags.length > 0 || Boolean(a.note.trim())).length;
+    const curatedCount = archiveListing.archives.filter(a => isArchiveCurated(a)).length;
+    const humanCount = archiveListing.participationCounts?.human
+      ?? archiveListing.archives.filter(a => archiveParticipationOf(a) === 'human').length;
+    const autonomousCount = archiveListing.participationCounts?.autonomous
+      ?? archiveListing.archives.filter(a => archiveParticipationOf(a) === 'autonomous').length;
     return harnessOverviewResponseSchema.parse({
       scenario,
       scenarios: [...scenarioSet].sort(),
@@ -554,6 +559,8 @@ export class HarnessLoopStore {
       archiveStats: {
         total: archiveListing.total,
         curated: curatedCount,
+        humanCount,
+        autonomousCount,
         tags: archiveListing.tags,
         recent: archiveListing.archives.slice(0, 20),
       },

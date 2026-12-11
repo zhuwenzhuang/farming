@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import readline from 'node:readline';
 import zlib from 'node:zlib';
 import { atomicWriteJsonAsync } from './atomic-json-store.cjs';
 import {
@@ -16,8 +17,12 @@ import {
 import {
   archiveIdPattern,
   archiveOwnerSchema,
+  archiveParticipation,
+  archiveParticipationOf,
   archiveScenarioSchema,
   archiveVisibility,
+  isArchiveCurated,
+  type ArchiveParticipation,
   type ArchiveVisibility,
   type SessionArchiveDetailResponse,
   type SessionArchiveFileEntry,
@@ -62,9 +67,13 @@ export interface ArchivePushNegotiateRequest {
   owner?: string;
   visibility?: ArchiveVisibility;
   scenario?: string;
+  participation?: ArchiveParticipation;
+  humanTurnCount?: number;
+  sessionOrigin?: string;
   title?: string;
   tags?: string[];
   note?: string;
+  curated?: boolean;
   fillNoteOnly?: boolean;
   forceWhole?: boolean;
   sourceUpdatedAt?: number;
@@ -116,6 +125,9 @@ interface ArchiveStagedOperation {
   owner: string;
   visibility: ArchiveVisibility;
   scenario: string;
+  participation?: ArchiveParticipation;
+  humanTurnCount?: number;
+  sessionOrigin?: string;
   sourceHost: string;
   providerHomeId: string;
   sessionId: string;
@@ -124,6 +136,7 @@ interface ArchiveStagedOperation {
   gitRemote: string;
   tags: string[];
   note?: string;
+  curated?: boolean;
   fillNoteOnly?: boolean;
   sourceUpdatedAt?: number;
   manifest: TransferSourceManifest;
@@ -144,6 +157,7 @@ export interface ArchiveListQuery {
   owner?: string;
   visibility?: ArchiveVisibility | 'all';
   scenario?: string;
+  participation?: ArchiveParticipation | 'all';
   provider?: string;
   sourceHost?: string;
   workspace?: string;
@@ -153,7 +167,7 @@ export interface ArchiveListQuery {
   uncurated?: boolean;
   sinceMs?: number;
   q?: string;
-  sort?: 'updated' | 'created' | 'size';
+  sort?: 'updated' | 'created' | 'size' | 'turns';
   offset?: number;
   limit?: number;
 }
@@ -183,6 +197,286 @@ function sanitizeVisibility(raw?: string): ArchiveVisibility {
     throw new TransferConflictError(400, 'invalid_visibility', `Invalid visibility "${String(raw)}"`);
   }
   return parsed.data;
+}
+
+function sanitizeParticipation(raw?: string): ArchiveParticipation | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  const parsed = archiveParticipation.safeParse(String(raw).trim());
+  if (!parsed.success) {
+    throw new TransferConflictError(400, 'invalid_participation', `Invalid participation "${String(raw)}"`);
+  }
+  return parsed.data;
+}
+
+const CODEX_USER_BOILERPLATE_PREFIXES = [
+  '<environment_context>',
+  '<permissions instructions>',
+  '<collaboration_mode>',
+  '<user_instructions>',
+  '<INSTRUCTIONS>',
+  '<subagent_notification>',
+  '<turn_aborted>',
+  '<skill>',
+  '# AGENTS.md instructions',
+  'AGENTS.md instructions',
+  '<command_sessions>',
+];
+
+const AGY_AUTOMATED_EVAL_RE = /^(?:\/(?:plan|goal)\s+)?(?:Reply with exactly OK\b|你是\s*agy\s*独立技术编辑|请用\s*agy\s*对最终稿做独立发布决定|你是\s*agy[。.]\s*(?:只评首屏|请独立决定是否发布)|请冷读同卡\s*A\/B|请用\s*agy\s*独立评审首稿|请独立复核这两组同题的\s*Agent\s*首次设计说明)/i;
+
+function isCodexUserBoilerplate(text: string): boolean {
+  const trimmed = text.trimStart();
+  if (!trimmed) return true;
+  return CODEX_USER_BOILERPLATE_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+}
+
+function unwrapAgyUserRequest(raw: string): string {
+  let text = raw.trim();
+  const match = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
+  if (match && match[1]) {
+    text = match[1].trim();
+  } else if (text.startsWith('<USER_REQUEST>')) {
+    text = text.slice('<USER_REQUEST>'.length).trim();
+  }
+  return text;
+}
+
+function parseTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw !== 'string' || !raw) return undefined;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : undefined;
+}
+
+export interface SessionParticipationAnalysis {
+  participation: ArchiveParticipation;
+  humanTurnCount: number;
+  sessionOrigin: string;
+  sourceUpdatedAt?: number;
+}
+
+export async function analyzeSessionFileParticipation(
+  provider: TransferProvider,
+  filePath: string,
+): Promise<SessionParticipationAnalysis> {
+  const stat = await fsp.stat(filePath).catch(() => null);
+  if (!stat || !stat.isFile()) {
+    return { participation: 'human', humanTurnCount: 0, sessionOrigin: `${provider}-unknown` };
+  }
+  if (provider === 'opencode') {
+    return {
+      participation: 'human',
+      humanTurnCount: 1,
+      sessionOrigin: 'opencode',
+      sourceUpdatedAt: Math.round(stat.mtimeMs),
+    };
+  }
+
+  let latestTs: number | undefined;
+  const stream = fs.createReadStream(filePath, { encoding: 'utf8' });
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+
+  if (provider === 'codex') {
+    let sawMeta = false;
+    let isSubagent = false;
+    let isExec = false;
+    let isMcp = false;
+    let originator = '';
+    let sourceLabel = '';
+    let respUserCount = 0;
+    let eventUserCount = 0;
+
+    try {
+      for await (const rawLine of rl) {
+        const line = rawLine.trim();
+        if (!line || line[0] !== '{') continue;
+        const tsMatch = line.match(/"timestamp"\s*:\s*"([^"]+)"/);
+        if (tsMatch?.[1]) {
+          const ms = parseTimestampMs(tsMatch[1]);
+          if (ms !== undefined && (latestTs === undefined || ms > latestTs)) latestTs = ms;
+        }
+        const needParse = (!sawMeta && line.includes('"session_meta"'))
+          || (!isSubagent && !isExec && !isMcp && (
+            line.includes('"user_message"')
+            || (line.includes('"response_item"') && line.includes('"user"'))
+          ));
+        if (!needParse) continue;
+        let obj: Record<string, unknown>;
+        try {
+          obj = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        const type = obj.type;
+        const payload = obj.payload && typeof obj.payload === 'object' ? obj.payload as Record<string, unknown> : null;
+        if (type === 'session_meta' && payload && !sawMeta) {
+          sawMeta = true;
+          const src = payload.source;
+          originator = typeof payload.originator === 'string' ? payload.originator.trim() : '';
+          if ((typeof src === 'object' && src !== null) || src === 'subagent') {
+            isSubagent = true;
+          } else if (src === 'exec' || originator === 'codex_exec') {
+            isExec = true;
+          } else if (src === 'mcp') {
+            isMcp = true;
+          } else if (typeof src === 'string') {
+            sourceLabel = src.trim();
+          }
+        } else if (!isSubagent && !isExec && !isMcp && payload) {
+          if (type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
+            const text = extractTextFromContent(payload.content);
+            if (!isCodexUserBoilerplate(text)) respUserCount += 1;
+          } else if (type === 'event_msg' && payload.type === 'user_message') {
+            if (typeof payload.message === 'string' && payload.message.trim()) {
+              eventUserCount += 1;
+            }
+          }
+        }
+      }
+    } finally {
+      rl.close();
+      stream.destroy();
+    }
+
+    if (isSubagent) {
+      return { participation: 'autonomous', humanTurnCount: 0, sessionOrigin: 'codex-subagent', ...(latestTs ? { sourceUpdatedAt: latestTs } : {}) };
+    }
+    if (isExec) {
+      return { participation: 'autonomous', humanTurnCount: 0, sessionOrigin: 'codex-exec', ...(latestTs ? { sourceUpdatedAt: latestTs } : {}) };
+    }
+    if (isMcp) {
+      return { participation: 'autonomous', humanTurnCount: 0, sessionOrigin: 'codex-mcp', ...(latestTs ? { sourceUpdatedAt: latestTs } : {}) };
+    }
+    const humanTurnCount = respUserCount > 0 ? respUserCount : eventUserCount;
+    const rawOrigin = originator || (sourceLabel ? `codex-${sourceLabel}` : 'codex-interactive');
+    return {
+      participation: humanTurnCount > 0 ? 'human' : 'autonomous',
+      humanTurnCount,
+      sessionOrigin: rawOrigin.slice(0, 64),
+      ...(latestTs ? { sourceUpdatedAt: latestTs } : {}),
+    };
+  }
+
+  if (provider === 'agy') {
+    let lineIndex = 0;
+    let hasBrowserStep = false;
+    let userExplicitCount = 0;
+    let firstUserPrompt = '';
+
+    try {
+      for await (const rawLine of rl) {
+        const line = rawLine.trim();
+        if (!line || line[0] !== '{') continue;
+        if (lineIndex < 8 && (line.includes('[Browser Step') || line.includes('browser_subagent'))) {
+          hasBrowserStep = true;
+        }
+        lineIndex += 1;
+        const tsMatch = line.match(/"(?:created_at|timestamp)"\s*:\s*"([^"]+)"/);
+        if (tsMatch?.[1]) {
+          const ms = parseTimestampMs(tsMatch[1]);
+          if (ms !== undefined && (latestTs === undefined || ms > latestTs)) latestTs = ms;
+        }
+        if (!line.includes('"USER_INPUT"') || !line.includes('"USER_EXPLICIT"')) continue;
+        let obj: Record<string, unknown>;
+        try {
+          obj = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (obj.type === 'USER_INPUT' && obj.source === 'USER_EXPLICIT') {
+          userExplicitCount += 1;
+          if (userExplicitCount === 1 && typeof obj.content === 'string') {
+            firstUserPrompt = unwrapAgyUserRequest(obj.content);
+          }
+        }
+      }
+    } finally {
+      rl.close();
+      stream.destroy();
+    }
+
+    if (userExplicitCount === 0) {
+      return {
+        participation: 'autonomous',
+        humanTurnCount: 0,
+        sessionOrigin: hasBrowserStep ? 'agy-browser-subagent' : 'agy-subagent',
+        ...(latestTs ? { sourceUpdatedAt: latestTs } : {}),
+      };
+    }
+    if (userExplicitCount === 1 && AGY_AUTOMATED_EVAL_RE.test(firstUserPrompt)) {
+      return {
+        participation: 'autonomous',
+        humanTurnCount: 0,
+        sessionOrigin: 'agy-automated-eval',
+        ...(latestTs ? { sourceUpdatedAt: latestTs } : {}),
+      };
+    }
+    return {
+      participation: 'human',
+      humanTurnCount: userExplicitCount,
+      sessionOrigin: 'agy-interactive',
+      ...(latestTs ? { sourceUpdatedAt: latestTs } : {}),
+    };
+  }
+
+  // Claude transcript JSONL
+  let isSidechain = false;
+  let sawAnyRecord = false;
+  let userTurnCount = 0;
+  try {
+    for await (const rawLine of rl) {
+      const line = rawLine.trim();
+      if (!line || line[0] !== '{') continue;
+      const tsMatch = line.match(/"timestamp"\s*:\s*"([^"]+)"/);
+      if (tsMatch?.[1]) {
+        const ms = parseTimestampMs(tsMatch[1]);
+        if (ms !== undefined && (latestTs === undefined || ms > latestTs)) latestTs = ms;
+      }
+      if (!line.includes('"user"') && !line.includes('"isSidechain"')) continue;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (!sawAnyRecord) {
+        sawAnyRecord = true;
+        if (obj.isSidechain === true) isSidechain = true;
+      }
+      if (obj.type === 'user' && obj.isMeta !== true && obj.isSidechain !== true) {
+        const message = obj.message && typeof obj.message === 'object' ? obj.message as Record<string, unknown> : null;
+        const content = message?.content;
+        const hasText = typeof content === 'string'
+          ? Boolean(content.trim())
+          : Array.isArray(content) && content.some(part => {
+            if (typeof part === 'string') return Boolean(part.trim());
+            if (part && typeof part === 'object') {
+              const p = part as Record<string, unknown>;
+              return p.type !== 'tool_result' && typeof p.text === 'string' && Boolean(p.text.trim());
+            }
+            return false;
+          });
+        if (hasText) userTurnCount += 1;
+      }
+    }
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+
+  if (isSidechain || userTurnCount === 0) {
+    return {
+      participation: 'autonomous',
+      humanTurnCount: 0,
+      sessionOrigin: isSidechain ? 'claude-subagent' : 'claude-autonomous',
+      ...(latestTs ? { sourceUpdatedAt: latestTs } : {}),
+    };
+  }
+  return {
+    participation: 'human',
+    humanTurnCount: userTurnCount,
+    sessionOrigin: 'claude-interactive',
+    ...(latestTs ? { sourceUpdatedAt: latestTs } : {}),
+  };
 }
 
 function canViewerReadArchive(record: SessionArchiveRecord, viewer?: string): boolean {
@@ -572,6 +866,14 @@ export class SessionArchiveStore {
     const owner = sanitizeOwner(req.owner);
     const visibility = sanitizeVisibility(req.visibility);
     const scenario = sanitizeScenario(req.scenario);
+    const explicitParticipation = sanitizeParticipation(req.participation);
+    const explicitHumanTurns = typeof req.humanTurnCount === 'number' && Number.isInteger(req.humanTurnCount) && req.humanTurnCount >= 0
+      ? req.humanTurnCount
+      : undefined;
+    const explicitSessionOrigin = typeof req.sessionOrigin === 'string' && req.sessionOrigin.trim()
+      ? req.sessionOrigin.trim().slice(0, 64)
+      : undefined;
+    const explicitCurated = typeof req.curated === 'boolean' ? req.curated : undefined;
     const archiveKey = buildArchiveKey(provider, sourceHost, providerHomeId, sessionId, owner);
     const archiveId = deriveArchiveId(archiveKey);
 
@@ -673,7 +975,8 @@ export class SessionArchiveStore {
       ? (req.fillNoteOnly && existing?.note ? existing.note : normalizedNote)
       : (existing?.note || '');
     const noteChanged = effectiveNote !== (existing?.note || '');
-    const metadataChanged = !existing || tagsChanged || noteChanged;
+    const participationChanged = explicitParticipation !== undefined && explicitParticipation !== existing?.participation;
+    const metadataChanged = !existing || tagsChanged || noteChanged || participationChanged;
 
     const op: ArchiveStagedOperation = {
       operationId,
@@ -686,6 +989,9 @@ export class SessionArchiveStore {
       owner,
       visibility: req.visibility ? visibility : (existing?.visibility || visibility),
       scenario: req.scenario ? scenario : (existing?.scenario || scenario),
+      ...(explicitParticipation ? { participation: explicitParticipation } : {}),
+      ...(explicitHumanTurns !== undefined ? { humanTurnCount: explicitHumanTurns } : {}),
+      ...(explicitSessionOrigin ? { sessionOrigin: explicitSessionOrigin } : {}),
       sourceHost,
       providerHomeId,
       sessionId,
@@ -694,6 +1000,7 @@ export class SessionArchiveStore {
       gitRemote: String(manifest.gitHint?.remoteUrl || existing?.gitRemote || '').trim().slice(0, 512),
       tags: normalizedTags,
       ...(normalizedNote !== undefined ? { note: normalizedNote } : {}),
+      ...(explicitCurated !== undefined ? { curated: explicitCurated } : {}),
       ...(req.fillNoteOnly ? { fillNoteOnly: true } : {}),
       ...(typeof req.sourceUpdatedAt === 'number' && Number.isFinite(req.sourceUpdatedAt)
         ? { sourceUpdatedAt: Math.max(0, Math.round(req.sourceUpdatedAt)) }
@@ -963,6 +1270,46 @@ export class SessionArchiveStore {
       || nextNote !== (existing?.note || '');
     const totalBytes = Object.values(nextFiles).reduce((sum, entry) => sum + entry.size, 0);
 
+    const primaryEntry = nextFiles['codex-rollout']
+      || nextFiles['agy-transcript']
+      || nextFiles['agy-transcript-full']
+      || nextFiles['claude-transcript'];
+    let analyzed: SessionParticipationAnalysis | null = null;
+    if (
+      primaryEntry
+      && (anyFileChanged || !existing?.participation || existing.humanTurnCount === undefined || !existing.sessionOrigin)
+    ) {
+      analyzed = await analyzeSessionFileParticipation(op.provider, path.join(archiveRoot, primaryEntry.relPath));
+    }
+
+    const participation: ArchiveParticipation = op.participation
+      || (!anyFileChanged && existing?.participation ? existing.participation : undefined)
+      || analyzed?.participation
+      || existing?.participation
+      || 'human';
+    const humanTurnCount = op.humanTurnCount !== undefined
+      ? op.humanTurnCount
+      : (participation === 'autonomous'
+        ? 0
+        : (analyzed?.humanTurnCount ?? existing?.humanTurnCount));
+    const sessionOrigin = op.sessionOrigin
+      || analyzed?.sessionOrigin
+      || existing?.sessionOrigin;
+    const effectiveSourceUpdatedAt = op.sourceUpdatedAt !== undefined
+      ? op.sourceUpdatedAt
+      : (analyzed?.sourceUpdatedAt ?? existing?.sourceUpdatedAt);
+
+    let nextCurated: boolean;
+    if (op.curated === false) {
+      nextCurated = existing?.curated === true;
+    } else if (op.curated === true) {
+      nextCurated = true;
+    } else if (existing && typeof existing.curated === 'boolean') {
+      nextCurated = existing.curated || (curationChanged && (mergedTags.length > 0 || Boolean(nextNote)));
+    } else {
+      nextCurated = mergedTags.length > 0 || Boolean(nextNote);
+    }
+
     const record: SessionArchiveRecord = {
       archiveId: op.archiveId,
       archiveKey: op.archiveKey,
@@ -970,6 +1317,9 @@ export class SessionArchiveStore {
       owner: op.owner || existing?.owner || 'default',
       visibility: op.visibility || existing?.visibility || 'shared',
       scenario: op.scenario || existing?.scenario || 'default',
+      participation,
+      ...(humanTurnCount !== undefined ? { humanTurnCount } : {}),
+      ...(sessionOrigin ? { sessionOrigin } : {}),
       sourceHost: op.sourceHost,
       providerHomeId: op.providerHomeId,
       sessionId: op.sessionId,
@@ -978,17 +1328,14 @@ export class SessionArchiveStore {
       gitRemote: op.gitRemote || existing?.gitRemote || '',
       tags: mergedTags,
       note: nextNote,
-      ...(mergedTags.length > 0 || nextNote
+      curated: nextCurated,
+      ...(nextCurated
         ? { curatedUpdatedAt: curationChanged ? now : (existing?.curatedUpdatedAt || now) }
         : {}),
       revision: existing ? existing.revision + (anyFileChanged ? 1 : 0) : 1,
       createdAt: existing?.createdAt || now,
       updatedAt: anyFileChanged || curationChanged || !existing ? now : existing.updatedAt,
-      ...(op.sourceUpdatedAt !== undefined
-        ? { sourceUpdatedAt: op.sourceUpdatedAt }
-        : existing?.sourceUpdatedAt !== undefined
-          ? { sourceUpdatedAt: existing.sourceUpdatedAt }
-          : {}),
+      ...(effectiveSourceUpdatedAt !== undefined ? { sourceUpdatedAt: effectiveSourceUpdatedAt } : {}),
       totalBytes,
       files: nextFiles,
     };
@@ -1035,6 +1382,7 @@ export class SessionArchiveStore {
         owner: item.owner || 'default',
         visibility: item.visibility || 'shared',
         scenario: item.scenario || 'default',
+        participation: archiveParticipationOf(item),
       }))
       .filter(item => canViewerReadArchive(item, query.viewer))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.archiveId.localeCompare(b.archiveId));
@@ -1044,9 +1392,20 @@ export class SessionArchiveStore {
       ? visibleAll.filter(item => item.scenario === wantedScenario)
       : visibleAll;
 
-    // Tag counts computed ONLY across archives visible to the viewer (and within requested scenario).
-    const tagCounts = new Map<string, number>();
+    const participationCounts = { human: 0, autonomous: 0 };
     for (const item of scenarioScoped) {
+      if (item.participation === 'autonomous') participationCounts.autonomous += 1;
+      else participationCounts.human += 1;
+    }
+
+    const wantedParticipation = query.participation && query.participation !== 'all' ? query.participation : '';
+    const participationScoped = wantedParticipation
+      ? scenarioScoped.filter(item => item.participation === wantedParticipation)
+      : scenarioScoped;
+
+    // Tag counts computed across archives visible to the viewer in the selected scenario + participation view.
+    const tagCounts = new Map<string, number>();
+    for (const item of participationScoped) {
       for (const tag of item.tags || []) {
         tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
       }
@@ -1061,15 +1420,15 @@ export class SessionArchiveStore {
     const needle = query.q ? query.q.trim().toLowerCase() : '';
     const sinceMs = typeof query.sinceMs === 'number' && Number.isFinite(query.sinceMs) ? query.sinceMs : undefined;
 
-    const filtered = scenarioScoped.filter((item) => {
+    const filtered = participationScoped.filter((item) => {
       if (wantedProvider && item.provider !== wantedProvider) return false;
       if (wantedOwner && item.owner !== wantedOwner) return false;
       if (wantedVisibility && item.visibility !== wantedVisibility) return false;
       if (wantedHost && item.sourceHost.toLowerCase() !== wantedHost) return false;
       if (wantedWorkspace && !item.workspace.toLowerCase().includes(wantedWorkspace)) return false;
       if (query.hasNote && !item.note.trim()) return false;
-      if (query.curated && item.tags.length === 0 && !item.note.trim()) return false;
-      if (query.uncurated && (item.tags.length > 0 || item.note.trim().length > 0)) return false;
+      if (query.curated && !isArchiveCurated(item)) return false;
+      if (query.uncurated && isArchiveCurated(item)) return false;
       if (sinceMs !== undefined && item.updatedAt < sinceMs) return false;
       if (wantedTags.length > 0) {
         const set = new Set(item.tags);
@@ -1087,6 +1446,7 @@ export class SessionArchiveStore {
             item.workspace,
             item.sourceHost,
             item.provider,
+            item.sessionOrigin || '',
             item.note,
             ...item.tags,
           ].join('\n').toLowerCase();
@@ -1100,13 +1460,15 @@ export class SessionArchiveStore {
       filtered.sort((a, b) => b.createdAt - a.createdAt || a.archiveId.localeCompare(b.archiveId));
     } else if (query.sort === 'size') {
       filtered.sort((a, b) => b.totalBytes - a.totalBytes || b.updatedAt - a.updatedAt || a.archiveId.localeCompare(b.archiveId));
+    } else if (query.sort === 'turns') {
+      filtered.sort((a, b) => (b.humanTurnCount ?? 0) - (a.humanTurnCount ?? 0) || b.updatedAt - a.updatedAt || a.archiveId.localeCompare(b.archiveId));
     }
 
     const offset = typeof query.offset === 'number' && Number.isInteger(query.offset) && query.offset >= 0
       ? query.offset
       : 0;
     const limit = typeof query.limit === 'number' && Number.isInteger(query.limit) && query.limit > 0
-      ? Math.min(query.limit, 1000)
+      ? Math.min(query.limit, 5000)
       : 200;
 
     return {
@@ -1114,6 +1476,7 @@ export class SessionArchiveStore {
       tags: [...tagCounts.entries()]
         .map(([tag, count]) => ({ tag, count }))
         .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)),
+      participationCounts,
       total: filtered.length,
       offset,
       limit,
@@ -1133,6 +1496,7 @@ export class SessionArchiveStore {
       owner: raw.owner || 'default',
       visibility: raw.visibility || 'shared',
       scenario: raw.scenario || 'default',
+      participation: archiveParticipationOf(raw),
     };
     if (!canViewerReadArchive(record, options.viewer)) {
       throw new TransferConflictError(403, 'forbidden', 'This private session archive is visible only to its owner.');
@@ -1172,7 +1536,7 @@ export class SessionArchiveStore {
       throw new TransferConflictError(400, 'invalid_archive_id', `Invalid archiveId "${archiveId}"`);
     }
     const rawObj = (rawPatch && typeof rawPatch === 'object' ? rawPatch : {}) as Record<string, unknown>;
-    const hasCurationField = ['tags', 'addTags', 'removeTags', 'note', 'clearNote'].some(k => k in rawObj);
+    const hasCurationField = ['tags', 'addTags', 'removeTags', 'note', 'clearNote', 'clearCuration'].some(k => k in rawObj);
     const patch: SessionDisplayPatch | null = hasCurationField ? parseSessionDisplayPatch(rawPatch) : null;
     const nextTitle = typeof rawObj.title === 'string' ? rawObj.title.trim().slice(0, 512) : undefined;
     let nextScenario: string | undefined;
@@ -1190,6 +1554,14 @@ export class SessionArchiveStore {
       }
       nextVisibility = rawObj.visibility;
     }
+    let nextParticipation: ArchiveParticipation | undefined;
+    if (rawObj.participation !== undefined) {
+      if (rawObj.participation !== 'human' && rawObj.participation !== 'autonomous') {
+        throw new TransferConflictError(400, 'invalid_participation', 'participation must be "human" or "autonomous"');
+      }
+      nextParticipation = rawObj.participation;
+    }
+    const nextCuratedOverride = typeof rawObj.curated === 'boolean' ? rawObj.curated : undefined;
     return this.enqueueIndex(async () => {
       const index = await this.readIndex();
       const raw = index.archives[archiveId];
@@ -1201,6 +1573,7 @@ export class SessionArchiveStore {
         owner: raw.owner || 'default',
         visibility: raw.visibility || 'shared',
         scenario: raw.scenario || 'default',
+        participation: archiveParticipationOf(raw),
       };
       if (!canViewerMutateArchive(existing, viewer)) {
         throw new TransferConflictError(403, 'forbidden', 'Only the owner can curate this private session archive.');
@@ -1209,16 +1582,27 @@ export class SessionArchiveStore {
       const nextCuration = patch ? applySessionCurationPatch(existing, patch) : existing;
       const curationChanged = nextCuration.note !== existing.note
         || JSON.stringify(nextCuration.tags) !== JSON.stringify(existing.tags);
-      const curatedUpdatedAt = nextCuration.tags.length || nextCuration.note
-        ? (curationChanged ? now : existing.curatedUpdatedAt)
+      const hasContent = nextCuration.tags.length > 0 || Boolean(nextCuration.note.trim());
+      let nextCurated: boolean;
+      if (nextCuratedOverride !== undefined) {
+        nextCurated = nextCuratedOverride;
+      } else if (hasCurationField) {
+        nextCurated = hasContent;
+      } else {
+        nextCurated = isArchiveCurated(existing);
+      }
+      const curatedUpdatedAt = nextCurated
+        ? (curationChanged || nextCuratedOverride === true || !existing.curatedUpdatedAt ? now : existing.curatedUpdatedAt)
         : undefined;
       const updated: SessionArchiveRecord = {
         ...existing,
         ...(nextTitle !== undefined ? { title: nextTitle } : {}),
         ...(nextScenario !== undefined ? { scenario: nextScenario } : {}),
         ...(nextVisibility !== undefined ? { visibility: nextVisibility } : {}),
+        ...(nextParticipation !== undefined ? { participation: nextParticipation } : {}),
         tags: nextCuration.tags,
         note: nextCuration.note,
+        curated: nextCurated,
         updatedAt: now,
       };
       if (curatedUpdatedAt === undefined) delete updated.curatedUpdatedAt;
@@ -1250,6 +1634,7 @@ export class SessionArchiveStore {
       owner: raw.owner || 'default',
       visibility: raw.visibility || 'shared',
       scenario: raw.scenario || 'default',
+      participation: archiveParticipationOf(raw),
     };
     if (!canViewerReadArchive(record, viewer)) {
       throw new TransferConflictError(403, 'forbidden', 'This private session archive is visible only to its owner.');
