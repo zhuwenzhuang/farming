@@ -10,17 +10,17 @@ type ConfigOptionSnapshot = {
 
 async function readSessionConfig(page: Page, agentId: string): Promise<{
   state: string
-  lastError: string
+  error: string
   configOptions: ConfigOptionSnapshot[]
 }> {
   const response = await page.request.get(`/farming/api/agents/${agentId}/acp-session?includeEntries=0`)
   expect(response.ok(), await response.text()).toBeTruthy()
   const payload = await response.json() as {
-    session?: { state?: string; lastError?: string; configOptions?: ConfigOptionSnapshot[] }
+    session?: { state?: string; error?: string; configOptions?: ConfigOptionSnapshot[] }
   }
   return {
     state: payload.session?.state || '',
-    lastError: payload.session?.lastError || '',
+    error: payload.session?.error || '',
     configOptions: payload.session?.configOptions || [],
   }
 }
@@ -80,12 +80,10 @@ test('real agy quantum model matrix switches across atoms, 3-level models, Orche
   const { agentId } = await created.json() as { agentId: string }
 
   const assertNoAcpErrorBanner = async () => {
-    const errorBanner = page.locator('.code-acp-error, .code-acp-session-error, [role="alert"]').filter({
-      hasText: /did not advertise|not offered|failed|error/i,
-    })
-    await expect(errorBanner).toHaveCount(0)
+    await expect(page.getByTestId('code-acp-error')).toHaveCount(0)
+    await expect(page.getByTestId('code-acp-config-deferred-error')).toHaveCount(0)
     const snap = await readSessionConfig(page, agentId)
-    expect(snap.lastError, `Unexpected backend lastError: ${snap.lastError}`).toBe('')
+    expect(snap.error, `Unexpected backend session error: ${snap.error}`).toBe('')
     return snap
   }
 
@@ -147,10 +145,49 @@ test('real agy quantum model matrix switches across atoms, 3-level models, Orche
     await expect(matrix).toHaveAttribute('data-neon-glow', 'on')
     await assertNoAcpErrorBanner()
 
-    // 2. Toggle Orchestrator ON -> must switch to Orchestrator (Neon) with ZERO thought_level error
+    // 2. Toggle Orchestrator ON & OFF under realistic 450ms PATCH latency:
+    // Assert zero DOM unmount/remount, constant 452px width, zero error, continuous focus!
+    let delayPatchMs = 450
+    await page.route(`/farming/api/agents/${agentId}/acp-session`, async route => {
+      if (route.request().method() === 'PATCH' && delayPatchMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, delayPatchMs))
+      }
+      await route.continue()
+    })
+    await page.evaluate(() => {
+      const win = window as typeof window & {
+        __liveRefs?: Record<string, Element | null>
+        __liveCollapse?: boolean
+        __liveRemoved?: boolean
+        __liveMinWidth?: number
+      }
+      win.__liveRefs = {
+        menu: document.querySelector('[data-testid="code-acp-model-menu"]'),
+        matrix: document.querySelector('[data-testid="code-model-matrix-picker"]'),
+        orch: document.querySelector('[data-testid="code-model-matrix-orchestrator"]'),
+        canvas: document.querySelector('.code-model-matrix-scope-canvas'),
+      }
+      win.__liveCollapse = false
+      win.__liveRemoved = false
+      win.__liveMinWidth = 9999
+      const sample = () => {
+        const m = document.querySelector('[data-testid="code-acp-model-menu"]')
+        const w = m ? Math.round(m.getBoundingClientRect().width) : 0
+        if (w < (win.__liveMinWidth ?? 9999)) win.__liveMinWidth = w
+        if (w < 440) win.__liveCollapse = true
+        if (!win.__liveRefs?.matrix?.isConnected || !win.__liveRefs?.orch?.isConnected || !win.__liveRefs?.canvas?.isConnected) {
+          win.__liveRemoved = true
+        }
+      }
+      const mo = new MutationObserver(sample)
+      mo.observe(document.body, { childList: true, subtree: true, attributes: true })
+      sample()
+    })
+
     const orchToggle = page.getByTestId('code-model-matrix-orchestrator')
     await expect(orchToggle).toBeEnabled()
     await expect(orchToggle).toHaveAttribute('aria-pressed', 'false')
+    await orchToggle.focus()
     await clickAndWaitForPatch(page, agentId, () => orchToggle.click())
     await expect.poll(async () => {
       const snap = await readSessionConfig(page, agentId)
@@ -163,6 +200,7 @@ test('real agy quantum model matrix switches across atoms, 3-level models, Orche
     await expect(matrix).toHaveAttribute('data-orchestrator', 'on')
     await expect(matrix).toHaveAttribute('data-row-reasoning', 'auto')
     await expect(orchToggle).toHaveAttribute('aria-pressed', 'true')
+    await expect(orchToggle).toBeFocused()
     await expect(scope).toContainText('Mol · Ne')
     await expect(scope.locator('.code-model-matrix-scope-status')).toHaveText('自动')
     await expect(scope.locator('.code-model-matrix-scope-meter')).toHaveCount(0)
@@ -174,6 +212,45 @@ test('real agy quantum model matrix switches across atoms, 3-level models, Orche
       path: info.outputPath('live-agy-02-orchestrator-neon-paper.png'),
       animations: 'disabled',
     })
+
+    // Toggle Orchestrator OFF under 450ms latency -> zero unmount, zero collapse, focus preserved!
+    await clickAndWaitForPatch(page, agentId, () => orchToggle.click())
+    await expect.poll(async () => {
+      const snap = await readSessionConfig(page, agentId)
+      return `${optionValue(snap.configOptions, 'model')}:${optionValue(snap.configOptions, 'thought_level')}`
+    }).toBe('gemini-4-neon:xhigh')
+    await expect(orchToggle).toBeFocused()
+    const liveContinuity = await page.evaluate(() => {
+      const win = window as typeof window & {
+        __liveRefs?: Record<string, Element | null>
+        __liveCollapse?: boolean
+        __liveRemoved?: boolean
+        __liveMinWidth?: number
+      }
+      return {
+        collapse: win.__liveCollapse,
+        removed: win.__liveRemoved,
+        minWidth: win.__liveMinWidth,
+        menuSame: win.__liveRefs?.menu === document.querySelector('[data-testid="code-acp-model-menu"]'),
+        matrixSame: win.__liveRefs?.matrix === document.querySelector('[data-testid="code-model-matrix-picker"]'),
+        orchSame: win.__liveRefs?.orch === document.querySelector('[data-testid="code-model-matrix-orchestrator"]'),
+        canvasSame: win.__liveRefs?.canvas === document.querySelector('.code-model-matrix-scope-canvas'),
+      }
+    })
+    expect(liveContinuity).toEqual({
+      collapse: false,
+      removed: false,
+      minWidth: 452,
+      menuSame: true,
+      matrixSame: true,
+      orchSame: true,
+      canvasSame: true,
+    })
+    delayPatchMs = 0
+
+    // Re-enter Orchestrator ON for multi-model Orchestrator checks
+    await clickAndWaitForPatch(page, agentId, () => orchToggle.click())
+    await expect(matrix).toHaveAttribute('data-orchestrator', 'on')
 
     // 3. While Orchestrator ON, switch to Orchestrator (Carbon), then Orchestrator (Argon) (locked), then back to Orchestrator (Neon)
     await clickAndWaitForPatch(page, agentId, () => clickMatrixCell(page, 'code-model-matrix-cell-gemini-pro-orchestrator-auto'))

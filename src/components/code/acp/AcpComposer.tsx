@@ -168,6 +168,12 @@ export function AcpComposer({
   const latestDraftRef = useRef(draft)
   const composerRef = useRef<HTMLDivElement | null>(null)
   const commandMenuRef = useRef<HTMLDivElement | null>(null)
+  const commandsAnchorRef = useRef<HTMLDivElement | null>(null)
+  const commandsTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const modeAnchorRef = useRef<HTMLDivElement | null>(null)
+  const modeTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const modelAnchorRef = useRef<HTMLDivElement | null>(null)
+  const modelTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [focused, setFocused] = useState(false)
   const [selectionStart, setSelectionStart] = useState(draft.length)
   const [activeCommandIndex, setActiveCommandIndex] = useState(0)
@@ -177,7 +183,22 @@ export function AcpComposer({
   const [dismissedPromptSuggestionId, setDismissedPromptSuggestionId] = useState('')
   const [compactComposerViewport, setCompactComposerViewport] = useState(isCompactViewport)
   const touchPrimaryInput = useTouchPrimaryInput()
-  const { session, error: sessionError, updatingId, authenticatingId, authoritative: sessionAuthoritative, configDeferred, configOptionsDeferred, modeDeferred, setMode, setConfigOption, setConfigOptions, authenticate } = useAcpSession(
+  const {
+    session,
+    confirmedConfigOptions,
+    pendingConfigChanges,
+    error: sessionError,
+    updatingId,
+    authenticatingId,
+    authoritative: sessionAuthoritative,
+    configDeferred,
+    configOptionsDeferred,
+    modeDeferred,
+    setMode,
+    setConfigOption,
+    setConfigOptions,
+    authenticate,
+  } = useAcpSession(
     agentId,
     active,
     `${runtimeState}:${sessionRevision || 0}:${sessionUpdatedAt || ''}`,
@@ -274,12 +295,28 @@ export function AcpComposer({
 
   useInteractionLayer({
     enabled: Boolean(openMenu),
-    elements: () => [composerRef.current],
+    elements: () => [
+      openMenu === 'model'
+        ? modelAnchorRef.current
+        : openMenu === 'mode'
+          ? modeAnchorRef.current
+          : openMenu === 'commands'
+            ? commandsAnchorRef.current
+            : composerRef.current,
+    ],
     onDismiss: () => {
       setOpenMenu(null)
       setModelPane(null)
     },
-    returnFocus: () => textareaRef.current,
+    returnFocus: () => (
+      openMenu === 'model'
+        ? modelTriggerRef.current
+        : openMenu === 'mode'
+          ? modeTriggerRef.current
+          : openMenu === 'commands'
+            ? commandsTriggerRef.current
+            : textareaRef.current
+    ) ?? textareaRef.current,
   })
 
   const insertCommand = (command: SlashCommandOption) => {
@@ -479,11 +516,10 @@ export function AcpComposer({
     ].filter(Boolean).join('. ')
     : ''
   const effectiveRuntimeState = sessionAuthoritative ? session?.state || runtimeState : runtimeState
-  const effectiveRuntimeError = effectiveRuntimeState === 'error'
-    ? (sessionAuthoritative && session ? session.error : runtimeError)
-    : ''
+  const rawSessionError = sessionAuthoritative && session ? session.error : runtimeError
+  const effectiveRuntimeError = effectiveRuntimeState === 'error' ? rawSessionError : ''
   const authenticationRequired = sessionAuthoritative && session?.errorKind === 'authentication'
-  const deferredSessionError = effectiveRuntimeError.startsWith('Deferred session change was not applied:')
+  const deferredSessionError = rawSessionError.startsWith('Deferred session change was not applied:')
   const reconnectableSessionError = isReconnectableAcpFailure(
     effectiveRuntimeState,
     sessionAuthoritative && session?.retryableReconnect === true,
@@ -539,7 +575,7 @@ export function AcpComposer({
       ) : null}
       {deferredSessionError ? (
         <section className="code-acp-feedback error" data-testid="code-acp-config-deferred-error" role="alert">
-          <p>{effectiveRuntimeError}</p>
+          <p>{rawSessionError}</p>
         </section>
       ) : null}
       {active && sessionAuthoritative && session?.configOverrideWarnings?.length ? (
@@ -679,8 +715,9 @@ export function AcpComposer({
       />
       <div className="code-composer-toolbar" data-testid="code-acp-composer-toolbar">
         <div className="code-composer-left-tools" data-testid="code-acp-composer-left-tools">
-          <div className="code-composer-menu-anchor">
+          <div className="code-composer-menu-anchor" ref={commandsAnchorRef}>
             <button
+              ref={commandsTriggerRef}
               type="button"
               className="code-composer-add"
               data-testid="code-acp-composer-add"
@@ -725,6 +762,8 @@ export function AcpComposer({
           ) : null}
           {session ? (
             <AcpModeControl
+              anchorRef={modeAnchorRef}
+              triggerRef={modeTriggerRef}
               session={session}
               updatingId={updatingId}
               disabled={!sessionAuthoritative}
@@ -756,7 +795,11 @@ export function AcpComposer({
           ) : null}
           {session ? (
             <AcpModelControl
+              anchorRef={modelAnchorRef}
+              triggerRef={modelTriggerRef}
               session={session}
+              confirmedConfigOptions={confirmedConfigOptions}
+              pendingConfigChanges={pendingConfigChanges}
               updatingId={updatingId}
               disabled={!sessionAuthoritative}
               copy={copy}

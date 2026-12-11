@@ -2100,6 +2100,21 @@ class AgentManager extends EventEmitter {
         stopReason: String(lastSettledTurnStopReason ?? stopReason ?? ''),
       });
     });
+    this.acpRuntime.on('config-applied', ({ agentId, configOptions, changes }: {
+      agentId: AgentId;
+      configOptions?: unknown;
+      changes?: AcpConfigChange[];
+    }) => {
+      const agent = this.agents.get(agentId);
+      if (!agent || !Array.isArray(changes) || changes.length === 0) return;
+      const patch = acpHomeDefaultsPatch({ configOptions, deferred: false }, changes);
+      if (Object.keys(patch).length === 0) return;
+      try {
+        this.rememberAgentHomeDefaults(agent, patch);
+      } catch (error) {
+        console.warn(`ACP deferred Home defaults save failed for Agent ${agentId}:`, error instanceof Error ? error.message : String(error));
+      }
+    });
     this.acpRuntime.on('session', ({ agentId, revision, title }: AcpSessionEvent) => {
       const agent = this.agents.get(agentId);
       if (!agent) return;
@@ -7674,7 +7689,20 @@ class AgentManager extends EventEmitter {
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error('Agent not found');
     const response = await this.acpRuntime.setSessionConfigOption(agentId, configId, value);
-    this.rememberAgentHomeDefaults(agent, acpHomeDefaultsPatch(response, [{ configId, value }]));
+    const deferred = Boolean(response && typeof response === 'object' && (response as { deferred?: unknown }).deferred);
+    if (!deferred) {
+      const patch = acpHomeDefaultsPatch(response, [{ configId, value }]);
+      if (Object.keys(patch).length > 0) {
+        try {
+          this.rememberAgentHomeDefaults(agent, patch);
+        } catch (error) {
+          return {
+            ...(response && typeof response === 'object' ? response as Record<string, unknown> : {}),
+            homeDefaultsWarning: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }
+    }
     return response;
   }
 
@@ -7684,7 +7712,20 @@ class AgentManager extends EventEmitter {
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error('Agent not found');
     const response = await this.acpRuntime.setSessionConfigOptions(agentId, changes);
-    this.rememberAgentHomeDefaults(agent, acpHomeDefaultsPatch(response, changes));
+    const deferred = Boolean(response && typeof response === 'object' && (response as { deferred?: unknown }).deferred);
+    if (!deferred) {
+      const patch = acpHomeDefaultsPatch(response, changes);
+      if (Object.keys(patch).length > 0) {
+        try {
+          this.rememberAgentHomeDefaults(agent, patch);
+        } catch (error) {
+          return {
+            ...(response && typeof response === 'object' ? response as Record<string, unknown> : {}),
+            homeDefaultsWarning: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }
+    }
     return response;
   }
 

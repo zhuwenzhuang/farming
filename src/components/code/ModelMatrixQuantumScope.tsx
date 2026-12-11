@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export type QuantumModelKind =
   | 'neon'
@@ -71,12 +71,12 @@ export function isQuantumElementCatalog(models: QuantumModelInput[]): boolean {
   })
 }
 
-function resolveEffortTier(effortValue: string, effortIndex: number, effortCount: number): 0 | 1 | 2 | 3 {
+export function resolveEffortTier(effortValue: string, effortIndex: number, effortCount: number): 0 | 1 | 2 | 3 {
   const normalized = effortValue.trim().toLowerCase()
   if (normalized === 'none' || normalized === 'minimal' || normalized === 'low') return 0
   if (normalized === 'medium' || normalized === 'med' || normalized === 'default') return 1
   if (normalized === 'high') return 2
-  if (normalized === 'xhigh' || normalized === 'max' || normalized === 'ultra' || normalized === 'extreme') return 3
+  if (normalized === 'xhigh' || normalized === 'extra' || normalized === 'max' || normalized === 'ultra' || normalized === 'extreme') return 3
   if (effortCount <= 1) return 1
   const scaled = Math.round((Math.max(0, effortIndex) / Math.max(1, effortCount - 1)) * 3)
   return Math.max(0, Math.min(3, scaled)) as 0 | 1 | 2 | 3
@@ -89,13 +89,18 @@ export interface OrchestratorGroupedRow<T extends QuantumModelInput> {
   orchestrator: T | null
 }
 
-function normalizeOrchestratorKey(text: string): string {
+function normalizeVersionedOrchestratorKey(text: string): string {
   return text
     .trim()
     .toLowerCase()
     .replace(/^(?:gemini|gpt|claude)[-\s]+/i, '')
-    .replace(/^\d+(?:\.\d+)?[-\s]+/, '')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^a-z0-9.]+/g, ' ')
+    .trim()
+}
+
+function normalizeUnversionedOrchestratorKey(text: string): string {
+  return normalizeVersionedOrchestratorKey(text)
+    .replace(/^\d+(?:\.\d+)?\s+/, '')
     .trim()
 }
 
@@ -111,7 +116,13 @@ export function groupOrchestratorMatrixRows<T extends QuantumModelInput & { shor
   rows: T[],
 ): { rows: Array<OrchestratorGroupedRow<T>>; hasOrchestrator: boolean } {
   const orchIndices = new Set<number>()
-  const baseEntries: Array<{ row: T; key: string; shortKey: string }> = []
+  const baseEntries: Array<{
+    row: T
+    versionedKey: string
+    shortVersionedKey: string
+    unversionedKey: string
+    shortUnversionedKey: string
+  }> = []
 
   rows.forEach((row, index) => {
     if (extractOrchestratorTarget(row) !== null) {
@@ -119,8 +130,10 @@ export function groupOrchestratorMatrixRows<T extends QuantumModelInput & { shor
     } else {
       baseEntries.push({
         row,
-        key: normalizeOrchestratorKey(row.label),
-        shortKey: normalizeOrchestratorKey(row.shortLabel),
+        versionedKey: normalizeVersionedOrchestratorKey(row.label),
+        shortVersionedKey: normalizeVersionedOrchestratorKey(row.shortLabel),
+        unversionedKey: normalizeUnversionedOrchestratorKey(row.label),
+        shortUnversionedKey: normalizeUnversionedOrchestratorKey(row.shortLabel),
       })
     }
   })
@@ -138,16 +151,29 @@ export function groupOrchestratorMatrixRows<T extends QuantumModelInput & { shor
   rows.forEach((row, index) => {
     if (!orchIndices.has(index)) return
     const rawTarget = extractOrchestratorTarget(row) || row.shortLabel
-    const targetKey = normalizeOrchestratorKey(rawTarget)
-    const match = baseEntries.find(candidate => (
-      !matchedOrchestrators.has(candidate.row.value)
-      && (
-        candidate.key === targetKey
-        || candidate.shortKey === targetKey
-        || candidate.key.endsWith(` ${targetKey}`)
-        || targetKey.endsWith(` ${candidate.key}`)
-      )
+    const targetVersionedKey = normalizeVersionedOrchestratorKey(rawTarget)
+    const targetUnversionedKey = normalizeUnversionedOrchestratorKey(rawTarget)
+    const targetHasVersion = targetVersionedKey !== targetUnversionedKey
+    const available = baseEntries.filter(candidate => !matchedOrchestrators.has(candidate.row.value))
+
+    // Prefer exact version-preserving match so e.g. "Orchestrator (Gemini 4 Neon)"
+    // binds to "Gemini 4 Neon" rather than an earlier "Gemini 3 Neon".
+    const versionedMatches = available.filter(candidate => (
+      candidate.versionedKey === targetVersionedKey
+      || candidate.shortVersionedKey === targetVersionedKey
     ))
+    let match = versionedMatches.length === 1 ? versionedMatches[0] : undefined
+    if (!match && !targetHasVersion) {
+      // Only fall back to versionless matching when there is a single unambiguous base.
+      const unversionedMatches = available.filter(candidate => (
+        candidate.unversionedKey === targetUnversionedKey
+        || candidate.shortUnversionedKey === targetUnversionedKey
+        || candidate.unversionedKey.endsWith(` ${targetUnversionedKey}`)
+        || targetUnversionedKey.endsWith(` ${candidate.unversionedKey}`)
+      ))
+      if (unversionedMatches.length === 1) match = unversionedMatches[0]
+    }
+
     if (match) {
       matchedOrchestrators.set(match.row.value, row)
     } else {
@@ -189,12 +215,15 @@ export function resolveQuantumScopeState(
   effortValue: string,
   effortIndex: number,
   effortCount: number,
+  maxEffortTier?: 0 | 1 | 2 | 3,
 ): QuantumScopeState {
   const text = combinedIdentity(model)
   const tier = resolveEffortTier(effortValue, effortIndex, effortCount)
-  const ceilingTier = effortCount > 0
-    ? Math.max(tier, Math.min(3, effortCount - 1))
-    : 3
+  const ceilingTier = maxEffortTier !== undefined
+    ? (Math.max(tier, maxEffortTier) as 0 | 1 | 2 | 3)
+    : (effortCount > 0
+      ? (Math.max(tier, Math.min(3, effortCount - 1)) as 0 | 1 | 2 | 3)
+      : 3)
   const stepPercent = effortCount <= 1
     ? 100
     : Math.round((Math.max(0, Math.min(effortIndex, effortCount - 1)) / (effortCount - 1)) * 100)
@@ -800,6 +829,17 @@ export function ModelMatrixQuantumScope({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const scopeRef = useRef(scope)
   scopeRef.current = scope
+  const [reducedMotion, setReducedMotion] = useState(() => (
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ))
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => setReducedMotion(media.matches)
+    onChange()
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [])
 
   const isZh = language === 'zh'
   const tag = isZh ? scope.tagZh : scope.tagEn
@@ -818,7 +858,6 @@ export function ModelMatrixQuantumScope({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
     let ink = resolveCanvasPalette(container)
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     let phase = 0
     let lastTs = performance.now()
     let frameId: number | null = null
@@ -852,7 +891,7 @@ export function ModelMatrixQuantumScope({
       observer.disconnect()
       if (frameId !== null) window.cancelAnimationFrame(frameId)
     }
-  }, [paused])
+  }, [paused, reducedMotion])
 
   // Redraw immediately on scope state change when paused/reduced-motion
   useEffect(() => {
@@ -861,10 +900,10 @@ export function ModelMatrixQuantumScope({
     if (!canvas || !container) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    if (paused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (paused || reducedMotion) {
       renderScopeFrame(ctx, scope, resolveCanvasPalette(container), 0, true)
     }
-  }, [scope, paused])
+  }, [scope, paused, reducedMotion])
 
   return (
     <div

@@ -1512,6 +1512,22 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
   }
 
   const patchPayloads: Array<Array<{ configId?: string; value?: string }>> = []
+  let heldPatch: { release: () => void; started: Promise<void>; markStarted: () => void } | null = null
+  let nextPatchDeferred = false
+  let deferredConfigOptionsState: Array<{ configId: string; value: string }> = []
+  const armHeldPatch = () => {
+    let release!: () => void
+    let markStarted!: () => void
+    const started = new Promise<void>(resolve => { markStarted = resolve })
+    const gate = new Promise<void>(resolve => { release = resolve })
+    heldPatch = { release, started, markStarted }
+    return {
+      started,
+      release: () => { release(); heldPatch = null },
+      wait: () => gate,
+    }
+  }
+  let activeHoldGate: (() => Promise<void>) | null = null
   await page.route(/\/farming\/api\/agents\/[^/]+\/acp-session(?:\?includeEntries=0)?$/, async route => {
     if (route.request().method() === 'PATCH') {
       const body = route.request().postDataJSON() as {
@@ -1523,24 +1539,75 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
         ? body.configOptions
         : body.configId ? [{ configId: body.configId, value: body.value }] : []
       patchPayloads.push(changes)
+      if (heldPatch && activeHoldGate) {
+        heldPatch.markStarted()
+        await activeHoldGate()
+      }
+      if (nextPatchDeferred) {
+        deferredConfigOptionsState = changes.flatMap(change => (
+          change.configId && typeof change.value === 'string'
+            ? [{ configId: change.configId, value: change.value }]
+            : []
+        ))
+        await route.fulfill({
+          json: {
+            sessionId: 'gemini-quantum-session',
+            deferred: true,
+            configOptions: snapshot().configOptions,
+            deferredConfigOptions: deferredConfigOptionsState,
+          },
+        })
+        return
+      }
+      const appliedConfigOptions: Array<{
+        configId: string
+        appliedConfigId?: string
+        value: string | null
+        status: 'applied' | 'clamped' | 'omitted'
+      }> = []
       for (const change of changes) {
         if (change.configId === 'model' && typeof change.value === 'string') {
           currentModel = change.value
           const nextLevels = levelsForModel(currentModel)
-          if (nextLevels && !nextLevels.some(option => option.value === currentThought)) currentThought = 'medium'
+          if (nextLevels && !nextLevels.some(option => option.value === currentThought)) currentThought = 'high'
+          appliedConfigOptions.push({ configId: 'model', value: currentModel, status: 'applied' })
         } else if (change.configId === 'thought_level' && typeof change.value === 'string') {
           const levels = levelsForModel(currentModel)
           if (!levels) {
+            if (changes.some(item => item.configId === 'model')) {
+              appliedConfigOptions.push({ configId: 'thought_level', value: null, status: 'omitted' })
+              continue
+            }
             await route.fulfill({ status: 400, json: { error: 'ACP Agent did not advertise config option thought_level' } })
             return
           }
-          currentThought = levels.some(option => option.value === change.value) ? change.value : 'high'
+          const clamped = !levels.some(option => option.value === change.value)
+          currentThought = clamped ? 'high' : change.value
+          appliedConfigOptions.push({
+            configId: 'thought_level',
+            appliedConfigId: 'thought_level',
+            value: currentThought,
+            status: clamped ? 'clamped' : 'applied',
+          })
         }
       }
-      await route.fulfill({ json: { sessionId: 'gemini-quantum-session', configOptions: snapshot().configOptions } })
+      await route.fulfill({
+        json: {
+          sessionId: 'gemini-quantum-session',
+          configOptions: snapshot().configOptions,
+          appliedConfigOptions,
+        },
+      })
       return
     }
-    await route.fulfill({ json: { session: snapshot() } })
+    await route.fulfill({
+      json: {
+        session: {
+          ...snapshot(),
+          deferredConfigOptions: deferredConfigOptionsState,
+        },
+      },
+    })
   })
 
   await page.request.post('/farming/api/settings', { data: { appearance: 'paper', language: 'zh' } })
@@ -1598,15 +1665,42 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
   await expect(scope).toContainText('2s¹ 2p³')
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
 
-  // Independent Orchestrator toggle switches to Orchestrator (Neon) with model-only payload (no thought_level!)
+  // Independent Orchestrator toggle ON & OFF with held PATCH:
+  // Menu, matrix, switch, canvas DOM identity, 452px width, and keyboard focus must stay unbroken!
   await expect(orchestrator).toBeEnabled()
   await expect(orchestrator).toHaveAttribute('aria-pressed', 'false')
+  await page.evaluate(() => {
+    const win = window as typeof window & { __orchRefs?: Record<string, Element | null>; __orchRemoved?: boolean }
+    win.__orchRefs = {
+      menu: document.querySelector('[data-testid="code-acp-model-menu"]'),
+      matrix: document.querySelector('[data-testid="code-model-matrix-picker"]'),
+      orch: document.querySelector('[data-testid="code-model-matrix-orchestrator"]'),
+      canvas: document.querySelector('.code-model-matrix-scope-canvas'),
+    }
+    win.__orchRemoved = false
+    const mo = new MutationObserver(() => {
+      if (!win.__orchRefs?.matrix?.isConnected || !win.__orchRefs?.orch?.isConnected) {
+        win.__orchRemoved = true
+      }
+    })
+    mo.observe(document.body, { childList: true, subtree: true })
+  })
+  const holdOn = armHeldPatch()
+  activeHoldGate = holdOn.wait
+  await orchestrator.focus()
   await orchestrator.click()
+  await holdOn.started
+  // While PATCH is in flight: IMMEDIATELY auto mode, same DOM nodes, 452px width, focus intact
+  await expect(matrix).toHaveAttribute('data-orchestrator', 'on')
+  await expect(matrix).toHaveAttribute('data-row-reasoning', 'auto')
+  expect(Math.round((await menu.boundingBox())?.width ?? 0)).toBe(452)
+  await expect(orchestrator).toBeFocused()
+  holdOn.release()
+  activeHoldGate = null
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-neon:')
   expect(patchPayloads[patchPayloads.length - 1]).toEqual([
     { configId: 'model', value: 'gemini-pro-orchestrator-neon' },
   ])
-  // Quantum matrix stays open even when agy removes thought_level for Orchestrator models!
   await expect(matrix).toBeVisible()
   await expect(matrix).toHaveAttribute('data-orchestrator', 'on')
   await expect(matrix).toHaveAttribute('data-row-reasoning', 'auto')
@@ -1615,6 +1709,69 @@ test('Gemini element catalog shows the quantum excited-state scope without unsup
   await expect(scope.locator('.code-model-matrix-scope-badge')).toHaveText('Mol · Ne')
   await expect(matrix.locator('.code-model-matrix-current')).toHaveText('Orchestrator (Neon)')
   await menu.screenshot({ path: testInfo.outputPath('gemini-quantum-orchestrator-paper.png'), animations: 'disabled' })
+
+  // Toggle Orchestrator OFF with held PATCH -> zero collapse, zero unmount, focus preserved!
+  const holdOff = armHeldPatch()
+  activeHoldGate = holdOff.wait
+  await orchestrator.click()
+  await holdOff.started
+  await expect(matrix).toBeVisible()
+  await expect(matrix).toHaveAttribute('data-orchestrator', 'off')
+  await expect(matrix).toHaveAttribute('data-row-reasoning', 'steps')
+  expect(Math.round((await menu.boundingBox())?.width ?? 0)).toBe(452)
+  await expect(orchestrator).toBeFocused()
+  holdOff.release()
+  activeHoldGate = null
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
+
+  // Verify ALL four DOM elements remained identical across the full ON -> OFF cycle!
+  const identityCheck = await page.evaluate(() => {
+    const win = window as typeof window & { __orchRefs?: Record<string, Element | null>; __orchRemoved?: boolean }
+    return {
+      removed: win.__orchRemoved,
+      menuSame: win.__orchRefs?.menu === document.querySelector('[data-testid="code-acp-model-menu"]'),
+      matrixSame: win.__orchRefs?.matrix === document.querySelector('[data-testid="code-model-matrix-picker"]'),
+      orchSame: win.__orchRefs?.orch === document.querySelector('[data-testid="code-model-matrix-orchestrator"]'),
+      canvasSame: win.__orchRefs?.canvas === document.querySelector('.code-model-matrix-scope-canvas'),
+    }
+  })
+  expect(identityCheck).toEqual({
+    removed: false,
+    menuSame: true,
+    matrixSame: true,
+    orchSame: true,
+    canvasSame: true,
+  })
+
+  // Clamped Carbon xhigh -> Carbon high must NOT show an ACP error banner or roll back!
+  await matrix.getByRole('radio', { name: 'Gemini 4 Carbon, 超高', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-carbon:high')
+  await expect(page.getByTestId('code-acp-error')).toHaveCount(0)
+  await expect(matrix.getByRole('radio', { name: 'Gemini 4 Carbon, 超高', exact: true })).toHaveCount(0)
+
+  // Right-click on a matrix cell must not mutate selection
+  const patchCountBeforeRightClick = patchPayloads.length
+  const neonLowBox = await matrix.getByRole('radio', { name: 'Gemini 4 Neon, 低', exact: true }).boundingBox()
+  await page.mouse.click(neonLowBox!.x + neonLowBox!.width / 2, neonLowBox!.y + neonLowBox!.height / 2, { button: 'right' })
+  await page.waitForTimeout(80)
+  expect(patchPayloads.length).toBe(patchCountBeforeRightClick)
+
+  // Busy-turn deferred Orchestrator OFF must keep matrix intact (no unmount!)
+  await matrix.getByRole('radio', { name: 'Gemini 4 Neon, 高', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
+  await orchestrator.click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-neon:')
+  nextPatchDeferred = true
+  await orchestrator.click()
+  await expect(page.getByTestId('code-acp-config-deferred')).toBeVisible()
+  await expect(matrix).toBeVisible()
+  await expect(matrix).toHaveAttribute('data-orchestrator', 'off')
+  nextPatchDeferred = false
+  deferredConfigOptionsState = []
+  await page.getByTestId('code-model-matrix-cell-gemini-4-neon-high').click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-4-neon:high')
+  await orchestrator.click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator-neon:')
 
   await matrix.getByRole('radio', { name: 'Orchestrator (Carbon)', exact: true }).click()
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gemini-pro-orchestrator:')

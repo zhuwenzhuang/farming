@@ -496,6 +496,7 @@ export interface AcpRuntimeContract {
   on(event: 'agent-runtime', listener: (event: AcpRuntimeEvent) => void): this;
   on(event: 'session', listener: (event: AcpSessionEvent) => void): this;
   on(event: 'config-overrides', listener: (event: AcpConfigOverridesEvent) => void): this;
+  on(event: 'config-applied', listener: (event: { agentId: string; configOptions?: unknown; changes?: AcpConfigChange[] }) => void): this;
   on(event: 'bindings-interrupted', listener: (event: { agentIds?: unknown[] }) => void): this;
   prepareAgent(options?: AcpPrepareOptions): Promise<AcpPrepareResult>;
   listSubagents?(agentId: string): Promise<{ sessionId: string; children: Array<{ sessionId: string; title: string; state: string; readable: boolean }> }> | { sessionId: string; children: Array<{ sessionId: string; title: string; state: string; readable: boolean }> };

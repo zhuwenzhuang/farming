@@ -14,6 +14,19 @@ type AcpConfigChange = {
   value: string | boolean
 }
 
+type AcpAppliedConfigOption = {
+  configId: string
+  appliedConfigId?: string
+  value: string | boolean | null
+  status: 'applied' | 'clamped' | 'omitted'
+}
+
+const PATCH_TIMEOUT_MS = 95_000
+
+function isReasoningConfigId(configId: string, option?: AcpSessionSnapshot['configOptions'][number]) {
+  return /(reasoning|thought)/i.test(`${configId} ${option?.name || ''} ${option?.category || ''}`)
+}
+
 function configChangesFromPatch(patch: Record<string, unknown>): AcpConfigChange[] {
   const changes = Array.isArray(patch.configOptions)
     ? patch.configOptions
@@ -35,14 +48,36 @@ function configChangesFromPatch(patch: Record<string, unknown>): AcpConfigChange
 function configChangesConfirmed(
   configOptions: AcpSessionSnapshot['configOptions'] | undefined,
   changes: AcpConfigChange[],
+  appliedConfigOptions?: AcpAppliedConfigOption[],
 ) {
   if (changes.length === 0) return true
   if (!configOptions) return false
-  return changes.every(change => configOptions.some(option => (
-    option.id === change.configId
-    && typeof option.currentValue === typeof change.value
-    && option.currentValue === change.value
-  )))
+  const appliedById = Array.isArray(appliedConfigOptions)
+    ? new Map(appliedConfigOptions.map(entry => [entry.configId, entry] as const))
+    : null
+  return changes.every(change => {
+    const direct = configOptions.find(option => option.id === change.configId)
+    if (direct && typeof direct.currentValue === typeof change.value && direct.currentValue === change.value) {
+      return true
+    }
+    const resolved = appliedById?.get(change.configId)
+    if (!resolved) return false
+    if (!isReasoningConfigId(change.configId, direct)) {
+      return resolved.status === 'applied'
+        && Boolean(direct)
+        && typeof direct!.currentValue === typeof change.value
+        && direct!.currentValue === change.value
+    }
+    if (resolved.status === 'omitted') {
+      return !configOptions.some(option => isReasoningConfigId(option.id, option))
+    }
+    const targetId = resolved.appliedConfigId || change.configId
+    const settled = configOptions.find(option => option.id === targetId)
+    return (resolved.status === 'applied' || resolved.status === 'clamped')
+      && Boolean(settled)
+      && typeof settled!.currentValue === typeof resolved.value
+      && settled!.currentValue === resolved.value
+  })
 }
 
 function optimisticConfigSession(
@@ -85,8 +120,9 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
     useCallback(() => getAcpSessionStateSnapshot(agentId), [agentId]),
     useCallback(() => getAcpSessionStateSnapshot(agentId), [agentId]),
   )
-  const { session, error } = state
+  const { session, confirmedConfigOptions, error } = state
   const [updatingId, setUpdatingId] = useState('')
+  const [pendingConfigChanges, setPendingConfigChanges] = useState<AcpConfigChange[]>([])
   const [authenticatingId, setAuthenticatingId] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
   const [validatedScope, setValidatedScope] = useState('')
@@ -97,11 +133,14 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
   const validationScope = agentId
   const authoritative = active && validatedScope === validationScope
   const sessionRef = useRef<AcpSessionSnapshot | null>(session)
+  const confirmedConfigRef = useRef<AcpSessionSnapshot['configOptions'] | null>(confirmedConfigOptions)
   const refreshOwnershipRef = useRef(new RequestOwnershipFence(agentId))
   const mutationOwnershipRef = useRef(new RequestOwnershipFence(agentId))
   const accountMutationOwnershipRef = useRef(new RequestOwnershipFence(agentId))
   const mutationRef = useRef<{ agentId: string; id: string; sequence: number } | null>(null)
   const mutationSequenceRef = useRef(0)
+  const mutationAbortRef = useRef<AbortController | null>(null)
+  const refreshAfterMutationRef = useRef(false)
   const accountMutationRef = useRef<{ agentId: string; sequence: number } | null>(null)
   const accountMutationSequenceRef = useRef(0)
 
@@ -116,15 +155,22 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
 
   useEffect(() => {
     sessionRef.current = session
-  }, [session])
+    confirmedConfigRef.current = confirmedConfigOptions
+  }, [session, confirmedConfigOptions])
 
   const setSession = useCallback((
     value: AcpSessionSnapshot | null | ((current: AcpSessionSnapshot | null) => AcpSessionSnapshot | null),
+    options?: { confirmedConfigOptions?: AcpSessionSnapshot['configOptions'] | null },
   ) => {
     updateAcpSessionState(agentId, current => {
       const nextSession = typeof value === 'function' ? value(current.session) : value
+      const nextConfirmed = options && Object.prototype.hasOwnProperty.call(options, 'confirmedConfigOptions')
+        ? (options.confirmedConfigOptions ?? null)
+        : current.confirmedConfigOptions
       sessionRef.current = nextSession
-      return nextSession === current.session ? current : { ...current, session: nextSession }
+      confirmedConfigRef.current = nextConfirmed
+      if (nextSession === current.session && nextConfirmed === current.confirmedConfigOptions) return current
+      return { ...current, session: nextSession, confirmedConfigOptions: nextConfirmed }
     })
   }, [agentId])
 
@@ -138,8 +184,12 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
   const refreshQueuedRef = useRef(false)
   const refreshAbortRef = useRef<AbortController | null>(null)
 
-  const refresh = useCallback(async (options?: { force?: boolean }) => {
+  const refresh = useCallback(async (options?: { force?: boolean; preserveError?: boolean }) => {
     if (!agentId || !active) return
+    if (mutationRef.current) {
+      refreshAfterMutationRef.current = true
+      return
+    }
     if (!options?.force && refreshInFlightRef.current) {
       refreshQueuedRef.current = true
       return
@@ -153,8 +203,11 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
       const response = await fetch(appPath(`/api/agents/${encodeURIComponent(agentId)}/acp-session?includeEntries=0`), signal ? { signal } : undefined)
       const body = await response.json().catch(() => null) as { session?: AcpSessionSnapshot | null; pending?: boolean; error?: string } | null
       if (response.status === 202 && body?.pending === true && body.session === null) {
-        if (!lease.isCurrent() || mutationRef.current || mutationSequenceRef.current !== requestMutationSequence) return
-        setSession(null)
+        if (!lease.isCurrent() || mutationRef.current || mutationSequenceRef.current !== requestMutationSequence) {
+          if (lease.isCurrent() && mutationRef.current) refreshAfterMutationRef.current = true
+          return
+        }
+        setSession(null, { confirmedConfigOptions: null })
         setError('')
         setValidatedScope('')
         return
@@ -164,11 +217,16 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
         !lease.isCurrent()
         || mutationRef.current
         || mutationSequenceRef.current !== requestMutationSequence
-      ) return
+      ) {
+        if (lease.isCurrent() && mutationRef.current) refreshAfterMutationRef.current = true
+        return
+      }
+      const confirmedOptions = body.session.configOptions
       const nextSession = optimisticDeferredSession(body.session)
       sessionRef.current = nextSession
-      setSession(nextSession)
-      setError('')
+      confirmedConfigRef.current = confirmedOptions
+      setSession(nextSession, { confirmedConfigOptions: confirmedOptions })
+      if (!options?.preserveError) setError('')
       setValidatedScope(validationScope)
     } catch (nextError) {
       if (nextError instanceof DOMException && nextError.name === 'AbortError') return
@@ -176,7 +234,10 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
         !lease.isCurrent()
         || mutationRef.current
         || mutationSequenceRef.current !== requestMutationSequence
-      ) return
+      ) {
+        if (lease.isCurrent() && mutationRef.current) refreshAfterMutationRef.current = true
+        return
+      }
       setValidatedScope('')
       setError(nextError instanceof Error ? nextError.message : 'Failed to read ACP session')
     } finally {
@@ -192,24 +253,42 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
 
   useEffect(() => {
     const controller = new AbortController()
+    const refreshOwnership = refreshOwnershipRef.current
+    const mutationOwnership = mutationOwnershipRef.current
+    const accountMutationOwnership = accountMutationOwnershipRef.current
     refreshAbortRef.current = controller
     refreshInFlightRef.current = false
     refreshQueuedRef.current = false
-    refreshOwnershipRef.current.invalidate()
-    mutationOwnershipRef.current.invalidate()
+    refreshAfterMutationRef.current = false
+    refreshOwnership.invalidate()
+    mutationOwnership.invalidate()
+    mutationAbortRef.current?.abort()
+    mutationAbortRef.current = null
     mutationSequenceRef.current += 1
     mutationRef.current = null
-    accountMutationOwnershipRef.current.invalidate()
+    accountMutationOwnership.invalidate()
     accountMutationSequenceRef.current += 1
     accountMutationRef.current = null
     setUpdatingId('')
+    setPendingConfigChanges([])
     setAuthenticatingId('')
     setLoggingOut(false)
+    if (!active) setValidatedScope('')
     return () => {
       controller.abort()
       if (refreshAbortRef.current === controller) refreshAbortRef.current = null
+      refreshOwnership.invalidate()
+      mutationOwnership.invalidate()
+      mutationAbortRef.current?.abort()
+      mutationAbortRef.current = null
+      mutationSequenceRef.current += 1
+      mutationRef.current = null
+      accountMutationOwnership.invalidate()
+      accountMutationSequenceRef.current += 1
+      accountMutationRef.current = null
       refreshInFlightRef.current = false
       refreshQueuedRef.current = false
+      refreshAfterMutationRef.current = false
     }
   }, [active, agentId])
 
@@ -233,51 +312,76 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
     const sequence = ++mutationSequenceRef.current
     mutationRef.current = { agentId: requestAgentId, id, sequence }
     const rollbackSession = sessionRef.current
+    const rollbackSessionId = rollbackSession?.sessionId || ''
     const optimisticSession = optimisticConfigSession(rollbackSession, patch)
     const configChanges = configChangesFromPatch(patch)
     if (optimisticSession !== rollbackSession) {
       sessionRef.current = optimisticSession
       setSession(optimisticSession)
     }
+    setPendingConfigChanges(configChanges)
     setUpdatingId(id)
+    const controller = new AbortController()
+    mutationAbortRef.current = controller
+    const timeoutId = window.setTimeout(() => controller.abort(), PATCH_TIMEOUT_MS)
+    let reconcileAfterSettle = false
+    let preserveErrorOnReconcile = false
     try {
       const response = await fetch(appPath(`/api/agents/${encodeURIComponent(agentId)}/acp-session`), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
+        signal: controller.signal,
       })
       const body = await response.json().catch(() => null) as {
+        sessionId?: string
         modeId?: string
         deferred?: boolean
         configOptions?: AcpSessionSnapshot['configOptions']
+        appliedConfigOptions?: AcpAppliedConfigOption[]
         deferredConfigOptions?: AcpSessionSnapshot['deferredConfigOptions']
         deferredModeId?: string
+        homeDefaultsWarning?: string
         error?: string
       } | null
       if (!response.ok) throw new Error(body?.error || `Failed to update ACP session (${response.status})`)
-      if (body?.deferred !== true && !configChangesConfirmed(body?.configOptions, configChanges)) {
+      if (body?.deferred !== true && !configChangesConfirmed(body?.configOptions, configChanges, body?.appliedConfigOptions)) {
         throw new Error('ACP Agent did not confirm the requested configuration')
       }
       if (!lease.isCurrent() || mutationRef.current?.sequence !== sequence) {
         return false
       }
+      if (body?.sessionId && rollbackSessionId && body.sessionId !== rollbackSessionId) {
+        reconcileAfterSettle = true
+        return false
+      }
+      const nextConfirmedConfig = body?.configOptions && body.deferred !== true
+        ? body.configOptions
+        : confirmedConfigRef.current
       setSession(current => {
-        const next = current ? {
+        if (!current) return current
+        const updatedBase: AcpSessionSnapshot = {
           ...current,
           ...(body?.modeId ? {
             currentModeId: body.modeId,
             modes: current.modes ? { ...current.modes, currentModeId: body.modeId } : current.modes,
           } : {}),
-          ...(body?.configOptions && body.deferred !== true ? { configOptions: body.configOptions } : {}),
-          ...(body?.deferredConfigOptions ? { deferredConfigOptions: body.deferredConfigOptions } : {}),
+          ...(body?.configOptions && body.deferred !== true ? {
+            configOptions: body.configOptions,
+            deferredConfigOptions: body.deferredConfigOptions || [],
+          } : {}),
+          ...(body?.deferred === true && body?.deferredConfigOptions ? { deferredConfigOptions: body.deferredConfigOptions } : {}),
           ...(typeof body?.deferredModeId === 'string' ? { deferredModeId: body.deferredModeId } : {}),
-        } : current
+        }
+        const next = body?.deferred === true ? optimisticDeferredSession(updatedBase) : updatedBase
         sessionRef.current = next
         return next
-      })
-      setError('')
+      }, body?.configOptions && body.deferred !== true ? { confirmedConfigOptions: nextConfirmedConfig } : undefined)
+      setError(body?.homeDefaultsWarning || '')
       return true
     } catch (nextError) {
+      reconcileAfterSettle = true
+      preserveErrorOnReconcile = true
       if (
         rollbackSession
         && lease.isCurrent()
@@ -290,16 +394,30 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
         lease.isCurrent()
         && mutationRef.current?.sequence === sequence
       ) {
-        setError(nextError instanceof Error ? nextError.message : 'Failed to update ACP session')
+        const message = nextError instanceof DOMException && nextError.name === 'AbortError'
+          ? 'ACP session update timed out'
+          : (nextError instanceof Error ? nextError.message : 'Failed to update ACP session')
+        setError(message)
       }
       return false
     } finally {
+      window.clearTimeout(timeoutId)
+      if (mutationAbortRef.current === controller) mutationAbortRef.current = null
       if (mutationRef.current?.sequence === sequence) {
+        // Advance sequence on settle so any GET initiated before or during this
+        // PATCH cannot overwrite the confirmed result.
+        mutationSequenceRef.current += 1
         mutationRef.current = null
         setUpdatingId('')
+        setPendingConfigChanges([])
+        const needsRefresh = refreshAfterMutationRef.current || reconcileAfterSettle
+        refreshAfterMutationRef.current = false
+        if (needsRefresh && lease.isCurrent()) {
+          void refresh({ preserveError: preserveErrorOnReconcile })
+        }
       }
     }
-  }, [agentId, authoritative, setError, setSession])
+  }, [agentId, authoritative, refresh, setError, setSession])
 
   const setMode = useCallback(
     (modeId: string) => patchSession('mode', { modeId }),
@@ -391,6 +509,8 @@ export function useAcpSession(agentId: string, active: boolean, refreshSignal: s
 
   return {
     session,
+    confirmedConfigOptions: confirmedConfigOptions ?? session?.configOptions ?? null,
+    pendingConfigChanges,
     error,
     updatingId,
     authenticatingId,

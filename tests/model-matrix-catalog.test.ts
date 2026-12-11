@@ -114,4 +114,29 @@ test('quantum scope groups Orchestrator twins, normalizes 0-100% energy bounds, 
   assert.equal(opusLow.energyLabel, '1 / 3')
   assert.equal(opusHigh.energyPercent, 100)
   assert.equal(opusHigh.energyLabel, '3 / 3')
+
+  // Sparse catalog [medium, xhigh] uses true max tier (xhigh=3), not effortCount-1
+  const sparseNeonMed = resolveQuantumScopeState(rows[0]!, 'medium', 0, 2, 3)
+  assert.ok(sparseNeonMed.energyPercent < 100, `expected <100%, got ${sparseNeonMed.energyPercent}`)
+
+  // Version-preserving Orchestrator grouping binds to the right generation and keeps ambiguous targets standalone
+  const multiGen = groupOrchestratorMatrixRows([
+    { value: 'gemini-3-neon', label: 'Gemini 3 Neon', shortLabel: '3 Neon' },
+    { value: 'gemini-4-neon', label: 'Gemini 4 Neon', shortLabel: '4 Neon' },
+    { value: 'orc-4-neon', label: 'Orchestrator (Gemini 4 Neon)', shortLabel: 'Orchestrator (4 Neon)' },
+  ])
+  assert.equal(multiGen.rows.length, 2)
+  assert.equal(multiGen.rows[0]?.orchestrator, null)
+  assert.equal(multiGen.rows[1]?.orchestrator?.value, 'orc-4-neon')
+
+  const ambiguousGen = groupOrchestratorMatrixRows([
+    { value: 'gemini-3-neon', label: 'Gemini 3 Neon', shortLabel: '3 Neon' },
+    { value: 'gemini-4-neon', label: 'Gemini 4 Neon', shortLabel: '4 Neon' },
+    { value: 'orc-neon', label: 'Orchestrator (Neon)', shortLabel: 'Orchestrator (Neon)' },
+  ])
+  assert.equal(ambiguousGen.rows.length, 3)
+  assert.equal(ambiguousGen.rows[0]?.orchestrator, null)
+  assert.equal(ambiguousGen.rows[1]?.orchestrator, null)
+  assert.equal(ambiguousGen.rows[2]?.base, null)
+  assert.equal(ambiguousGen.rows[2]?.orchestrator?.value, 'orc-neon')
 })

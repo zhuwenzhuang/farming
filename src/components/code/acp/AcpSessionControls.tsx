@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import type { RefObject } from 'react'
 import { CheckGlyph, ChevronDownGlyph, ChevronRightGlyph, HandGlyph, SpeedGlyph } from '@/components/IconGlyphs'
 import type { CodeCopy } from '../copy'
 import type {
@@ -40,20 +40,60 @@ const DEFAULT_QUANTUM_REASONING: AcpSessionConfigSelectOption[] = [
   { value: 'xhigh', name: 'Extra' },
 ]
 
+interface ObservedReasoningCache {
+  reasoningId: string
+  widestOptions: AcpSessionConfigSelectOption[]
+  byModel: Map<string, AcpSessionConfigSelectOption[]>
+  rememberedEffort: Map<string, string>
+}
+
+const observedReasoningBySession = new Map<string, ObservedReasoningCache>()
+const MAX_OBSERVED_SESSIONS = 32
+
+function observedReasoningForSession(sessionId: string): ObservedReasoningCache {
+  const key = sessionId || '__default__'
+  const existing = observedReasoningBySession.get(key)
+  if (existing) {
+    observedReasoningBySession.delete(key)
+    observedReasoningBySession.set(key, existing)
+    return existing
+  }
+  const created: ObservedReasoningCache = {
+    reasoningId: '',
+    widestOptions: [],
+    byModel: new Map(),
+    rememberedEffort: new Map(),
+  }
+  observedReasoningBySession.set(key, created)
+  while (observedReasoningBySession.size > MAX_OBSERVED_SESSIONS) {
+    const oldest = observedReasoningBySession.keys().next().value
+    if (oldest !== undefined) observedReasoningBySession.delete(oldest)
+  }
+  return created
+}
+
 function optionMatches(option: AcpSessionConfigOption, pattern: RegExp) {
   return pattern.test(`${option.id} ${option.name} ${option.category || ''}`)
 }
 
-function findSelectOption(session: AcpSessionSnapshot, pattern: RegExp) {
-  return session.configOptions.find((option): option is AcpSessionConfigSelect => (
+function findSelectOptionIn(options: AcpSessionConfigOption[], pattern: RegExp) {
+  return options.find((option): option is AcpSessionConfigSelect => (
     option.type === 'select' && optionMatches(option, pattern)
   ))
 }
 
-function findBooleanOption(session: AcpSessionSnapshot, pattern: RegExp) {
-  return session.configOptions.find((option): option is AcpSessionConfigBoolean => (
+function findBooleanOptionIn(options: AcpSessionConfigOption[], pattern: RegExp) {
+  return options.find((option): option is AcpSessionConfigBoolean => (
     option.type === 'boolean' && optionMatches(option, pattern)
   ))
+}
+
+function findSelectOption(session: AcpSessionSnapshot, pattern: RegExp) {
+  return findSelectOptionIn(session.configOptions, pattern)
+}
+
+function findBooleanOption(session: AcpSessionSnapshot, pattern: RegExp) {
+  return findBooleanOptionIn(session.configOptions, pattern)
 }
 
 function currentSelectOption(option: AcpSessionConfigSelect | undefined) {
@@ -140,6 +180,8 @@ function SelectOptions({
 }
 
 export function AcpModeControl({
+  anchorRef,
+  triggerRef,
   session,
   updatingId,
   disabled,
@@ -149,6 +191,8 @@ export function AcpModeControl({
   onSetMode,
   onSetConfigOption,
 }: {
+  anchorRef?: RefObject<HTMLDivElement | null>
+  triggerRef?: RefObject<HTMLButtonElement | null>
   session: AcpSessionSnapshot
   updatingId: string
   disabled: boolean
@@ -175,8 +219,9 @@ export function AcpModeControl({
     : ''
 
   return (
-    <div className="code-composer-menu-anchor">
+    <div className="code-composer-menu-anchor" ref={anchorRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={`code-composer-approval ${modeColor(currentModeId)}`}
         data-testid="code-acp-mode"
@@ -224,7 +269,11 @@ export function AcpModeControl({
 }
 
 export function AcpModelControl({
+  anchorRef,
+  triggerRef,
   session,
+  confirmedConfigOptions,
+  pendingConfigChanges = [],
   updatingId,
   disabled: externallyDisabled,
   copy,
@@ -236,7 +285,11 @@ export function AcpModelControl({
   onSetProfile,
   onSetSpeedInline,
 }: {
+  anchorRef?: RefObject<HTMLDivElement | null>
+  triggerRef?: RefObject<HTMLButtonElement | null>
   session: AcpSessionSnapshot
+  confirmedConfigOptions?: AcpSessionSnapshot['configOptions'] | null
+  pendingConfigChanges?: Array<{ configId: string; value: string | boolean }>
   updatingId: string
   disabled: boolean
   copy: CodeCopy
@@ -248,40 +301,31 @@ export function AcpModelControl({
   onSetProfile: (modelId: string, modelValue: string, reasoningId?: string, reasoningValue?: string) => void
   onSetSpeedInline: (configId: string, value: string | boolean) => void
 }) {
-  const model = findSelectOption(session, /(^|[\s_-])model([\s_-]|$)/i)
-  const reasoning = findSelectOption(session, /(reasoning|thought)/i)
-  const fastMode = findBooleanOption(session, /(fast|speed)/i)
+  const authoritativeOptions = confirmedConfigOptions ?? session.configOptions
+  const confirmedModel = findSelectOptionIn(authoritativeOptions, /(^|[\s_-])model([\s_-]|$)/i)
+  const confirmedReasoning = findSelectOptionIn(authoritativeOptions, /(reasoning|thought)/i)
+  const model = findSelectOption(session, /(^|[\s_-])model([\s_-]|$)/i) ?? confirmedModel
+  const reasoning = findSelectOption(session, /(reasoning|thought)/i) ?? confirmedReasoning
+  const fastMode = findBooleanOption(session, /(fast|speed)/i) ?? findBooleanOptionIn(authoritativeOptions, /(fast|speed)/i)
   const tier = findSelectOption(session, /(^|[\s_-])(fast|speed|service[\s_-]?tier)([\s_-]|$)/i)
-  const observedReasoningRef = useRef<{
-    sessionId: string
-    reasoningId: string
-    widestOptions: AcpSessionConfigSelectOption[]
-    byModel: Map<string, AcpSessionConfigSelectOption[]>
-  }>({
-    sessionId: '',
-    reasoningId: '',
-    widestOptions: [],
-    byModel: new Map(),
-  })
-  if (observedReasoningRef.current.sessionId !== session.sessionId) {
-    observedReasoningRef.current = {
-      sessionId: session.sessionId,
-      reasoningId: '',
-      widestOptions: [],
-      byModel: new Map(),
-    }
-  }
-  const observed = observedReasoningRef.current
-  if (model?.currentValue) {
-    if (reasoning) {
-      const currentOptions = selectOptions(reasoning)
-      observed.reasoningId = reasoning.id
-      observed.byModel.set(model.currentValue, currentOptions)
+    ?? findSelectOptionIn(authoritativeOptions, /(^|[\s_-])(fast|speed|service[\s_-]?tier)([\s_-]|$)/i)
+  const observed = observedReasoningForSession(session.sessionId)
+  // Only server-confirmed snapshots may update the capability cache. Optimistic
+  // and deferred overlays combine a target model with the previous model's
+  // options and must never overwrite observed per-model capabilities.
+  if (confirmedModel?.currentValue) {
+    if (confirmedReasoning) {
+      const currentOptions = selectOptions(confirmedReasoning)
+      observed.reasoningId = confirmedReasoning.id
+      observed.byModel.set(confirmedModel.currentValue, currentOptions)
       if (currentOptions.length >= observed.widestOptions.length) {
         observed.widestOptions = currentOptions
       }
+      if (confirmedReasoning.currentValue && confirmedReasoning.currentValue !== 'ultra') {
+        observed.rememberedEffort.set(confirmedModel.currentValue, confirmedReasoning.currentValue)
+      }
     } else {
-      observed.byModel.set(model.currentValue, [])
+      observed.byModel.set(confirmedModel.currentValue, [])
     }
   }
   const selectedTier = currentSelectOption(tier)
@@ -293,16 +337,14 @@ export function AcpModelControl({
     && option.category !== 'mode'
     && option.id !== 'mode'
   ))
-  const currentModel = currentSelectOption(model)
-  const currentReasoning = currentSelectOption(reasoning)
   const modelCandidates = model ? selectOptions(model) : []
   const quantumCatalog = modelCandidates.length >= 2 && isQuantumElementCatalog(
     modelCandidates.map(candidate => ({ value: candidate.value, label: candidate.name })),
   )
   const fallbackReasoningOptions = observed.widestOptions.length > 0
     ? observed.widestOptions
-    : (reasoning ? selectOptions(reasoning) : DEFAULT_QUANTUM_REASONING)
-  const matrixModels = model && (reasoning || quantumCatalog)
+    : (confirmedReasoning ? selectOptions(confirmedReasoning) : DEFAULT_QUANTUM_REASONING)
+  const matrixModels = model && (confirmedReasoning || reasoning || quantumCatalog)
     ? modelCandidates.map(candidate => {
       const explicit = modelExplicitReasoningOptions(candidate)
       const cached = observed.byModel.get(candidate.value)
@@ -319,38 +361,77 @@ export function AcpModelControl({
       }
     })
     : []
-  const hasMatrix = Boolean(modelMatrixFamily(matrixModels, model?.currentValue || ''))
+
+  const pendingOrDeferredChanges = pendingConfigChanges.length > 0
+    ? pendingConfigChanges
+    : (session.deferredConfigOptions || [])
+  const pendingModelChange = model
+    ? pendingOrDeferredChanges.find(change => change.configId === model.id && typeof change.value === 'string')
+    : undefined
+  const pendingReasoningChange = pendingOrDeferredChanges.find(change => (
+    typeof change.value === 'string'
+    && (
+      (reasoning && change.configId === reasoning.id)
+      || (observed.reasoningId && change.configId === observed.reasoningId)
+      || /(reasoning|thought)/i.test(change.configId)
+    )
+  ))
+  const activeModelValue = typeof pendingModelChange?.value === 'string'
+    ? pendingModelChange.value
+    : (model?.currentValue || '')
+  const activeMatrixModel = matrixModels.find(candidate => candidate.value === activeModelValue)
+  const activeReasoningValue = activeMatrixModel && activeMatrixModel.reasoning.length === 0
+    ? ''
+    : typeof pendingReasoningChange?.value === 'string'
+      ? pendingReasoningChange.value
+      : (activeModelValue === confirmedModel?.currentValue
+        ? (confirmedReasoning?.currentValue || '')
+        : (reasoning?.currentValue || observed.rememberedEffort.get(activeModelValue) || ''))
+  const currentModel = model ? selectOptions(model).find(candidate => candidate.value === activeModelValue) : undefined
+  const activeReasoningRawOptions = activeModelValue
+    ? (observed.byModel.get(activeModelValue) ?? (confirmedReasoning ? selectOptions(confirmedReasoning) : fallbackReasoningOptions))
+    : []
+  const currentReasoningOption = activeReasoningValue
+    ? (
+      (reasoning ? selectOptions(reasoning).find(candidate => candidate.value === activeReasoningValue) : undefined)
+      ?? activeReasoningRawOptions.find(candidate => candidate.value === activeReasoningValue)
+    )
+    : undefined
+  const hasMatrix = Boolean(modelMatrixFamily(matrixModels, activeModelValue))
   if (!model && !reasoning && !fastMode && extraOptions.length === 0) return null
   const disabled = externallyDisabled || Boolean(updatingId) || session.state === 'connecting'
 
   return (
-    <div className="code-composer-menu-anchor model-picker">
+    <div className="code-composer-menu-anchor model-picker" ref={anchorRef}>
       <button
+        ref={triggerRef}
         type="button"
         className="code-composer-model-picker"
         data-testid="code-acp-model-picker"
-        data-agent-model-preset={`${model?.currentValue || ''}:${reasoning?.currentValue || ''}`}
+        data-agent-model-preset={`${activeModelValue}:${activeReasoningValue}`}
         aria-label={copy.modelAndReasoning}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
-        title={[currentModel?.name, currentReasoning?.name, selectedTierLabel || (fastMode?.currentValue ? fastMode.name : '')].filter(Boolean).join(' · ')}
+        title={[currentModel?.name, currentReasoningOption?.name, selectedTierLabel || (fastMode?.currentValue ? fastMode.name : '')].filter(Boolean).join(' · ')}
         onClick={onToggle}
       >
         {fastMode?.currentValue || (selectedTier && !['off', 'default'].includes(selectedTier.value))
           ? <ComposerSpeedIndicator label={selectedTierLabel || undefined} /> : null}
-        <span className="code-composer-model-label desktop">{compactModelLabel(currentModel?.name || model?.currentValue || 'Model')}</span>
-        <span className="code-composer-model-label mobile">{compactModelLabel(currentModel?.name || model?.currentValue || 'Model')}</span>
-        {currentReasoning ? <span className="code-composer-model-picker-muted desktop">{currentReasoning.name}</span> : null}
-        {currentReasoning ? <span className="code-composer-model-picker-muted mobile">{currentReasoning.name}</span> : null}
+        <span className="code-composer-model-label desktop">{compactModelLabel(currentModel?.name || activeModelValue || 'Model')}</span>
+        <span className="code-composer-model-label mobile">{compactModelLabel(currentModel?.name || activeModelValue || 'Model')}</span>
+        {currentReasoningOption ? <span className="code-composer-model-picker-muted desktop">{currentReasoningOption.name}</span> : null}
+        {currentReasoningOption ? <span className="code-composer-model-picker-muted mobile">{currentReasoningOption.name}</span> : null}
         <span className="code-chevron" aria-hidden="true"><ChevronDownGlyph /></span>
       </button>
       {open ? (
         <div className={`code-menu-surface code-model-picker-menu code-composer-menu ${hasMatrix ? 'has-matrix' : ''}`} role="menu" data-testid="code-acp-model-menu">
           <ModelMatrixPicker
             models={matrixModels}
-            currentModel={model?.currentValue || ''}
-            currentReasoning={reasoning?.currentValue || ''}
+            currentModel={activeModelValue}
+            currentReasoning={activeReasoningValue}
+            rememberedReasoning={observed.rememberedEffort}
+            updating={Boolean(updatingId)}
             fastAvailable={Boolean(fastMode)}
             fast={fastMode?.currentValue === true}
             language={copy.modelAndReasoning === '模型与推理' ? 'zh' : 'en'}
@@ -366,7 +447,7 @@ export function AcpModelControl({
                 onSetProfile(model.id, modelValue)
                 return
               }
-              const targetReasoningId = reasoning?.id || observed.reasoningId || 'thought_level'
+              const targetReasoningId = confirmedReasoning?.id || reasoning?.id || observed.reasoningId || 'thought_level'
               onSetProfile(model.id, modelValue, targetReasoningId, reasoningValue)
             }}
             onFastChange={value => {

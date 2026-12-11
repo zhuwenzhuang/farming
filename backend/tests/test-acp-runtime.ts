@@ -3783,27 +3783,43 @@ async function run() {
       assert.strictEqual(dynModel, 'gemini-4-neon');
       assert.strictEqual(dynThought, 'xhigh');
 
-      // 4. Switching from Neon (xhigh) to Carbon (caps at high) clamps xhigh -> high without error
-      await runtime.setSessionConfigOptions('agent-acp-new', [
+      // 4. Switching from Neon (xhigh) to Carbon (caps at high) clamps xhigh -> high without error and reports appliedConfigOptions
+      const carbonRes = await runtime.setSessionConfigOptions('agent-acp-new', [
         { configId: 'model', value: 'gemini-4-carbon' },
         { configId: 'thought_level', value: 'xhigh' },
       ]);
       assert.strictEqual(dynModel, 'gemini-4-carbon');
       assert.strictEqual(dynThought, 'high');
+      assert.deepStrictEqual(carbonRes.appliedConfigOptions, [
+        { configId: 'model', value: 'gemini-4-carbon', status: 'applied' },
+        { configId: 'thought_level', appliedConfigId: 'thought_level', value: 'high', status: 'clamped' },
+      ]);
       assert.strictEqual(
         dynamicBinding.restartOptions.configOverrides.find((entry: { configId: string }) => entry.configId === 'thought_level')?.value,
         'high',
       );
 
-      // 5. Switching from Carbon (only low/medium/high) to Neon + xhigh succeeds in one batch
+      // 5. Switching from Carbon (only low/medium/high) to Neon + xhigh succeeds in one batch and bumps session revision
+      const revBefore = dynamicBinding.sessionState.revision;
       await runtime.setSessionConfigOptions('agent-acp-new', [
         { configId: 'model', value: 'gemini-4-neon' },
         { configId: 'thought_level', value: 'xhigh' },
       ]);
       assert.strictEqual(dynModel, 'gemini-4-neon');
       assert.strictEqual(dynThought, 'xhigh');
+      assert(dynamicBinding.sessionState.revision > revBefore, 'semantic config change must bump session revision');
 
-      // 6. Unknown garbage reasoning value is still rejected instead of clamped and rolls back model
+      // 6. Unknown garbage reasoning value is rejected and rolls back BOTH model AND original thought_level
+      const origDynSetConfig = dynamicBinding.connection.setSessionConfigOption;
+      dynamicBinding.connection.setSessionConfigOption = async (request: { configId: string; value: string }) => {
+        if (request.configId === 'model') {
+          dynModel = request.value;
+          // Simulate a provider that resets thought_level to low whenever model switches
+          dynThought = 'low';
+          return { configOptions: buildDynOptions() };
+        }
+        return origDynSetConfig(request);
+      };
       await assert.rejects(
         runtime.setSessionConfigOptions('agent-acp-new', [
           { configId: 'model', value: 'gemini-4-carbon' },
@@ -3812,6 +3828,8 @@ async function run() {
         /did not confirm|not valid|Invalid|not offered/,
       );
       assert.strictEqual(dynModel, 'gemini-4-neon');
+      assert.strictEqual(dynThought, 'xhigh', 'rollback must restore model first and then restore original thought_level');
+      dynamicBinding.connection.setSessionConfigOption = origDynSetConfig;
 
       // 7. Busy-turn deferred switches across narrower/reasoning-less models succeed cleanly
       await runtime.setSessionConfigOptions('agent-acp-new', [
@@ -3833,6 +3851,51 @@ async function run() {
         { configId: 'model', value: 'gemini-pro-orchestrator-neon' },
       ]);
       dynamicBinding.deferredConfigChanges.clear();
+
+      // 8. Prompt admission flushes a second deferred choice queued during an active flush,
+      // and rejects admission when a deferred config flush fails.
+      let releaseFirstFlush!: () => void;
+      let firstFlushStarted!: () => void;
+      const firstFlushReady = new Promise<void>(resolve => { firstFlushStarted = resolve; });
+      const origPromptConn = dynamicBinding.connection.prompt;
+      let promptSawModel = '';
+      dynamicBinding.connection.prompt = async () => {
+        promptSawModel = dynModel;
+        return { stopReason: 'end_turn' };
+      };
+      dynamicBinding.connection.setSessionConfigOption = async (request: { configId: string; value: string }) => {
+        if (request.configId === 'model' && request.value === 'gemini-4-carbon' && !promptSawModel) {
+          await new Promise<void>(resolve => {
+            releaseFirstFlush = resolve;
+            firstFlushStarted();
+          });
+        }
+        return origDynSetConfig(request);
+      };
+      await runtime.setSessionConfigOptions('agent-acp-new', [{ configId: 'model', value: 'gemini-4-neon' }]);
+      await runtime.deferSessionConfigChanges(dynamicBinding, [{ configId: 'model', value: 'gemini-4-carbon' }]);
+      void runtime.flushDeferredSessionChanges(dynamicBinding);
+      await firstFlushReady;
+      await runtime.setSessionConfigOptions('agent-acp-new', [{ configId: 'model', value: 'gemini-4-hydrogen' }]);
+      const admittedPrompt = runtime.prompt('agent-acp-new', 'verify queued deferred model');
+      releaseFirstFlush();
+      await admittedPrompt;
+      assert.strictEqual(promptSawModel, 'gemini-4-hydrogen', 'prompt must apply queued second deferred model before running');
+
+      // Deferred flush failure must block next prompt admission instead of running on stale model
+      dynamicBinding.connection.setSessionConfigOption = async () => {
+        throw new Error('simulated provider outage');
+      };
+      await runtime.deferSessionConfigChanges(dynamicBinding, [{ configId: 'model', value: 'gemini-4-carbon' }]);
+      await runtime.flushDeferredSessionChanges(dynamicBinding);
+      await dynamicBinding.deferredConfigFlush;
+      await assert.rejects(
+        runtime.prompt('agent-acp-new', 'must not run on stale model'),
+        /Deferred session change was not applied/,
+      );
+      dynamicBinding.error = '';
+      dynamicBinding.connection.prompt = origPromptConn;
+      dynamicBinding.connection.setSessionConfigOption = origDynSetConfig;
     } finally {
       dynamicBinding.provider = dynamicOrigProvider;
       dynamicBinding.connection.setSessionConfigOption = dynamicOrigSetConfig;

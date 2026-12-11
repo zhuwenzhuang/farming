@@ -2,6 +2,7 @@ import type { AcpSessionSnapshot } from './types'
 
 export interface AcpSessionStateSnapshot {
   session: AcpSessionSnapshot | null
+  confirmedConfigOptions: AcpSessionSnapshot['configOptions'] | null
   error: string
 }
 
@@ -17,7 +18,7 @@ const records = new Map<string, AcpSessionStateRecord>()
 function createRecord(agentId: string): AcpSessionStateRecord {
   return {
     agentId,
-    snapshot: { session: null, error: '' },
+    snapshot: { session: null, confirmedConfigOptions: null, error: '' },
     subscribers: new Set(),
     retained: false,
   }
@@ -76,7 +77,7 @@ export function discardAcpSessionState(agentId: string) {
   const record = records.get(agentId)
   if (!record) return
   record.retained = false
-  record.snapshot = { session: null, error: '' }
+  record.snapshot = { session: null, confirmedConfigOptions: null, error: '' }
   record.subscribers.forEach(listener => listener())
   if (record.subscribers.size === 0) records.delete(agentId)
 }

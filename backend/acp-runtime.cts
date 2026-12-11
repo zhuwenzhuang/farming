@@ -2297,14 +2297,23 @@ class AcpRuntime extends EventEmitter {
                 || /(reasoning|thought|effort)/i.test(`${option.id} ${option.name || ''}`)
               )
             ));
-            if (!reasoningOption) {
+            if (!reasoningOption && !options.model) {
               throw new Error(`${provider} ACP Agent did not advertise a Reasoning configuration option`);
             }
-            changes.push({ configId: reasoningOption.id, value: options.reasoningEffort });
+            changes.push({ configId: reasoningOption?.id || 'thought_level', value: options.reasoningEffort });
           }
           if (changes.length > 0) {
-            await this.applySessionConfigOptionsNow(binding, changes);
-            for (const change of changes) launchConfigIds.add(change.configId);
+            const appliedResult = await this.applySessionConfigOptionsNow(binding, changes);
+            const appliedList = Array.isArray(appliedResult?.appliedConfigOptions)
+              ? appliedResult.appliedConfigOptions
+              : [];
+            if (appliedList.length > 0) {
+              for (const entry of appliedList) {
+                if (entry.status !== 'omitted') launchConfigIds.add(entry.appliedConfigId || entry.configId);
+              }
+            } else {
+              for (const change of changes) launchConfigIds.add(change.configId);
+            }
           }
         }
         if (configPolicy?.approvalModes) {
@@ -2872,7 +2881,7 @@ class AcpRuntime extends EventEmitter {
   async flushDeferredSessionChanges(binding: AcpBinding) {
     if (
       !this.isOpenBinding(binding)
-      || binding.activeTurn
+      || (binding.activeTurn && binding.activeTurn.phase !== 'admitting')
       || binding.deferredConfigFlush
       || (!binding.deferredModeId && binding.deferredConfigChanges.size === 0)
     ) return;
@@ -2912,7 +2921,14 @@ class AcpRuntime extends EventEmitter {
             binding.deferredConfigChanges.delete(change.configId);
           }
         }
-        if (changes.length > 0) this.rememberSessionConfigOverrides(binding, changes);
+        if (changes.length > 0) {
+          this.rememberSessionConfigOverrides(binding, changes);
+          this.emit('config-applied', {
+            agentId: binding.agentId,
+            configOptions: binding.configOptions,
+            changes,
+          });
+        }
         this.clearDeferredSessionError(binding);
       }, error => {
         if (binding.deferredModeGeneration === modeGeneration) binding.deferredModeId = '';
@@ -4035,15 +4051,42 @@ class AcpRuntime extends EventEmitter {
       throw error;
     }
     try {
-      const configMutation = binding.configMutationTail;
-      const patchDecisions = [...binding.patchDecisionInFlight.values()].map(item => item.promise);
       this.submissionPhase(binding, options, 'preparing');
-      await withTimeout(Promise.allSettled([
-        ...(configMutation ? [configMutation] : []),
-        ...patchDecisions,
-      ]), this.admissionRemaining(options), 'Chat configuration and decisions');
-      if (!this.isCurrentTurn(binding, turn) || turn.phase !== 'admitting') {
-        throw new Error('ACP prompt was cancelled before submission');
+      const settledPromises = new Set<Promise<unknown>>();
+      for (let pass = 0; pass < 16; pass += 1) {
+        if (!binding.deferredConfigFlush && (binding.deferredModeId || binding.deferredConfigChanges.size > 0)) {
+          void this.flushDeferredSessionChanges(binding);
+        }
+        const configMutation = binding.configMutationTail && !settledPromises.has(binding.configMutationTail)
+          ? binding.configMutationTail : null;
+        const deferredFlush = binding.deferredConfigFlush && !settledPromises.has(binding.deferredConfigFlush)
+          ? binding.deferredConfigFlush : null;
+        const patchDecisions = [...binding.patchDecisionInFlight.values()]
+          .map(item => item.promise)
+          .filter(promise => !settledPromises.has(promise));
+        const pending = [
+          ...(configMutation ? [configMutation] : []),
+          ...(deferredFlush ? [deferredFlush] : []),
+          ...patchDecisions,
+        ];
+        if (pending.length === 0) break;
+        await withTimeout(Promise.allSettled(pending), this.admissionRemaining(options), 'Chat configuration and decisions');
+        for (const promise of pending) settledPromises.add(promise);
+        if (!this.isCurrentTurn(binding, turn) || turn.phase !== 'admitting') {
+          throw new Error('ACP prompt was cancelled before submission');
+        }
+      }
+      if (
+        (binding.configMutationTail && !settledPromises.has(binding.configMutationTail))
+        || (binding.deferredConfigFlush && !settledPromises.has(binding.deferredConfigFlush))
+        || binding.deferredModeId
+        || binding.deferredConfigChanges.size > 0
+        || [...binding.patchDecisionInFlight.values()].some(item => !settledPromises.has(item.promise))
+      ) {
+        throw new Error('Chat configuration and decisions did not settle before submission');
+      }
+      if (binding.error.startsWith('Deferred session change was not applied:')) {
+        throw new Error(binding.error);
       }
       this.requireSavedSessionModel(binding);
       this.admissionRemaining(options);
@@ -5473,11 +5516,23 @@ class AcpRuntime extends EventEmitter {
       else merged.set(tierId, { configId: tierId, value: tier });
     }
     if (hasModelChange) {
+      let hadReasoningOverride = false;
       for (const [configId] of [...merged.entries()]) {
         const option = binding.configOptions.find(candidate => candidate.id === configId);
         if (!isReasoningConfigOption(configId, option)) continue;
+        hadReasoningOverride = true;
         if (!option || option.currentValue === undefined) merged.delete(configId);
         else merged.set(configId, { configId, value: option.currentValue });
+      }
+      if (hadReasoningOverride) {
+        const activeReasoning = binding.configOptions.find(candidate => (
+          candidate.type === 'select'
+          && candidate.currentValue !== undefined
+          && isReasoningConfigOption(candidate.id, candidate)
+        ));
+        if (activeReasoning && activeReasoning.currentValue !== undefined) {
+          merged.set(activeReasoning.id, { configId: activeReasoning.id, value: activeReasoning.currentValue });
+        }
       }
     }
     const configOverrides = [...merged.values()];
@@ -5571,6 +5626,7 @@ class AcpRuntime extends EventEmitter {
 
     const retained: SessionConfigChange[] = [];
     const warnings: AcpConfigOverrideWarning[] = [];
+    let modelRestored = false;
     for (const saved of [...modelOverrides, ...remainingOverrides]) {
       let change = saved;
       if (saved.configId === providerAcpConfigPolicy(binding.provider)?.serviceTier?.configId) {
@@ -5582,7 +5638,7 @@ class AcpRuntime extends EventEmitter {
       if (incompatibility) {
         const isModel = this.isSessionModelOverride(binding, change);
         const option = binding.configOptions?.find(candidate => candidate.id === change.configId);
-        if (!isModel && modelOverrides.length > 0 && !option && isReasoningConfigOption(change.configId)) {
+        if (!isModel && modelRestored && !option && isReasoningConfigOption(change.configId)) {
           continue;
         }
         // An advertised catalog may be a fallback after a failed refresh. Its
@@ -5599,6 +5655,7 @@ class AcpRuntime extends EventEmitter {
       }
       try {
         await this.setSessionConfigOptionNow(binding, change.configId, change.value, { maxAttempts: 1 });
+        if (this.isSessionModelOverride(binding, change)) modelRestored = true;
         retained.push(change);
       } catch (error) {
         const option = binding.configOptions?.find(candidate => candidate.id === change.configId);
@@ -5713,13 +5770,23 @@ class AcpRuntime extends EventEmitter {
     if (normalized.length === 0) throw new Error('ACP config options are required');
 
     const previousModel = this.sessionModelIdentity(binding);
-    const originalValues = new Map();
+    const originalValues = new Map<string, ConfigValue>();
+    const originalModelConfigIds = new Set<string>();
     for (const change of normalized) {
       if (originalValues.has(change.configId)) continue;
       const option = binding.configOptions?.find(candidate => candidate.id === change.configId);
-      if (option && Object.prototype.hasOwnProperty.call(option, 'currentValue')) {
+      if (option && Object.prototype.hasOwnProperty.call(option, 'currentValue') && option.currentValue !== undefined) {
         originalValues.set(change.configId, option.currentValue);
+        if (this.isSessionModelOverride(binding, change)) originalModelConfigIds.add(change.configId);
       }
+    }
+    const originalReasoning = binding.configOptions?.find(candidate => (
+      candidate.type === 'select'
+      && candidate.currentValue !== undefined
+      && isReasoningConfigOption(candidate.id, candidate)
+    ));
+    if (originalReasoning && originalReasoning.currentValue !== undefined && !originalValues.has(originalReasoning.id)) {
+      originalValues.set(originalReasoning.id, originalReasoning.currentValue);
     }
     try {
       const result = await this.applySessionConfigOptionsNow(binding, normalized);
@@ -5727,9 +5794,13 @@ class AcpRuntime extends EventEmitter {
       return result;
     } catch (error) {
       const rollbackErrors = [];
-      for (const [configId, value] of [...originalValues.entries()].reverse()) {
+      const rollbackEntries = [
+        ...[...originalValues.entries()].filter(([configId]) => originalModelConfigIds.has(configId)),
+        ...[...originalValues.entries()].filter(([configId]) => !originalModelConfigIds.has(configId)),
+      ];
+      for (const [configId, value] of rollbackEntries) {
         const current = binding.configOptions?.find(candidate => candidate.id === configId);
-        if (current?.currentValue === value) continue;
+        if (!current || current.currentValue === value) continue;
         try {
           await this.setSessionConfigOptionNow(binding, configId, value);
         } catch (rollbackError) {
@@ -5752,6 +5823,12 @@ class AcpRuntime extends EventEmitter {
 
     let response;
     const handled = new Set<SessionConfigChange>();
+    const appliedConfigOptions: Array<{
+      configId: string;
+      appliedConfigId?: string;
+      value: ConfigValue | null;
+      status: 'applied' | 'clamped' | 'omitted';
+    }> = [];
     if (coupleModelAndReasoning && modelChange && reasoningChange) {
       await this.applySessionConfigOption(binding, modelChange.configId, modelChange.value, { emit: false });
       await this.applySessionConfigOption(binding, reasoningChange.configId, reasoningChange.value, { emit: false });
@@ -5765,10 +5842,18 @@ class AcpRuntime extends EventEmitter {
         String(currentReasoning?.currentValue || reasoningChange.value || '')
       );
       response = await this.applySessionConfigOption(binding, modelChange.configId, modelChange.value, { force: true });
+      appliedConfigOptions.push({ configId: modelChange.configId, value: modelChange.value, status: 'applied' });
+      appliedConfigOptions.push({
+        configId: reasoningChange.configId,
+        appliedConfigId: currentReasoning?.id || reasoningChange.configId,
+        value: currentReasoning?.currentValue ?? reasoningChange.value,
+        status: (currentReasoning?.currentValue ?? reasoningChange.value) === reasoningChange.value ? 'applied' : 'clamped',
+      });
       handled.add(modelChange);
       handled.add(reasoningChange);
     } else if (modelChange && reasoningChange) {
       response = await this.setSessionConfigOptionNow(binding, modelChange.configId, modelChange.value, { emit: false });
+      appliedConfigOptions.push({ configId: modelChange.configId, value: modelChange.value, status: 'applied' });
       handled.add(modelChange);
       const postSwitchReasoning = binding.configOptions?.find(candidate => (
         candidate.id === reasoningChange.configId
@@ -5776,14 +5861,50 @@ class AcpRuntime extends EventEmitter {
       ));
       if (postSwitchReasoning) {
         let targetValue = reasoningChange.value;
+        let clamped = false;
+        const allowed = postSwitchReasoning.type === 'select' ? sessionConfigSelectValues(postSwitchReasoning) : [];
         if (postSwitchReasoning.type === 'select' && typeof targetValue === 'string') {
-          const allowed = sessionConfigSelectValues(postSwitchReasoning);
-          if (allowed.length > 0 && !allowed.includes(targetValue)) {
-            targetValue = nearestReasoningValue(targetValue, allowed);
+          if (allowed.length > 1 && !allowed.includes(targetValue)) {
+            const clampedValue = nearestReasoningValue(targetValue, allowed);
+            if (clampedValue !== targetValue) {
+              targetValue = clampedValue;
+              clamped = true;
+            }
           }
         }
-        response = await this.setSessionConfigOptionNow(binding, postSwitchReasoning.id, targetValue);
+        try {
+          response = await this.setSessionConfigOptionNow(binding, postSwitchReasoning.id, targetValue);
+        } catch (reasoningError) {
+          if (
+            postSwitchReasoning.type === 'select'
+            && typeof targetValue === 'string'
+            && allowed.length === 1
+            && !allowed.includes(targetValue)
+          ) {
+            const fallbackValue = nearestReasoningValue(targetValue, allowed);
+            if (fallbackValue === allowed[0] && fallbackValue !== targetValue) {
+              targetValue = fallbackValue;
+              clamped = true;
+              response = await this.setSessionConfigOptionNow(binding, postSwitchReasoning.id, targetValue);
+            } else {
+              throw reasoningError;
+            }
+          } else {
+            throw reasoningError;
+          }
+        }
+        appliedConfigOptions.push({
+          configId: reasoningChange.configId,
+          appliedConfigId: postSwitchReasoning.id,
+          value: targetValue,
+          status: clamped ? 'clamped' : 'applied',
+        });
       } else {
+        appliedConfigOptions.push({
+          configId: reasoningChange.configId,
+          value: null,
+          status: 'omitted',
+        });
         this.emitSession(binding);
       }
       handled.add(reasoningChange);
@@ -5791,8 +5912,9 @@ class AcpRuntime extends EventEmitter {
     for (const change of normalized) {
       if (handled.has(change)) continue;
       response = await this.setSessionConfigOptionNow(binding, change.configId, change.value);
+      appliedConfigOptions.push({ configId: change.configId, value: change.value, status: 'applied' });
     }
-    return response;
+    return response ? { ...response, appliedConfigOptions } : response;
   }
 
   async enqueueSessionConfigMutation<T>(binding: AcpBinding, operation: () => Promise<T> | T): Promise<T> {
@@ -5896,6 +6018,8 @@ class AcpRuntime extends EventEmitter {
     const request = typeof value === 'boolean'
       ? { sessionId: binding.sessionId, configId: normalizedConfigId, type: 'boolean', value }
       : { sessionId: binding.sessionId, configId: normalizedConfigId, value: String(nativeValue ?? '') };
+    const sessionState = this.requireSessionState(binding);
+    const previousSerializedConfig = JSON.stringify(sessionState.configOptions || []);
     let response;
     const maxAttempts = permissionMode || options.maxAttempts === 1 ? 1 : 2;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -5916,7 +6040,11 @@ class AcpRuntime extends EventEmitter {
         throw new Error(`ACP Agent did not confirm config option ${normalizedConfigId}`);
       }
     }
-    this.requireSessionState(binding).configOptions = JSON.parse(JSON.stringify(binding.configOptions));
+    const nextConfigOptions = JSON.parse(JSON.stringify(binding.configOptions));
+    sessionState.configOptions = nextConfigOptions;
+    if (JSON.stringify(nextConfigOptions) !== previousSerializedConfig) {
+      sessionState.revision += 1;
+    }
     this.syncSessionPermissionMode(binding);
     this.scheduleCheckpoint(binding, { exact: true });
     if (options.emit !== false) this.emitSession(binding);
