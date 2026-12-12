@@ -26,7 +26,7 @@
 **npm installation** — Node.js 22.13+ (including 23.x), with npm's bin directory in PATH.
 
 ```bash
-npm install --global farming-code@latest --registry=https://registry.npmjs.org
+npm install -g farming-code
 farming daemon
 ```
 
@@ -50,7 +50,7 @@ Farming Code runs on the same development machine as your repositories and codin
 
 ## Farming Code
 
-Farming Code is the default desktop and mobile interface. It groups work by project and keeps live Agents, resumable history, files, browsers, and review in the same browser workspace.
+Farming Code is the default desktop and mobile interface. It groups work by project and keeps live Agents, Kanban pipelines, resumable history, files, browsers, and review in the same browser workspace. See [Farming Code overview](https://zhuwenzhuang.github.io/farming/en/code/overview).
 
 ### Agents, Chat, and Terminal
 
@@ -62,20 +62,24 @@ switch to Terminal to work directly with the interactive CLI over the same backe
 
 [![Farming Code interactive Terminal session](./docs/products/code/assets/12-code-terminal-session.webp)](./docs/products/code/assets/12-code-terminal-session.png)
 
+### Kanban and Automated Pipeline
+
+Organize multi-agent work across **Backlog**, **Doing**, **Review**, and **Done** with ordered design, implementation, and verification stages. Browser controls and the `farming kanban` CLI share one authenticated backend, with session replay and Harness evolution. See [Kanban and automated pipeline](https://zhuwenzhuang.github.io/farming/en/code/kanban).
+
 ### Agent Homes
 
-Configure multiple isolated Homes for the same coding Agent to separate work and personal accounts, provider configurations, and default launch modes (`Chat` or `Terminal`).
+Configure multiple isolated Homes for the same coding Agent to separate work and personal accounts, provider configurations, and default launch modes (`Chat` or `Terminal`). See [Agent Homes](https://zhuwenzhuang.github.io/farming/en/plugins/agent-homes).
 
 [![Farming Code Agent Homes](./docs/products/code/assets/19-code-agent-homes.webp)](./docs/products/code/assets/19-code-agent-homes.png)
 
 ### Files and Review
 
-Browse, search, and lightly edit Project Files with Language Server navigation without leaving the current task.
-Inspect changes and open Review when you need evidence.
+Browse, search, and lightly edit Project Files with [Language Server](https://zhuwenzhuang.github.io/farming/en/code/language-server) navigation without leaving the current task.
+Inspect changes and open Review when you need evidence. See [Files](https://zhuwenzhuang.github.io/farming/en/code/files).
 
-### Browser Resources
+### Plugins, Browser, and Computer Resources
 
-Farming lets people and Agents use the same project browser. See [Farming Browser](docs/products/code/browser-agent-cli.md).
+Enable optional capabilities per workspace: let people and Agents share a project browser with [Farming Browser](https://zhuwenzhuang.github.io/farming/en/browser/overview), or run isolated graphical desktops with [Computer Use](https://zhuwenzhuang.github.io/farming/en/experimental/computer-use). See [Plugins](https://zhuwenzhuang.github.io/farming/en/plugins/overview).
 
 ## Supported Agents
 
@@ -99,7 +103,7 @@ Run Farming on your development machine and open its authenticated URL on your c
 
 [![Ask the bee to visit the daisy from the desktop, then change its flight path from the phone](./docs/products/code/assets/20-code-desktop-mobile-sync.webp)](https://zhuwenzhuang.github.io/farming/en/#interactive-demo)
 
-See [Operations](./docs/operations/README.md) for remote access and security settings.
+See [Mobile and remote use](https://zhuwenzhuang.github.io/farming/en/code/mobile-and-remote) and [Operations](./docs/operations/README.md) for remote access and security settings.
 
 ## Farming CRT
 
@@ -107,7 +111,7 @@ Farming CRT is an optional keyboard-first, retro control-room interface for scan
 
 [![Farming CRT multi-agent dashboard](./docs/products/crt/assets/01-crt-dashboard.webp)](./docs/products/crt/assets/01-crt-dashboard.png)
 
-Code and CRT use the same backend Agents and sessions. Switching interfaces does not create a second Agent. Farming Code remains the default interface and the supported phone interface. See the [Farming CRT guide](./docs/products/crt/README.md) for controls and workflows.
+Code and CRT use the same backend Agents and sessions. Switching interfaces does not create a second Agent. Farming Code remains the default interface and the supported phone interface. See the [Farming CRT guide](https://zhuwenzhuang.github.io/farming/en/crt/overview) for controls and workflows.
 
 ## Installation And Updates
 
@@ -130,7 +134,7 @@ We care about user privacy. Official releases include optional, EU-hosted anonym
 
 ## Documentation
 
-- [English user documentation](https://zhuwenzhuang.github.io/farming/en/)
+- [English user documentation](https://zhuwenzhuang.github.io/farming/en/) ([Quick start](https://zhuwenzhuang.github.io/farming/en/get-started/quickstart) · [Kanban](https://zhuwenzhuang.github.io/farming/en/code/kanban))
 - [Repository architecture and development documentation](./docs/README.md)
 - [Release history](https://github.com/zhuwenzhuang/farming/releases)
 - [Contributing](./CONTRIBUTING.md)

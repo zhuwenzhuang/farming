@@ -26,7 +26,7 @@
 **npm 安装** — 已有 Node.js 22.13+（含 23.x），且 npm 的 bin 目录已在 PATH 中。
 
 ```bash
-npm install --global farming-code@latest --registry=https://registry.npmjs.org
+npm install -g farming-code
 farming daemon
 ```
 
@@ -50,7 +50,7 @@ Farming Code 与代码仓库和 Coding CLI 运行在同一台开发机上。Agen
 
 ## Farming Code
 
-Farming Code 是默认的桌面与手机界面。它按项目组织工作，把实时 Agent、可恢复的 History、文件、浏览器和 Review 放在同一个浏览器工作区里。
+Farming Code 是默认的桌面与手机界面。它按项目组织工作，把实时 Agent、看板自动化产线、可恢复的 History、文件、浏览器和 Review 放在同一个浏览器工作区里。详见 [Farming Code 概览](https://zhuwenzhuang.github.io/farming/cn/code/overview)。
 
 ### Agent、Chat 与 Terminal
 
@@ -60,19 +60,23 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 [![Farming Code 交互式 Terminal 会话](./docs/products/code/assets/12-code-terminal-session.webp)](./docs/products/code/assets/12-code-terminal-session.png)
 
+### 看板与自动化产线
+
+通过**待办**、**进行中**、**待评审**、**已结束**四列以及设计、实现、验证阶段串联多 Agent 协作。浏览器看板与 `farming kanban` CLI 共用同一套已鉴权后端，支持多 Agent 接力、过程回放与 Harness 持续迭代。详见[看板与自动化产线](https://zhuwenzhuang.github.io/farming/cn/code/kanban)。
+
 ### Agent Homes
 
-为同一个 Coding Agent 配置多个隔离的 Home，干净地分离工作与个人账号、Provider 配置文件以及默认启动模式（`Chat` 或 `Terminal`）。
+为同一个 Coding Agent 配置多个隔离的 Home，干净地分离工作与个人账号、Provider 配置文件以及默认启动模式（`Chat` 或 `Terminal`）。详见 [Agent Homes](https://zhuwenzhuang.github.io/farming/cn/plugins/agent-homes)。
 
 [![Farming Code Agent Homes](./docs/products/code/assets/19-code-agent-homes.webp)](./docs/products/code/assets/19-code-agent-homes.png)
 
 ### Files 与 Review
 
-浏览、搜索并配合 Language Server 导航轻量编辑 Project Files，不需要离开当前任务。需要证据时可以检查修改并打开 Review。
+浏览、搜索并配合 [Language Server](https://zhuwenzhuang.github.io/farming/cn/code/language-server) 导航轻量编辑 Project Files，不需要离开当前任务。需要证据时可以检查修改并打开 Review。详见 [Files](https://zhuwenzhuang.github.io/farming/cn/code/files)。
 
-### Browser Resource
+### 插件、Browser 与 Computer 资源
 
-Farming 让人和 Agent 使用同一个 Project Browser。详见 [Farming Browser](docs/products/code/browser-agent-cli.zh_cn.md)。
+按工作区按需启用扩展能力：通过 [Farming Browser](https://zhuwenzhuang.github.io/farming/cn/browser/overview) 让人和 Agent 共用同一个 Project Browser，或启用 [Computer Use](https://zhuwenzhuang.github.io/farming/cn/experimental/computer-use) 提供隔离图形桌面。详见[插件概览](https://zhuwenzhuang.github.io/farming/cn/plugins/overview)。
 
 ## 支持的 Agent
 
@@ -95,7 +99,7 @@ Farming 让人和 Agent 使用同一个 Project Browser。详见 [Farming Browse
 
 [![在电脑上让蜜蜂去采蜜，换到手机上让它绕着花飞](./docs/products/code/assets/20-code-desktop-mobile-sync-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/#interactive-demo)
 
-远程访问和安全设置见[运行与维护](./docs/operations/README.zh_cn.md)。
+远程访问和安全设置见[手机与远程使用](https://zhuwenzhuang.github.io/farming/cn/code/mobile-and-remote)与[运行与维护](./docs/operations/README.zh_cn.md)。
 
 ## Farming CRT
 
@@ -103,7 +107,7 @@ Farming CRT 是可选的键盘优先复古控制室，用来扫视多个 Agent�
 
 [![Farming CRT 多 Agent 仪表盘](./docs/products/crt/assets/01-crt-dashboard.webp)](./docs/products/crt/assets/01-crt-dashboard.png)
 
-Code 与 CRT 使用相同的后端 Agent 和 Session，切换界面不会创建第二个 Agent。Farming Code 仍是默认界面，也是受支持的手机界面。控制方式和完整流程见 [Farming CRT 指南](./docs/products/crt/README.zh_cn.md)。
+Code 与 CRT 使用相同的后端 Agent 和 Session，切换界面不会创建第二个 Agent。Farming Code 仍是默认界面，也是受支持的手机界面。控制方式和完整流程见 [Farming CRT 指南](https://zhuwenzhuang.github.io/farming/cn/crt/overview)。
 
 ## 安装与更新
 
@@ -125,7 +129,7 @@ Farming 会控制开发机上的真实终端和文件。请只运行在可信主
 
 ## 文档
 
-- [在线中文文档](https://zhuwenzhuang.github.io/farming/cn/)
+- [在线中文文档](https://zhuwenzhuang.github.io/farming/cn/)（[快速开始](https://zhuwenzhuang.github.io/farming/cn/get-started/quickstart) · [看板与自动化产线](https://zhuwenzhuang.github.io/farming/cn/code/kanban)）
 - [仓库架构与开发文档](./docs/README.zh_cn.md)
 - [版本历史](https://github.com/zhuwenzhuang/farming/releases)
 - [参与贡献](./CONTRIBUTING.zh_cn.md)
