@@ -61,6 +61,13 @@ build regenerates WebP files, including homepage artwork. README display WebPs
 are checked into the repository and regenerated with
 `cd docs-site && npm run images:readme` after their PNG sources change.
 
+The homepage garden uses the same flower, bee artwork, and flight behavior as
+About. The conversation runs locally in the page and visiting the flower has
+no GitHub action. To refresh the two README animations and stills, build the
+site first, then run `node scripts/capture-docs-garden.mjs` from the repository
+root with Playwright Chromium and `img2webp` installed. The standard image
+generator preserves animated WebPs.
+
 The quick start is an executable, numbered task flow rather than a feature
 inventory. Each major step states an observable checkpoint, while prerequisites,
 authenticated URL handling, Session persistence, and verification remain

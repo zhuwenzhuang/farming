@@ -49,6 +49,7 @@ const zhSidebar = [
   { text: 'Farming Code', items: [
     { text: '概览', link: '/cn/code/overview' },
     { text: '项目与 Agent', link: '/cn/code/projects-and-agents' },
+    { text: '看板与自动化产线', link: '/cn/code/kanban' },
     { text: 'Files', link: '/cn/code/files' },
     { text: 'Language Server', link: '/cn/code/language-server' },
     { text: 'Chat', link: '/cn/code/chat' },
@@ -103,6 +104,7 @@ const enSidebar = [
   { text: 'Farming Code', items: [
     { text: 'Overview', link: '/en/code/overview' },
     { text: 'Projects and Agents', link: '/en/code/projects-and-agents' },
+    { text: 'Kanban and automated pipeline', link: '/en/code/kanban' },
     { text: 'Files', link: '/en/code/files' },
     { text: 'Language Server', link: '/en/code/language-server' },
     { text: 'Chat', link: '/en/code/chat' },

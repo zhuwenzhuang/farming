@@ -5,9 +5,10 @@
 Farming Code is the default browser workspace. User guidance is maintained on
 the public documentation site:
 
-- [Interactive Desktop + Phone Demo](https://zhuwenzhuang.github.io/farming/en/#interactive-demo)
+- [Desktop and phone, one session](https://zhuwenzhuang.github.io/farming/en/#interactive-demo)
 - [Overview](https://zhuwenzhuang.github.io/farming/en/code/overview)
 - [Projects and Agents](https://zhuwenzhuang.github.io/farming/en/code/projects-and-agents)
+- [Kanban and automated pipeline](https://zhuwenzhuang.github.io/farming/en/code/kanban)
 - [Chat](https://zhuwenzhuang.github.io/farming/en/code/chat)
 - [Terminal](https://zhuwenzhuang.github.io/farming/en/code/terminal)
 - [Files](https://zhuwenzhuang.github.io/farming/en/code/files)

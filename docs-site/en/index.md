@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: Farming
-  text: A browser workspace for AI coding agents
-  tagline: Run coding agents on your machine. Open Farming in your browser.
+  text: A browser workspace for your agent farm.
+  tagline: Runs on your machine. Use coding agents directly, and connect them into an automated pipeline.
   image:
     src: /farming-hero.webp
     alt: Farming Code
@@ -13,8 +13,8 @@ hero:
       text: Quick start
       link: /en/get-started/quickstart
     - theme: alt
-      text: Try interactive demo
-      link: '#interactive-demo'
+      text: GitHub ↗
+      link: https://github.com/zhuwenzhuang/farming
 ---
 
 <InteractiveShowcase />
@@ -24,39 +24,30 @@ hero:
 <div class="docs-card-grid">
   <a class="docs-card" href="./code/overview">
     <strong>Farming Code</strong>
-    <span>A modern, lightweight Agent workspace for everyday work.</span>
+    <span>Everyday workspace for Codex, Claude Code, and other agents — switch between structured Chat and native Terminal.</span>
     <ProviderIcons />
   </a>
-  <a class="docs-card" href="./crt/overview">
-    <strong>Farming CRT</strong>
-    <span>A retro Agent workspace for keyboard control and Terminal enthusiasts.</span>
+  <a class="docs-card" href="./code/kanban">
+    <strong>Kanban &amp; automated pipeline</strong>
+    <span>Track multi-agent tasks across design, implementation, verification, and review, with replay and Harness evolution.</span>
   </a>
   <a class="docs-card" href="./code/mobile-and-remote">
-    <strong>Remote web access</strong>
-    <span>Run Farming on a Mac or Linux host and connect from a desktop or phone browser.</span>
+    <strong>Desktop and mobile remote access</strong>
+    <span>Run Farming on a Mac or Linux host and continue the same live sessions from desktop or phone.</span>
   </a>
   <a class="docs-card" href="./code/files">
-    <strong>Files</strong>
-    <span>Browse, search, and lightly edit project files; inspect Git diffs, history, and blame.</span>
-  </a>
-  <a class="docs-card" href="./customize/settings#farming-pet">
-    <strong>Farming Pet and focus timer</strong>
-    <span>Gentle visual feedback and rest reminders for long sessions.</span>
+    <strong>Files and Review</strong>
+    <span>Browse, search, and lightly edit project files with Language Server navigation, Git diffs, and review.</span>
   </a>
   <a class="docs-card" href="./plugins/overview">
-    <strong>Plugins and experimental features</strong>
-    <span>Browser, Agent Homes, and capabilities that are still being explored.</span>
+    <strong>Plugins and Agent Homes</strong>
+    <span>Isolate multiple accounts and configs per agent, and enable Browser or Computer Use when needed.</span>
     <IntegrationIcons />
   </a>
-</div>
-
-## What you can do with Farming
-
-<div class="docs-card-grid">
-  <a class="docs-card" href="./workflows/understand-a-codebase"><strong>Understand a codebase</strong><span>Build a map, then verify the evidence.</span></a>
-  <a class="docs-card" href="./workflows/fix-a-problem"><strong>Find and fix a problem</strong><span>Reproduce, repair, and verify.</span></a>
-  <a class="docs-card" href="./workflows/build-a-small-feature"><strong>Build a small feature</strong><span>Control scope and work in stages.</span></a>
-  <a class="docs-card" href="./workflows/verify-and-finish"><strong>Verify and finish</strong><span>Confirm that the result is truly complete.</span></a>
+  <a class="docs-card" href="./crt/overview">
+    <strong>Farming CRT &amp; Pet</strong>
+    <span>A keyboard-first retro interface over the same backend sessions, plus gentle break reminders.</span>
+  </a>
 </div>
 
 ## Plugins and experimental features

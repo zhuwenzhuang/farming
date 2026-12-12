@@ -215,27 +215,33 @@
 }
 
 .VPHero .text {
-  margin-top: 28px;
+  margin-top: 14px;
   font-family: var(--farming-font-editorial);
   font-optical-sizing: auto;
   font-weight: 520 !important;
 }
 
 .VPHero .tagline {
-  max-width: 520px;
-  margin-top: 28px;
+  max-width: 592px;
+  margin-top: 14px;
   font-family: var(--farming-font-editorial);
   font-size: 20px;
   font-weight: 480;
   letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 
 .VPHero.has-image .text {
-  margin-top: 28px !important;
+  margin-top: 14px !important;
 }
 
 .VPHero.has-image .tagline {
-  margin-top: 28px !important;
+  margin-top: 14px !important;
+}
+
+.VPButton:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
 }
 
 .VPHome .vp-doc h2 {
@@ -834,18 +840,18 @@
 
   .VPHero .text {
     max-width: 560px;
-    margin-top: 46px;
+    margin-top: 16px;
     font-size: 34px !important;
     font-weight: 520 !important;
     line-height: 1.28 !important;
   }
 
   .VPHero.has-image .text {
-    margin-top: 46px !important;
+    margin-top: 16px !important;
   }
 
   .VPHero.has-image .tagline {
-    margin-top: 32px !important;
+    margin-top: 16px !important;
   }
 
   .farming-home-illustration {

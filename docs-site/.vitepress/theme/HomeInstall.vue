@@ -6,7 +6,7 @@ const { lang } = useData()
 const chinese = computed(() => lang.value.startsWith('zh'))
 const method = ref<'npm' | 'local'>('npm')
 const command = computed(() => method.value === 'npm'
-  ? 'npm install --global farming-code@latest --registry=https://registry.npmjs.org\nfarming daemon'
+  ? 'npm install -g farming-code\nfarming daemon'
   : [
       'curl -fLO https://zhuwenzhuang.github.io/farming/farming_install.sh',
       'bash farming_install.sh --dir ~/farming',
@@ -89,7 +89,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 .home-install-copy-area { border-left: 1px solid var(--vp-c-divider); padding-left: 8px; }
 .home-install-copy { width: 56px; }
 .home-install-command { padding: 12px 16px 16px; }
-code { display: block; padding: 0; font-family: var(--vp-font-family-mono); font-size: 14px; font-weight: 400; line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--vp-c-text-1); background: transparent; }
+code { display: block; padding: 0; font-family: var(--vp-font-family-mono); font-size: 14px; font-weight: 400; line-height: 24px; white-space: pre; overflow-x: auto; scrollbar-width: thin; color: var(--vp-c-text-1); background: transparent; }
 button { flex-shrink: 0; min-height: 32px; padding: 4px 8px; border-radius: 6px; font-family: var(--vp-font-family-base); font-size: 12px; font-weight: 500; line-height: 24px; color: var(--vp-c-text-2); }
 button:hover { color: var(--vp-c-brand-1); background: var(--vp-c-brand-soft); }
 .home-install-tools:focus-visible { outline: 2px solid var(--vp-c-brand-1); outline-offset: -2px; border-radius: 6px; }
@@ -98,6 +98,11 @@ a { color: var(--vp-c-brand-1); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 3px; }
 a:focus-visible { outline: 2px solid var(--vp-c-brand-1); outline-offset: 2px; }
 .home-install-feedback { margin: 8px 0 0; font-size: 12px; color: var(--vp-c-text-2); }
+@media (max-width: 560px) {
+  .home-install-header { align-items: start; }
+  .home-install-tools { flex-wrap: wrap; gap: 6px 12px; overflow-x: visible; }
+  .home-install-context { margin-left: 0; white-space: normal; }
+}
 @media (max-width: 959px) { .home-install { margin-left: auto; margin-right: auto; } }
 @media (min-width: 960px) { code { font-size: 15px; line-height: 26px; } }
 </style>

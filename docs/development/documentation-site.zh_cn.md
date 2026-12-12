@@ -41,6 +41,11 @@
 文档站构建时会重新生成 WebP，包括首页插画。README 展示用的 WebP 提交到仓库，
 其 PNG 原图变化后运行 `cd docs-site && npm run images:readme` 重新生成。
 
+首页沿用「关于」里的花、蜜蜂和飞行动作。对话在页面内运行，点花只会触发采蜜。
+要更新中英文 README 的动图和静态截图，先构建文档站，再从仓库根目录运行
+`node scripts/capture-docs-garden.mjs`。录制需要 Playwright Chromium 和
+`img2webp`。常规图片生成命令会保留已有的 WebP 动图。
+
 快速开始应是可执行的编号任务流，而不是功能清单。每个主要步骤都应给出可观察的完成标志，
 同时明确保留环境要求、鉴权 URL 处理、Session 持续性和验证要求。正文页面应提供
 复制当前页面原始 Markdown 的操作，以及预填公开页面和源文件位置的文档问题反馈入口。

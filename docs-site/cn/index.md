@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: Farming
-  text: 浏览器中的 AI Coding Agent 工作区
-  tagline: 在开发机上运行 Coding Agent，通过浏览器开始使用。
+  text: A browser workspace for your agent farm.
+  tagline: 运行在你的开发机上。在浏览器中使用 Agent，并组成自动化产线。
   image:
     src: /farming-hero.webp
     alt: Farming Code
@@ -13,8 +13,8 @@ hero:
       text: 快速开始
       link: /cn/get-started/quickstart
     - theme: alt
-      text: 交互演示
-      link: '#interactive-demo'
+      text: GitHub ↗
+      link: https://github.com/zhuwenzhuang/farming
 ---
 
 <InteractiveShowcase />
@@ -24,50 +24,29 @@ hero:
 <div class="docs-card-grid">
   <a class="docs-card" href="./code/overview">
     <strong>Farming Code</strong>
-    <span>现代、轻量的 Agent 工作区，适合日常使用。</span>
+    <span>日常多 Agent 工作区，支持 Codex、Claude Code 等，在结构化 Chat 与原生 Terminal 间切换。</span>
     <ProviderIcons />
   </a>
-  <a class="docs-card" href="./crt/overview">
-    <strong>Farming CRT</strong>
-    <span>复古的 Agent 工作区，适合纯键盘控制与 Terminal 爱好者。</span>
+  <a class="docs-card" href="./code/kanban">
+    <strong>看板与自动化产线</strong>
+    <span>用看板串联设计、实现、验证与评审阶段，支持多 Agent 接力、过程回放与 Harness 迭代。</span>
   </a>
   <a class="docs-card" href="./code/mobile-and-remote">
-    <strong>Web 远程托管</strong>
-    <span>运行在 Mac 或 Linux 主机上，通过桌面或手机浏览器访问。</span>
+    <strong>桌面与手机远程访问</strong>
+    <span>运行在 Mac 或 Linux 开发机上，在电脑和手机浏览器中无缝接续同一实时会话。</span>
   </a>
   <a class="docs-card" href="./code/files">
-    <strong>Files</strong>
-    <span>浏览、搜索与轻量编辑项目文件；查看 Git Diff、提交历史与 Blame。</span>
-  </a>
-  <a class="docs-card" href="./customize/settings#farming-pet">
-    <strong>Farming Pet 与番茄钟</strong>
-    <span>用柔和的页面反馈与休息提醒陪伴长时间使用。</span>
+    <strong>Files 与增量 Review</strong>
+    <span>浏览、搜索和轻量编辑文件，查看 Language Server 跳转、Git 改动与评审证据。</span>
   </a>
   <a class="docs-card" href="./plugins/overview">
-    <strong>插件与实验性功能</strong>
-    <span>Browser、Agent Homes，以及仍在尝试中的扩展能力。</span>
+    <strong>插件与 Agent Homes</strong>
+    <span>为同一种 Agent 隔离多套账号与配置，按需启用 Browser 与 Computer Use。</span>
     <IntegrationIcons />
   </a>
-</div>
-
-## 你可以用 Farming 做什么
-
-<div class="docs-card-grid">
-  <a class="docs-card" href="./workflows/understand-a-codebase">
-    <strong>理解一个代码库</strong>
-    <span>先建立结构，再核对证据。</span>
-  </a>
-  <a class="docs-card" href="./workflows/fix-a-problem">
-    <strong>定位并修复问题</strong>
-    <span>复现、修复、验证。</span>
-  </a>
-  <a class="docs-card" href="./workflows/build-a-small-feature">
-    <strong>实现一个小功能</strong>
-    <span>控制范围，分阶段完成。</span>
-  </a>
-  <a class="docs-card" href="./workflows/verify-and-finish">
-    <strong>检查、验证与收尾</strong>
-    <span>确认结果真的完成。</span>
+  <a class="docs-card" href="./crt/overview">
+    <strong>Farming CRT &amp; Pet</strong>
+    <span>复用同一后端会话的纯键盘复古工作台，搭配克制的休息提醒陪伴。</span>
   </a>
 </div>
 

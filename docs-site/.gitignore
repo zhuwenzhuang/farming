@@ -1,3 +1,5 @@
 node_modules/
 .vitepress/cache/
 .vitepress/dist/
+public/interactive-demo/garden.js
+public/interactive-demo/garden.css

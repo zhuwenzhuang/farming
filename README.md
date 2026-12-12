@@ -5,12 +5,11 @@
 <h1 align="center">Farming Code</h1>
 
 <p align="center">
-  Farming Code is an open-source, self-hosted browser workspace for running and supervising Codex, Claude Code, Pi, OpenCode, and other AI coding agents.
+  A browser workspace for your agent farm. Runs on your machine — use Codex, Claude Code, Pi, OpenCode, and other coding agents directly, and connect them into a Kanban-driven automated pipeline.
 </p>
 
 <p align="center">
   <a href="https://zhuwenzhuang.github.io/farming/en/">Documentation</a> ·
-  <a href="https://zhuwenzhuang.github.io/farming/en/#interactive-demo">Interactive Demo</a> ·
   <a href="./README.zh_cn.md">简体中文</a>
 </p>
 
@@ -96,13 +95,11 @@ must be able to run on the Farming host.
 
 ## Remote Use
 
-Run Farming on the development machine and open its authenticated URL from a
-desktop or phone that can reach it. Agents keep running when the browser
-disconnects, and prompts sent from a phone sync live with the desktop workspace.
-Try the [interactive Desktop + iPhone demo](https://zhuwenzhuang.github.io/farming/en/#interactive-demo), or see [Operations](./docs/operations/README.md) for remote-access and
-security guidance.
+Run Farming on your development machine and open its authenticated URL on your computer or phone. Your Agent keeps working when you close the browser. Open the same Agent on your phone to pick up where you left off.
 
-[![Farming Code desktop and phone live sync](./docs/products/code/assets/20-code-desktop-mobile-sync.webp)](https://zhuwenzhuang.github.io/farming/en/#interactive-demo)
+[![Ask the bee to visit the daisy from the desktop, then change its flight path from the phone](./docs/products/code/assets/20-code-desktop-mobile-sync.webp)](https://zhuwenzhuang.github.io/farming/en/#interactive-demo)
+
+See [Operations](./docs/operations/README.md) for remote access and security settings.
 
 ## Farming CRT
 

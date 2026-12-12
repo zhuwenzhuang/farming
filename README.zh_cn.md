@@ -5,12 +5,11 @@
 <h1 align="center">Farming Code</h1>
 
 <p align="center">
-  Farming Code 是一个开源、自托管的浏览器工作区，用于启动和管理 Codex、Claude Code、Pi、OpenCode 及其他 AI Coding Agent。
+  A browser workspace for your agent farm. 运行在你的开发机上，在浏览器中使用 Codex、Claude Code、Pi、OpenCode 等 Coding Agent，并组成基于看板的自动化产线。
 </p>
 
 <p align="center">
   <a href="https://zhuwenzhuang.github.io/farming/cn/">在线文档</a> ·
-  <a href="https://zhuwenzhuang.github.io/farming/cn/#interactive-demo">在线交互演示</a> ·
   <a href="./README.md">English</a>
 </p>
 
@@ -92,9 +91,11 @@ Farming 让人和 Agent 使用同一个 Project Browser。详见 [Farming Browse
 
 ## 远程使用
 
-在开发机上运行 Farming，再从能够访问这台机器的电脑或手机打开带鉴权 URL。浏览器断开后 Agent 仍会继续运行，手机端发送的指令也会与桌面工作区实时同步。可直接在文档站体验[桌面与手机端交互式演示](https://zhuwenzhuang.github.io/farming/cn/#interactive-demo)；远程访问和安全说明见[运行与维护](./docs/operations/README.zh_cn.md)。
+在开发机上运行 Farming，在电脑或手机上打开它输出的带鉴权链接。关掉浏览器，Agent 仍会继续工作。换到手机上打开同一个 Agent，就能接着聊。
 
-[![Farming Code 桌面与手机端实时协同演示](./docs/products/code/assets/20-code-desktop-mobile-sync.webp)](https://zhuwenzhuang.github.io/farming/cn/#interactive-demo)
+[![在电脑上让蜜蜂去采蜜，换到手机上让它绕着花飞](./docs/products/code/assets/20-code-desktop-mobile-sync-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/#interactive-demo)
+
+远程访问和安全设置见[运行与维护](./docs/operations/README.zh_cn.md)。
 
 ## Farming CRT
 

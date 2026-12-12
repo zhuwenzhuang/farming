@@ -28,8 +28,8 @@ const fullscreenSrc = computed(() => {
   return withBase(`/interactive-demo/index.html?lang=${l}&theme=${currentTheme.value}`)
 })
 
-function sendDemoAction(action: 'replay' | 'steer' | 'reset') {
-  iframeRef.value?.contentWindow?.postMessage({ type: 'farming-demo-action', action }, '*')
+function replay() {
+  iframeRef.value?.contentWindow?.postMessage({ type: 'farming-demo-action', action: 'replay' }, '*')
 }
 
 function syncAppearanceFromDoc() {
@@ -94,42 +94,15 @@ onBeforeUnmount(() => {
 <template>
   <section id="interactive-demo" ref="sectionRef" class="farming-interactive-showcase">
     <div class="farming-interactive-showcase-header">
-      <div class="farming-interactive-showcase-copy">
-        <h2>
-          {{ isZh ? '交互演示：桌面与手机共享同一个 Agent' : 'Interactive demo: Desktop and phone on the same Agent' }}
-        </h2>
-        <p>
-          {{
-            isZh
-              ? '前端交互示意（未连接真实后端）：可在任一端输入框发送消息或运行中 Steer，也可点击左侧文件与预览。'
-              : 'Simulated frontend walkthrough (no live backend): send a prompt or mid-turn Steer from either composer, or switch files and preview.'
-          }}
-        </p>
-      </div>
+      <h2>{{ isZh ? '桌面与手机，同一会话' : 'Desktop and phone, one session' }}</h2>
       <div class="farming-interactive-showcase-actions">
         <button
           type="button"
           class="farming-interactive-showcase-btn"
           data-demo-control="replay"
-          @click="sendDemoAction('replay')"
+          @click="replay()"
         >
           {{ isZh ? '重播' : 'Replay' }}
-        </button>
-        <button
-          type="button"
-          class="farming-interactive-showcase-btn"
-          data-demo-control="steer"
-          @click="sendDemoAction('steer')"
-        >
-          Steer
-        </button>
-        <button
-          type="button"
-          class="farming-interactive-showcase-btn"
-          data-demo-control="reset"
-          @click="sendDemoAction('reset')"
-        >
-          {{ isZh ? '重置' : 'Reset' }}
         </button>
         <a
           class="farming-interactive-showcase-btn"
@@ -137,7 +110,7 @@ onBeforeUnmount(() => {
           target="_blank"
           rel="noopener"
         >
-          {{ isZh ? '新窗口 ↗' : 'Open ↗' }}
+          {{ isZh ? '放大 ↗' : 'Expand ↗' }}
         </a>
       </div>
     </div>
@@ -147,7 +120,7 @@ onBeforeUnmount(() => {
         ref="iframeRef"
         class="farming-interactive-showcase-iframe"
         :src="demoSrc"
-        :title="isZh ? 'Farming 桌面端与手机端交互演示' : 'Farming Desktop & Mobile Interactive Demo'"
+        :title="isZh ? '桌面与手机，同一会话' : 'Desktop and phone, one session'"
         loading="lazy"
         @load="onIframeLoad"
       />
@@ -157,40 +130,27 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .farming-interactive-showcase {
+  container-type: inline-size;
   margin: 28px 0 36px;
-  padding: 20px;
-  border-radius: 20px;
-  background: var(--vp-c-bg-elv);
-  border: 1px solid var(--vp-c-divider);
+  scroll-margin-top: 90px;
 }
 
 .farming-interactive-showcase-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 14px;
   flex-wrap: wrap;
 }
 
-.farming-interactive-showcase-copy {
-  max-width: 720px;
-}
-
-.farming-interactive-showcase-copy h2 {
-  margin: 0 0 6px !important;
+.farming-interactive-showcase-header h2 {
+  margin: 0 !important;
   padding: 0 !important;
   border: 0 !important;
   font-size: 20px !important;
   line-height: 1.35 !important;
   color: var(--vp-c-text-1);
-}
-
-.farming-interactive-showcase-copy p {
-  margin: 0 !important;
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--vp-c-text-2);
 }
 
 .farming-interactive-showcase-actions {
@@ -208,7 +168,7 @@ onBeforeUnmount(() => {
   padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--vp-c-divider);
-  background: var(--vp-c-bg-soft);
+  background: transparent;
   color: var(--vp-c-text-2) !important;
   font-size: 12px;
   font-weight: 500;
@@ -230,6 +190,16 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border: 1px solid var(--vp-c-divider);
   background: var(--vp-c-bg-soft);
+}
+
+@container (max-width: 961px) {
+  .farming-interactive-showcase-frame-wrap { aspect-ratio: 1065 / 810; }
+}
+
+@container (max-width: 561px) {
+  .farming-interactive-showcase-header { gap: 8px; }
+  .farming-interactive-showcase-header h2 { font-size: 17px !important; }
+  .farming-interactive-showcase-frame-wrap { aspect-ratio: 445 / 1036; max-height: 920px; }
 }
 
 .farming-interactive-showcase-iframe {

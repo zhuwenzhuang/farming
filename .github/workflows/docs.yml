@@ -6,11 +6,17 @@ on:
       - main
     paths:
       - 'docs-site/**'
+      - 'src/assets/farming-daisy/**'
+      - 'src/components/code/pet/FarmingFlowerSupport.tsx'
+      - 'src/styles/pet.css'
       - 'bin/install.sh'
       - '.github/workflows/docs.yml'
   pull_request:
     paths:
       - 'docs-site/**'
+      - 'src/assets/farming-daisy/**'
+      - 'src/components/code/pet/FarmingFlowerSupport.tsx'
+      - 'src/styles/pet.css'
       - 'bin/install.sh'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
