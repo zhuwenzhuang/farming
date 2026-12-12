@@ -39,6 +39,7 @@ const fixedArtworkPaletteRoles = new Set([
   '--matrix-sol',
   '--matrix-terra',
   '--matrix-luna',
+  '--matrix-neon',
   '--matrix-ultra',
   '--matrix-danger',
   '--pet-black-hole-core',

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export function isReadOnlyObservation(args) {
@@ -87,7 +88,7 @@ export function observeGitHub(args, {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   observeGitHub(process.argv.slice(2), {
     timeoutMs: Number(process.env.FARMING_RELEASE_OBSERVATION_TIMEOUT_MS || 30_000),
   }).then(code => { process.exitCode = code; });

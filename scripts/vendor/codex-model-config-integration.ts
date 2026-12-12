@@ -23,7 +23,7 @@ export function integrateCodexModelConfig(source: string): string {
   };
   replace('withAirMeta(void 0, AIR_MODEL_REASONING_EFFORTS_KEY, efforts)',
     'withAirMeta(option._meta, AIR_MODEL_REASONING_EFFORTS_KEY, efforts)');
-  replace('function modelSupportsFast(model) {', `function modelTierOptions(model) {
+  replace('function modelSpeedTiers(model) {', `function modelTierOptions(model) {
   if (model?.serviceTiers?.length) return model.serviceTiers.map(({ id, name, description }) => ({ value: id, name, description }));
   return (model?.additionalSpeedTiers ?? []).map(tier => tier === "fast"
     ? { value: "priority", name: "Fast" } : { value: tier, name: capitalize(tier) });
@@ -32,44 +32,61 @@ function selectedServiceTier(options, tier) {
   const value = tier === "fast" ? "priority" : tier;
   return options.some(option => option.value === value) ? value : "default";
 }
-function modelSupportsFast(model) {`);
+function modelSpeedTiers(model) {`);
   replace(
-    'fastModeEnabled: serviceTierEnablesFast(metadata.currentServiceTier),\n      currentModelSupportsFast: modelSupportsFast(model),',
+    'speedTier: speedTierFromServiceTier(metadata.currentServiceTier),\n      currentModelSpeedTiers: modelSpeedTiers(model),',
     'serviceTier: selectedServiceTier(modelTierOptions(model), metadata.currentServiceTier),\n      tierOptions: modelTierOptions(model),',
   );
   replace(
-    '{ configId: FAST_MODE_CONFIG_ID, type: "boolean", value: previous.fastModeEnabled },',
-    '{ configId: FAST_MODE_CONFIG_ID, value: previous.serviceTier },',
+    '        { configId: FAST_MODE_CONFIG_ID, type: "boolean", value: previous.speedTier === "fast" },\n        { configId: ULTRAFAST_MODE_CONFIG_ID, type: "boolean", value: previous.speedTier === "ultrafast" },',
+    '        { configId: FAST_MODE_CONFIG_ID, value: previous.serviceTier },',
   );
   replace(
-    'currentServiceTier: previous.fastModeEnabled ? "fast" : null,',
+    'currentServiceTier: previous.speedTier,',
     'currentServiceTier: previous.serviceTier === "default" ? null : previous.serviceTier,',
   );
   for (const model of ['currentModel', 'model']) {
-    replace(`sessionState.currentModelSupportsFast = modelSupportsFast(${model});`, `sessionState.tierOptions = modelTierOptions(${model});
+    replace(`sessionState.currentModelSpeedTiers = modelSpeedTiers(${model});`, `sessionState.tierOptions = modelTierOptions(${model});
       sessionState.serviceTier = selectedServiceTier(sessionState.tierOptions, sessionState.serviceTier);`);
   }
-  replace(`    if (typeof value === "boolean") {
-      sessionState.fastModeEnabled = value;
-      return;
-    }
-    if (value !== FAST_MODE_ON && value !== FAST_MODE_OFF) {
+  replace(`  applySpeedChange(sessionState, tier, params) {
+    const value = params.value;
+    if (typeof value !== "boolean" && value !== FAST_MODE_ON && value !== FAST_MODE_OFF) {
       throw RequestError.invalidParams();
     }
-    sessionState.fastModeEnabled = value === FAST_MODE_ON;`, `    const tier = value === true || value === FAST_MODE_ON ? "priority"
+    const enabled = value === true || value === FAST_MODE_ON;
+    sessionState.speedTier = changeSpeedTier(sessionState.speedTier, tier, enabled);
+  }`, `  applySpeedChange(sessionState, _tier, params) {
+    const value = params.value;
+    const tier = value === true || value === FAST_MODE_ON ? (_tier === "ultrafast" ? "ultrafast" : "priority")
       : value === false || value === FAST_MODE_OFF ? "default" : value;
     if (tier !== selectedServiceTier(sessionState.tierOptions, tier)) throw RequestError.invalidParams();
-    sessionState.serviceTier = tier;`);
-  replace('if (sessionState.currentModelSupportsFast) {', `if (sessionState.tierOptions.some(option => option.value !== "priority")) {
+    sessionState.serviceTier = tier;
+  }`);
+  replace(`    const speedTiers = sessionState.currentModelSpeedTiers;
+    if (speedTiers.fast) {
+      configOptions.push(createFastModeConfigOption(
+        sessionState.speedTier === "fast",
+        this.booleanConfigOptionsSupported
+      ));
+    }
+    if (speedTiers.ultrafast) {
+      configOptions.push(createUltrafastModeConfigOption(
+        sessionState.speedTier === "ultrafast",
+        speedTiers.ultrafast,
+        this.booleanConfigOptionsSupported
+      ));
+    }`, `    if (sessionState.tierOptions.some(option => option.value !== "priority")) {
       configOptions.push({ id: FAST_MODE_CONFIG_ID, name: "Service tier", category: FAST_MODE_CATEGORY,
         type: "select", currentValue: sessionState.serviceTier,
         options: [{ value: "default", name: "Standard" }, ...sessionState.tierOptions] });
-    } else if (sessionState.tierOptions.length) {`);
-  replace('sessionState.fastModeEnabled,\n        this.booleanConfigOptionsSupported', 'sessionState.serviceTier === "priority",\n        this.booleanConfigOptionsSupported');
-  replace(`resolveFastServiceTier(
-        sessionState.fastModeEnabled,
-        sessionState.currentModelSupportsFast
-      )`, 'sessionState.serviceTier === "default" ? null : sessionState.serviceTier');
+    } else if (sessionState.tierOptions.length) {
+      configOptions.push(createFastModeConfigOption(
+        sessionState.serviceTier === "priority",
+        this.booleanConfigOptionsSupported
+      ));
+    }`);
+  replace('resolveServiceTier(sessionState.speedTier, sessionState.currentModelSpeedTiers)', 'sessionState.serviceTier === "default" ? null : sessionState.serviceTier');
   for (const method of ['loadSession', 'resumeSession']) {
     const begin = source.indexOf(`  async ${method}(request, onSubscribed, previousInstructions, live) {`);
     const end = source.indexOf('\n  }', begin);

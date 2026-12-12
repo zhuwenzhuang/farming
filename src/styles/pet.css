@@ -716,12 +716,12 @@
 .code-flower-stem {
   position: absolute;
   max-width: none;
-  mask-image: linear-gradient(black 57%, transparent 98%);
+  mask-image: linear-gradient(var(--code-text) 57%, transparent 98%);
 }
 
 .code-flower-garden {
   position: absolute;
-  mask-image: linear-gradient(transparent, #0008 9%, black 38% 78%, transparent 95%);
+  mask-image: linear-gradient(transparent, color-mix(in srgb, var(--code-text) 53%, transparent) 9%, var(--code-text) 38% 78%, transparent 95%);
 }
 
 .code-flower-garden img {
@@ -880,10 +880,10 @@
   transform: var(--wing-front, none);
 }
 
-/* Dark appearances: a soft paper rim, like the white edge around the hero artwork. */
-[data-appearance='dark'] .code-flower-bee-sprite,
-[data-appearance='dark'] .code-flower-plant {
-  filter: drop-shadow(0 0 0.6px rgba(255, 248, 230, 0.55));
+/* Soft paper rim around the watercolor artwork: invisible on Light/Paper dialogs, crisp on Dark. */
+.code-flower-bee-sprite,
+.code-flower-plant {
+  filter: drop-shadow(0 0 0.6px color-mix(in srgb, var(--code-text-on-emphasis) 55%, transparent));
 }
 
 @keyframes code-flower-bee-hover {
