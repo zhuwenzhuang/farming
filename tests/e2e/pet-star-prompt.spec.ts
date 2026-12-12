@@ -266,10 +266,10 @@ test('the bee follows the mouse in About and comes to the blossom over the daisy
   }, { timeout: 4_000 }).toBeLessThan(40)
 
   await flowerHit(page).hover()
-  const hitBox = (await flowerHit(page).boundingBox())!
+  const blossomBox = (await page.locator('.code-flower-heart').boundingBox())!
   await expect.poll(async () => {
     const box = await beeBox()
-    return Math.hypot(box.x - (hitBox.x + hitBox.width / 2), box.y - (hitBox.y + hitBox.height / 2))
+    return Math.hypot(box.x - (blossomBox.x + blossomBox.width / 2), box.y - (blossomBox.y + blossomBox.height / 2))
   }, { timeout: 4_000 }).toBeLessThan(48)
 })
 
