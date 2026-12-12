@@ -421,6 +421,7 @@ export const CodeSidebar = memo(function CodeSidebar({
   const instanceNameEditRef = useRef<HTMLButtonElement | null>(null)
   const instanceNameFocusRestoreCleanupRef = useRef<(() => void) | null>(null)
   const closeBrandDialog = useCallback(() => setBrandDialogOpen(false), [])
+  const openBrandDialog = useCallback(() => setBrandDialogOpen(true), [])
   const closeInstanceNameDialog = useCallback(() => {
     setInstanceNameDialogOpen(false)
     instanceNameFocusRestoreCleanupRef.current?.()
@@ -1040,6 +1041,7 @@ export const CodeSidebar = memo(function CodeSidebar({
               || instanceNameDialogOpen
               || appModeDialogOpen
             }
+            onOpenAbout={openBrandDialog}
           />
           <div className="code-product-row">
             <button

@@ -312,6 +312,11 @@ export interface CodeCopy {
   brandStoryOrigin: string
   brandStoryPurpose: string
   brandGithub: string
+  brandStarSupport: string
+  brandStarAction: string
+  brandStarring: string
+  brandFlowerReplay: string
+  brandStarOpenGithub: string
   renameInstance: string
   instanceNameTitle: string
   instanceNameDescription: string
@@ -1160,6 +1165,11 @@ const EN_COPY: CodeCopy = {
   brandStoryOrigin: 'Farming Code began with a simple idea: when several coding agents work at once, people should not have to bounce between terminals, editors, and browser tabs.',
   brandStoryPurpose: 'It brings conversations, terminals, project files, and progress into one calm workspace, so attention stays on what matters.',
   brandGithub: 'GitHub',
+  brandStarSupport: 'Support Farming',
+  brandStarAction: 'Star Farming on GitHub',
+  brandStarring: 'Starring on GitHub…',
+  brandFlowerReplay: 'Replay animation',
+  brandStarOpenGithub: 'Open the Farming repository on GitHub',
   renameInstance: 'Rename instance',
   instanceNameTitle: 'Rename Farming instance',
   instanceNameDescription: 'This name appears in the sidebar and browser tab for this Farming machine.',
@@ -2032,6 +2042,11 @@ const ZH_COPY: CodeCopy = {
   brandStoryOrigin: 'Farming Code 从一个简单的问题出发：当多个 Coding Agent 同时工作，人不该在终端、编辑器和浏览器标签页之间反复切换。',
   brandStoryPurpose: '它把对话、终端、项目文件与进展放在一个安静的工作空间里，让注意力留在真正重要的事情上。',
   brandGithub: 'GitHub',
+  brandStarSupport: '支持 Farming',
+  brandStarAction: '在 GitHub 上为 Farming 加 Star',
+  brandStarring: '正在 GitHub 上加 Star…',
+  brandFlowerReplay: '重播动画',
+  brandStarOpenGithub: '在 GitHub 打开 Farming 仓库',
   renameInstance: '重命名实例',
   instanceNameTitle: '重命名 Farming 实例',
   instanceNameDescription: '这个名称会显示在此机器的侧边栏和浏览器页签中。',

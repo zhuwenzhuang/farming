@@ -1,8 +1,13 @@
-export type PetNotificationIntent = {
-  kind: 'notification'
-  notification: 'rest-reminder-setup'
-  option: 'invitation' | 'appearance'
-}
+export type PetNotificationIntent =
+  | {
+    kind: 'notification'
+    notification: 'rest-reminder-setup'
+    option: 'invitation' | 'appearance'
+  }
+  | {
+    kind: 'notification'
+    notification: 'github-star'
+  }
 
 export type PetIntent =
   | PetNotificationIntent
@@ -21,6 +26,7 @@ export type PetIntent =
 export function resolvePetNotificationIntent(
   restReminderIntervalSeconds: number | null,
   restReminderSetupOption: 'appearance' | null,
+  starInvitationReady = false,
 ): PetNotificationIntent | null {
   if (restReminderSetupOption === 'appearance') {
     return {
@@ -34,6 +40,12 @@ export function resolvePetNotificationIntent(
       kind: 'notification',
       notification: 'rest-reminder-setup',
       option: 'invitation',
+    }
+  }
+  if (starInvitationReady) {
+    return {
+      kind: 'notification',
+      notification: 'github-star',
     }
   }
   return null

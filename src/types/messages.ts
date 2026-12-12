@@ -468,6 +468,10 @@ export interface DesktopBrowserAdapterRegisteredMessage {
   serverEpoch: string
 }
 
+export interface StarPromptEligibleMessage {
+  type: 'star-prompt-eligible'
+}
+
 export type ServerMessage =
   | ProtocolServerHelloMessage
   | ProtocolErrorMessage
@@ -501,3 +505,4 @@ export type ServerMessage =
   | ComputerResourceDeletedMessage
   | DesktopBrowserAdapterRegisteredMessage
   | DesktopBrowserAdapterCommandMessage
+  | StarPromptEligibleMessage

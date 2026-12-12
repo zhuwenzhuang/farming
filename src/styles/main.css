@@ -412,6 +412,56 @@ body.code-resizing-resource-agent {
   margin: 0;
 }
 
+.code-brand-star {
+  display: inline-flex;
+  align-items: center;
+  color: var(--code-text-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.code-brand-star:empty {
+  display: none;
+}
+
+.code-brand-star-message {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.code-brand-star-message svg {
+  color: var(--code-warning);
+}
+
+/* On touch, always show the action before the first tap. */
+.code-brand-star-message:has(+ .code-brand-star-action) {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .code-brand-dialog:not(:has(.code-flower-hit:hover, .code-flower-hit:focus-visible)) .code-brand-star-message {
+    display: flex;
+  }
+
+  .code-brand-dialog:not(:has(.code-flower-hit:hover, .code-flower-hit:focus-visible)) .code-brand-star-action {
+    display: none;
+  }
+}
+
+.code-brand-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.code-brand-links-sep {
+  color: var(--code-text-subtle);
+  font-size: 13px;
+}
+
 .code-brand-github {
   color: var(--code-brand-github);
   font-size: 13px;

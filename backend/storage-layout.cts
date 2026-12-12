@@ -9,6 +9,10 @@ function settingsFile(configDir: string): string {
   return path.join(configDir, 'settings.json');
 }
 
+function starPromptStateFile(configDir: string): string {
+  return path.join(configDir, 'star-prompt-state.json');
+}
+
 function telemetryStateFile(configDir: string): string {
   return path.join(configDir, 'telemetry-state.json');
 }
@@ -264,6 +268,7 @@ export {
   sessionTokenFile,
   sessionsDir,
   settingsFile,
+  starPromptStateFile,
   telemetryStateFile,
   themeSettingsFile,
   turnCheckpointsFile,

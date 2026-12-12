@@ -6,6 +6,7 @@ import type { PerformanceTrace } from '../../shared/interaction-performance'
 import type { Agent, ProjectAgentSummary, TaskHistoryEntry } from '@/types/agent'
 import type { AcpSessionRevisionMessage, ClientMessage, ComposerInputAttachment, ComposerInputMessage, ServerMessage, StartAgentMessage, WorkspaceFileEventMessage } from '@/types/messages'
 import { dispatchLanguageServerRefresh } from '../../extensions/language-server/frontend/refresh-dispatch'
+import { dispatchStarPromptEligible } from '@/lib/pet/star-prompt'
 import { getCurrentAccessToken } from '@/lib/auth-url'
 import { appWsUrl } from '@/lib/base-path'
 import { reconcileTerminalFenceError } from '@/lib/terminal-fence-error-recovery'
@@ -1364,6 +1365,9 @@ export function useWebSocket() {
               break
             case 'agent-read':
               updateAgentReadState(msg.read)
+              break
+            case 'star-prompt-eligible':
+              dispatchStarPromptEligible()
               break
             case 'workspace-file-watch':
               workspaceFileListenersRef.current.get(msg.rootId)?.forEach(listener => {

@@ -341,6 +341,8 @@ import { TurnCheckpointService } from './turn-checkpoint-service.cjs';
 import { createTurnCheckpointRouter } from './turn-checkpoint-router.cjs';
 import { FarmingUpdateService } from './update-service.cjs';
 import { createUpdateRouter } from './update-router.cjs';
+import { StarPromptService } from './star-prompt-service.cjs';
+import { createStarPromptRouter } from './star-prompt-router.cjs';
 import { TelemetryService } from './telemetry-service.cjs';
 import { createTelemetryRouter, resolveRequestAccessScope } from './telemetry-router.cjs';
 import type {
@@ -736,6 +738,9 @@ const updateService = new FarmingUpdateService({
   platform: process.platform,
   arch: process.arch,
   packagedRuntime: Boolean(process.pkg || process.env.FARMING_PACKAGED_RUNTIME === '1'),
+});
+const starPromptService = new StarPromptService({
+  configDir: configManager.farmingDir,
 });
 function readFarmingPackageVersion(): string {
   try {
@@ -1455,6 +1460,7 @@ app.post(routePath(BASE_PATH, '/api/provider-context-windows'), express.json(), 
 app.post(routePath(BASE_PATH, '/api/codex/context-windows'), express.json(), readProviderContextWindows);
 
 app.use(routePath(BASE_PATH, '/api/update'), createUpdateRouter(updateService));
+app.use(routePath(BASE_PATH, '/api/star-prompt'), createStarPromptRouter(starPromptService));
 app.use(routePath(BASE_PATH, '/api/telemetry'), createTelemetryRouter(telemetryService));
 
 async function warmCodexExecutableVersionCache() {
@@ -3562,6 +3568,22 @@ agentManager.on('turn-settled', (payload: { agentId?: string; stopReason?: unkno
     mode: agentManager.agentRuntimeKind(payload.agentId),
     outcome,
     durationMs: typeof startedAt === 'number' ? Math.max(0, Date.now() - startedAt) : null,
+  });
+});
+agentManager.on('agent-turn-completed', (payload: { agentId?: string; attentionSeq?: number; runtimeEpoch?: string }) => {
+  if (!payload || typeof payload.agentId !== 'string') return;
+  const runtimeEpoch = typeof payload.runtimeEpoch === 'string' ? payload.runtimeEpoch : '';
+  const attentionSeq = typeof payload.attentionSeq === 'number' && Number.isFinite(payload.attentionSeq)
+    ? Math.floor(payload.attentionSeq)
+    : 0;
+  starPromptService.recordCompletedTurn(`${payload.agentId}:${runtimeEpoch}:${attentionSeq}`);
+});
+starPromptService.on('eligible', () => {
+  const message = JSON.stringify({ type: 'star-prompt-eligible' });
+  wss.clients.forEach((client) => {
+    if (client.readyState === WebSocket.OPEN && (client as WebSocketClient).accessMode !== 'read-only') {
+      client.send(message);
+    }
   });
 });
 

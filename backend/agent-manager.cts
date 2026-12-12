@@ -1847,6 +1847,9 @@ class AgentManager extends EventEmitter {
       isMainAgent: (agentId: AgentId, agent: TypedAgentRecord) => (
         this.isMainAgentRecord(agentId, agent)
       ),
+      onTurnCompleted: payload => {
+        this.emit('agent-turn-completed', payload);
+      },
       persistAgent: (agent: TypedAgentRecord) => {
         this.sessionPersistence.scheduleState(agent);
       },

@@ -42,6 +42,7 @@ interface AgentAttentionHost {
   getAgent(agentId: AgentId): TypedAgentRecord | undefined;
   isDisposed(): boolean;
   isMainAgent(agentId: AgentId, agent: TypedAgentRecord): boolean;
+  onTurnCompleted?: (payload: { agentId: AgentId; attentionSeq: number; runtimeEpoch: string }) => void;
   persistAgent(agent: TypedAgentRecord): void;
   publishReadState(payload: AgentReadStatePayload): void;
   updateProviderMetadata(agent: TypedAgentRecord): void;
@@ -313,6 +314,9 @@ class AgentAttentionTracker {
     if (options.publish !== false) {
       this.host.updateProviderMetadata(agent);
       this.emitAgentReadState(agent);
+      if (reason === 'turn-complete') {
+        this.notifyTurnCompleted(agent);
+      }
     }
     return {
       agentId: agent.id,
@@ -378,6 +382,15 @@ class AgentAttentionTracker {
       unread: agent.unread,
       changed,
     };
+  }
+
+  notifyTurnCompleted(agent: TypedAgentRecord) {
+    if (this.host.isMainAgent(agent.id, agent)) return;
+    this.host.onTurnCompleted?.({
+      agentId: agent.id,
+      attentionSeq: finiteNonNegativeInteger(agent.attentionSeq),
+      runtimeEpoch: typeof agent.runtimeEpoch === 'string' ? agent.runtimeEpoch : '',
+    });
   }
 
   emitAgentReadState(agent: TypedAgentRecord) {

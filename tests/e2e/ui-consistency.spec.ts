@@ -1,9 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { FARMING_GITHUB_URL } from '../../shared/star-prompt'
 import { openFileSearch, expect, openFarming, test } from './fixtures'
 
 for (const appearance of ['light', 'dark', 'paper'] as const) {
   test(`Settings and About share modal keyboard ownership in ${appearance}`, async ({ page }, testInfo) => {
+    // Compare the resting illustration. Pointer pursuit and flight are covered separately.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.route('**/api/star-prompt**', route => route.fulfill({
+      json: { starPrompt: { eligible: false, mode: 'web', outcome: 'pending', repoUrl: FARMING_GITHUB_URL } },
+    }))
     await page.route('**/api/update*', route => route.fulfill({
       json: { update: { available: false, versions: [] } },
     }))
@@ -22,6 +28,8 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       const close = settings.getByRole('button', { name: compact ? 'Back to navigation' : 'Close', exact: true })
       await expect(close).toBeFocused()
       await expect(page.locator('#root')).toHaveAttribute('inert', '')
+      // Wait for the fixture to settle the last tab stop before wrapping focus.
+      await expect(settings.getByTestId('code-settings-update-action')).toHaveCount(0)
       await expect(settings.locator('.code-settings-update-refresh')).toBeEnabled()
       await expect(settings.locator('.code-settings-panel')).toHaveCSS('transform', 'none')
       await page.keyboard.press('Shift+Tab')
@@ -45,6 +53,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       await expect(aboutClose).toHaveCSS('border-radius', '6px')
       await page.keyboard.press('Shift+Tab')
       await expect.poll(() => about.evaluate(el => el.contains(document.activeElement))).toBe(true)
+      await expect(about.getByTestId('brand-about-flower')).toHaveAttribute('data-state', 'pending')
       await expect(about.locator('.code-brand-dialog')).toHaveScreenshot(`about-${compact ? 'compact' : 'desktop'}-${appearance}.png`)
       await aboutClose.click()
       await expect(about).toBeHidden()

@@ -12,6 +12,16 @@ import {
   type PetIntent,
 } from '@/lib/pet/intents'
 import { CheckGlyph, PlayGlyph } from '@/components/IconGlyphs'
+import type { StarPromptStatus } from '../../../../shared/star-prompt'
+import {
+  STAR_PROMPT_ELIGIBLE_EVENT,
+  STAR_PROMPT_UPDATED_EVENT,
+  acceptStarInvitation,
+  deferStarPrompt,
+  dismissStarPromptForever,
+  fetchStarPromptStatus,
+  readStarPromptUpdate,
+} from '@/lib/pet/star-prompt'
 import {
   PET_APPEARANCE_PREVIEW_EVENT,
   PET_REST_REMINDER_INVITATION_READY_EVENT,
@@ -41,10 +51,14 @@ interface FarmingPetProps {
   language: UiLanguage
   appearancePreference: UiAppearance
   restReminderEntryBlocked?: boolean
+  /** Opens the About dialog, the same as clicking the Farming Code mark. */
+  onOpenAbout?: () => void
 }
 
 const PET_OWNER_ATTRIBUTE = 'data-farming-pet-owner'
 const PET_OWNER_EVENT = 'farming:pet-owner-change'
+const STAR_PROMPT_TYPING_QUIET_MS = 1_500
+const NON_TYPING_MODIFIER_KEYS = new Set(['Alt', 'Control', 'Meta', 'Shift'])
 
 interface StoredInvitationRuntime {
   version: 1
@@ -276,6 +290,9 @@ function petCopy(language: UiLanguage) {
       return zh ? `关闭并使用${appearanceName}` : `Close and use ${appearanceName}`
     },
     closeDue: zh ? '取消本次休息' : 'Cancel this break',
+    starInvite: zh ? '了解 Farming' : 'About Farming',
+    starNever: zh ? '不再提示' : 'No thanks',
+    starClose: zh ? '稍后再说' : 'Ask me later',
   }
 }
 
@@ -283,6 +300,7 @@ function FarmingPetController({
   language,
   appearancePreference,
   restReminderEntryBlocked = false,
+  onOpenAbout,
 }: FarmingPetProps) {
   const copy = useMemo(() => petCopy(language), [language])
   const defaultAppearance = usePetDefaultAppearance(appearancePreference)
@@ -304,6 +322,10 @@ function FarmingPetController({
   const [setupConfirmation, setSetupConfirmation] = useState<PetAppearance | null>(null)
   const [settingsError, setSettingsError] = useState('')
   const [persistenceNoticeDismissed, setPersistenceNoticeDismissed] = useState(false)
+  const [starStatus, setStarStatus] = useState<StarPromptStatus | null>(null)
+  const [starTypingQuiet, setStarTypingQuiet] = useState(false)
+  const lastTypingAtRef = useRef(0)
+  const mountedRef = useRef(true)
   const invitationReady = useRestReminderInvitationReady(
     settingsLoaded && intervalSeconds === null,
   )
@@ -414,6 +436,62 @@ function FarmingPetController({
   }, [appearancePreview, endAppearancePreview])
 
   useEffect(() => {
+    mountedRef.current = true
+    void fetchStarPromptStatus({ probe: false }).then((status) => {
+      if (!mountedRef.current || !status) return
+      setStarStatus(status)
+    })
+    const onEligible = () => {
+      void fetchStarPromptStatus({ probe: true }).then((status) => {
+        if (!mountedRef.current || !status) return
+        setStarStatus(status)
+      })
+    }
+    const onUpdated = (event: Event) => {
+      const update = readStarPromptUpdate(event)
+      if (!update || !mountedRef.current) return
+      setStarStatus(update.status)
+    }
+    const markTyping = (event: Event) => {
+      if (event instanceof KeyboardEvent && NON_TYPING_MODIFIER_KEYS.has(event.key)) return
+      lastTypingAtRef.current = Date.now()
+    }
+    window.addEventListener(STAR_PROMPT_ELIGIBLE_EVENT, onEligible)
+    window.addEventListener(STAR_PROMPT_UPDATED_EVENT, onUpdated)
+    window.addEventListener('keydown', markTyping, true)
+    window.addEventListener('input', markTyping, true)
+    return () => {
+      mountedRef.current = false
+      window.removeEventListener(STAR_PROMPT_ELIGIBLE_EVENT, onEligible)
+      window.removeEventListener(STAR_PROMPT_UPDATED_EVENT, onUpdated)
+      window.removeEventListener('keydown', markTyping, true)
+      window.removeEventListener('input', markTyping, true)
+    }
+  }, [])
+
+  const starCandidateReady = Boolean(starStatus?.eligible && !starStatus.readOnly)
+  useEffect(() => {
+    if (!starCandidateReady) {
+      setStarTypingQuiet(false)
+      return undefined
+    }
+    let timer: number | null = null
+    const evaluateQuiet = () => {
+      const elapsed = Date.now() - lastTypingAtRef.current
+      if (elapsed >= STAR_PROMPT_TYPING_QUIET_MS) {
+        setStarTypingQuiet(true)
+        return
+      }
+      setStarTypingQuiet(false)
+      timer = window.setTimeout(evaluateQuiet, Math.max(50, STAR_PROMPT_TYPING_QUIET_MS - elapsed))
+    }
+    evaluateQuiet()
+    return () => {
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }, [starCandidateReady])
+
+  useEffect(() => {
     if (!setupConfirmation) return undefined
     const timeout = window.setTimeout(() => setSetupConfirmation(null), 3000)
     return () => window.clearTimeout(timeout)
@@ -455,22 +533,47 @@ function FarmingPetController({
     setSetupConfirmation(nextAppearance)
   }, [copy.settingsSaveFailed])
 
+  // The invitation only opens About, exactly like clicking the Farming Code mark;
+  // the daisy and the bee there do the rest.
+  const handleOpenAbout = useCallback(() => {
+    setStarStatus(prev => (prev ? { ...prev, eligible: false } : prev))
+    onOpenAbout?.()
+    void acceptStarInvitation()
+  }, [onOpenAbout])
+
+  const handleDeferStar = useCallback(() => {
+    setStarStatus(prev => (prev ? { ...prev, eligible: false } : prev))
+    void deferStarPrompt()
+  }, [])
+
+  const handleDismissStarForever = useCallback(() => {
+    setStarStatus(prev => (prev ? { ...prev, eligible: false, outcome: 'dismissed_forever' } : prev))
+    void dismissStarPromptForever()
+  }, [])
+
   const intent = useMemo<PetIntent | null>(() => {
     if (!settingsLoaded) return null
     if (restReminderEntryBlocked && restReminder?.phase !== 'resting') return null
-    const notificationIntent = resolvePetNotificationIntent(
+    if (restReminder?.phase === 'resting' && restReminder.restUntil !== null) {
+      return {
+        kind: 'capability',
+        capability: 'rest-reminder',
+        phase: 'resting',
+        restUntil: restReminder.restUntil,
+      }
+    }
+    const restNotification = resolvePetNotificationIntent(
       intervalSeconds,
       restReminderSetupOption,
+      false,
     )
-    if (
-      !invitationReady
-      && notificationIntent?.option === 'invitation'
-    ) return null
-    if (
-      startupInvitationDismissed
-      && notificationIntent?.option === 'invitation'
-    ) return null
-    if (notificationIntent) return notificationIntent
+    const restNotificationActive = Boolean(
+      restNotification
+      && (restNotification.notification !== 'rest-reminder-setup'
+        || restNotification.option !== 'invitation'
+        || (invitationReady && !startupInvitationDismissed)),
+    )
+    if (restNotificationActive && restNotification) return restNotification
     if (restReminder?.phase === 'due') {
       return {
         kind: 'capability',
@@ -478,12 +581,10 @@ function FarmingPetController({
         phase: 'due',
       }
     }
-    if (restReminder?.phase === 'resting' && restReminder.restUntil !== null) {
+    if (starCandidateReady && starTypingQuiet) {
       return {
-        kind: 'capability',
-        capability: 'rest-reminder',
-        phase: 'resting',
-        restUntil: restReminder.restUntil,
+        kind: 'notification',
+        notification: 'github-star',
       }
     }
     return null
@@ -494,6 +595,8 @@ function FarmingPetController({
     restReminderEntryBlocked,
     restReminderSetupOption,
     settingsLoaded,
+    starCandidateReady,
+    starTypingQuiet,
     startupInvitationDismissed,
   ])
 
@@ -660,6 +763,47 @@ function FarmingPetController({
           ))}
         </div>
       </PetBubble>
+    )
+  }
+
+  if (
+    intent.kind === 'notification'
+    && intent.notification === 'github-star'
+  ) {
+    return (
+      <section
+        className="code-pet-bubble code-pet-about-invite"
+        data-pet-ui
+        data-testid="pet-star-invitation"
+        role="dialog"
+        aria-modal="false"
+        aria-label={copy.starInvite}
+      >
+        <button
+          type="button"
+          className="code-pet-close"
+          aria-label={copy.starClose}
+          onClick={handleDeferStar}
+        >×</button>
+        <button
+          type="button"
+          className="code-pet-about-invite-link"
+          data-testid="pet-star-open-about"
+          onClick={handleOpenAbout}
+        >
+          {copy.starInvite}
+        </button>
+        {starStatus?.canDecline ? (
+          <button
+            type="button"
+            className="code-pet-about-invite-dismiss"
+            data-testid="pet-star-dismiss"
+            onClick={handleDismissStarForever}
+          >
+            {copy.starNever}
+          </button>
+        ) : null}
+      </section>
     )
   }
 

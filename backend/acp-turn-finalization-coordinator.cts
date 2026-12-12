@@ -229,6 +229,9 @@ class AcpTurnFinalizationCoordinator {
       if (attentionUpdate) {
         this.#updateProviderMetadata(agent);
         this.#attention.emitAgentReadState(agent);
+        if (agent.attentionReason === 'turn-complete') {
+          this.#attention.notifyTurnCompleted(agent);
+        }
       }
       this.#observeProviderSession(agentId);
       this.#onTurnSettled?.({

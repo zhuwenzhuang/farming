@@ -587,6 +587,341 @@
   background: var(--code-pet-actions-primary-hover);
 }
 
+.code-pet-about-invite {
+  width: fit-content;
+  max-width: min(286px, calc(100vw - 28px));
+  gap: 2px;
+  padding: 9px 36px 9px 13px;
+}
+
+.code-pet-about-invite-link {
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--code-text-strong);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: left;
+}
+
+.code-pet-about-invite-dismiss {
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--code-text-subtle);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .code-pet-about-invite-link:hover,
+  .code-pet-about-invite-dismiss:hover {
+    color: var(--code-text-strong);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.code-pet-about-invite-link:focus-visible,
+.code-pet-about-invite-dismiss:focus-visible {
+  color: var(--code-text-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  outline: 0;
+}
+
+.code-flower-trigger {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 14px;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The click target covers the daisy only; the bee and its trail never take pointer input. */
+.code-flower-hit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 64px;
+  height: 104px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+}
+
+.code-flower-hit:disabled {
+  cursor: default;
+}
+
+.code-flower-trigger.is-busy .code-flower-hit {
+  cursor: progress;
+}
+
+.code-flower-hit:focus-visible {
+  outline: 2px solid var(--code-focus-ring, var(--code-accent));
+  outline-offset: 2px;
+}
+
+.code-flower-stage {
+  position: relative;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* Ink trail: the loose dashed flight line from the brand illustration. */
+.code-flower-trail,
+.code-flower-pollen {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.code-flower-trail {
+  color: var(--code-text-muted);
+}
+
+.code-flower-trail line {
+  stroke: currentColor;
+  stroke-width: 1.15;
+  stroke-linecap: round;
+}
+
+.code-flower-pollen {
+  z-index: 2;
+}
+
+.code-flower-plant {
+  position: absolute;
+}
+
+.code-flower-plant-sway {
+  position: absolute;
+  inset: 0;
+}
+
+.code-flower-stem {
+  position: absolute;
+  max-width: none;
+  mask-image: linear-gradient(black 57%, transparent 98%);
+}
+
+.code-flower-garden {
+  position: absolute;
+  mask-image: linear-gradient(transparent, #0008 9%, black 38% 78%, transparent 95%);
+}
+
+.code-flower-garden img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+
+/* Follow the gaps between strokes. The two cuts meet the moving tips
+   at their pivots, keeping the overlapping washes of foliage intact. */
+.code-flower-leaves {
+  clip-path: polygon(0 0, 100% 0, 100% 53%, 76% 53%, 76% 66%, 78% 68%, 80% 68%, 84% 64%, 100% 65%,
+    100% 100%, 0 100%, 0 44%, 12% 46%, 15% 49%, 16% 47%, 22% 44%, 22% 36%, 0 36%);
+}
+
+.code-flower-buttercup[data-side='left'] {
+  transform-origin: 15% 49%;
+  clip-path: polygon(0 36%, 22% 36%, 22% 44%, 16% 47%, 15% 49%, 12% 46%, 0 44%);
+}
+
+.code-flower-buttercup[data-side='right'] {
+  transform-origin: 78% 68%;
+  clip-path: polygon(100% 53%, 76% 53%, 76% 66%, 78% 68%, 80% 68%, 84% 64%, 100% 65%);
+}
+
+/* The painted head: ten petals and a heart on one canvas, pivoting on the heart. */
+.code-flower-daisy {
+  position: absolute;
+  inset: 0;
+  transform-origin: 45.4% 48.9%;
+  transition: transform 420ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.code-flower-petal,
+.code-flower-heart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  will-change: transform;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .code-flower-trigger:has(.code-flower-hit:enabled:hover, a.code-flower-hit:hover) .code-flower-daisy {
+    transform: scale(1.03) rotate(-3deg);
+  }
+}
+
+.code-flower-trigger:has(.code-flower-hit:focus-visible) .code-flower-daisy {
+  transform: scale(1.03) rotate(-3deg);
+}
+
+
+.code-flower-trigger.is-busy .code-flower-daisy {
+  animation: code-flower-nod 1.1s ease-in-out infinite;
+}
+
+.code-flower-bee-orbit {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.code-flower-bee-facing,
+.code-flower-bee-bob {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+.code-flower-bee-bob {
+  animation: code-flower-bee-hover 1.9s ease-in-out infinite;
+}
+
+.code-flower-bee-sprite {
+  position: absolute;
+  top: calc(var(--flower-bee-size) / -2);
+  left: calc(var(--flower-bee-size) / -2);
+  width: var(--flower-bee-size);
+  height: var(--flower-bee-size);
+  transform: scaleX(-1);
+}
+
+.code-flower-bee-body {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 58%;
+}
+
+/* Register each turn drawing on the same eye line as the profile. */
+.code-flower-bee-body[data-pose='turn'] {
+  translate: 0 4%;
+}
+
+.code-flower-bee-body[data-pose='quarter'] {
+  translate: 0 4%;
+  scale: 0.96;
+}
+
+.code-flower-bee-body[data-pose='front'] {
+  translate: 0 3%;
+  scale: 0.9;
+}
+
+/* Three cuts of the original painting overlap inside the dark collar
+   and at the antenna roots, keeping the paper out of the joints. */
+.code-flower-bee-tail {
+  clip-path: polygon(50% 40%, 100% 40%, 100% 100%, 30% 100%, 33% 75%, 43% 68%, 50% 58%);
+  transform-origin: 54% 58%;
+  transform: rotate(var(--bee-tail, 0deg));
+}
+
+.code-flower-bee-face {
+  position: absolute;
+  inset: 0;
+  transform-origin: 37% 58%;
+  transform: rotate(var(--bee-nod, 0deg));
+}
+
+.code-flower-bee-feelers {
+  clip-path: polygon(0 0, 46% 0, 46% 40%, 33% 41%, 25% 46%, 0 46%);
+  transform-origin: 33% 41%;
+  transform: rotate(var(--bee-feelers, 0deg));
+}
+
+.code-flower-bee-head {
+  clip-path: polygon(0 45%, 24% 44%, 34% 38%, 58% 34%, 59% 57%, 52% 68%, 42% 75%, 0 75%);
+}
+
+/* Keep the painting registered at the wing roots. The flight controller
+   expects right-facing artwork, while the original bee faces left. */
+.code-flower-bee-sprite img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.code-flower-wing-back {
+  transform-origin: 59% 45%;
+  transform: var(--wing-back, none);
+}
+
+.code-flower-wing-front {
+  transform-origin: 67% 47%;
+  transform: var(--wing-front, none);
+}
+
+/* Dark appearances: a soft paper rim, like the white edge around the hero artwork. */
+[data-appearance='dark'] .code-flower-bee-sprite,
+[data-appearance='dark'] .code-flower-plant {
+  filter: drop-shadow(0 0 0.6px rgba(255, 248, 230, 0.55));
+}
+
+@keyframes code-flower-bee-hover {
+  0%, 100% {
+    transform: translate(0, 0);
+  }
+
+  50% {
+    transform: translate(0.6px, -1.8px);
+  }
+}
+
+@keyframes code-flower-nod {
+  0%, 100% {
+    transform: scale(0.96) rotate(0deg);
+  }
+
+  50% {
+    transform: scale(1) rotate(-5deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-flower-bee-bob,
+  .code-flower-trigger.is-busy .code-flower-daisy {
+    animation: none;
+  }
+
+  .code-flower-petal,
+  .code-flower-heart {
+    will-change: auto;
+  }
+
+  .code-flower-daisy {
+    transition: none;
+  }
+}
+
 .code-pet-appearance-icon {
   /* The black-hole preview is artwork, not interface chrome. Keep its identity
      palette local and derive every translucent paint from these four hues. */
