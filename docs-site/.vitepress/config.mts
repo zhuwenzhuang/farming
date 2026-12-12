@@ -89,6 +89,7 @@ const zhSidebar = [
   ] },
   { text: '帮助', items: [
     { text: '故障排查', link: '/cn/help/troubleshooting' },
+    { text: '隐私与遥测', link: '/cn/help/privacy' },
     { text: '常见问题', link: '/cn/help/faq' },
     { text: '术语表', link: '/cn/help/glossary' },
   ] },
@@ -142,6 +143,7 @@ const enSidebar = [
   ] },
   { text: 'Help', items: [
     { text: 'Troubleshooting', link: '/en/help/troubleshooting' },
+    { text: 'Privacy and telemetry', link: '/en/help/privacy' },
     { text: 'FAQ', link: '/en/help/faq' },
     { text: 'Glossary', link: '/en/help/glossary' },
   ] },

@@ -44,6 +44,7 @@ import type { WorkspaceFileEventMessage } from '@/types/messages'
 import type { WorkspaceFileWatchReadyReason } from '@/hooks/useWebSocket'
 import { MenuGlyph, MoreHorizontalGlyph } from '@/components/IconGlyphs'
 import { appPath } from '@/lib/base-path'
+import { detectCodeTelemetrySurface, reportClientTelemetry } from '@/lib/telemetry-client'
 import { getStartupSearch } from '@/lib/auth-url'
 import type { WebSocketAccessMode } from '@/lib/websocket-access'
 import { readRecentClipboardWrite, writeClipboardText } from '@/lib/clipboard'
@@ -1905,6 +1906,54 @@ export function CodeWorkspace({
     ? lastProjectWorkspace ?? projects[0]?.workspace
     : activeProjectWorkspace ?? lastProjectWorkspace ?? projects[0]?.workspace
   const showFileEditor = mainPaneMode === 'editor' && Boolean(openWorkspaceFile)
+  useEffect(() => {
+    if (readOnly) return
+    let timer: number | null = null
+    const scheduleDwell = () => {
+      if (timer !== null || document.visibilityState !== 'visible') return
+      timer = window.setTimeout(() => {
+        timer = null
+        if (document.visibilityState !== 'visible') return
+        const surface = detectCodeTelemetrySurface()
+        reportClientTelemetry({ kind: 'client_connected', surface })
+        reportClientTelemetry({ kind: 'workspace_nav', surface })
+      }, 10_000)
+    }
+    const cancelDwell = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer)
+        timer = null
+      }
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') scheduleDwell()
+      else cancelDwell()
+    }
+    scheduleDwell()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      cancelDwell()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [readOnly])
+  useEffect(() => {
+    if (readOnly) return
+    if (activeView === 'history') {
+      reportClientTelemetry({
+        kind: 'feature_used',
+        feature: 'session_history',
+        surface: detectCodeTelemetrySurface(),
+      })
+    }
+  }, [activeView, readOnly])
+  useEffect(() => {
+    if (readOnly || !showFileEditor) return
+    reportClientTelemetry({
+      kind: 'feature_used',
+      feature: 'files_viewer',
+      surface: detectCodeTelemetrySurface(),
+    })
+  }, [readOnly, showFileEditor])
   const sidebarPane = visibleNavigationPane(activeView, mainPaneMode, agentOpeningBusy)
   const sidebarActiveWorkspaceFile = sidebarPane === 'editor' ? openWorkspaceFile : null
   const requestedResourceAgentId = mainPaneMode === 'browser' && activeBrowserResource

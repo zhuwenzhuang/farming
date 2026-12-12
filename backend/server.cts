@@ -173,6 +173,8 @@ interface WebSocketClient {
   stateSnapshotPending?: boolean;
   stateSnapshotRetryTimer?: ReturnType<typeof setTimeout> | null;
   stateScope?: 'all' | 'focused';
+  telemetrySurface?: TelemetrySurface;
+  telemetryAccessScope?: TelemetryAccessScope;
   streamScope?: 'focused' | 'all';
   close(code?: number, reason?: string): void;
   send(data: string): void;
@@ -339,6 +341,13 @@ import { TurnCheckpointService } from './turn-checkpoint-service.cjs';
 import { createTurnCheckpointRouter } from './turn-checkpoint-router.cjs';
 import { FarmingUpdateService } from './update-service.cjs';
 import { createUpdateRouter } from './update-router.cjs';
+import { TelemetryService } from './telemetry-service.cjs';
+import { createTelemetryRouter, resolveRequestAccessScope } from './telemetry-router.cjs';
+import type {
+  TelemetryAccessScope,
+  TelemetryFeature,
+  TelemetrySurface,
+} from '../shared/telemetry.js';
 import { cleanupTerminalRuntime } from './terminal-runtime-cleanup.cjs';
 import {
   advanceAgentStateBroadcast,
@@ -728,6 +737,55 @@ const updateService = new FarmingUpdateService({
   arch: process.arch,
   packagedRuntime: Boolean(process.pkg || process.env.FARMING_PACKAGED_RUNTIME === '1'),
 });
+function readFarmingPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { version?: unknown };
+    return typeof pkg.version === 'string' ? pkg.version : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+function inferRequestTelemetrySurface(req: { headers?: Record<string, string | string[] | undefined> }): TelemetrySurface {
+  const ua = String(req.headers?.['user-agent'] || '').toLowerCase();
+  const referer = String(req.headers?.referer || '').toLowerCase();
+  if (ua.includes('electron')) return 'desktop_app';
+  if (referer.includes('/crt')) return 'crt';
+  if (/(iphone|ipad|ipod|android|mobile)/i.test(ua)) return 'code_mobile_web';
+  return 'code_web';
+}
+const telemetryService = new TelemetryService({
+  appVersion: readFarmingPackageVersion(),
+  configDir: configManager.farmingDir,
+  getSettings: () => configManager.getSettings(),
+});
+const telemetryTurnStartedAt = new Map<string, number>();
+function noteTelemetryTurnStarted(agentId: string): void {
+  if (!agentId) return;
+  if (telemetryTurnStartedAt.size >= 500 && !telemetryTurnStartedAt.has(agentId)) {
+    const oldest = telemetryTurnStartedAt.keys().next().value;
+    if (oldest !== undefined) telemetryTurnStartedAt.delete(oldest);
+  }
+  telemetryTurnStartedAt.set(agentId, Date.now());
+}
+function recordOwnerRouteFeature(
+  feature: TelemetryFeature,
+  options?: { methods?: readonly string[]; triggerAction?: 'review' | 'workspace_nav' },
+): HttpHandler {
+  return (req, _res, next) => {
+    if (req.authAccessMode !== 'read-only') {
+      const method = String(req.method || 'GET').toUpperCase();
+      if (!options?.methods || options.methods.includes(method)) {
+        telemetryService.recordFeatureUsed({
+          feature,
+          surface: inferRequestTelemetrySurface(req),
+          accessScope: resolveRequestAccessScope(req),
+          ...(options?.triggerAction ? { triggerAction: options.triggerAction } : {}),
+        });
+      }
+    }
+    next?.();
+  };
+}
 const usageMonitor = new UsageMonitor({
   agentManager,
   configDir: configManager.farmingDir,
@@ -1009,7 +1067,7 @@ app.use(routePath(BASE_PATH, '/api/a2a'), createAgentCommunicationA2aRouter({
   endpointBaseUrl: `${(process.env.FARMING_PUBLIC_ORIGIN || '').replace(/\/$/, '')}${routePath(BASE_PATH, '/api/a2a')}`,
 }));
 app.use(tokenAuth.middleware());
-app.use(routePath(BASE_PATH, '/api/extensions/a2a'), createA2aExtensionRouter({
+app.use(routePath(BASE_PATH, '/api/extensions/a2a'), recordOwnerRouteFeature('a2a', { methods: ['POST', 'PUT', 'PATCH'] }), createA2aExtensionRouter({
   service: a2aExtension,
   isOwner: request => !authEnabled || tokenAuth.accessForToken(tokenAuth.extractToken(request)) === 'owner',
   endpointBaseUrl: `${(process.env.FARMING_PUBLIC_ORIGIN || '').replace(/\/$/, '')}${routePath(BASE_PATH, '/api/a2a')}`,
@@ -1130,17 +1188,17 @@ app.use(routePath(BASE_PATH, '/api/files'), createWorkspaceFileRouter(
     rootRegistry: workspaceRootRegistry,
   },
 ));
-app.use(routePath(BASE_PATH, '/api/browsers'), createBrowserRouter(
+app.use(routePath(BASE_PATH, '/api/browsers'), recordOwnerRouteFeature('browser_resource', { methods: ['POST'] }), createBrowserRouter(
   browserResourceManager,
   workspaceRootRegistry,
   agentManager as Parameters<typeof createBrowserRouter>[2],
 ));
-app.use(routePath(BASE_PATH, '/api/computers'), createComputerRouter(
+app.use(routePath(BASE_PATH, '/api/computers'), recordOwnerRouteFeature('computer_resource', { methods: ['POST'] }), createComputerRouter(
   computerResourceManager,
   workspaceRootRegistry,
   agentManager as Parameters<typeof createComputerRouter>[2],
 ));
-app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(configManager.farmingDir, agentId => {
+app.use(routePath(BASE_PATH, '/api/kanban'), recordOwnerRouteFeature('kanban'), createKanbanRouter(configManager.farmingDir, agentId => {
   const state = agentManager.getAgentState(agentId);
   if (!state) return null;
   const alive = state.status === 'running' && state.runtimeObservation.phase !== 'exited';
@@ -1166,8 +1224,20 @@ app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(configManager.fa
   return authenticatedAccessScopeId(token, authEnabled ? tokenAuth.accessForToken(token) : 'owner');
 }));
 app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanGuidesRouter(configManager.farmingDir));
-app.use(routePath(BASE_PATH, '/api/review-sessions'), createReviewSessionRouter(reviewSessionService));
-app.use(routePath(BASE_PATH, '/api/reviews'), createReviewDiffRouter(reviewDiffService, reviewSessionService));
+app.use(routePath(BASE_PATH, '/api/review-sessions'), recordOwnerRouteFeature('review', { triggerAction: 'review' }), createReviewSessionRouter(reviewSessionService));
+app.use(routePath(BASE_PATH, '/api/reviews'), (req: HttpRequest, _res: HttpResponse, next?: () => void) => {
+  if (req.authAccessMode !== 'read-only') {
+    const method = String(req.method || 'GET').toUpperCase();
+    const isCommentMutation = method === 'POST' && /\/(?:comments|drafts)\b/i.test(req.path || '');
+    telemetryService.recordFeatureUsed({
+      feature: isCommentMutation ? 'review_comment' : 'review',
+      surface: inferRequestTelemetrySurface(req),
+      accessScope: resolveRequestAccessScope(req),
+      triggerAction: 'review',
+    });
+  }
+  next?.();
+}, createReviewDiffRouter(reviewDiffService, reviewSessionService));
 app.use(
   routePath(BASE_PATH, '/api/reviews'),
   createReviewStateRouter(reviewStateStore as Parameters<typeof createReviewStateRouter>[0]),
@@ -1385,6 +1455,7 @@ app.post(routePath(BASE_PATH, '/api/provider-context-windows'), express.json(), 
 app.post(routePath(BASE_PATH, '/api/codex/context-windows'), express.json(), readProviderContextWindows);
 
 app.use(routePath(BASE_PATH, '/api/update'), createUpdateRouter(updateService));
+app.use(routePath(BASE_PATH, '/api/telemetry'), createTelemetryRouter(telemetryService));
 
 async function warmCodexExecutableVersionCache() {
   const startedAt = Date.now();
@@ -1926,10 +1997,13 @@ app.use(routePath(BASE_PATH, '/api/agents'), createAgentMutationRouter({
     stateBroadcastScheduler.queueChange({ agentIds: [agentId] });
   },
   renameAgent: (agentId, customTitle) => agentManager.renameAgent(agentId, customTitle) as AgentMutationRecord,
-  restartAgentRuntimeMode: (agentId, mode) => agentManager.restartAgentRuntimeMode(
-    agentId,
-    mode,
-  ) as Promise<AgentMutationRecord>,
+  restartAgentRuntimeMode: async (agentId, mode) => {
+    const result = await agentManager.restartAgentRuntimeMode(agentId, mode) as AgentMutationRecord;
+    if (result && !result.error) {
+      telemetryService.recordFeatureUsed({ feature: 'chat_terminal_switch' });
+    }
+    return result;
+  },
   setAgentTask: (agentId, task) => agentManager.setAgentTask(agentId, task) as AgentMutationRecord,
   syncLaunchPermissionMode: (agentId, mode) => agentManager.syncCodexTerminalPermissionMode(
     agentId,
@@ -2247,7 +2321,30 @@ const agentSessionResumeCoordinator = new AgentSessionResumeCoordinator({
       operation,
     )
   ),
-  startAgent: (command, workspace, callback, options) => agentManager.startAgent(command, workspace, callback, options),
+  startAgent: (command, workspace, callback, options) => agentManager.startAgent(
+    command,
+    workspace,
+    (agentId, error) => {
+      const requestedMode = (options as { agentRuntimeMode?: unknown } | undefined)?.agentRuntimeMode;
+      if (agentId) {
+        const startedState = agentManager.getAgentState(agentId);
+        const mode = requestedMode || agentManager.agentRuntimeKind(agentId);
+        telemetryService.recordAgentStarted({
+          provider: startedState?.providerSessionProvider || command,
+          mode,
+          launchKind: 'resume',
+        });
+      } else if (error) {
+        telemetryService.recordAgentStartFailed({
+          provider: command,
+          mode: requestedMode || 'acp',
+          error,
+        });
+      }
+      callback?.(agentId, error);
+    },
+    options,
+  ),
   waitForAgentRecovery: () => agentManager.recoveryGate.wait(),
   warn: (...args) => console.warn(...args),
 });
@@ -2377,7 +2474,7 @@ app.use(routePath(BASE_PATH, '/api'), createSessionArchiveRouter({
 
 const kanbanGuideService = createKanbanGuideService(configManager.farmingDir);
 const harnessLoopStore = new HarnessLoopStore(configManager.farmingDir, kanbanGuideService, sessionArchiveStore);
-app.use(routePath(BASE_PATH, '/api/harness'), createHarnessLoopRouter({
+app.use(routePath(BASE_PATH, '/api/harness'), recordOwnerRouteFeature('harness', { methods: ['POST', 'PUT', 'PATCH'] }), createHarnessLoopRouter({
   authEnabled: () => authEnabled,
   allowHostEvaluation: process.env.FARMING_HARNESS_ALLOW_HOST_EVAL === '1',
   store: harnessLoopStore,
@@ -2388,6 +2485,7 @@ app.use(routePath(BASE_PATH, '/api/settings'), createSettingsMutationRouter({
   invalidateAgentExtensionInventory: () => agentExtensionInventory.invalidate(),
   invalidateAgentSessionInventory: () => agentSessionInventory.invalidate(),
   normalizeAgentHomes: value => configManager.normalizeAgentHomes(value),
+  onTelemetryPreferenceChanged: () => telemetryService.syncConsent(),
   probeBrowser: settings => browserResourceManager.probeCapability(
     browserResourceManager.browserSelection(settings),
   ),
@@ -2482,6 +2580,8 @@ wss.on('connection', (ws, req) => {
   ws.accessMode = accessMode;
   ws.connectionId = crypto.randomUUID();
   ws.previewScopeId = authenticatedAccessScopeId(tokenAuth.extractToken(req), accessMode);
+  ws.telemetrySurface = inferRequestTelemetrySurface(req);
+  ws.telemetryAccessScope = resolveRequestAccessScope(req);
   const connectedAt = Date.now();
   const remoteAddress = String(req.socket?.remoteAddress || 'unknown');
   const origin = String(req.headers.origin || '').slice(0, 200);
@@ -2640,7 +2740,30 @@ const websocketAgentLifecycleHandlers = createWebSocketAgentLifecycleHandlers<We
   openState: WebSocket.OPEN,
   canonicalProjectWorkspace,
   startAgent: (command, workspace, callback, options) => (
-    agentManager.startAgent(command, workspace, callback, options)
+    agentManager.startAgent(
+      command,
+      workspace,
+      (agentId, error) => {
+        const requestedMode = options?.agentRuntimeMode;
+        if (agentId) {
+          const startedState = agentManager.getAgentState(agentId);
+          const mode = requestedMode || agentManager.agentRuntimeKind(agentId);
+          telemetryService.recordAgentStarted({
+            provider: startedState?.providerSessionProvider || command,
+            mode,
+            launchKind: options?.acpHistoryMode ? 'resume' : 'new',
+          });
+        } else if (error) {
+          telemetryService.recordAgentStartFailed({
+            provider: command,
+            mode: requestedMode || 'terminal',
+            error,
+          });
+        }
+        callback(agentId, error);
+      },
+      options,
+    )
   ),
   mountProjectWorkspace: workspace => configManager.mountProjectWorkspace(workspace),
   archiveAgent: (agentId, options = {}) => agentManager.archiveAgent(agentId, options),
@@ -2768,6 +2891,32 @@ const clientMessageDispatchTable = defineClientMessageDispatchTable<WebSocketCli
 });
 
 function handleMessage(ws: WebSocketClient, data: ServerClientMessage) {
+  if (ws.accessMode !== 'read-only') {
+    const surface = ws.telemetrySurface || 'code_web';
+    const accessScope = ws.telemetryAccessScope || 'local';
+    if (data.type === 'composer-input') {
+      if (typeof data.agentId === 'string' && data.agentId) {
+        noteTelemetryTurnStarted(data.agentId);
+      }
+      telemetryService.recordHumanInteraction({
+        surface,
+        accessScope,
+        triggerAction: 'agent_prompt',
+      });
+    } else if (data.type === 'input') {
+      telemetryService.recordHumanInteraction({
+        surface,
+        accessScope,
+        triggerAction: 'terminal_input',
+      });
+    } else if (data.type === 'start-agent') {
+      telemetryService.recordHumanInteraction({
+        surface,
+        accessScope,
+        triggerAction: 'agent_start',
+      });
+    }
+  }
   dispatchClientMessage(clientMessageDispatchTable, ws, data);
 }
 
@@ -3395,6 +3544,26 @@ function scheduleAcpSessionRevision(session: unknown) {
 agentManager.on('acp-session-revision', scheduleAcpSessionRevision);
 
 agentManager.on('agent-read', websocketAgentChangeBroadcasts.broadcastAgentRead);
+agentManager.on('turn-started', (payload: { agentId?: string }) => {
+  if (!payload || typeof payload.agentId !== 'string') return;
+  noteTelemetryTurnStarted(payload.agentId);
+});
+agentManager.on('turn-settled', (payload: { agentId?: string; stopReason?: unknown }) => {
+  if (!payload || typeof payload.agentId !== 'string') return;
+  const startedAt = telemetryTurnStartedAt.get(payload.agentId);
+  telemetryTurnStartedAt.delete(payload.agentId);
+  const agentState = agentManager.getAgentState(payload.agentId);
+  const rawReason = String(payload.stopReason || agentState?.chatTurn?.status || '').toLowerCase();
+  const outcome = rawReason === 'cancelled' || rawReason === 'canceled'
+    ? 'cancelled'
+    : (rawReason === 'failed' || rawReason === 'error' ? 'failed' : 'completed');
+  telemetryService.recordAgentTurnCompleted({
+    provider: agentState?.providerSessionProvider || agentState?.command || 'other',
+    mode: agentManager.agentRuntimeKind(payload.agentId),
+    outcome,
+    durationMs: typeof startedAt === 'number' ? Math.max(0, Date.now() - startedAt) : null,
+  });
+});
 
 function broadcastSessionStream(stream: SessionStream) {
   const message = JSON.stringify({
@@ -3496,6 +3665,19 @@ function startServer() {
         console.log('  Token auth: disabled');
       }
       console.log('');
+      const currentSettings = configManager.getSettings();
+      const configuredProviderCount = Object.values(currentSettings.agentHomes || {})
+        .filter(homes => Array.isArray(homes) && homes.length > 0).length;
+      telemetryService.recordDaemonStarted({
+        hasProjects: Array.isArray(currentSettings.projectWorkspaces) && currentSettings.projectWorkspaces.length > 0,
+        configuredProviderCount,
+        isDesktopManaged: process.env.FARMING_DESKTOP_MANAGED === '1',
+      });
+      const telemetryNotice = telemetryService.consumeFirstLaunchNotice();
+      if (telemetryNotice.shouldPrint) {
+        telemetryNotice.lines.forEach(line => console.log(line));
+        console.log('');
+      }
       setTimeout(warmCodexExecutableVersionCache, 100);
     });
   });
@@ -3521,5 +3703,6 @@ export {
   rewriteIndexHtmlForBasePath,
   appendIndexHtmlAssetToken,
   startServer,
+  telemetryService,
   runTerminalRuntimeStartupCleanup,
 };

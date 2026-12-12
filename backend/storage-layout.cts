@@ -9,6 +9,10 @@ function settingsFile(configDir: string): string {
   return path.join(configDir, 'settings.json');
 }
 
+function telemetryStateFile(configDir: string): string {
+  return path.join(configDir, 'telemetry-state.json');
+}
+
 function themeSettingsFile(configDir: string): string {
   return path.join(configDir, 'theme-settings.json');
 }
@@ -260,6 +264,7 @@ export {
   sessionTokenFile,
   sessionsDir,
   settingsFile,
+  telemetryStateFile,
   themeSettingsFile,
   turnCheckpointsFile,
   updateLogFile,

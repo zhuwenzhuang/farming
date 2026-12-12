@@ -114,6 +114,7 @@ export interface PublicSettings extends JsonRecord, BrowserComputerSettings {
   searchTimeoutMs: number;
   readOnlyShareHours: number;
   stickyTurnPromptEnabled: boolean;
+  telemetryEnabled: boolean | null;
   theme: string;
   version: string;
   workspace: string;
@@ -616,6 +617,7 @@ class ConfigManager {
       codeContentFontSize: DEFAULT_CODE_CONTENT_FONT_SIZE,
       composerFollowUpBehavior: 'queue',
       stickyTurnPromptEnabled: true,
+      telemetryEnabled: null,
       crtContentFontSize: DEFAULT_CRT_CONTENT_FONT_SIZE,
       crtSkinEffectsEnabled: true,
       crtDynamicHeatEnabled: false,
@@ -669,6 +671,9 @@ class ConfigManager {
     );
     Object.assign(settings, normalizeBrowserComputerSettings(settings));
     settings.languageServerEnabled = settings.languageServerEnabled !== false;
+    settings.telemetryEnabled = typeof settings.telemetryEnabled === 'boolean'
+      ? settings.telemetryEnabled
+      : null;
     settings.codeContentFontSize = this.normalizeContentFontSize(
       settings.codeContentFontSize,
       DEFAULT_CODE_CONTENT_FONT_SIZE,

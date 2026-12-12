@@ -389,6 +389,9 @@ jobs:
         env:
           FARMING_RELEASE_VERSION: ${{ steps.version.outputs.value }}
           FARMING_CLI_TARGETS: node22-linux-x64,node22-linux-arm64
+          FARMING_BUILD_TELEMETRY_WRITE_KEY: ${{ secrets.FARMING_POSTHOG_WRITE_KEY }}
+          FARMING_BUILD_TELEMETRY_HOST: https://eu.i.posthog.com
+          FARMING_BUILD_TELEMETRY_INSTALL_METHOD: standalone_cli
         run: npm run release:cli
 
       - name: Smoke-test Linux CLI server
@@ -415,6 +418,9 @@ jobs:
         env:
           FARMING_RELEASE_VERSION: ${{ steps.version.outputs.value }}
           FARMING_RELEASE_STAGE_ROOT: ${{ runner.temp }}/farming-release-stage-app
+          FARMING_BUILD_TELEMETRY_WRITE_KEY: ${{ secrets.FARMING_POSTHOG_WRITE_KEY }}
+          FARMING_BUILD_TELEMETRY_HOST: https://eu.i.posthog.com
+          FARMING_BUILD_TELEMETRY_INSTALL_METHOD: dir_bundle
         run: npm run release:app
 
       - name: Smoke-test patched browser runtime on Linux
@@ -444,6 +450,9 @@ jobs:
         env:
           FARMING_RELEASE_VERSION: ${{ steps.version.outputs.value }}
           FARMING_RELEASE_STAGE_ROOT: ${{ runner.temp }}/farming-release-stage-legacy
+          FARMING_BUILD_TELEMETRY_WRITE_KEY: ${{ secrets.FARMING_POSTHOG_WRITE_KEY }}
+          FARMING_BUILD_TELEMETRY_HOST: https://eu.i.posthog.com
+          FARMING_BUILD_TELEMETRY_INSTALL_METHOD: dir_bundle
         run: npm run release:app:legacy-linux
 
       - name: Verify legacy Linux app bundle
@@ -601,6 +610,9 @@ jobs:
         env:
           FARMING_RELEASE_VERSION: ${{ steps.version.outputs.value }}
           FARMING_CLI_TARGETS: ${{ matrix.cliTarget }}
+          FARMING_BUILD_TELEMETRY_WRITE_KEY: ${{ secrets.FARMING_POSTHOG_WRITE_KEY }}
+          FARMING_BUILD_TELEMETRY_HOST: https://eu.i.posthog.com
+          FARMING_BUILD_TELEMETRY_INSTALL_METHOD: standalone_cli
         run: npm run release:cli
 
       - name: Smoke-test native macOS CLI
@@ -616,6 +628,9 @@ jobs:
           FARMING_RELEASE_PLATFORM: darwin
           FARMING_RELEASE_ARCH: ${{ matrix.arch }}
           FARMING_RELEASE_STAGE_ROOT: ${{ runner.temp }}/farming-release-stage-app
+          FARMING_BUILD_TELEMETRY_WRITE_KEY: ${{ secrets.FARMING_POSTHOG_WRITE_KEY }}
+          FARMING_BUILD_TELEMETRY_HOST: https://eu.i.posthog.com
+          FARMING_BUILD_TELEMETRY_INSTALL_METHOD: dir_bundle
         run: npm run release:app
 
       - name: Smoke-test patched browser runtime on macOS
@@ -746,6 +761,9 @@ jobs:
         env:
           FARMING_RELEASE_VERSION: ${{ steps.version.outputs.value }}
           FARMING_CLI_TARGETS: ${{ matrix.cliTarget }}
+          FARMING_BUILD_TELEMETRY_WRITE_KEY: ${{ secrets.FARMING_POSTHOG_WRITE_KEY }}
+          FARMING_BUILD_TELEMETRY_HOST: https://eu.i.posthog.com
+          FARMING_BUILD_TELEMETRY_INSTALL_METHOD: standalone_cli
         run: npm run release:cli
       - name: Smoke-test native macOS CLI
         env:
@@ -821,6 +839,9 @@ jobs:
       - name: Build and smoke one npm tarball
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
+          FARMING_BUILD_TELEMETRY_WRITE_KEY: ${{ secrets.FARMING_POSTHOG_WRITE_KEY }}
+          FARMING_BUILD_TELEMETRY_HOST: https://eu.i.posthog.com
+          FARMING_BUILD_TELEMETRY_INSTALL_METHOD: npm
         shell: bash
         run: |
           set -euo pipefail

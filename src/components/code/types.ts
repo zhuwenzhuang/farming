@@ -77,6 +77,7 @@ export interface GlobalSettings extends WorkspaceHistorySettings {
   languageServerEnabled?: boolean
   searchTimeoutMs?: number
   readOnlyShareHours?: number
+  telemetryEnabled?: boolean | null
   agentHomes?: AgentHomesSettings
   agentLaunchProfiles?: Record<string, {
     approvalMode?: CodexApprovalMode

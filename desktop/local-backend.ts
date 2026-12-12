@@ -290,6 +290,7 @@ export class DesktopLocalBackend {
     ], {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
+      FARMING_DESKTOP_MANAGED: '1',
       FARMING_NODE_BIN: this.options.electronExecutable,
       ...(packagedRuntime ? { FARMING_RUNTIME_DOWNLOAD_POLICY: 'forbid' } : {}),
       FARMING_RUNTIME_SEED_DIR: runtimeSeedDir,

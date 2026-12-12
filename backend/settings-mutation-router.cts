@@ -30,7 +30,9 @@ interface ExpressFactory {
 interface SettingsRecord {
   [key: string]: unknown;
   agentHomes?: unknown;
+  language?: unknown;
   languageServerEnabled?: unknown;
+  telemetryEnabled?: unknown;
 }
 
 interface SettingsMutationPorts extends BrowserComputerRuntimePorts {
@@ -38,6 +40,7 @@ interface SettingsMutationPorts extends BrowserComputerRuntimePorts {
   invalidateAgentExtensionInventory(): void;
   invalidateAgentSessionInventory(): void;
   normalizeAgentHomes(value: unknown): SettingsRecord['agentHomes'];
+  onTelemetryPreferenceChanged?(): void;
   publishSettingsMetadata(): void;
   stopAllLanguageServers(): Promise<unknown>;
   updateSettings(patch: SettingsRecord): void;
@@ -75,6 +78,9 @@ class SettingsMutationCoordinator {
     if (owns(settingsPatch, 'readOnlyShareHours') && !validReadOnlyShareHours(settingsPatch.readOnlyShareHours)) {
       throw new SettingsMutationResponseError('Read-only share duration must be an integer from 1 to 168 hours.', 'INVALID_SHARE_DURATION', 400);
     }
+    if (owns(settingsPatch, 'telemetryEnabled') && typeof settingsPatch.telemetryEnabled !== 'boolean') {
+      throw new SettingsMutationResponseError('Telemetry preference must be a boolean.', 'INVALID_TELEMETRY_SETTING', 400);
+    }
     PROTECTED_SETTINGS_KEYS.forEach(key => delete settingsPatch[key]);
     const currentSettings = this.ports.getSettings();
     const changesAgentHomes = owns(settingsPatch, 'agentHomes');
@@ -109,6 +115,9 @@ class SettingsMutationCoordinator {
     if (changesAgentHomes) {
       this.ports.invalidateAgentSessionInventory();
       this.ports.invalidateAgentExtensionInventory();
+    }
+    if (owns(settingsPatch, 'telemetryEnabled') || owns(settingsPatch, 'language')) {
+      this.ports.onTelemetryPreferenceChanged?.();
     }
     return { success: true, settings: this.ports.getSettings() };
   }

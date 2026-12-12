@@ -40,6 +40,8 @@ import {
 import { usePetDefaultAppearance } from './pet/usePetDefaultAppearance'
 import type { GlobalSettings } from './types'
 import { APPEARANCE_THEMES, type ResolvedAppearance } from '../../../shared/appearance-themes'
+import type { TelemetryStatusSnapshot } from '../../../shared/telemetry'
+import { fetchTelemetryStatus } from '@/lib/telemetry-client'
 
 function appearanceSwatchStyle(appearance: 'system' | ResolvedAppearance): CSSProperties {
   const background = appearance === 'system'
@@ -221,6 +223,17 @@ function panelCopy(language: UiPreferences['language']) {
     searchTimeoutValue: (seconds: number) => zh
       ? (seconds >= 60 ? `${seconds / 60} 分钟` : `${seconds} 秒`)
       : (seconds >= 60 ? `${seconds / 60} min` : `${seconds} sec`),
+    privacy: zh ? '隐私' : 'Privacy',
+    telemetryTitle: zh ? '匿名使用统计' : 'Anonymous usage telemetry',
+    telemetryStatement: zh
+      ? '我们重视你的隐私，仅收集匿名使用计数，绝不收集代码、提示词、路径或个人信息。'
+      : 'We respect your privacy. Collects anonymous counts only—never code, prompts, paths, or personal info.',
+    telemetryStatusEnvOverride: zh
+      ? '已由环境变量禁用（DO_NOT_TRACK / FARMING_TELEMETRY_DISABLED）'
+      : 'Disabled by environment (DO_NOT_TRACK / FARMING_TELEMETRY_DISABLED)',
+    telemetryStatusNoBuildKey: zh
+      ? '源码或私有构建默认关闭'
+      : 'Inactive in source or private builds',
     updates: zh ? '更新' : 'Updates',
     refreshUpdates: zh ? '刷新' : 'Refresh',
     updateAction: zh ? '准备更新' : 'Prepare update',
@@ -334,6 +347,9 @@ export function AgentHomesSettingsPanel({
   const [selectedUpdateAsset, setSelectedUpdateAsset] = useState('')
   const [updateChecking, setUpdateChecking] = useState(false)
   const [updateError, setUpdateError] = useState('')
+  const [telemetryStatus, setTelemetryStatus] = useState<TelemetryStatusSnapshot | null>(null)
+  const [telemetrySaving, setTelemetrySaving] = useState(false)
+  const [telemetryError, setTelemetryError] = useState('')
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -419,6 +435,12 @@ export function AgentHomesSettingsPanel({
       if (restReminderSaveRequestRef.current === reminderRevision
         && panelScopeRef.current.generation === generation && panelScopeRef.current.open) {
         setRestReminderIntervalSecondsState(value)
+      }
+    })
+    setTelemetryError('')
+    void fetchTelemetryStatus().then(status => {
+      if (panelScopeRef.current.generation === generation && panelScopeRef.current.open) {
+        setTelemetryStatus(status)
       }
     })
     loadSettings()
@@ -712,6 +734,37 @@ export function AgentHomesSettingsPanel({
     setContentFontSizeDraft(null)
     onUpdateUiPreferences({ codeContentFontSize: contentFontSize })
   }, [contentFontSizeDraft, onUpdateUiPreferences])
+
+  const toggleTelemetryEnabled = useCallback(async () => {
+    if (!telemetryStatus || telemetrySaving || telemetryStatus.overriddenByEnv || !telemetryStatus.hasBuildKey) return
+    const nextEnabled = !telemetryStatus.preference
+    const generation = panelScopeRef.current.generation
+    const current = () => panelScopeRef.current.open && panelScopeRef.current.generation === generation
+    setTelemetrySaving(true)
+    setTelemetryError('')
+    try {
+      const response = await fetch(appPath('/api/settings'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ telemetryEnabled: nextEnabled }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!response.ok) throw new Error(copy.saveFailed)
+      const fresh = await fetchTelemetryStatus()
+      if (current() && fresh) setTelemetryStatus(fresh)
+    } catch {
+      const fresh = await fetchTelemetryStatus()
+      if (!current()) return
+      if (fresh) {
+        setTelemetryStatus(fresh)
+        if (fresh.preference !== nextEnabled) setTelemetryError(copy.saveFailed)
+      } else {
+        setTelemetryError(copy.saveFailed)
+      }
+    } finally {
+      if (current()) setTelemetrySaving(false)
+    }
+  }, [copy.saveFailed, telemetrySaving, telemetryStatus])
 
   const setRestReminderIntervalSeconds = useCallback(async (seconds: number | null) => {
     const requestId = restReminderSaveRequestRef.current + 1
@@ -1250,6 +1303,42 @@ export function AgentHomesSettingsPanel({
                 </div>
               </div>
             </div>
+          </section>
+
+          <section className="code-settings-section code-settings-group" data-testid="code-settings-privacy-section">
+            <div className="code-settings-section-heading">
+              <div><h3>{copy.privacy}</h3></div>
+            </div>
+            <div className="code-settings-card">
+              <div className="code-settings-choice-row" data-testid="code-settings-telemetry-row">
+                <div className="code-settings-row-copy multiline">
+                  <label htmlFor={`${toggleId}-telemetry`}><strong>{copy.telemetryTitle}</strong></label>
+                  <small>{copy.telemetryStatement}</small>
+                  {(!telemetryStatus || !telemetryStatus.hasBuildKey || telemetryStatus.overriddenByEnv) && (
+                    <small role="status" data-testid="code-settings-telemetry-status">
+                      {!telemetryStatus
+                        ? copy.loading
+                        : !telemetryStatus.hasBuildKey
+                          ? copy.telemetryStatusNoBuildKey
+                          : copy.telemetryStatusEnvOverride}
+                    </small>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  id={`${toggleId}-telemetry`}
+                  data-testid="code-settings-telemetry-toggle"
+                  className={`code-settings-permission-toggle ${telemetryStatus?.enabled ? 'active' : ''}`}
+                  role="switch"
+                  aria-label={copy.telemetryTitle}
+                  aria-checked={telemetryStatus?.enabled === true}
+                  disabled={!telemetryStatus || telemetrySaving || telemetryStatus.overriddenByEnv || !telemetryStatus.hasBuildKey}
+                  aria-busy={telemetrySaving}
+                  onClick={() => void toggleTelemetryEnabled()}
+                ><CheckGlyph /></button>
+              </div>
+            </div>
+            {telemetryError && <div className="code-settings-error" role="alert">{telemetryError}</div>}
           </section>
 
           <section className="code-settings-section">

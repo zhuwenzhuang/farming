@@ -27,6 +27,21 @@ function collectFiles(directory: string, extension: string): string[] {
   });
 }
 
+function buildTelemetryDefine(): Record<string, string> {
+  const rawKey = String(process.env.FARMING_BUILD_TELEMETRY_WRITE_KEY || '').trim();
+  const writeKey = rawKey.startsWith('phc_') ? rawKey : null;
+  const rawHost = String(process.env.FARMING_BUILD_TELEMETRY_HOST || 'https://eu.i.posthog.com').trim();
+  const host = /^https?:\/\/[^/\s]+/i.test(rawHost) ? rawHost.replace(/\/+$/, '') : 'https://eu.i.posthog.com';
+  const rawMethod = String(process.env.FARMING_BUILD_TELEMETRY_INSTALL_METHOD || 'unknown').trim();
+  const allowedMethods = new Set(['npm', 'dir_bundle', 'standalone_cli', 'desktop', 'unknown']);
+  const installMethod = allowedMethods.has(rawMethod) ? rawMethod : 'unknown';
+  return {
+    __FARMING_TELEMETRY_WRITE_KEY__: JSON.stringify(writeKey),
+    __FARMING_TELEMETRY_HOST__: JSON.stringify(host),
+    __FARMING_TELEMETRY_INSTALL_METHOD__: JSON.stringify(installMethod),
+  };
+}
+
 async function main(): Promise<void> {
   const entryPoints = runtimeRoots.flatMap(root => collectFiles(root, '.cts')).sort();
   if (entryPoints.length === 0) {
@@ -42,6 +57,7 @@ async function main(): Promise<void> {
     platform: 'node',
     format: 'cjs',
     target: 'node22',
+    define: buildTelemetryDefine(),
     legalComments: 'none',
     logLevel: 'warning',
     // Separate `.cjs.map` files keep the emitted runtime readable and stay out of

@@ -118,6 +118,10 @@ Farming 会控制开发机上的真实终端和文件。请只运行在可信主
 
 部署与报告说明见 [SECURITY.zh_cn.md](./SECURITY.zh_cn.md)。
 
+## 隐私与遥测
+
+我们非常重视用户隐私。官方发行版默认开启可选的纯匿名使用体验统计（仅收集版本、系统、运行方式与功能采用计数，托管于欧盟区，服务端丢弃客户端 IP 且不建立个人档案）。Farming 绝不收集代码、提示词、终端输出、文件路径、仓库名或个人身份信息，源码构建默认不发送任何数据。可随时在 **设置 → 隐私** 关闭，或设置 `FARMING_TELEMETRY_DISABLED=1` / `DO_NOT_TRACK=1`。完整字段清单见 [隐私与遥测](https://zhuwenzhuang.github.io/farming/cn/help/privacy)。
+
 ## 文档
 
 - [在线中文文档](https://zhuwenzhuang.github.io/farming/cn/)

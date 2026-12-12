@@ -127,6 +127,10 @@ Farming controls real terminals and files on the development machine. Run it on 
 
 See [SECURITY.md](./SECURITY.md) for deployment and reporting guidance.
 
+## Privacy And Telemetry
+
+We care about user privacy. Official releases include optional, EU-hosted anonymous usage telemetry (version, OS, launch mode, and feature adoption counts only, with no user profiles and IP discarding enabled). Farming never collects code, prompts, terminal output, file paths, repository names, or personal identities, and source builds send nothing. Disable anytime in **Settings → Privacy** or by setting `FARMING_TELEMETRY_DISABLED=1` / `DO_NOT_TRACK=1`. See [Privacy and telemetry](https://zhuwenzhuang.github.io/farming/en/help/privacy) for the exact event schema.
+
 ## Documentation
 
 - [English user documentation](https://zhuwenzhuang.github.io/farming/en/)

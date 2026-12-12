@@ -112,6 +112,21 @@ const packagedAcpPlugin: esbuild.Plugin = {
   },
 };
 
+function buildTelemetryDefine(): Record<string, string> {
+  const rawKey = String(process.env.FARMING_BUILD_TELEMETRY_WRITE_KEY || '').trim();
+  const writeKey = rawKey.startsWith('phc_') ? rawKey : null;
+  const rawHost = String(process.env.FARMING_BUILD_TELEMETRY_HOST || 'https://eu.i.posthog.com').trim();
+  const host = /^https?:\/\/[^/\s]+/i.test(rawHost) ? rawHost.replace(/\/+$/, '') : 'https://eu.i.posthog.com';
+  const rawMethod = String(process.env.FARMING_BUILD_TELEMETRY_INSTALL_METHOD || 'standalone_cli').trim();
+  const allowedMethods = new Set(['npm', 'dir_bundle', 'standalone_cli', 'desktop', 'unknown']);
+  const installMethod = allowedMethods.has(rawMethod) ? rawMethod : 'standalone_cli';
+  return {
+    __FARMING_TELEMETRY_WRITE_KEY__: JSON.stringify(writeKey),
+    __FARMING_TELEMETRY_HOST__: JSON.stringify(host),
+    __FARMING_TELEMETRY_INSTALL_METHOD__: JSON.stringify(installMethod),
+  };
+}
+
 const commonOptions: esbuild.BuildOptions = {
   bundle: true,
   platform: 'node',
@@ -125,6 +140,7 @@ const commonOptions: esbuild.BuildOptions = {
   },
   define: {
     'import.meta.url': '__farmingImportMetaUrl',
+    ...buildTelemetryDefine(),
   },
 };
 
