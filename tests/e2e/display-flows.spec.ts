@@ -502,7 +502,7 @@ test.describe('display-backed agent flows', () => {
     const documentationLink = brandDialog.getByRole('link', { name: 'Documentation' })
     await expect(documentationLink).toHaveAttribute('href', 'https://zhuwenzhuang.github.io/farming/en/')
     await expect(documentationLink).toHaveCSS('color', 'rgb(63, 76, 104)')
-    await expect(brandDialog.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/zhuwenzhuang/farming')
+    await expect(brandDialog.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute('href', 'https://github.com/zhuwenzhuang/farming')
     await expect(brandDialog).not.toContainText('https://github.com/zhuwenzhuang/farming')
     await page.evaluate(() => document.body.setAttribute('data-appearance', 'dark'))
     await expect(page.locator('body')).toHaveAttribute('data-appearance', 'dark')

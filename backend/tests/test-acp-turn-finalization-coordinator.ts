@@ -38,6 +38,7 @@ async function run() {
   const observed = [];
   const metadata = [];
   const reads = [];
+  const notified = [];
   const runtimeEpochs = new Map([
     [first.id, first.runtimeEpoch],
     [second.id, second.runtimeEpoch],
@@ -46,6 +47,7 @@ async function run() {
     agents,
     attention: {
       emitAgentReadState: agent => reads.push(agent.id),
+      notifyTurnCompleted: agent => notified.push(agent.id),
       recordAgentAttentionEvent: agent => {
         agent.attentionSeq += 1;
         agent.attentionReason = 'turn-complete';
@@ -104,6 +106,7 @@ async function run() {
   assert.strictEqual(first.acpFinalizedTurnHandle, 'binding-1:2');
   assert.strictEqual(coordinator.finalizedTurnHandle(first.id), 'binding-1:2');
   assert.deepStrictEqual(metadata, reads);
+  assert.deepStrictEqual(notified, reads);
   assert.deepStrictEqual([...observed].sort(), ['first', 'first', 'second']);
 
   coordinator.observeSettledTurn({

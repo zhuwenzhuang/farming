@@ -1774,7 +1774,7 @@ test.describe('iPhone mobile layout', () => {
     await productMark.click()
     const brandDialog = page.getByTestId('code-brand-dialog')
     await expect(brandDialog).toBeVisible()
-    await expect(brandDialog.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/zhuwenzhuang/farming')
+    await expect(brandDialog.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute('href', 'https://github.com/zhuwenzhuang/farming')
     const brandMetrics = await brandDialog.locator('.code-brand-dialog').evaluate(element => {
       const rect = element.getBoundingClientRect()
       const logo = element.querySelector('.code-brand-logo')?.getBoundingClientRect()

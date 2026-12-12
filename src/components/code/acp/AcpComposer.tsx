@@ -516,7 +516,7 @@ export function AcpComposer({
     ].filter(Boolean).join('. ')
     : ''
   const effectiveRuntimeState = sessionAuthoritative ? session?.state || runtimeState : runtimeState
-  const rawSessionError = sessionAuthoritative && session ? session.error : runtimeError
+  const rawSessionError = (sessionAuthoritative && session ? session.error : runtimeError) || ''
   const effectiveRuntimeError = effectiveRuntimeState === 'error' ? rawSessionError : ''
   const authenticationRequired = sessionAuthoritative && session?.errorKind === 'authentication'
   const deferredSessionError = rawSessionError.startsWith('Deferred session change was not applied:')

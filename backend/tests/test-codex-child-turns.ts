@@ -5,12 +5,14 @@ import { integrateCodexSubagentTurns } from '../../scripts/vendor/codex-subagent
 
 async function run() {
   const source = integrateCodexSubagentTurns(fs.readFileSync(require.resolve('@agentclientprotocol/codex-acp'), 'utf8'));
+  const pathStart = source.indexOf('// src/subagents/CodexAgentPath.ts');
+  const pathEnd = source.indexOf('\n// src/', pathStart + 1);
   const start = source.indexOf('// src/subagents/PendingNotificationBuffer.ts');
   const end = source.indexOf('\n// src/', source.indexOf('function fallbackName(', start));
-  assert(start >= 0 && end > start);
+  assert(pathStart >= 0 && pathEnd > pathStart && start >= 0 && end > start);
   const updates: Array<{ sessionId: string; update: Record<string, unknown> }> = [];
   let onStateUpdate: ((update: Record<string, unknown>, sessionId: string) => Promise<void> | void) | null = null;
-  const Router = vm.runInNewContext(source.slice(start, end) + '\nCodexSubagentEventRouter', {
+  const Router = vm.runInNewContext(source.slice(pathStart, pathEnd) + '\n' + source.slice(start, end) + '\nCodexSubagentEventRouter', {
     Buffer,
     logger: { log() {}, error() {} },
     createSubagentModelConfigOption(_availableModels: unknown[], _parentBaseModelId: string | null, model: string) {

@@ -70,7 +70,7 @@ test('ACP composer menus close with Escape and restore input focus', async ({ pa
   await page.keyboard.press('Escape')
 
   await expect(page.getByTestId('code-acp-model-menu')).toHaveCount(0)
-  await expect(page.getByTestId('code-acp-composer-input')).toBeFocused()
+  await expect(page.getByTestId('code-acp-model-picker')).toBeFocused()
 })
 
 test('expanded Usage panel collapses with Escape', async ({ page }) => {
