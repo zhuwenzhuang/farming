@@ -11,12 +11,10 @@
 
   /* =========================================================
      1. ANSI SGR -> Real Farming CrtTerminalSnapshotCell[][]
-        Supports standard ANSI 16 + 24-bit truecolor fg/bg!
      ========================================================= */
   const ESC = '\x1b';
   const SGR = {
     reset: `${ESC}[0m`,
-    bold: `${ESC}[1m`,
     dim: `${ESC}[38;2;96;178;132m`,
     bright: `${ESC}[1;38;2;85;245;155m`,
     green: `${ESC}[38;2;138;236;178m`,
@@ -47,9 +45,7 @@
           for (let c = 0; c < codes.length; c += 1) {
             const code = codes[c];
             if (code === 0 || Number.isNaN(code)) {
-              fg = -1;
-              bg = -1;
-              attributes = 0;
+              fg = -1; bg = -1; attributes = 0;
             } else if (code === 1) {
               attributes |= 0x01;
             } else if (code === 2) {
@@ -105,19 +101,32 @@
   }
 
   /* =========================================================
-     2. Bilingual Content & Realistic 6-Module Transcripts
+     2. Bilingual Copy & Realistic 6-Module Transcripts
      ========================================================= */
   const COPY = {
     en: {
       mainOrder: 'Find bugs and optimization points across project northstar in parallel — split by module, patch, and verify tests.',
       mainPlan1: 'Mapped 6 isolated modules in northstar (auth, scheduler, storage, parser, metrics, gateway).',
-      mainPlan2: 'Spawning child agents via farming spawn — returning to Control Room to monitor live scrolling…',
+      mainPlan2: 'Spawning 6 isolated workers via farming spawn — switching to Control Room to watch all terminals…',
       c1Title: 'auth · lock & JWKS cache',
-      c2Title: 'scheduler · timer & heap opt',
+      c2Title: 'scheduler · timer & heap',
       c3Title: 'storage · WAL fd & fsync',
       c4Title: 'parser · EOF & zero-copy',
       c5Title: 'metrics · NaN & lock-free',
-      c6Title: 'gateway · Retry-After & pool',
+      c6Title: 'gateway · retry & pool',
+      dockReady: [`${SGR.dim}ready · press [0]${SGR.reset}`],
+      dockSpawn: (n, mod) => [
+        `${SGR.cyan}spawn [${n}/6] ${mod}${SGR.reset}`,
+        `${SGR.dim}dispatching fleet…${SGR.reset}`,
+      ],
+      dockMonitoring: [
+        `${SGR.bright}6/6 workers streaming${SGR.reset}`,
+        `${SGR.dim}watching bugs + perf…${SGR.reset}`,
+      ],
+      dockDone: [
+        `${SGR.bright}✓ 6/6 complete${SGR.reset}`,
+        `${SGR.dim}6 bugs + 6 opts ok${SGR.reset}`,
+      ],
       chats: {
         'agent-1': {
           model: 'gpt-5.4',
@@ -134,7 +143,6 @@
             '| **TEST** | `tests/auth.spec.ts` | **14 / 14 passed** · 0.78s · 0 race conditions |',
             '',
             '- Verified 50 concurrent refresh requests collapse into 1 upstream call.',
-            '- Key rotation mismatch still falls back cleanly to remote JWKS fetch.',
           ].join('\n'),
         },
         'agent-2': {
@@ -219,13 +227,26 @@
     zh: {
       mainOrder: '并行找一下项目 northstar 的 bug 与优化点，按模块拆给子 Agent 排查、修复并跑完测试。',
       mainPlan1: '已梳理 northstar 的 6 个独立模块（auth、scheduler、storage、parser、metrics、gateway）。',
-      mainPlan2: '正在通过 farming spawn 依次拉起子 Agent，切回控制室可直接看 6 路终端并行刷屏…',
+      mainPlan2: '正在通过 farming spawn 依次拉起 6 个子 Agent，切回控制室可直接看各终端并行刷屏…',
       c1Title: 'auth · 会话锁与缓存优化',
       c2Title: 'scheduler · 定时溢出与堆优化',
       c3Title: 'storage · WAL 泄漏与批刷盘',
       c4Title: 'parser · 越界与零拷贝优化',
       c5Title: 'metrics · NaN 与无锁环形缓冲',
       c6Title: 'gateway · 重试风暴与连接池',
+      dockReady: [`${SGR.dim}就绪 · 按 [0] 发指令${SGR.reset}`],
+      dockSpawn: (n, mod) => [
+        `${SGR.cyan}拉起 [${n}/6] ${mod}${SGR.reset}`,
+        `${SGR.dim}并行派发模块任务…${SGR.reset}`,
+      ],
+      dockMonitoring: [
+        `${SGR.bright}6/6 子 Agent 并行中${SGR.reset}`,
+        `${SGR.dim}实时跟踪 bug 与优化…${SGR.reset}`,
+      ],
+      dockDone: [
+        `${SGR.bright}✓ 6/6 全部完成${SGR.reset}`,
+        `${SGR.dim}6 bug + 6 项优化通过${SGR.reset}`,
+      ],
       chats: {
         'agent-1': {
           model: 'gpt-5.4',
@@ -325,7 +346,17 @@
     },
   }[lang];
 
-  // Authentic ANSI terminal transcripts (identical source drives BOTH dashboard previewSnapshot AND real xterm.js!)
+  // Derive truthful monotonic spinner status directly from the actual line being printed
+  function spinnerForLine(spec, line, lineIndex, totalLines, currentSpin) {
+    if (lineIndex >= totalLines - 2) return null; // hide spinner BEFORE Worked/Done summary & prompt
+    const plain = stripAnsi(line);
+    if (/bench|Benchmark/i.test(plain)) return `Running ${spec.mod} benchmark…`;
+    if (/npm test|vitest|cargo test|go test|✓ |PASS|test wal::|RUN Test/i.test(plain)) return `Running ${spec.mod} tests…`;
+    if (/Patch |Update\(|edit |@@ |^- |^\+ /i.test(plain)) return `Patching ${spec.mod}…`;
+    if (/BUG|OPT|Profile/i.test(plain)) return `Analyzing ${spec.mod} findings…`;
+    return currentSpin || `Scanning ${spec.mod}…`;
+  }
+
   const WORKER_SPECS = [
     {
       id: 'agent-1',
@@ -334,6 +365,7 @@
       provider: 'codex',
       title: COPY.c1Title,
       workspace: '~/Projects/northstar/auth',
+      bootCount: 3,
       lines: [
         `${SGR.dim}>_ OpenAI Codex · gpt-5.4 · auth${SGR.reset}`,
         `• Explored 11 files in src/auth/`,
@@ -373,6 +405,7 @@
       provider: 'claude',
       title: COPY.c2Title,
       workspace: '~/Projects/northstar/scheduler',
+      bootCount: 4,
       lines: [
         `${SGR.claude} ▐▛███▜▌${SGR.reset}  ${SGR.bright}Claude Code${SGR.reset} ${SGR.dim}· Opus${SGR.reset}`,
         `${SGR.claude}▝▜█████▛▘${SGR.reset} ${SGR.dim}~/Projects/northstar/scheduler${SGR.reset}`,
@@ -413,6 +446,7 @@
       provider: 'codex',
       title: COPY.c3Title,
       workspace: '~/Projects/northstar/storage',
+      bootCount: 3,
       lines: [
         `${SGR.dim}>_ OpenAI Codex · gpt-5.4 · storage${SGR.reset}`,
         `• Explored 9 files in src/storage/`,
@@ -451,6 +485,7 @@
       provider: 'opencode',
       title: COPY.c4Title,
       workspace: '~/Projects/northstar/parser',
+      bootCount: 3,
       lines: [
         `${SGR.cyan}▣ OpenCode${SGR.reset} ${SGR.dim}· northstar/parser${SGR.reset}`,
         `▸ list src/parser/ (7 files)`,
@@ -484,6 +519,7 @@
       provider: 'claude',
       title: COPY.c5Title,
       workspace: '~/Projects/northstar/metrics',
+      bootCount: 4,
       lines: [
         `${SGR.claude} ▐▛███▜▌${SGR.reset}  ${SGR.bright}Claude Code${SGR.reset} ${SGR.dim}· Sonnet${SGR.reset}`,
         `${SGR.claude}▝▜█████▛▘${SGR.reset} ${SGR.dim}~/Projects/northstar/metrics${SGR.reset}`,
@@ -520,6 +556,7 @@
       provider: 'codex',
       title: COPY.c6Title,
       workspace: '~/Projects/northstar/gateway',
+      bootCount: 3,
       lines: [
         `${SGR.dim}>_ OpenAI Codex · gpt-5.4 · gateway${SGR.reset}`,
         `• Search "429" src/gateway/`,
@@ -566,6 +603,8 @@
   let stateSeq = 0;
   let activeSocket = null;
   let focusedAgentId = null;
+  let clockBaseUtcMs = Date.UTC(2026, 11, 13, 9, 41, 0);
+  let elapsedSec = 0;
   let uptimeSeconds = 754;
   let currentTokPerMin = 14000;
   let currentCpu = 5;
@@ -573,10 +612,10 @@
   let interactive = false;
   let started = false;
   let doneCount = 0;
-  let timers = [];
+  let cameraTimers = [];
+  let streamTimers = [];
   let spinTick = 0;
 
-  // Map<agentId, { wire, lines, ansiBuffer, runtimeEpoch, outputSeq, stateRevision, cols, rows, running, spinLabel }>
   const agents = new Map();
 
   function makeCapabilities(supportsSwitch) {
@@ -599,7 +638,7 @@
   }
 
   function createMainAgentRecord() {
-    const now = Date.now();
+    const now = clockBaseUtcMs;
     const banner = [
       `${SGR.box}┌──────────────────────────────────────────────────────────┐${SGR.reset}`,
       `${SGR.box}│${SGR.reset} ${SGR.bright}>_ OpenAI Codex${SGR.reset}                                          ${SGR.box}│${SGR.reset}`,
@@ -616,11 +655,11 @@
         cwd: '~/Projects/northstar',
         projectWorkspace: '~/Projects/northstar',
         customTitle: 'Main Agent',
-        output: 'ready · press [0]',
-        previewText: 'ready · press [0]',
-        previewCols: 44,
-        previewRows: 4,
-        previewSnapshot: buildPreviewSnapshot([`${SGR.dim}ready · press [0]${SGR.reset}`], 44, 4),
+        output: stripAnsi(COPY.dockReady.join('\n')),
+        previewText: stripAnsi(COPY.dockReady.join('\n')),
+        previewCols: 28,
+        previewRows: 3,
+        previewSnapshot: buildPreviewSnapshot(COPY.dockReady, 28, 3),
         status: 'running',
         isMain: true,
         activityLevel: 'warm',
@@ -652,7 +691,12 @@
   }
 
   function createWorkerRecord(spec) {
-    const now = Date.now();
+    const now = clockBaseUtcMs + elapsedSec * 1000;
+    const initialLines = spec.lines.slice(0, spec.bootCount);
+    const initialSpin = `Scanning ${spec.mod}…`;
+    const initialDisplay = [...initialLines, `${SGR.amber}${BRAILLE[spinTick]} ${initialSpin}${SGR.reset}`];
+    const snap = buildPreviewSnapshot(initialDisplay, 46, 16);
+    const plain = initialDisplay.map(stripAnsi).join('\n');
     return {
       id: spec.id,
       spec,
@@ -665,11 +709,11 @@
         cwd: spec.workspace,
         projectWorkspace: spec.workspace,
         customTitle: spec.title,
-        output: '',
-        previewText: '',
-        previewCols: 46,
-        previewRows: 16,
-        previewSnapshot: buildPreviewSnapshot([`${SGR.amber}⠋ starting ${spec.command}…${SGR.reset}`], 46, 16),
+        output: plain,
+        previewText: plain,
+        previewCols: snap.cols,
+        previewRows: snap.rows,
+        previewSnapshot: snap,
         status: 'running',
         isMain: false,
         activityLevel: 'hot',
@@ -688,15 +732,15 @@
           observedAt: now,
         },
       },
-      lines: [],
-      ansiBuffer: '',
+      lines: initialLines.slice(),
+      ansiBuffer: initialLines.join('\r\n') + '\r\n',
       runtimeEpoch: `epoch-${spec.id}-1`,
       outputSeq: 1,
       stateRevision: 1,
       cols: 108,
       rows: 26,
       running: true,
-      spinLabel: `Scanning ${spec.mod}…`,
+      spinLabel: initialSpin,
     };
   }
 
@@ -718,12 +762,7 @@
       type: 'state',
       generation: GENERATION,
       sequence: stateSeq,
-      snapshot: {
-        complete: true,
-        id: `snap-${stateSeq}`,
-        offset: 0,
-        total: list.length,
-      },
+      snapshot: { complete: true, id: `snap-${stateSeq}`, offset: 0, total: list.length },
       state: {
         agents: list,
         agentInventoryRunning: list.length,
@@ -738,17 +777,12 @@
 
   function sendStateDelta(upserts, removedAgentIds = []) {
     stateSeq += 1;
-    const list = Array.from(agents.values());
     wsSend({
       type: 'state-delta',
       generation: GENERATION,
       sequence: stateSeq,
       upserts: upserts.map(cloneWire),
       removedAgentIds,
-      agentInventoryRunning: list.length,
-      agentInventoryScope: 'all',
-      agentInventoryTotal: list.length,
-      mainAgentId: 'main-0',
     });
   }
 
@@ -759,7 +793,7 @@
         cpu: currentCpu,
         memory: { percentage: currentMem },
         ip: 'demo.lan',
-        timestamp: Date.now(),
+        timestamp: clockBaseUtcMs + elapsedSec * 1000,
         timeZone: 'UTC',
       },
       uptime: uptimeSeconds,
@@ -772,15 +806,37 @@
     }
   }
 
-  function pushPreview(rec) {
-    const isMain = rec.wire.isMain;
+  // Dedicated clean Main Agent [0] sidebar dock summary (never polluted by long CLI lines!)
+  function setMainDockSummary(dockLines, activityLevel) {
+    const main = agents.get('main-0');
+    if (!main) return;
+    if (activityLevel) main.wire.activityLevel = activityLevel;
+    const snap = buildPreviewSnapshot(dockLines, 28, 3);
+    const plain = dockLines.map(stripAnsi).join('\n');
+    main.wire.previewText = plain;
+    main.wire.output = plain;
+    main.wire.previewSnapshot = snap;
+    main.wire.previewCols = snap.cols;
+    main.wire.previewRows = snap.rows;
+    wsSend({
+      type: 'session-preview',
+      preview: {
+        agentId: 'main-0',
+        cols: snap.cols,
+        rows: snap.rows,
+        previewText: plain,
+        previewSnapshot: snap,
+      },
+    });
+  }
+
+  function pushWorkerPreview(rec) {
+    if (rec.wire.isMain) return;
     const displayLines = rec.running && rec.spinLabel
       ? [...rec.lines, `${SGR.amber}${BRAILLE[spinTick]} ${rec.spinLabel}${SGR.reset}`]
       : rec.lines;
-    const maxRows = isMain ? 4 : 15;
-    const cols = isMain ? 30 : 46;
-    const snapshot = buildPreviewSnapshot(displayLines, cols, maxRows);
-    const plain = displayLines.slice(-maxRows).map(stripAnsi).join('\n');
+    const snapshot = buildPreviewSnapshot(displayLines, 46, 16);
+    const plain = displayLines.slice(-16).map(stripAnsi).join('\n');
     rec.wire.previewText = plain;
     rec.wire.output = plain;
     rec.wire.previewSnapshot = snapshot;
@@ -798,9 +854,9 @@
     });
   }
 
-  function appendAnsiLine(rec, ansiLine, streamToTerminal = true) {
+  function appendAnsiLine(rec, ansiLine, { trailingNewline = true, streamToTerminal = true } = {}) {
     rec.lines.push(ansiLine);
-    const chunk = `${ansiLine}\r\n`;
+    const chunk = trailingNewline ? `${ansiLine}\r\n` : ansiLine;
     rec.ansiBuffer += chunk;
     rec.outputSeq += 1;
     rec.stateRevision += 1;
@@ -819,7 +875,7 @@
         },
       });
     }
-    pushPreview(rec);
+    if (!rec.wire.isMain) pushWorkerPreview(rec);
   }
 
   function streamRawChunk(rec, text) {
@@ -872,10 +928,7 @@
         inputTokens: Math.round(totalTokens * 0.04),
         outputTokens: Math.round(totalTokens * 0.015),
         cacheReadTokens: Math.round(totalTokens * 0.945),
-        providers: {
-          codex: { totalTokens: codex },
-          claude: { totalTokens: claude },
-        },
+        providers: { codex: { totalTokens: codex }, claude: { totalTokens: claude } },
       });
     }
     const livePoints = Array.from({ length: 60 }, (_, idx) => {
@@ -891,14 +944,7 @@
         partial: false,
         syncing: false,
         points,
-        summary: {
-          todayTokens: points[points.length - 1].totalTokens,
-          sevenDayTokens,
-          thirtyDayTokens,
-          periodTokens,
-          peakDate,
-          peakTokens,
-        },
+        summary: { todayTokens: points[points.length - 1].totalTokens, sevenDayTokens, thirtyDayTokens, periodTokens, peakDate, peakTokens },
       },
       providers: [
         { provider: 'codex', providerName: 'Codex', tokenUsage: { available: true, tokensPerMinute: Math.round(currentTokPerMin * 0.62) } },
@@ -913,34 +959,14 @@
     const hours = Array.from({ length: 24 }, (_, hour) => {
       const active = hour >= 8 && hour <= 22;
       const totalTokens = active ? Math.round(1_200_000 + Math.sin((hour - 8) * 0.45) * 2_400_000 + 1_600_000) : 0;
-      return {
-        hour,
-        totalTokens,
-        inputTokens: Math.round(totalTokens * 0.04),
-        outputTokens: Math.round(totalTokens * 0.015),
-        cacheReadTokens: Math.round(totalTokens * 0.945),
-      };
+      return { hour, totalTokens, inputTokens: Math.round(totalTokens * 0.04), outputTokens: Math.round(totalTokens * 0.015), cacheReadTokens: Math.round(totalTokens * 0.945) };
     });
     const total = hours.reduce((sum, h) => sum + h.totalTokens, 0);
     return {
-      date,
-      available: true,
-      partial: false,
-      syncing: false,
-      totalTokens: total,
-      inputTokens: Math.round(total * 0.04),
-      outputTokens: Math.round(total * 0.015),
-      cacheReadTokens: Math.round(total * 0.945),
-      total: {
-        totalTokens: total,
-        inputTokens: Math.round(total * 0.04),
-        outputTokens: Math.round(total * 0.015),
-        cacheReadTokens: Math.round(total * 0.945),
-      },
-      providers: {
-        codex: { totalTokens: Math.round(total * 0.62) },
-        claude: { totalTokens: Math.round(total * 0.38) },
-      },
+      date, available: true, partial: false, syncing: false,
+      totalTokens: total, inputTokens: Math.round(total * 0.04), outputTokens: Math.round(total * 0.015), cacheReadTokens: Math.round(total * 0.945),
+      total: { totalTokens: total, inputTokens: Math.round(total * 0.04), outputTokens: Math.round(total * 0.015), cacheReadTokens: Math.round(total * 0.945) },
+      providers: { codex: { totalTokens: Math.round(total * 0.62) }, claude: { totalTokens: Math.round(total * 0.38) } },
       hours,
     };
   }
@@ -1052,7 +1078,7 @@
     try { url = new URL(rawUrl, global.location.href); } catch { return origFetch(input, init); }
     const idx = url.pathname.indexOf('/api/');
     if (idx < 0) return origFetch(input, init);
-    const apiPath = url.pathname.slice(idx + 4); // starts with '/'
+    const apiPath = url.pathname.slice(idx + 4);
     const method = String((init && init.method) || 'GET').toUpperCase();
 
     if (apiPath === '/themes') {
@@ -1084,17 +1110,13 @@
         ],
       });
     }
-    if (apiPath === '/usage') {
-      return jsonResponse({ usage: buildMockUsageSummary() });
-    }
-    if (apiPath === '/usage/day') {
-      const date = url.searchParams.get('date') || '2026-12-13';
-      return jsonResponse({ detail: buildMockUsageDay(date) });
-    }
+    if (apiPath === '/usage') return jsonResponse({ usage: buildMockUsageSummary() });
+    if (apiPath === '/usage/day') return jsonResponse({ detail: buildMockUsageDay(url.searchParams.get('date') || '2026-12-13') });
+
     if (apiPath === '/agent-sessions' || apiPath === '/agent-sessions/search') {
       const q = (url.searchParams.get('q') || '').toLowerCase();
       const sessions = WORKER_SPECS
-        .filter(s => !q || s.title.toLowerCase().includes(q) || s.mod.includes(q) || s.workspace.toLowerCase().includes(q))
+        .filter(s => !q || s.title.toLowerCase().includes(q) || s.mod.includes(q) || s.workspace.toLowerCase().includes(q) || s.provider.includes(q))
         .map((s, i) => ({
           provider: s.provider,
           providerName: s.provider === 'claude' ? 'Claude Code' : s.provider === 'opencode' ? 'OpenCode' : 'Codex',
@@ -1103,12 +1125,11 @@
           workspace: s.workspace,
           cwd: s.workspace,
           model: COPY.chats[s.id]?.model || 'gpt-5.4',
-          updatedAt: Date.now() - i * 180_000,
+          updatedAt: clockBaseUtcMs - i * 180_000,
         }));
       return jsonResponse({ sessions });
     }
 
-    // PATCH /agents/:id (handles real Alt+M TTY <-> MSG runtime switching & unread mark!)
     const agentPatchMatch = /^\/agents\/([^/]+)$/.exec(apiPath);
     if (agentPatchMatch && method === 'PATCH') {
       const agentId = decodeURIComponent(agentPatchMatch[1]);
@@ -1122,25 +1143,15 @@
         return jsonResponse({ ok: true, agent: cloneWire(rec) });
       }
       if (body.agentRuntimeMode === 'chat' || body.agentRuntimeMode === 'terminal') {
-        if (body.agentRuntimeMode === 'chat') {
-          rec.wire.runtimeBinding = {
-            kind: 'acp',
-            state: 'idle',
-            sessionId: `acp-${agentId}`,
-            runtimeEpoch: rec.runtimeEpoch,
-            sessionRevision: 1,
-            sessionUpdatedAt: new Date().toISOString(),
-          };
-        } else {
-          rec.wire.runtimeBinding = { kind: 'terminal' };
-        }
+        rec.wire.runtimeBinding = body.agentRuntimeMode === 'chat'
+          ? { kind: 'acp', state: 'idle', sessionId: `acp-${agentId}`, runtimeEpoch: rec.runtimeEpoch, sessionRevision: 1, sessionUpdatedAt: new Date().toISOString() }
+          : { kind: 'terminal' };
         sendStateDelta([rec]);
         return jsonResponse({ ok: true, restartedAgentId: agentId, agent: cloneWire(rec) });
       }
       return jsonResponse({ ok: true, agent: cloneWire(rec) });
     }
 
-    // GET /agents/:id/acp-transcript (powers REAL CRT structured Chat!)
     const transcriptMatch = /^\/agents\/([^/]+)\/acp-transcript$/.exec(apiPath);
     if (transcriptMatch) {
       const agentId = decodeURIComponent(transcriptMatch[1]);
@@ -1161,7 +1172,6 @@
       });
     }
 
-    // GET /agents/:id/acp-session (powers REAL CRT structured Chat composer chips & token counter!)
     const acpSessionMatch = /^\/agents\/([^/]+)\/acp-session$/.exec(apiPath);
     if (acpSessionMatch) {
       const agentId = decodeURIComponent(acpSessionMatch[1]);
@@ -1188,26 +1198,20 @@
   };
 
   /* =========================================================
-     6. WebGL2 Fallback Safety (real WebGL2 first; DOM fallback
-        only if WebGL2 isn't available in headless/mobile browser)
+     6. Crisp Vector xterm.js DOM Renderer + Subtle Static CRT Glass Style
      ========================================================= */
   function patchTerminalBridgeFallback() {
     const bridge = global.FarmingTerminalBridge;
     if (!bridge || bridge.__crtDemoPatched || typeof bridge.createInstance !== 'function') return;
     bridge.__crtDemoPatched = true;
     const origCreate = bridge.createInstance.bind(bridge);
-    bridge.createInstance = async function createWithFallback(options = {}) {
-      try {
-        const result = await origCreate(options);
-        if (result) return result;
-      } catch {
-        // Fallback to standard xterm renderer when WebGL2 is unavailable
-      }
+    // Use xterm.js's built-in DOM renderer so text stays vector-sharp inside CSS-scaled
+    // docs iframes and across 2x Retina captures without WebGL2 DPR/context quirks.
+    bridge.createInstance = function createCrispDemoTerminal(options = {}) {
       return origCreate({ ...options, requireWebgl: false });
     };
   }
 
-  // Keep static subtle CRT scanlines without distracting moving scan beam
   function installSubtleGlassStyle() {
     const style = document.createElement('style');
     style.textContent = `
@@ -1237,11 +1241,21 @@
         font-size: 11px !important;
         line-height: 1.32 !important;
       }
-      #farming-crt .crt-keycap-lit .crt-keycap-top {
-        fill: var(--crt-phosphor-bright) !important;
+      /* Start new terminals cleanly from the top, then naturally scroll up from bottom once full */
+      #farming-crt .agent-output-tail.terminal-snapshot {
+        min-height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-start;
       }
-      #farming-crt .crt-keycap-lit .crt-keycap-label {
-        fill: #001409 !important;
+      /* Keep Main Agent [0] dock summary cleanly visible inside its compact sidebar slot */
+      #farming-crt .sidebar-main-agent-content .agent-output {
+        min-height: 36px;
+        margin-top: 2px;
+      }
+      #farming-crt .sidebar-main-agent-content .agent-output-tail.terminal-snapshot {
+        position: static;
+        min-height: 0;
       }
     `;
     document.head.appendChild(style);
@@ -1249,22 +1263,48 @@
 
   /* =========================================================
      7. Autoplay Choreography Driving REAL Farming CRT
+        User interaction ONLY pauses camera transitions — never
+        destroys DOM nodes or swallows the user's first click!
      ========================================================= */
-  function clearTimers() {
-    for (const id of timers) clearTimeout(id);
-    timers = [];
+  function clearCameraTimers() {
+    for (const id of cameraTimers) clearTimeout(id);
+    cameraTimers = [];
   }
 
-  function later(ms, fn) {
-    const id = setTimeout(fn, ms);
-    timers.push(id);
+  function clearAllTimers() {
+    clearCameraTimers();
+    for (const id of streamTimers) clearTimeout(id);
+    streamTimers = [];
+  }
+
+  function cameraLater(ms, fn) {
+    const id = setTimeout(() => { if (!interactive) fn(); }, ms);
+    cameraTimers.push(id);
     return id;
+  }
+
+  function streamLater(ms, fn) {
+    const id = setTimeout(fn, ms);
+    streamTimers.push(id);
+    return id;
+  }
+
+  function clearDockHighlight() {
+    if (typeof global.clearCrtNavigationSelection === 'function') {
+      global.clearCrtNavigationSelection();
+    }
+    const dock = document.getElementById('main-agent-block');
+    if (dock) {
+      dock.classList.remove('crt-nav-selected');
+      dock.blur();
+    }
   }
 
   function closeAnyOpenSession() {
     if (document.body.classList.contains('session-open') && typeof global.closeSession === 'function') {
       global.closeSession();
     }
+    clearDockHighlight();
   }
 
   function openAgentSession(agentId) {
@@ -1273,46 +1313,12 @@
     }
   }
 
-  function populateAllFinalInteractive() {
-    closeAnyOpenSession();
-    agents.clear();
-    const main = createMainAgentRecord();
-    main.wire.activityLevel = 'warm';
-    main.lines.push(`${SGR.bright}› ${COPY.mainOrder}${SGR.reset}`);
-    main.lines.push(`${SGR.dim}• ${COPY.mainPlan1}${SGR.reset}`);
-    for (const l of SPAWN_LINES) main.lines.push(l);
-    main.ansiBuffer = main.lines.join('\r\n') + '\r\n';
-    main.wire.previewSnapshot = buildPreviewSnapshot([
-      `${SGR.bright}6/6 complete · 0 failed${SGR.reset}`,
-      `${SGR.dim}6 bugs + 6 opts verified${SGR.reset}`,
-    ], 30, 4);
-    agents.set('main-0', main);
-
-    for (const spec of WORKER_SPECS) {
-      const w = createWorkerRecord(spec);
-      w.lines = spec.lines.slice();
-      w.ansiBuffer = w.lines.join('\r\n') + '\r\n';
-      w.running = false;
-      w.wire.activityLevel = 'warm';
-      w.wire.previewSnapshot = buildPreviewSnapshot(w.lines, 46, 15);
-      w.wire.previewText = w.lines.slice(-15).map(stripAnsi).join('\n');
-      w.wire.output = w.wire.previewText;
-      agents.set(w.id, w);
-    }
-    currentTokPerMin = 640_000;
-    currentCpu = 24;
-    currentMem = 39;
-    sendFullState();
-    pushSystemStats();
-  }
-
   function runFilm() {
-    clearTimers();
+    clearAllTimers();
     interactive = false;
     closeAnyOpenSession();
     if (typeof global.setCrtMainView === 'function') global.setCrtMainView('agents');
 
-    // Reset to real CRT Empty State (only Main Agent [0] running)
     agents.clear();
     const main = createMainAgentRecord();
     agents.set('main-0', main);
@@ -1321,45 +1327,41 @@
     currentMem = 21;
     sendFullState();
     pushSystemStats();
+    clearDockHighlight();
 
-    // Beat 0: Spotlight Main Agent [0]
-    later(320, () => {
+    // Beat 0: Brief empty CRT Control Room -> highlight Main Agent [0]
+    cameraLater(260, () => {
       const dock = document.getElementById('main-agent-block');
       if (dock) dock.classList.add('crt-nav-selected');
     });
 
-    // Beat 1: Open REAL Main Agent [0] session modal (REAL xterm.js!) & type prompt
-    later(780, () => {
-      const dock = document.getElementById('main-agent-block');
-      if (dock) dock.classList.remove('crt-nav-selected');
+    // Beat 1: Open REAL Main Agent [0] xterm.js modal & type natural prompt + spawn plan
+    cameraLater(680, () => {
+      clearDockHighlight();
       openAgentSession('main-0');
 
       const order = COPY.mainOrder;
-      const stepMs = Math.max(18, Math.floor(1350 / order.length));
+      const stepMs = Math.max(16, Math.floor(1200 / order.length));
       let ci = 0;
 
-      later(180, () => {
-        streamRawChunk(main, `${SGR.bright}› ${SGR.reset}`);
-      });
-
+      streamLater(140, () => streamRawChunk(main, `${SGR.bright}› ${SGR.reset}`));
       function typeChar() {
         ci += 1;
         streamRawChunk(main, `${SGR.bright}${order[ci - 1]}${SGR.reset}`);
-        if (ci < order.length) later(stepMs, typeChar);
+        if (ci < order.length) streamLater(stepMs, typeChar);
         else {
           streamRawChunk(main, '\r\n\r\n');
           main.lines.push(`${SGR.bright}› ${order}${SGR.reset}`);
         }
       }
-      later(220, typeChar);
+      streamLater(180, typeChar);
 
-      // Plan + spawn first 2 workers while Main Agent modal is visible
-      later(1800, () => {
-        main.wire.activityLevel = 'hot';
+      streamLater(1550, () => {
         appendAnsiLine(main, `${SGR.dim}• ${COPY.mainPlan1}${SGR.reset}`);
+        setMainDockSummary(COPY.dockSpawn(1, 'auth'), 'hot');
       });
 
-      later(2300, () => {
+      streamLater(1950, () => {
         appendAnsiLine(main, SPAWN_LINES[0]);
         const w1 = createWorkerRecord(WORKER_SPECS[0]);
         agents.set(w1.id, w1);
@@ -1370,36 +1372,48 @@
         pushSystemStats();
       });
 
-      later(2750, () => {
+      streamLater(2350, () => {
         appendAnsiLine(main, SPAWN_LINES[1]);
         const w2 = createWorkerRecord(WORKER_SPECS[1]);
         agents.set(w2.id, w2);
         currentTokPerMin = 195_000;
         currentCpu = 22;
         currentMem = 29;
+        setMainDockSummary(COPY.dockSpawn(2, 'scheduler'), 'hot');
         sendFullState();
         pushSystemStats();
       });
 
-      later(3300, () => {
-        appendAnsiLine(main, `${SGR.amber}✻ ${COPY.mainPlan2}${SGR.reset}`);
+      streamLater(2750, () => {
+        appendAnsiLine(main, SPAWN_LINES[2]);
+        const w3 = createWorkerRecord(WORKER_SPECS[2]);
+        agents.set(w3.id, w3);
+        currentTokPerMin = 320_000;
+        currentCpu = 31;
+        currentMem = 33;
+        setMainDockSummary(COPY.dockSpawn(3, 'storage'), 'hot');
+        sendFullState();
+        pushSystemStats();
+      });
+
+      streamLater(3150, () => {
+        appendAnsiLine(main, `${SGR.amber}✻ ${COPY.mainPlan2}${SGR.reset}`, { trailingNewline: false });
       });
     });
 
-    // Beat 2: Close Main Agent modal -> watch REAL CRT grow 2x2 ([1]..[4]) -> 3x2 ([5],[6]) & scroll!
-    later(4550, () => {
+    // Beat 2: Return to Control Room -> watch REAL CRT grow 2x2 ([1]..[4]) -> 3x2 ([5],[6]) & scroll!
+    cameraLater(4100, () => {
       closeAnyOpenSession();
-      const dock = document.getElementById('main-agent-block');
-      if (dock) { dock.classList.remove('crt-nav-selected'); dock.blur(); }
+      setMainDockSummary(COPY.dockSpawn(3, 'storage'), 'hot');
     });
 
     const timeline = [
-      { idx: 0, spawnAt: 4550, already: true, streamAt: 4650, baseDelay: 255 },
-      { idx: 1, spawnAt: 4550, already: true, streamAt: 4800, baseDelay: 325 },
-      { idx: 2, spawnAt: 5200, already: false, streamAt: 5350, baseDelay: 280 },
-      { idx: 3, spawnAt: 5850, already: false, streamAt: 6000, baseDelay: 245 },
-      { idx: 4, spawnAt: 6500, already: false, streamAt: 6650, baseDelay: 255 }, // 5th triggers REAL 2x2 -> 3x2 reflow!
-      { idx: 5, spawnAt: 7150, already: false, streamAt: 7300, baseDelay: 295 },
+      { idx: 0, spawnAt: 4100, already: true, streamAt: 4250, baseDelay: 320 },
+      { idx: 1, spawnAt: 4100, already: true, streamAt: 4400, baseDelay: 410 },
+      { idx: 2, spawnAt: 4100, already: true, streamAt: 4550, baseDelay: 375 },
+      { idx: 3, spawnAt: 4850, already: false, streamAt: 5000, baseDelay: 420 },
+      { idx: 4, spawnAt: 5600, already: false, streamAt: 5750, baseDelay: 440 }, // 5th triggers REAL 2x2 -> 3x2 reflow!
+      { idx: 5, spawnAt: 6350, already: false, streamAt: 6500, baseDelay: 410 },
     ];
 
     let finished = 0;
@@ -1407,63 +1421,71 @@
     timeline.forEach((cfg) => {
       const spec = WORKER_SPECS[cfg.idx];
       if (!cfg.already) {
-        later(cfg.spawnAt, () => {
+        streamLater(cfg.spawnAt, () => {
           const w = createWorkerRecord(spec);
           agents.set(w.id, w);
-          appendAnsiLine(main, SPAWN_LINES[cfg.idx], false);
+          // Append cleanly to Main Agent xterm buffer (without overwriting Main Agent's concise dock summary!)
+          appendAnsiLine(main, `\r\n${SPAWN_LINES[cfg.idx]}`, { trailingNewline: false, streamToTerminal: true });
           const count = agents.size - 1;
-          currentTokPerMin = 195_000 + (count - 2) * 290_000;
-          currentCpu = 22 + (count - 2) * 11;
-          currentMem = 29 + (count - 2) * 5;
-          main.wire.previewSnapshot = buildPreviewSnapshot([
-            `${SGR.cyan}farming spawn [${count}] ${spec.mod}${SGR.reset}`,
-            `${SGR.dim}${count}/6 workers live…${SGR.reset}`,
-          ], 30, 4);
+          currentTokPerMin = Math.min(1_460_000, 320_000 + (count - 3) * 380_000);
+          currentCpu = Math.min(68, 31 + (count - 3) * 12);
+          currentMem = Math.min(48, 33 + (count - 3) * 5);
+          setMainDockSummary(COPY.dockSpawn(count, spec.mod), 'hot');
           sendFullState();
           pushSystemStats();
-          const dock = document.getElementById('main-agent-block');
-          if (dock) dock.classList.remove('crt-nav-selected');
+          if (!interactive) clearDockHighlight();
+          if (count === 6) {
+            streamLater(420, () => {
+              if (finished < 6) setMainDockSummary(COPY.dockMonitoring, 'hot');
+            });
+          }
         });
       }
 
+      // Stream lines after the initial bootCount lines (already visible on spawn -> zero empty top void!)
       let offset = cfg.streamAt;
-      spec.lines.forEach((line, li) => {
+      const total = spec.lines.length;
+      for (let li = spec.bootCount; li < total; li += 1) {
+        const line = spec.lines[li];
         const plain = stripAnsi(line);
-        const fast = plain.startsWith('  └') || plain.startsWith('  ✓') || plain.startsWith('  ⎿') || plain.startsWith('  test ') || line.includes(SGR.del) || line.includes(SGR.add) || plain.startsWith('▝') || plain.startsWith('  ▘');
-        const dt = li === 0 ? 0 : (fast ? Math.round(cfg.baseDelay * 0.52) : cfg.baseDelay);
+        const fast = plain.startsWith('  └') || plain.startsWith('  ✓') || plain.startsWith('  ⎿') || plain.startsWith('  test ') || line.includes(SGR.del) || line.includes(SGR.add);
+        const dt = li === spec.bootCount ? 0 : (fast ? Math.round(cfg.baseDelay * 0.54) : cfg.baseDelay);
         offset += dt;
 
-        later(offset, () => {
+        streamLater(offset, () => {
           const rec = agents.get(spec.id);
           if (!rec) return;
-          appendAnsiLine(rec, line);
-          if (li === 6) rec.spinLabel = `Analyzing ${spec.mod} bugs & perf…`;
-          if (li === 13) rec.spinLabel = `Applying patches…`;
-          if (li === spec.lines.length - 6) rec.spinLabel = `Running tests & benchmarks…`;
+          const isLast = li === total - 1;
+          const nextSpin = spinnerForLine(spec, line, li, total, rec.spinLabel);
+          if (nextSpin === null) {
+            rec.running = false;
+            rec.spinLabel = '';
+          } else {
+            rec.spinLabel = nextSpin;
+          }
+          appendAnsiLine(rec, line, { trailingNewline: !isLast });
           if (cfg.idx === 2 && li === 14) {
             currentTokPerMin = 1_460_000;
             currentCpu = 68;
             currentMem = 48;
             pushSystemStats();
           }
-          if (li === spec.lines.length - 1) {
+          if (isLast) {
             rec.running = false;
+            rec.spinLabel = '';
             rec.wire.activityLevel = 'warm';
             rec.wire.unread = true;
-            pushPreview(rec);
+            pushWorkerPreview(rec);
             sendStateDelta([rec]);
-            later(900, () => {
+            streamLater(900, () => {
               if (!agents.has(spec.id)) return;
               rec.wire.unread = false;
               sendStateDelta([rec]);
             });
             finished += 1;
             if (finished === 6) {
-              main.wire.activityLevel = 'warm';
-              main.wire.previewSnapshot = buildPreviewSnapshot([
-                `${SGR.bright}6/6 complete · 0 failed${SGR.reset}`,
-                `${SGR.dim}6 bugs + 6 opts verified${SGR.reset}`,
-              ], 30, 4);
+              setMainDockSummary(COPY.dockDone, 'warm');
+              appendAnsiLine(main, `\r\n${SGR.bright}› ${SGR.reset}`, { trailingNewline: false, streamToTerminal: true });
               currentTokPerMin = 640_000;
               currentCpu = 24;
               currentMem = 39;
@@ -1472,71 +1494,72 @@
             }
           }
         });
-      });
+      }
     });
 
-    // Beat 3: Highlight [2] scheduler with REAL CRT inverted header -> open REAL xterm.js modal!
-    later(15500, () => {
+    // Beat 3: Highlight [2] scheduler with REAL CRT inverted header -> open REAL xterm.js modal
+    cameraLater(14800, () => {
+      clearDockHighlight();
       const card2 = document.querySelector('#map-area .agent-block[data-agent-id="agent-2"]');
       if (card2) card2.classList.add('crt-nav-selected');
     });
 
-    later(16150, () => {
+    cameraLater(15450, () => {
       const card2 = document.querySelector('#map-area .agent-block[data-agent-id="agent-2"]');
       if (card2) card2.classList.remove('crt-nav-selected');
       openAgentSession('agent-2');
     });
 
     // Beat 3b: Trigger REAL Alt+M runtime switch (TTY -> MSG structured Chat via real #crt-runtime-chat!)
-    later(18650, () => {
+    cameraLater(18000, () => {
       const chatBtn = document.getElementById('crt-runtime-chat');
       if (chatBtn) chatBtn.click();
     });
 
     // Beat 4: Close session back to 6-agent Control Room & calm hold, then loop
-    later(21200, () => {
+    cameraLater(20600, () => {
       closeAnyOpenSession();
-      // Reset agent-2 back to terminal for next clean loop / inspection
       const rec2 = agents.get('agent-2');
       if (rec2) {
         rec2.wire.runtimeBinding = { kind: 'terminal' };
         sendStateDelta([rec2]);
       }
       doneCount += 1;
-      later(2100, () => {
-        if (!interactive) runFilm();
+      cameraLater(2100, () => {
+        runFilm();
       });
     });
   }
 
   /* =========================================================
-     8. Spinners, Clock Tick, User Takeover, & Control Hooks
+     8. Spinners, Clock Tick, Seamless User Takeover, & Hooks
      ========================================================= */
   setInterval(() => {
     spinTick = (spinTick + 1) % BRAILLE.length;
     if (document.body && !document.body.classList.contains('session-open')) {
       for (const rec of agents.values()) {
-        if (!rec.wire.isMain && rec.running) pushPreview(rec);
+        if (!rec.wire.isMain && rec.running && rec.spinLabel) pushWorkerPreview(rec);
       }
     }
   }, 150);
 
   setInterval(() => {
+    elapsedSec += 1;
     uptimeSeconds += 1;
     pushSystemStats();
   }, 1000);
 
-  function enterInteractive(e) {
+  // ONLY pause auto-camera transitions when the user interacts — NEVER destroy DOM on pointerdown!
+  function onUserTakeover(e) {
     if (!e || e.isTrusted !== true) return;
     if (!interactive) {
       interactive = true;
-      clearTimers();
-      if (agents.size < 7) populateAllFinalInteractive();
+      clearCameraTimers();
     }
   }
 
-  document.addEventListener('pointerdown', enterInteractive, true);
-  document.addEventListener('keydown', enterInteractive, true);
+  document.addEventListener('pointerdown', onUserTakeover, true);
+  document.addEventListener('keydown', onUserTakeover, true);
 
   function startIfNeeded() {
     if (started) return;
@@ -1557,7 +1580,6 @@
   global.addEventListener('DOMContentLoaded', () => {
     patchTerminalBridgeFallback();
     installSubtleGlassStyle();
-    // Wait briefly for app.js WebSocket connect & initial handshake
     if (autoplay && !waitVisible) {
       setTimeout(startIfNeeded, 80);
     }
