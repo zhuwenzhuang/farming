@@ -817,13 +817,56 @@ html, body {
 
 .claude-banner-box {
   border: 1px solid rgba(12, 204, 104, 0.44);
-  padding: 8px 13px;
+  padding: 9px 14px;
   margin-bottom: 8px;
   background: rgba(4, 18, 10, 0.58);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 14px;
   font-size: 12.5px;
+}
+
+.claude-mascot-inline {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.claude-clawd {
+  margin: 0;
+  font-family: Menlo, "SF Mono", "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  line-height: 1.04;
+  letter-spacing: 0;
+  color: #e6885c;
+  text-shadow: 0 0 4px rgba(230, 136, 92, 0.28);
+  flex: none;
+}
+
+.card-claude-hdr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.card-claude-hdr .claude-clawd {
+  font-size: 8.5px;
+  line-height: 1.02;
+}
+
+.modal-tty .card-claude-hdr {
+  border: 1px solid rgba(12, 204, 104, 0.44);
+  padding: 9px 14px;
+  margin-bottom: 8px;
+  background: rgba(4, 18, 10, 0.58);
+  gap: 12px;
+}
+
+.modal-tty .card-claude-hdr .claude-clawd {
+  font-size: 10.5px;
+  line-height: 1.04;
 }
 
 .full-tty-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
@@ -1241,16 +1284,81 @@ html, body {
       dockSpawning: (n, mod) => [`farming spawn [${n}] ${mod}`, `${n}/6 workers launched…`],
       dockMonitoring: ['6/6 workers streaming', 'watching bugs + perf…'],
       dockDone: ['6/6 complete · 0 failed', '6 bugs fixed · 6 opts'],
-      chatUser: 'Find bugs and optimization points in northstar/scheduler, fix them, and run vitest + bench.',
-      chatHeading: 'Audit & Optimization Summary · northstar/scheduler',
-      chatLead: 'Fixed 1 P0 timer overflow bug and replaced linear task scan with a binary min-heap:',
       chatCols: ['Type', 'Scope', 'Change & Measured Result'],
-      chatRows: [
-        ['BUG', 'src/scheduler/cron.ts', 'Clamp <code>setTimeout</code> delays &gt; 2^31-1 ms via <code>scheduleClamped()</code>'],
-        ['OPT', 'src/scheduler/queue.ts', 'Replace O(N) array scan with min-heap · 10k tick <strong>42ms → 0.8ms</strong>'],
-        ['TEST', 'tests/scheduler/ (3 files)', '<strong>22 / 22 vitest passed</strong> · 1.14s · 0 regressions'],
-      ],
-      chatDoneNote: 'Verified: 10,000-timer benchmark improved 52× with zero missed DST boundaries.',
+      chatData: {
+        1: {
+          user: 'Find bugs and optimization points in northstar/auth, fix them, and run tests + bench.',
+          heading: 'Audit & Optimization Summary · northstar/auth',
+          lead: 'Fixed concurrent refresh race condition and added an LRU cache for JWKS key verification:',
+          rows: [
+            ['BUG', 'src/auth/session.ts', 'Deduplicate concurrent token refreshes via <code>once()</code> singleflight'],
+            ['OPT', 'src/auth/jwks.ts', 'Cache JWKS keys with 5m TTL · verify p99 <strong>19.4ms → 1.4ms (-93%)</strong>'],
+            ['TEST', 'tests/auth.spec.ts', '<strong>14 / 14 passed</strong> · 0.78s · 0 race conditions'],
+          ],
+          note: 'Verified: 50 concurrent refresh requests collapse into 1 upstream call with key rotation fallback.',
+          modelChip: '[gpt-5.4]',
+        },
+        2: {
+          user: 'Find bugs and optimization points in northstar/scheduler, fix them, and run vitest + bench.',
+          heading: 'Audit & Optimization Summary · northstar/scheduler',
+          lead: 'Fixed 1 P0 timer overflow bug and replaced linear task scan with a binary min-heap:',
+          rows: [
+            ['BUG', 'src/scheduler/cron.ts', 'Clamp <code>setTimeout</code> delays &gt; 2^31-1 ms via <code>scheduleClamped()</code>'],
+            ['OPT', 'src/scheduler/queue.ts', 'Replace O(N) array scan with min-heap · 10k tick <strong>42.1ms → 0.8ms</strong>'],
+            ['TEST', 'tests/scheduler/ (3 files)', '<strong>22 / 22 vitest passed</strong> · 1.14s · 0 regressions'],
+          ],
+          note: 'Verified: 10,000-timer benchmark improved 52× with zero missed DST boundaries.',
+          modelChip: '[claude-opus]',
+        },
+        3: {
+          user: 'Find bugs and optimization points in northstar/storage, fix them, and run cargo test + bench.',
+          heading: 'Audit & Optimization Summary · northstar/storage',
+          lead: 'Fixed WAL descriptor leak on write error and added 64-entry group-commit batching:',
+          rows: [
+            ['BUG', 'src/storage/wal.rs', 'Wrap raw fd in <code>FdDropGuard</code> so partial write errors never leak descriptors'],
+            ['OPT', 'src/storage/wal.rs', 'Group-commit 64 records per fsync · throughput <strong>118 → 486 MB/s (4.1×)</strong>'],
+            ['TEST', 'cargo test -p wal', '<strong>18 / 18 passed</strong> · crash recovery &amp; error path verified'],
+          ],
+          note: 'Verified: zero leaked file descriptors under fault injection and 4.1× higher write throughput.',
+          modelChip: '[gpt-5.4]',
+        },
+        4: {
+          user: 'Find bugs and optimization points in northstar/parser, fix them, and run lexer tests + bench.',
+          heading: 'Audit & Optimization Summary · northstar/parser',
+          lead: 'Fixed EOF infinite loop on unclosed quotes and switched string scanning to zero-copy slicing:',
+          rows: [
+            ['BUG', 'src/parser/lexer.ts', 'Bound <code>scanQuotedString()</code> with <code>i &lt; len</code> to stop EOF hangs'],
+            ['OPT', 'src/parser/lexer.ts', 'Replace char concat with <code>src.slice(start, i)</code> · <strong>-78% heap allocs</strong>'],
+            ['TEST', 'tests/lexer.spec.ts', '<strong>31 / 31 passed</strong> · 10,000 fuzzed malformed inputs, 0 hangs'],
+          ],
+          note: 'Verified: 2.9× faster lexing on large payloads with zero unbounded loops.',
+          modelChip: '[opencode]',
+        },
+        5: {
+          user: 'Find bugs and optimization points in northstar/metrics, fix them, and run go test -race + bench.',
+          heading: 'Audit & Optimization Summary · northstar/metrics',
+          lead: 'Guarded histogram buckets against NaN poisoning and replaced the global ring mutex with atomics:',
+          rows: [
+            ['BUG', 'src/metrics/histogram.go', 'Skip <code>math.IsNaN(v)</code> samples before updating bucket sum &amp; count'],
+            ['OPT', 'src/metrics/ring.go', 'Lock-free atomic ring index · <strong>184ns → 31ns/op (-83%)</strong>'],
+            ['TEST', 'go test -race ./metrics', '<strong>14 / 14 passed</strong> · race detector clean at 32 goroutines'],
+          ],
+          note: 'Verified: eliminated 62% mutex contention in pprof while preserving exact p99 percentiles.',
+          modelChip: '[claude-sonnet]',
+        },
+        6: {
+          user: 'Find bugs and optimization points in northstar/gateway, fix them, and run tests + bench.',
+          heading: 'Audit & Optimization Summary · northstar/gateway',
+          lead: 'Honored upstream Retry-After headers on 429 responses and pooled keep-alive TLS connections:',
+          rows: [
+            ['BUG', 'src/gateway/retry.ts', 'Respect <code>Retry-After</code> delta-seconds above exponential backoff'],
+            ['OPT', 'src/gateway/client.ts', 'Reuse shared keep-alive TLS pool · <strong>conn setup -84% · p95 61 → 14ms</strong>'],
+            ['TEST', 'tests/retry.spec.ts', '<strong>19 / 19 passed</strong> · backpressure &amp; socket reuse verified'],
+          ],
+          note: 'Verified: eliminates retry storms under rate limiting and cuts TLS handshake overhead.',
+          modelChip: '[gpt-5.4]',
+        },
+      },
     },
     zh: {
       emptyTitle: 'No Agents Running',
@@ -1271,16 +1379,81 @@ html, body {
       dockSpawning: (n, mod) => [`farming spawn [${n}] ${mod}`, `已拉起 ${n}/6 个子 Agent…`],
       dockMonitoring: ['6/6 子 Agent 并行刷屏中', '同步汇总 bug 与优化点…'],
       dockDone: ['6/6 全部完成 · 0 失败', '修复 6 bug · 6 项性能优化'],
-      chatUser: '排查 northstar/scheduler 模块的 bug 与性能优化点，完成修复并跑通 vitest 和压测。',
-      chatHeading: '排查与优化结论 · northstar/scheduler',
-      chatLead: '已修复 1 个 32 位定时溢出 bug，并将线性扫描替换为最小堆调度：',
       chatCols: ['类型', '文件与范围', '改动与实测结果'],
-      chatRows: [
-        ['BUG', 'src/scheduler/cron.ts', '通过 <code>scheduleClamped()</code> 截断超过 2^31-1 ms 的 <code>setTimeout</code> 延迟'],
-        ['OPT', 'src/scheduler/queue.ts', 'O(N) 线性扫描改最小堆 · 10k 定时 tick <strong>42ms → 0.8ms</strong>'],
-        ['TEST', 'tests/scheduler/ (3 files)', '<strong>22 / 22 vitest 全部通过</strong> · 1.14s · 无回归'],
-      ],
-      chatDoneNote: '压测已验证：万级定时任务调度提速 52 倍，夏令时跳变零漏触发。',
+      chatData: {
+        1: {
+          user: '排查 northstar/auth 模块的 bug 与性能优化点，完成修复并跑通单测和压测。',
+          heading: '排查与优化结论 · northstar/auth',
+          lead: '已修复并发刷新 token 的锁竞争 bug，并为 JWKS 公钥校验加上 5 分钟 LRU 缓存：',
+          rows: [
+            ['BUG', 'src/auth/session.ts', '通过 <code>once()</code> singleflight 合并并发 refreshToken 请求'],
+            ['OPT', 'src/auth/jwks.ts', 'JWKS 公钥本地 LRU 缓存 · 校验 p99 <strong>19.4ms → 1.4ms (-93%)</strong>'],
+            ['TEST', 'tests/auth.spec.ts', '<strong>14 / 14 全部通过</strong> · 0.78s · 并发竞态归零'],
+          ],
+          note: '实测验证：50 路并发刷新合并为 1 次上游调用，密钥轮换回退正常。',
+          modelChip: '[gpt-5.4]',
+        },
+        2: {
+          user: '排查 northstar/scheduler 模块的 bug 与性能优化点，完成修复并跑通 vitest 和压测。',
+          heading: '排查与优化结论 · northstar/scheduler',
+          lead: '已修复 1 个 32 位定时溢出 bug，并将线性扫描替换为最小堆调度：',
+          rows: [
+            ['BUG', 'src/scheduler/cron.ts', '通过 <code>scheduleClamped()</code> 截断超过 2^31-1 ms 的 <code>setTimeout</code> 延迟'],
+            ['OPT', 'src/scheduler/queue.ts', 'O(N) 线性扫描改最小堆 · 10k 定时 tick <strong>42.1ms → 0.8ms</strong>'],
+            ['TEST', 'tests/scheduler/ (3 files)', '<strong>22 / 22 vitest 全部通过</strong> · 1.14s · 无回归'],
+          ],
+          note: '压测已验证：万级定时任务调度提速 52 倍，夏令时跳变零漏触发。',
+          modelChip: '[claude-opus]',
+        },
+        3: {
+          user: '排查 northstar/storage 模块的 bug 与性能优化点，完成修复并跑通 cargo test 和压测。',
+          heading: '排查与优化结论 · northstar/storage',
+          lead: '已修复写盘异常时的 WAL 句柄泄漏，并改为 64 条组提交批量 fsync：',
+          rows: [
+            ['BUG', 'src/storage/wal.rs', '引入 <code>FdDropGuard</code> 保证写错误路径自动关闭文件句柄'],
+            ['OPT', 'src/storage/wal.rs', '每 64 条组提交刷盘 · 写入吞吐 <strong>118 → 486 MB/s (4.1×)</strong>'],
+            ['TEST', 'cargo test -p wal', '<strong>18 / 18 全部通过</strong> · 崩溃恢复与异常路径通过'],
+          ],
+          note: '实测验证：故障注入下句柄零泄漏，顺序写吞吐提升 4.1 倍。',
+          modelChip: '[gpt-5.4]',
+        },
+        4: {
+          user: '排查 northstar/parser 模块的 bug 与性能优化点，完成修复并跑通词法测试与压测。',
+          heading: '排查与优化结论 · northstar/parser',
+          lead: '已修复未闭合引号越界死循环，并将逐字符拼接改为零拷贝切片：',
+          rows: [
+            ['BUG', 'src/parser/lexer.ts', '在 <code>scanQuotedString()</code> 增加 <code>i &lt; len</code> 边界守卫防止 EOF 死循环'],
+            ['OPT', 'src/parser/lexer.ts', '逐字符拼接改为 <code>src.slice(start, i)</code> · <strong>堆分配 -78%</strong>'],
+            ['TEST', 'tests/lexer.spec.ts', '<strong>31 / 31 全部通过</strong> · 10,000 组畸形模糊测试零卡死'],
+          ],
+          note: '实测验证：大文本词法分析提速 2.9 倍，畸形输入零挂起。',
+          modelChip: '[opencode]',
+        },
+        5: {
+          user: '排查 northstar/metrics 模块的 bug 与性能优化点，完成修复并跑通竞态检测与压测。',
+          heading: '排查与优化结论 · northstar/metrics',
+          lead: '已修复 NaN 污染 p99 分桶统计的 bug，并将全局互斥锁改为无锁原子环形缓冲：',
+          rows: [
+            ['BUG', 'src/metrics/histogram.go', '写入前过滤 <code>math.IsNaN(v)</code> 避免污染桶总和与分位值'],
+            ['OPT', 'src/metrics/ring.go', '全局互斥锁改为原子索引 · <strong>184ns → 31ns/op (-83%)</strong>'],
+            ['TEST', 'go test -race ./metrics', '<strong>14 / 14 全部通过</strong> · 32 协程 -race 零竞争'],
+          ],
+          note: '实测验证：消除 pprof 中 62% 锁争用热点，p99 统计口径保持精确。',
+          modelChip: '[claude-sonnet]',
+        },
+        6: {
+          user: '排查 northstar/gateway 模块的 bug 与性能优化点，完成修复并跑通重试单测与压测。',
+          heading: '排查与优化结论 · northstar/gateway',
+          lead: '已修复 429 响应忽略 Retry-After 的重试风暴问题，并启用共享 Keep-Alive 连接池：',
+          rows: [
+            ['BUG', 'src/gateway/retry.ts', '退避延迟优先遵守上游 <code>Retry-After</code> 响应头'],
+            ['OPT', 'src/gateway/client.ts', '复用共享 Keep-Alive TLS 连接池 · <strong>建连开销 -84% · p95 61 → 14ms</strong>'],
+            ['TEST', 'tests/retry.spec.ts', '<strong>19 / 19 全部通过</strong> · 限流背压与连接复用均验证通过'],
+          ],
+          note: '实测验证：限流期间不再触发重试风暴，显著降低 TLS 握手延迟。',
+          modelChip: '[gpt-5.4]',
+        },
+      },
     },
   }[lang];
 
@@ -1381,7 +1554,7 @@ html, body {
       project: 'northstar/scheduler',
       provider: 'Claude Code (Opus)',
       lines: [
-        '<span class="c-amber">▐▛█▜▌</span> <span class="c-dim">Claude Code · Opus</span>',
+        '<div class="card-claude-hdr"><pre class="claude-clawd"> ▐▛███▜▌\n▝▜█████▛▘\n  ▘▘ ▝▝</pre><div><div class="c-bright">Claude Code · Opus</div><div class="c-dim">northstar/scheduler</div></div></div>',
         '⏺ Glob("src/scheduler/**/*.ts")',
         '  ⎿  6 files: cron.ts, queue.ts, clock.ts…',
         '⏺ Search("setTimeout", "src/scheduler")',
@@ -1405,11 +1578,12 @@ html, body {
         '  ⎿  <span class="c-bright">Test Files 3 passed · 22 passed</span>',
         '⏺ Bash(<span class="c-cyan">npx tsx bench/scheduler.ts</span>)',
         '  ⎿  10k tick: <span class="c-bright">42.1ms → 0.8ms (52×)</span>',
+        '  ⎿  CPU time: <span class="c-bright">-94% under 10k load</span>',
         '<span class="c-dim">✻ Worked 56s · 1 bug + 1 opt</span>',
         '<span class="c-bright">❯</span> <span class="cur"></span>',
       ],
       fullLines: [
-        '<div class="claude-banner-box"><span><span class="c-amber">▐▛███▜▌</span> <strong class="c-bright">Claude Code</strong> <span class="c-dim">· Opus · worker [2]</span></span><span class="c-dim">~/Projects/northstar/scheduler</span></div>',
+        '<div class="claude-banner-box"><div class="claude-mascot-inline"><pre class="claude-clawd"> ▐▛███▜▌\n▝▜█████▛▘\n  ▘▘ ▝▝</pre><div><div><strong class="c-bright">Claude Code</strong> <span class="c-dim">· Opus · worker [2]</span></div><div class="c-dim">~/Projects/northstar/scheduler</div></div></div><span class="c-dim">PTY LIVE</span></div>',
         '⏺ Search(<span class="c-cyan">"setTimeout"</span>, path: "src/scheduler")  <span class="c-dim">→ 11 matches across 4 files</span>',
         '⏺ Read(src/scheduler/cron.ts:68-132) · Read(src/scheduler/queue.ts:24-96)',
         '<div class="tty-box-full"><div class="tty-box-row is-head"><span class="col-sep">TYPE</span><span class="col-sep">FILE</span><span>FINDING &amp; IMPACT</span></div><div class="tty-box-row"><span class="c-bug col-sep">BUG</span><span class="c-dim col-sep">cron.ts</span><span>setTimeout overflows 32-bit signed int for delays &gt; 24.8 days</span></div><div class="tty-box-row"><span class="c-opt col-sep">OPT</span><span class="c-dim col-sep">queue.ts</span><span>O(N) linear scan every tick hits 42.1ms at 10k jobs → min-heap</span></div></div>',
@@ -1504,7 +1678,7 @@ html, body {
       project: 'northstar/metrics',
       provider: 'Claude Code (Sonnet)',
       lines: [
-        '<span class="c-amber">▐▛█▜▌</span> <span class="c-dim">Claude Code · Sonnet</span>',
+        '<div class="card-claude-hdr"><pre class="claude-clawd"> ▐▛███▜▌\n▝▜█████▛▘\n  ▘▘ ▝▝</pre><div><div class="c-bright">Claude Code · Sonnet</div><div class="c-dim">northstar/metrics</div></div></div>',
         '⏺ Read(src/metrics/histogram.go)',
         '  ⎿  Read 168 lines',
         '⏺ Read(src/metrics/ring.go)',
@@ -1841,22 +2015,23 @@ html, body {
     } else {
       ttyEl.style.display = 'none';
       chatEl.style.display = 'flex';
+      const cd = COPY.chatData[id] || COPY.chatData[2];
       chatEl.innerHTML = `
         <div class="chat-transcript">
           <div class="chat-role">[USER]</div>
-          <div class="chat-text">${COPY.chatUser}</div>
+          <div class="chat-text">${cd.user}</div>
           <div class="chat-role" style="margin-top:4px;">[AGENT]</div>
-          <div class="chat-h3">${COPY.chatHeading}</div>
-          <div class="chat-text">${COPY.chatLead}</div>
+          <div class="chat-h3">${cd.heading}</div>
+          <div class="chat-text">${cd.lead}</div>
           <table class="crt-table">
             <thead><tr><th>${COPY.chatCols[0]}</th><th>${COPY.chatCols[1]}</th><th>${COPY.chatCols[2]}</th></tr></thead>
             <tbody>
-              <tr><td class="c-bug">${COPY.chatRows[0][0]}</td><td>${COPY.chatRows[0][1]}</td><td>${COPY.chatRows[0][2]}</td></tr>
-              <tr><td class="c-opt">${COPY.chatRows[1][0]}</td><td>${COPY.chatRows[1][1]}</td><td>${COPY.chatRows[1][2]}</td></tr>
-              <tr><td class="c-bright">${COPY.chatRows[2][0]}</td><td>${COPY.chatRows[2][1]}</td><td class="c-bright">${COPY.chatRows[2][2]}</td></tr>
+              <tr><td class="c-bug">${cd.rows[0][0]}</td><td>${cd.rows[0][1]}</td><td>${cd.rows[0][2]}</td></tr>
+              <tr><td class="c-opt">${cd.rows[1][0]}</td><td>${cd.rows[1][1]}</td><td>${cd.rows[1][2]}</td></tr>
+              <tr><td class="c-bright">${cd.rows[2][0]}</td><td>${cd.rows[2][1]}</td><td class="c-bright">${cd.rows[2][2]}</td></tr>
             </tbody>
           </table>
-          <div class="chat-text" style="margin-top:4px;">${COPY.chatDoneNote}</div>
+          <div class="chat-text" style="margin-top:4px;">${cd.note}</div>
           <hr class="chat-divider" />
         </div>
         <div class="chat-composer">
@@ -1867,7 +2042,7 @@ html, body {
           <div class="chat-composer-tools">
             <span class="chat-chip">[+ FILE]</span>
             <span class="chat-chip">[CMD]</span>
-            <span class="chat-chip">[claude-opus]</span>
+            <span class="chat-chip">${cd.modelChip}</span>
             <span class="c-dim" style="margin-left:auto;">53K / 200K TOK</span>
           </div>
           <div class="c-dim" style="font-size:10.5px;">ACP IDLE · same live session as native PTY [Alt+M]</div>
