@@ -501,7 +501,7 @@ export class TelemetryService {
       return {
         shouldPrint: true,
         lines: [
-          '  我们非常重视用户隐私：当前已开启纯匿名体验统计（托管于欧盟区，绝不收集代码、提示词、路径、IP 或账号信息）。',
+          '  Farming 非常重视用户隐私：当前已开启纯匿名体验统计（托管于欧盟区，绝不收集代码、提示词、路径、IP 或账号信息）。',
           `  可随时在「设置 → 隐私」关闭，或设置 FARMING_TELEMETRY_DISABLED=1。详情：${TELEMETRY_DOCS_URL_ZH}`,
         ],
       };
@@ -509,7 +509,7 @@ export class TelemetryService {
     return {
       shouldPrint: true,
       lines: [
-        '  We care about your privacy: anonymous usage telemetry is enabled (EU-hosted; never collects code, prompts, paths, IPs, or identities).',
+        '  Farming cares about user privacy: anonymous usage telemetry is enabled (EU-hosted; never collects code, prompts, paths, IPs, or identities).',
         `  Disable anytime in Settings -> Privacy or set FARMING_TELEMETRY_DISABLED=1. Details: ${TELEMETRY_DOCS_URL_EN}`,
       ],
     };

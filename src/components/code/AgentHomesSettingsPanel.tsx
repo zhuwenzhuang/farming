@@ -179,33 +179,33 @@ function panelCopy(language: UiPreferences['language']) {
     agent: 'Agent',
     agentCompletionNotifications: zh ? '允许消息通知' : 'Allow message notifications',
     agentCompletionNotificationsHint: zh
-      ? 'ACP 回合完成或 Terminal Agent 主动请求通知时，在 Farming 不在前台的情况下显示系统通知。'
-      : 'Show system notifications for ACP completion and Terminal Agent notification requests while Farming is not active.',
+      ? 'Farming 在后台时，Agent 完成或请求提醒时发送系统通知。'
+      : 'Notify when an Agent finishes or requests attention while Farming is in the background.',
     agentCompletionNotificationsRequest: zh
-      ? '开启后将申请浏览器通知权限，请在浏览器提示中选择允许。HTTPS 不会自动授予通知权限。'
-      : 'Enable to request browser notification permission, then choose Allow in the browser prompt. HTTPS does not grant permission automatically.',
+      ? '开启后将申请浏览器通知权限。'
+      : 'Enable to request browser notification permission.',
     agentCompletionNotificationsBlocked: zh
-      ? '浏览器阻止了通知，网页无法再次弹出授权提示。点击地址栏左侧的站点信息 → 站点设置／权限 → 通知 → 允许，然后返回此处开启。若浏览器全局禁止网站申请通知，需先在浏览器通知设置中恢复询问；受组织策略限制时请联系管理员。'
-      : 'The browser blocks notifications, so this page cannot show another permission prompt. Open site information beside the address bar → Site settings / Permissions → Notifications → Allow, then return here to enable. If requests are blocked globally, allow sites to ask in browser notification settings; contact your administrator if managed by policy.',
-    agentCompletionNotificationsRecheck: zh ? '重新检查权限' : 'Check permission again',
+      ? '浏览器已阻止通知。请在站点或浏览器设置中允许后重新检查。'
+      : 'Blocked by the browser. Allow notifications in site or browser settings, then check again.',
+    agentCompletionNotificationsRecheck: zh ? '重新检查' : 'Check again',
     agentCompletionNotificationsPending: zh ? '请在浏览器提示中允许通知…' : 'Allow notifications in the browser prompt…',
     agentCompletionNotificationsDismissed: zh
-      ? '尚未获得通知权限。可再次开启；若没有弹出提示，请检查地址栏的通知图标及浏览器通知设置。'
-      : 'Permission was not granted. Try enabling again; if no prompt appears, check the notification icon in the address bar and browser notification settings.',
+      ? '未获得通知权限。请重试，或在浏览器设置中允许通知。'
+      : 'Permission was not granted. Try again, or allow notifications in browser settings.',
     agentCompletionNotificationsFailed: zh
-      ? '未能开启通知，请检查浏览器通知权限后重试。'
-      : 'Could not enable notifications. Check browser notification permission, then try again.',
+      ? '未能开启通知，请检查权限后重试。'
+      : 'Could not enable notifications. Check browser permission and try again.',
     agentCompletionNotificationsTest: zh ? '发送测试通知' : 'Send test notification',
     agentCompletionNotificationsTestSent: zh
-      ? '已尝试发送测试通知。若未看到，请检查系统是否允许此浏览器发送通知，以及勿扰／专注模式。'
-      : 'Test notification requested. If it does not appear, check system notification permissions for this browser and Do Not Disturb / Focus mode.',
+      ? '已发送测试通知。若未看到，请检查系统通知权限与勿扰／专注模式。'
+      : 'Test notification sent. If unseen, check system notification permissions and Focus / Do Not Disturb.',
     agentCompletionNotificationsTestFailed: zh
-      ? '测试通知发送失败，请重新检查浏览器与系统的通知权限。'
+      ? '测试通知发送失败，请检查浏览器与系统通知权限。'
       : 'The test notification failed. Check browser and system notification permissions.',
     agentCompletionNotificationsTestBody: zh ? 'Farming 消息通知测试。' : 'Farming message notification test.',
     agentCompletionNotificationsUnsupported: zh
-      ? '当前浏览器或 Farming URL 不支持系统通知；请使用支持通知的浏览器和 HTTPS 地址。'
-      : 'System notifications require a supported browser and a secure HTTPS Farming URL.',
+      ? '需要支持通知的浏览器和 HTTPS 地址。'
+      : 'Requires a supported browser and HTTPS.',
     followUpBehavior: zh ? '后续消息行为' : 'Follow-up behavior',
     queue: 'Queue',
     steer: 'Steer',
@@ -226,8 +226,8 @@ function panelCopy(language: UiPreferences['language']) {
     privacy: zh ? '隐私' : 'Privacy',
     telemetryTitle: zh ? '匿名使用统计' : 'Anonymous usage telemetry',
     telemetryStatement: zh
-      ? '我们重视你的隐私，仅收集匿名使用计数，绝不收集代码、提示词、路径或个人信息。'
-      : 'We respect your privacy. Collects anonymous counts only—never code, prompts, paths, or personal info.',
+      ? 'Farming 重视用户隐私，仅收集匿名使用计数，绝不收集代码、提示词、路径或个人信息。'
+      : 'Farming cares about user privacy. Collects anonymous counts only—never code, prompts, paths, or personal info.',
     telemetryStatusEnvOverride: zh
       ? '已由环境变量禁用（DO_NOT_TRACK / FARMING_TELEMETRY_DISABLED）'
       : 'Disabled by environment (DO_NOT_TRACK / FARMING_TELEMETRY_DISABLED)',

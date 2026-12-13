@@ -199,19 +199,19 @@ test('guides blocked permission recovery and reflects grants and revocations wit
   const row = page.getByTestId('code-settings-agent-completion-notifications')
   const toggle = row.getByRole('switch', { name: 'Allow message notifications' })
   await expect(toggle).toBeDisabled()
-  await expect(row).toContainText('this page cannot show another permission prompt')
-  await expect(row).toContainText('Site settings / Permissions → Notifications → Allow')
+  await expect(row).toContainText('Blocked by the browser.')
+  await expect(row).toContainText('Allow notifications in site or browser settings')
   await expect(row.locator('small').first()).toHaveCSS('white-space', 'normal')
   for (const appearance of ['light', 'dark', 'paper']) {
     await page.evaluate(value => {
       document.documentElement.dataset.appearance = value
       document.body.dataset.appearance = value
     }, appearance)
-    await expect(row.getByRole('button', { name: 'Check permission again' })).toBeVisible()
+    await expect(row.getByRole('button', { name: 'Check again' })).toBeVisible()
     await row.screenshot({ path: testInfo.outputPath(`notification-recovery-${appearance}.png`) })
   }
   await page.getByRole('button', { name: '中文', exact: true }).click()
-  await expect(row).toContainText('站点设置／权限 → 通知 → 允许')
+  await expect(row).toContainText('浏览器已阻止通知')
   await row.screenshot({ path: testInfo.outputPath('notification-recovery-zh-paper.png') })
   await page.setViewportSize({ width: 390, height: 844 })
   for (const appearance of ['light', 'dark', 'paper']) {
@@ -228,13 +228,13 @@ test('guides blocked permission recovery and reflects grants and revocations wit
     (window as Window & { __farmingSetNotificationPermission: (value: NotificationPermission) => void })
       .__farmingSetNotificationPermission('granted')
   })
-  await row.getByRole('button', { name: 'Check permission again' }).click()
+  await row.getByRole('button', { name: 'Check again' }).click()
   await expect(toggle).toBeEnabled()
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await row.getByRole('button', { name: 'Send test notification' }).click()
-  await expect(row).toContainText('Do Not Disturb / Focus mode')
+  await expect(row).toContainText('Focus / Do Not Disturb')
   expect(await page.evaluate(() => (window as Window & {
     __farmingNotifications: Array<{ title: string; closed: boolean }>
   }).__farmingNotifications.map(({ title, closed }) => ({ title, closed })))).toEqual([{ title: 'Farming', closed: false }])
@@ -272,11 +272,11 @@ for (const result of ['denied', 'default', 'error'] as const) {
     await page.getByTestId('code-sidebar-options').click()
     const row = page.getByTestId('code-settings-agent-completion-notifications')
     const toggle = row.getByRole('switch', { name: 'Allow message notifications' })
-    await expect(row).toContainText('HTTPS does not grant permission automatically')
+    await expect(row).toContainText('Enable to request browser notification permission.')
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
     await expect(row).toContainText(result === 'denied'
-      ? 'this page cannot show another permission prompt'
+      ? 'Blocked by the browser.'
       : result === 'default' ? 'Permission was not granted' : 'Could not enable notifications')
     expect(await page.evaluate(key => localStorage.getItem(key), AGENT_COMPLETION_NOTIFICATIONS_STORAGE_KEY)).toBe('false')
   })

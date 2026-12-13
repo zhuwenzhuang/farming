@@ -335,8 +335,8 @@ or timed-out request must not report success or let a late result enable a close
 Settings panel. Concurrent permission requests are suppressed.
 
 HTTPS enables the API but does not grant permission. When the browser denies
-notifications, Settings explains site-permission recovery steps and global or
-managed restrictions. Opening Settings, returning to the page, permission changes
+notifications, Settings directs the user to allow notifications in site or
+browser settings and recheck. Opening Settings, returning to the page, permission changes
 where supported, and explicit recheck read the current browser permission.
 Recovery restores control availability without creating a new opt-in; revocation
 projects notifications off. A browser test action requests a notification even
