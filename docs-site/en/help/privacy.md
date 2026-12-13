@@ -1,6 +1,6 @@
 # Privacy and telemetry
 
-We care deeply about your privacy. Farming runs on your own development machine
+Farming cares deeply about user privacy. It runs on your own development machine
 and controls real terminals, repositories, and AI coding sessions—your code and
 conversations must stay yours.
 
@@ -9,7 +9,7 @@ maintainers can tell whether Farming installs cleanly, which Agent runtimes
 people actually use, and where setup fails. **Source checkouts, local builds,
 CI runs, and private deployments do not send telemetry.**
 
-## What we never collect
+## What Farming never collects
 
 Every telemetry event is validated against a strict allowlist before leaving
 Farming. Free-form text is rejected. Farming **never** collects:

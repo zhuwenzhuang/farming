@@ -6,7 +6,7 @@ description: Farming's keyboard-first interface for monitoring Agents, using Cha
 
 Farming CRT is a keyboard-first second interface for scanning Agents, Chat, Terminal, Search, and History. It connects to the same backend as Farming Code and does not create another set of Sessions.
 
-![Farming CRT control room](/cn/assets/crt-dashboard.webp)
+<CrtShowcase :show-title="false" />
 
 ## Main control screen
 

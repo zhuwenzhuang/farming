@@ -1,0 +1,2187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>" />
+<title>Farming CRT — Control Room</title>
+<style>
+@font-face {
+  font-family: "Departure Mono CRT";
+  src: url("./departure-mono-crt.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+}
+
+:root {
+  --crt-phosphor: #0ccc68;
+  --crt-phosphor-bright: #55f59b;
+  --crt-phosphor-soft: #86ebb2;
+  --crt-phosphor-muted: #087a42;
+  --crt-background: #000d06;
+  --crt-panel: #030806;
+  --crt-panel-raised: #07110b;
+  --crt-border: rgba(12, 204, 104, 0.76);
+  --crt-border-soft: rgba(12, 204, 104, 0.28);
+  --crt-red: #ff3e3e;
+  --crt-cyan: #42d9ee;
+  --crt-amber: #efaa3b;
+  --crt-cream: #f5e8bd;
+  --crt-font: "Departure Mono CRT", "SF Mono", "JetBrains Mono", "PingFang SC", "Noto Sans Mono CJK SC", monospace;
+  --crt-term-font: "JetBrains Mono", "SF Mono", Menlo, Monaco, "Cascadia Mono", "PingFang SC", "Hiragino Sans GB", "Noto Sans Mono CJK SC", monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000a05;
+  color: var(--crt-phosphor);
+  font-family: var(--crt-font);
+  font-variant-ligatures: none;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.viewport-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000a05;
+  overflow: hidden;
+}
+
+/* Authentic 1200x720 Farming CRT monitor (#farming-crt) */
+.crt-stage {
+  position: relative;
+  width: 1200px;
+  height: 720px;
+  flex: none;
+  transform-origin: center center;
+  background: var(--crt-background);
+  color: var(--crt-phosphor);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--crt-border);
+  text-shadow: 0 0 1px currentColor, 0 0 4px rgba(12, 204, 104, 0.24);
+}
+
+/* Rock-steady subtle CRT glass scanlines (zero moving flash) */
+.crt-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 3px,
+    rgba(0, 0, 0, 0.075) 3px,
+    rgba(0, 0, 0, 0.075) 4px
+  );
+}
+
+.crt-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 51;
+  box-shadow: inset 0 0 34px rgba(0, 0, 0, 0.42);
+}
+
+/* Exact real .top-bar */
+.top-bar {
+  flex: none;
+  height: 32px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  background: var(--crt-panel-raised);
+  border-bottom: 1px solid var(--crt-border);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  z-index: 5;
+}
+
+.top-bar-item {
+  padding: 2px 6px;
+  margin-right: 10px;
+  white-space: nowrap;
+}
+
+.top-bar-item span { color: var(--crt-phosphor-bright); }
+.top-bar-item.system-ip { margin-left: auto; }
+.top-bar-item:last-child { margin-right: 0; }
+
+/* Main Container: #map-area + 200px .sidebar */
+.main-container {
+  flex: 1 1 auto;
+  display: flex;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* =========================================================
+   REAL FARMING CRT DYNAMIC #map-area
+   count = 0 -> .empty (#empty-state)
+   count = 1..4 -> 2x2 grid
+   count = 5..6 -> 3x2 grid (exact calculateCrtAgentPageLayout!)
+   ========================================================= */
+.map-area {
+  flex: 1 1 auto;
+  padding: 15px;
+  display: grid;
+  grid-template-columns: repeat(var(--crt-agent-page-columns, 2), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--crt-agent-page-rows, 2), minmax(0, 1fr));
+  gap: 13px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  background:
+    radial-gradient(ellipse at 45% 42%, rgba(12, 204, 104, 0.045), transparent 68%),
+    var(--crt-background);
+}
+
+.map-area.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-area.hidden { display: none; }
+
+/* Exact real CRT #empty-state */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: left;
+}
+
+.empty-state h2 {
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--crt-phosphor-bright);
+  margin-bottom: 18px;
+  letter-spacing: 0.05em;
+}
+
+.empty-state-shortcuts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--crt-phosphor);
+}
+
+.empty-state-shortcuts strong {
+  color: var(--crt-phosphor-bright);
+  font-weight: 400;
+}
+
+/* Exact real CRT .agent-block */
+.agent-block {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 11px 9px;
+  background: var(--crt-panel);
+  border: 1px solid var(--crt-border);
+  box-shadow:
+    0 0 7px rgba(12, 204, 104, 0.15),
+    inset 0 0 10px rgba(12, 204, 104, 0.025);
+  cursor: pointer;
+  overflow: hidden;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 180ms ease;
+}
+
+.agent-block:hover {
+  background: rgba(12, 204, 104, 0.075);
+  border-color: var(--crt-phosphor-bright);
+  box-shadow:
+    0 0 10px rgba(12, 204, 104, 0.30),
+    inset 0 0 12px rgba(12, 204, 104, 0.055);
+}
+
+/* Exact real CRT keyboard selection: inverted phosphor header bar! */
+.agent-block.crt-nav-selected {
+  background: rgba(12, 204, 104, 0.11);
+  border-color: var(--crt-phosphor-bright);
+}
+
+.agent-block.crt-nav-selected .agent-header {
+  margin-left: -4px;
+  padding-left: 4px;
+  color: #001409;
+  background: var(--crt-phosphor-bright);
+  text-shadow: none;
+}
+
+/* Exact real CRT unread completion ring */
+.agent-block.unread {
+  box-shadow:
+    0 0 0 2px #000,
+    0 0 0 4px var(--crt-phosphor-bright),
+    0 0 14px rgba(85, 245, 155, 0.50),
+    inset 0 0 10px rgba(12, 204, 104, 0.03);
+}
+
+.key-hint {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 1px 6px;
+  font-family: var(--crt-font);
+  font-size: 11px;
+  line-height: 15px;
+  color: #001409;
+  background: var(--crt-phosphor);
+  box-shadow: 0 0 8px rgba(12, 204, 104, 0.40);
+  text-shadow: none;
+}
+
+.agent-header {
+  flex: 0 0 auto;
+  font-family: var(--crt-font);
+  font-size: 13.5px;
+  line-height: 18px;
+  letter-spacing: 0.015em;
+  color: var(--crt-phosphor-bright);
+  margin-bottom: 3px;
+  padding-right: 36px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-status {
+  flex: 0 0 auto;
+  font-family: var(--crt-font);
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--crt-phosphor);
+  margin-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Real scrollable terminal output viewport inside each card */
+.agent-output {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  font-family: var(--crt-term-font);
+  font-size: 11px;
+  line-height: 1.38;
+  letter-spacing: 0;
+  color: rgba(138, 236, 178, 0.92);
+  text-shadow: none;
+}
+
+.tty-scroll-viewport {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+  scrollbar-width: none;
+}
+
+.tty-scroll-viewport::-webkit-scrollbar { display: none; }
+
+.tty-scroll-track {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(12, 204, 104, 0.12);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.tty-scroll-track.is-visible { opacity: 1; }
+
+.tty-scroll-thumb {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100%;
+  background: rgba(85, 245, 155, 0.68);
+  box-shadow: 0 0 4px rgba(85, 245, 155, 0.45);
+}
+
+.tty-ln {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 1.38em;
+}
+
+/* Pixel-aligned TUI findings box inside card & full PTY */
+.tty-box {
+  margin: 3px 0;
+  border: 1px solid rgba(12, 204, 104, 0.44);
+  background: rgba(4, 19, 11, 0.72);
+}
+
+.tty-box-row {
+  display: grid;
+  grid-template-columns: 32px 34px minmax(0, 1fr);
+  gap: 5px;
+  padding: 1.5px 5px;
+  font-size: 10.3px;
+  line-height: 1.34;
+  align-items: baseline;
+}
+
+.tty-box-row + .tty-box-row { border-top: 1px solid rgba(12, 204, 104, 0.18); }
+.tty-box-row .col-sep { border-right: 1px solid rgba(12, 204, 104, 0.24); padding-right: 4px; }
+
+.tty-box-full {
+  margin: 5px 0;
+  border: 1px solid rgba(12, 204, 104, 0.48);
+  background: rgba(4, 19, 11, 0.74);
+  max-width: 820px;
+}
+
+.tty-box-full .tty-box-row {
+  grid-template-columns: 46px 66px minmax(0, 1fr);
+  gap: 10px;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.44;
+}
+
+.tty-box-full .tty-box-row.is-head {
+  background: rgba(12, 204, 104, 0.09);
+  color: rgba(128, 232, 174, 0.68);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+/* Terminal ANSI semantic highlights */
+.c-bright { color: var(--crt-phosphor-bright); font-weight: 600; }
+.c-dim { color: rgba(128, 232, 174, 0.48); }
+.c-cyan { color: var(--crt-cyan); }
+.c-amber { color: var(--crt-amber); }
+.c-red { color: #ff6b6b; }
+.c-bug { color: #ff5d5d; font-weight: 700; }
+.c-opt { color: var(--crt-cyan); font-weight: 700; }
+.c-add { color: #69f8a6; background: rgba(12, 204, 104, 0.13); display: block; padding: 0 3px; }
+.c-del { color: #ff7b7b; background: rgba(255, 62, 62, 0.13); display: block; padding: 0 3px; }
+
+/* =========================================================
+   EXACT REAL RIGHT SIDEBAR (200px)
+   ========================================================= */
+.sidebar {
+  width: 200px;
+  flex: none;
+  background: var(--crt-panel-raised);
+  border-left: 1px solid var(--crt-border);
+  padding: 12px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sidebar-actions {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sidebar-item {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--crt-border);
+  background: var(--crt-panel);
+  box-shadow: 0 0 7px rgba(12, 204, 104, 0.15), inset 0 0 10px rgba(12, 204, 104, 0.025);
+  color: var(--crt-phosphor);
+  font-family: var(--crt-font);
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.sidebar-item .key { color: var(--crt-phosphor-bright); }
+
+.sidebar-item:hover {
+  background: rgba(12, 204, 104, 0.08);
+  border-color: var(--crt-phosphor-bright);
+  color: var(--crt-phosphor-bright);
+}
+
+.sidebar-item.active {
+  background: var(--crt-phosphor-bright);
+  border-color: var(--crt-phosphor-bright);
+  color: #001409;
+  text-shadow: none;
+}
+
+.sidebar-item.active .key { color: #001409; }
+
+/* Exact real FARMING CRT brand lockup (#f5e8bd cream + #55f59b CRT) */
+.crt-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 8px 0 4px;
+  padding: 7px 3px 8px;
+  border-top: 1px solid rgba(12, 204, 104, 0.22);
+  border-bottom: 1px solid rgba(12, 204, 104, 0.34);
+  background: radial-gradient(ellipse at 24% 50%, rgba(12, 204, 104, 0.075), transparent 62%);
+  cursor: pointer;
+}
+
+.crt-brand-mark { width: 46px; flex: none; line-height: 0; }
+.crt-brand-mark svg { width: 100%; height: auto; display: block; overflow: visible; }
+.crt-brand-case, .crt-brand-pane, .crt-brand-prompt, .crt-brand-stand { fill: none; stroke-linecap: square; stroke-linejoin: round; }
+.crt-brand-case, .crt-brand-stand { stroke: var(--crt-phosphor); stroke-width: 2; }
+.crt-brand-pane-main, .crt-brand-prompt-main { stroke: var(--crt-phosphor-bright); stroke-width: 1.6; }
+.crt-brand-pane-a, .crt-brand-prompt-a { stroke: var(--crt-cyan); stroke-width: 1.6; }
+.crt-brand-pane-b, .crt-brand-prompt-b { stroke: var(--crt-amber); stroke-width: 1.6; }
+
+.crt-brand-name {
+  display: block;
+  color: var(--crt-cream);
+  font-size: 15px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 5px rgba(245, 232, 189, 0.36);
+}
+
+.crt-brand-model {
+  display: block;
+  margin-top: 5px;
+  color: var(--crt-phosphor-bright);
+  font-size: 9px;
+  letter-spacing: 0.22em;
+}
+
+/* Exact real USE KEYBOARD keycap guide */
+.crt-keyboard-guide {
+  width: calc(100% + 14px);
+  margin: 2px -7px 9px;
+  pointer-events: none;
+}
+
+.crt-keyboard-guide svg { width: 100%; height: auto; display: block; overflow: visible; }
+.crt-keyboard-guide-hint { fill: rgba(116, 233, 167, 0.92); font-family: var(--crt-font); font-size: 10px; letter-spacing: 0.3px; }
+.crt-keycap-side { fill: #03120a; stroke: rgba(12, 122, 63, 0.9); stroke-width: 1; }
+.crt-keycap-top { fill: #06150d; stroke: rgba(32, 200, 107, 0.92); stroke-width: 1; transition: fill 120ms ease; }
+.crt-keycap-label { fill: rgba(116, 233, 167, 0.96); font-family: var(--crt-font); font-size: 8.5px; text-anchor: middle; dominant-baseline: central; text-shadow: none; }
+.crt-keycap-label-small { font-size: 6.4px; }
+.crt-keycap-return { font-size: 10px; }
+.kb-key.is-lit .crt-keycap-top { fill: var(--crt-phosphor-bright); }
+.kb-key.is-lit .crt-keycap-label { fill: #001409; }
+
+/* Exact real crimson MAIN AGENT [0] dock */
+.sidebar-main-agent {
+  border: 1px solid var(--crt-red);
+  background: rgba(18, 3, 4, 0.92);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: box-shadow 160ms ease, background 160ms ease;
+}
+
+.sidebar-main-agent:hover,
+.sidebar-main-agent.crt-nav-selected {
+  background: rgba(42, 6, 8, 0.95);
+  box-shadow: 0 0 0 1px var(--crt-red), 0 0 16px rgba(255, 62, 62, 0.34);
+}
+
+.sidebar-main-agent-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(255, 62, 62, 0.55);
+  background: rgba(36, 5, 6, 0.86);
+  color: var(--crt-red);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 3px rgba(255, 62, 62, 0.34);
+}
+
+.sidebar-main-agent-header .tag0 {
+  padding: 1px 5px;
+  background: var(--crt-red);
+  color: #160203;
+  font-size: 10px;
+  text-shadow: none;
+}
+
+.sidebar-main-agent-content {
+  padding: 8px 9px;
+  min-height: 82px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.main-dock-title {
+  font-family: var(--crt-font);
+  font-size: 13px;
+  color: var(--crt-phosphor-bright);
+}
+
+.sidebar-main-agent.crt-nav-selected .main-dock-title {
+  margin-left: -4px;
+  padding-left: 4px;
+  background: var(--crt-phosphor-bright);
+  color: #001409;
+  text-shadow: none;
+}
+
+.main-dock-status {
+  font-family: var(--crt-font);
+  font-size: 11px;
+  color: var(--crt-phosphor);
+}
+
+.main-dock-tail {
+  margin-top: 3px;
+  font-family: var(--crt-term-font);
+  font-size: 10px;
+  line-height: 1.38;
+  color: rgba(134, 235, 178, 0.78);
+  text-shadow: none;
+  overflow: hidden;
+}
+
+.main-dock-ln {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* =========================================================
+   UTILITY SUBVIEWS (SEARCH / HISTORY / BILLING / EXTENSIONS / SETTINGS)
+   ========================================================= */
+.subview {
+  display: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 18px;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.subview.active { display: flex; }
+
+.panel-hdr { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid rgba(12, 204, 104, 0.38); margin-bottom: 12px; }
+.panel-heading { font-size: 18px; letter-spacing: 0.08em; color: var(--crt-phosphor-bright); }
+.panel-badge { padding: 3px 9px; border: 1px solid rgba(12, 204, 104, 0.55); font-size: 11px; color: var(--crt-phosphor-soft); }
+.query-box { display: flex; align-items: center; justify-content: space-between; padding: 9px 13px; border: 1px solid var(--crt-phosphor); background: rgba(4, 18, 10, 0.90); margin-bottom: 10px; font-family: var(--crt-term-font); font-size: 13px; text-shadow: none; }
+.record-list { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; }
+.record-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 72px; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid rgba(12, 204, 104, 0.30); background: rgba(3, 14, 8, 0.86); font-family: var(--crt-term-font); cursor: pointer; text-shadow: none; }
+.record-row:hover, .record-row.is-selected { border-color: var(--crt-phosphor-bright); background: rgba(12, 204, 104, 0.12); }
+.record-num { font-size: 11px; color: rgba(128, 232, 174, 0.56); }
+.record-title { font-size: 13px; color: var(--crt-phosphor-bright); font-weight: 600; }
+.record-meta { font-size: 11px; color: rgba(128, 232, 174, 0.62); margin-top: 2px; }
+.record-action { text-align: right; font-family: var(--crt-font); font-size: 11px; color: var(--crt-phosphor-bright); }
+.panel-footer { margin-top: auto; padding-top: 8px; border-top: 1px solid rgba(12, 204, 104, 0.22); display: flex; justify-content: space-between; font-size: 11px; color: rgba(128, 232, 174, 0.60); }
+
+.billing-wrap { display: flex; flex-direction: column; gap: 11px; flex: 1 1 auto; min-height: 0; }
+.billing-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.kpi-cell { border: 1px solid rgba(12, 204, 104, 0.36); background: rgba(3, 14, 8, 0.90); padding: 8px 10px; }
+.kpi-label { display: block; font-size: 10px; color: rgba(128, 232, 174, 0.58); letter-spacing: 0.08em; }
+.kpi-val { display: block; margin-top: 4px; font-size: 17px; color: var(--crt-phosphor-bright); }
+.heatmap-panel { border: 1px solid rgba(12, 204, 104, 0.38); background: rgba(2, 11, 6, 0.92); padding: 11px 13px; }
+.heatmap-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 11px; }
+.heatmap-months { display: grid; grid-template-columns: 32px repeat(12, 1fr); font-size: 9px; color: rgba(128, 232, 174, 0.52); margin-bottom: 4px; }
+.heatmap-body { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 4px; align-items: center; }
+.heatmap-days { display: flex; flex-direction: column; justify-content: space-between; height: 96px; font-size: 9px; color: rgba(128, 232, 174, 0.52); }
+.heatmap-grid { display: grid; grid-template-columns: repeat(52, minmax(0, 1fr)); grid-template-rows: repeat(7, 11px); gap: 3px; }
+.hm-cell { background: rgba(12, 204, 104, 0.08); border: 1px solid rgba(12, 204, 104, 0.12); }
+.hm-cell[data-lv="1"] { background: rgba(12, 204, 104, 0.22); }
+.hm-cell[data-lv="2"] { background: rgba(12, 204, 104, 0.42); }
+.hm-cell[data-lv="3"] { background: rgba(12, 204, 104, 0.66); }
+.hm-cell[data-lv="4"] { background: rgba(45, 228, 128, 0.86); }
+.hm-cell[data-lv="5"] { background: #6ff9ab; box-shadow: 0 0 6px rgba(111, 249, 171, 0.55); }
+.hm-cell.is-selected { outline: 2px solid #ffffff; outline-offset: 1px; }
+.billing-detail { flex: 1 1 auto; border: 1px solid rgba(12, 204, 104, 0.36); background: rgba(3, 14, 8, 0.88); padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; }
+.curve-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; align-items: center; flex: 1 1 auto; margin-top: 8px; }
+.curve-svg { width: 100%; height: 74px; display: block; }
+.seg-bar { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 10px; }
+.seg-bar span { background: rgba(12, 204, 104, 0.12); }
+.seg-bar span.on { background: var(--crt-phosphor-bright); }
+.seg-bar span.on-cyan { background: var(--crt-cyan); }
+
+.util-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; flex: 1 1 auto; align-content: start; }
+.util-card { border: 1px solid rgba(12, 204, 104, 0.34); background: rgba(3, 14, 8, 0.88); padding: 12px 14px; font-family: var(--crt-term-font); display: flex; flex-direction: column; gap: 6px; text-shadow: none; }
+.util-card-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--crt-phosphor-bright); font-weight: 700; }
+.util-card-desc { font-size: 11.5px; color: rgba(128, 232, 174, 0.68); line-height: 1.5; }
+
+/* =========================================================
+   EXACT REAL CRT SESSION MODAL (.modal / .modal-content)
+   Overlays the live Control Room — matching crt-terminal / crt-chat!
+   ========================================================= */
+.crt-modal {
+  display: none;
+  position: absolute;
+  inset: 32px 0 0 0;
+  padding: 14px 18px;
+  background: rgba(0, 8, 4, 0.82);
+  z-index: 30;
+  align-items: center;
+  justify-content: center;
+}
+
+.crt-modal.active {
+  display: flex;
+}
+
+.modal-content {
+  width: 100%;
+  height: 100%;
+  background: #020905;
+  border: 1px solid var(--crt-border);
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.72), 0 0 10px rgba(12, 204, 104, 0.16);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.modal-content.is-crimson {
+  border-color: var(--crt-red);
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.75), 0 0 12px rgba(255, 62, 62, 0.22);
+}
+
+.modal-header {
+  flex: none;
+  padding: 9px 13px;
+  background: var(--crt-panel-raised);
+  border-bottom: 1px solid var(--crt-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-content.is-crimson .modal-header {
+  background: rgba(24, 5, 6, 0.94);
+  border-bottom-color: rgba(255, 62, 62, 0.56);
+}
+
+.modal-title {
+  font-family: var(--crt-font);
+  font-size: 14px;
+  color: var(--crt-phosphor-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modal-content.is-crimson .modal-title {
+  color: #ff6b6b;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(12, 204, 104, 0.58);
+  background: #020b06;
+  transition: box-shadow 150ms ease, border-color 150ms ease;
+}
+
+.mode-pill.is-lit {
+  border-color: var(--crt-phosphor-bright);
+  box-shadow: 0 0 12px rgba(85, 245, 155, 0.42);
+}
+
+.mode-seg {
+  padding: 5px 10px;
+  font-family: var(--crt-font);
+  font-size: 11px;
+  color: rgba(134, 235, 178, 0.68);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.mode-seg.is-on {
+  background: var(--crt-phosphor-bright);
+  color: #001409;
+  text-shadow: none;
+}
+
+.mode-hint {
+  padding: 5px 9px;
+  font-size: 10.5px;
+  color: var(--crt-phosphor-soft);
+  border-left: 1px solid rgba(12, 204, 104, 0.28);
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.mode-pill.is-lit .mode-hint {
+  background: var(--crt-phosphor-bright);
+  color: #001409;
+  text-shadow: none;
+}
+
+.crt-btn {
+  padding: 5px 11px;
+  border: 1px solid rgba(85, 245, 155, 0.72);
+  background: rgba(12, 204, 104, 0.16);
+  color: var(--crt-phosphor-bright);
+  font-family: var(--crt-font);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.crt-btn:hover, .crt-btn.is-lit {
+  background: var(--crt-phosphor-bright);
+  color: #001409;
+  text-shadow: none;
+}
+
+.crt-btn.kill-btn {
+  color: #ff7770;
+  background: rgba(204, 40, 40, 0.18);
+  border-color: rgba(255, 88, 80, 0.72);
+}
+
+/* Modal Terminal Body (exact crt-terminal-20260806.png aesthetic!) */
+.modal-tty {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 20px 14px;
+  font-family: var(--crt-term-font);
+  font-size: 13px;
+  line-height: 1.56;
+  color: rgba(145, 240, 184, 0.94);
+  text-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.modal-tty::-webkit-scrollbar { display: none; }
+
+/* Authentic Codex bordered banner box from crt-terminal-20260806.png */
+.codex-banner-box {
+  max-width: 620px;
+  border: 1px solid rgba(12, 204, 104, 0.62);
+  border-radius: 4px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  background: rgba(4, 18, 10, 0.56);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.claude-banner-box {
+  border: 1px solid rgba(12, 204, 104, 0.44);
+  padding: 8px 13px;
+  margin-bottom: 8px;
+  background: rgba(4, 18, 10, 0.58);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+}
+
+.full-tty-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+
+/* Authentic real CRT structured Chat (matching crt-chat.png!) */
+.modal-chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--crt-term-font);
+  text-shadow: none;
+}
+
+.chat-transcript {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.chat-role {
+  font-family: var(--crt-font);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--crt-phosphor);
+}
+
+.chat-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: rgba(145, 240, 184, 0.94);
+}
+
+.chat-h3 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--crt-phosphor-bright);
+  margin-top: 2px;
+}
+
+.crt-table {
+  width: 100%;
+  max-width: 820px;
+  border-collapse: collapse;
+  font-size: 12.2px;
+  margin: 4px 0;
+}
+
+.crt-table th, .crt-table td {
+  border: 1px solid rgba(12, 204, 104, 0.36);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.crt-table th {
+  background: rgba(12, 204, 104, 0.08);
+  color: var(--crt-phosphor-bright);
+  font-weight: 600;
+}
+
+.chat-divider {
+  border: 0;
+  border-top: 1px solid rgba(12, 204, 104, 0.30);
+  margin: 8px 0 2px;
+}
+
+.chat-composer {
+  flex: none;
+  border-top: 1px solid var(--crt-border);
+  padding: 10px 16px 10px;
+  background: rgba(2, 11, 6, 0.96);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(12, 204, 104, 0.28);
+}
+
+.chat-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--crt-font);
+  font-size: 11px;
+}
+
+.chat-chip {
+  padding: 3px 8px;
+  border: 1px solid rgba(12, 204, 104, 0.52);
+  color: var(--crt-phosphor-bright);
+  background: rgba(4, 18, 10, 0.80);
+}
+
+.cur {
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  background: var(--crt-phosphor-bright);
+  vertical-align: -2px;
+  animation: cur-blink 1s steps(2, start) infinite;
+}
+
+@keyframes cur-blink { 50% { opacity: 0.15; } }
+</style>
+</head>
+<body>
+<div class="viewport-shell" id="viewport-shell">
+  <div class="crt-stage" id="crt-stage">
+
+    <!-- Exact real CRT Top Telemetry Bar -->
+    <header class="top-bar">
+      <div class="top-bar-item">AGENTS: <span id="top-agents">1/1</span></div>
+      <div class="top-bar-item">TOK/MIN: <span id="top-tok">14K</span></div>
+      <div class="top-bar-item">CPU: <span id="top-cpu">5%</span></div>
+      <div class="top-bar-item">MEM: <span id="top-mem">21%</span></div>
+      <div class="top-bar-item system-ip">IP: <span>demo.lan</span></div>
+      <div class="top-bar-item">TIME: <span id="top-time">09:41:00</span></div>
+      <div class="top-bar-item">UPTIME: <span id="top-uptime">12m 34s</span></div>
+    </header>
+
+    <div class="main-container">
+
+      <!-- Real Dynamic #map-area: Empty -> 2x2 (1..4 agents) -> 3x2 (5..6 agents) -->
+      <main class="map-area empty" id="map-area">
+        <div class="empty-state" id="empty-state">
+          <h2 data-i18n="emptyTitle">No Agents Running</h2>
+          <div class="empty-state-shortcuts">
+            <p data-i18n-html="emptyHint0">Press <strong>[0]</strong> to dispatch from Main Agent</p>
+            <p data-i18n-html="emptyHintN">Press <strong>[N]</strong> to start a new agent</p>
+            <p data-i18n-html="emptyHintH">Press <strong>[H]</strong> to continue from history</p>
+          </div>
+        </div>
+      </main>
+
+      <!-- Utility Subviews (Search / History / Billing / Extensions / Settings) -->
+      <section class="subview" id="subview-search">
+        <div class="panel-hdr">
+          <div class="panel-heading">SEARCH &amp; HISTORY</div>
+          <div class="panel-badge">LIVE + PROVIDER HISTORY</div>
+        </div>
+        <div class="query-box">
+          <div><span class="c-dim">QUERY&gt; </span><span class="c-bright">northstar</span><span class="cur"></span></div>
+          <span class="c-dim" style="font-size:11px;">6 LIVE · 14 HISTORY</span>
+        </div>
+        <div class="record-list" id="search-records"></div>
+        <div class="panel-footer"><span>[Click / 1-6] Open Session · [Esc] Back</span><span>6 LIVE RECORDS</span></div>
+      </section>
+
+      <section class="subview" id="subview-billing">
+        <div class="billing-wrap">
+          <div class="panel-hdr" style="margin-bottom:0;">
+            <div class="panel-heading">BILLING</div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <span class="mode-seg is-on" style="border:1px solid var(--crt-phosphor-bright);">[D] DAYS</span>
+              <span class="mode-seg" style="border:1px solid var(--crt-border-soft);">[L] LIVE</span>
+              <span class="panel-badge">HISTORY READY</span>
+            </div>
+          </div>
+          <div class="billing-kpis">
+            <div class="kpi-cell"><span class="kpi-label">TODAY</span><span class="kpi-val">43.5M</span></div>
+            <div class="kpi-cell"><span class="kpi-label">7D</span><span class="kpi-val">8.6B</span></div>
+            <div class="kpi-cell"><span class="kpi-label">30D</span><span class="kpi-val">30B</span></div>
+            <div class="kpi-cell"><span class="kpi-label">52W</span><span class="kpi-val">58B</span></div>
+            <div class="kpi-cell"><span class="kpi-label">ACTIVE</span><span class="kpi-val">139d</span></div>
+            <div class="kpi-cell"><span class="kpi-label">1B+</span><span class="kpi-val">19d</span></div>
+          </div>
+          <div class="heatmap-panel">
+            <div class="heatmap-head"><span class="c-bright">TOKEN ACTIVITY // 52 WEEKS</span><span class="c-dim">PEAK 1.84B</span></div>
+            <div class="heatmap-months"><span></span><span>JAN</span><span>FEB</span><span>MAR</span><span>APR</span><span>MAY</span><span>JUN</span><span>JUL</span><span>AUG</span><span>SEP</span><span>OCT</span><span>NOV</span><span>DEC</span></div>
+            <div class="heatmap-body">
+              <div class="heatmap-days"><span>MON</span><span>WED</span><span>FRI</span><span>SUN</span></div>
+              <div class="heatmap-grid" id="heatmap-grid"></div>
+            </div>
+          </div>
+          <div class="billing-detail">
+            <div style="display:flex;justify-content:space-between;align-items:baseline;">
+              <span class="c-bright">2026-12-13 · SUN &nbsp; <strong style="font-size:18px;">43.5M</strong> TOKENS</span>
+              <span class="c-dim" style="font-size:11px;">INPUT 1.67M · OUTPUT 62K · CACHE READ 41.7M</span>
+            </div>
+            <div class="curve-row">
+              <svg class="curve-svg" viewBox="0 0 360 72" preserveAspectRatio="none">
+                <path fill="rgba(85,245,155,0.16)" d="M0,66 L30,60 L60,64 L90,54 L120,38 L150,18 L180,30 L210,22 L240,14 L270,34 L300,48 L330,56 L360,60 L360,72 L0,72 Z"></path>
+                <path fill="none" stroke="#55f59b" stroke-width="2" d="M0,66 L30,60 L60,64 L90,54 L120,38 L150,18 L180,30 L210,22 L240,14 L270,34 L300,48 L330,56 L360,60"></path>
+              </svg>
+              <div style="display:flex;flex-direction:column;justify-content:center;gap:10px;font-size:11px;">
+                <div><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>CODEX</span><span>62% · 27.0M</span></div><div class="seg-bar" id="b-codex"></div></div>
+                <div><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><span>CLAUDE CODE</span><span>38% · 16.5M</span></div><div class="seg-bar" id="b-claude"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="subview" id="subview-extensions">
+        <div class="panel-hdr">
+          <div class="panel-heading">EXTENSIONS</div>
+          <div class="panel-badge">SHARED RESOURCE PROTOCOL</div>
+        </div>
+        <div class="util-grid">
+          <div class="util-card">
+            <div class="util-card-head"><span>BROWSER RESOURCE</span><span class="c-bright">READY</span></div>
+            <div class="util-card-desc">Isolated Chromium session shared across Codex, Claude Code, and OpenCode agents for live UI verification.</div>
+          </div>
+          <div class="util-card">
+            <div class="util-card-head"><span>COMPUTER USE</span><span class="c-bright">READY</span></div>
+            <div class="util-card-desc">Sandboxed graphical desktop with explicit leases and automatic cleanup when the Agent stops.</div>
+          </div>
+          <div class="util-card">
+            <div class="util-card-head"><span>MAIN AGENT CLI</span><span class="c-bright">CONNECTED</span></div>
+            <div class="util-card-desc">Authoritative <code>farming spawn</code>, <code>farming list</code>, and <code>farming message send</code> hooks bound to the backend.</div>
+          </div>
+          <div class="util-card">
+            <div class="util-card-head"><span>ACP ADAPTERS</span><span class="c-cyan">3 PROVIDERS</span></div>
+            <div class="util-card-desc">Pinned Codex, Claude Code, and OpenCode runtimes sharing one session timeline between TTY and structured Chat.</div>
+          </div>
+        </div>
+        <div class="panel-footer"><span>[Esc] Return to Control Room</span><span>AUTHORITATIVE LIVE READ</span></div>
+      </section>
+
+      <section class="subview" id="subview-settings">
+        <div class="panel-hdr">
+          <div class="panel-heading">SETTINGS</div>
+          <div class="panel-badge">CRT CONTROL ROOM</div>
+        </div>
+        <div class="util-grid">
+          <div class="util-card">
+            <div class="util-card-head"><span>APPEARANCE</span><span class="c-bright">PHOSPHOR GREEN</span></div>
+            <div class="util-card-desc">Monochrome high-contrast control room with subtle static glass scanlines and keyboard-first focus.</div>
+          </div>
+          <div class="util-card">
+            <div class="util-card-head"><span>SESSION BRIDGE</span><span class="c-bright">CODE + CRT SYNCED</span></div>
+            <div class="util-card-desc">Every Agent and Session shown in CRT runs on the exact same Farming backend as Farming Code.</div>
+          </div>
+          <div class="util-card">
+            <div class="util-card-head"><span>KEYBOARD MAP</span><span class="c-cyan">DESKTOP FIRST</span></div>
+            <div class="util-card-desc">[0] Main Agent · [1-6] Open Agent · [Alt+M] TTY ↔ MSG · [F] Search · [$] Billing · [Esc] Back.</div>
+          </div>
+          <div class="util-card">
+            <div class="util-card-head"><span>STOP SEMANTIC</span><span class="c-amber">SINGLE HARD-STOP</span></div>
+            <div class="util-card-desc">Directly terminates the exact owned process group; the next start reconciles cleanly from runtime state.</div>
+          </div>
+        </div>
+        <div class="panel-footer"><span>[Esc] Return to Control Room</span><span>FARMING CRT</span></div>
+      </section>
+
+      <!-- Exact Real Right Command Sidebar -->
+      <aside class="sidebar">
+        <div class="sidebar-actions">
+          <button class="sidebar-item" type="button" data-nav="new"><span class="key">[N]</span> NEW AGENT</button>
+          <button class="sidebar-item" type="button" data-nav="search"><span class="key">[F]</span> SEARCH</button>
+          <button class="sidebar-item" type="button" data-nav="history"><span class="key">[H]</span> HISTORY</button>
+          <button class="sidebar-item" type="button" data-nav="extensions"><span class="key">[E]</span> EXTENSIONS</button>
+          <button class="sidebar-item" type="button" data-nav="billing"><span class="key">[$]</span> BILLING</button>
+          <button class="sidebar-item" type="button" data-nav="settings"><span class="key">[S]</span> SETTINGS</button>
+        </div>
+
+        <div class="crt-brand-lockup" id="brand-lockup" title="Control Room">
+          <div class="crt-brand-mark">
+            <svg viewBox="0 0 64 52" focusable="false">
+              <rect class="crt-brand-case" x="2" y="2" width="60" height="43" rx="8"></rect>
+              <rect class="crt-brand-pane crt-brand-pane-main" x="9" y="9" width="19" height="29" rx="3"></rect>
+              <rect class="crt-brand-pane crt-brand-pane-a" x="33" y="9" width="22" height="12" rx="3"></rect>
+              <rect class="crt-brand-pane crt-brand-pane-b" x="33" y="26" width="22" height="12" rx="3"></rect>
+              <path class="crt-brand-prompt crt-brand-prompt-main" d="M13 17l4 3-4 3m6 0h4"></path>
+              <path class="crt-brand-prompt crt-brand-prompt-a" d="M37 13l3 2-3 2m5 0h4"></path>
+              <path class="crt-brand-prompt crt-brand-prompt-b" d="M37 30l3 2-3 2m5 0h4"></path>
+              <path class="crt-brand-stand" d="M11 50h38m5 0h2"></path>
+            </svg>
+          </div>
+          <div>
+            <span class="crt-brand-name">FARMING</span>
+            <span class="crt-brand-model">CRT</span>
+          </div>
+        </div>
+
+        <div class="crt-keyboard-guide" aria-hidden="true">
+          <svg viewBox="0 0 172 38" focusable="false">
+            <text class="crt-keyboard-guide-hint" x="2" y="9">USE</text>
+            <text class="crt-keyboard-guide-hint" x="2" y="27">KEYBOARD</text>
+            <g class="kb-key" id="kb-esc" transform="translate(62 2)">
+              <rect class="crt-keycap-side" x="0.5" y="2.5" width="28" height="14" rx="1.5"></rect>
+              <rect class="crt-keycap-top" x="0.5" y="0.5" width="28" height="14" rx="1.5"></rect>
+              <text class="crt-keycap-label crt-keycap-label-small" x="14.5" y="7.5">ESC</text>
+            </g>
+            <g class="kb-key" id="kb-up" transform="translate(92 2)">
+              <rect class="crt-keycap-side" x="0.5" y="2.5" width="18" height="14" rx="1.5"></rect>
+              <rect class="crt-keycap-top" x="0.5" y="0.5" width="18" height="14" rx="1.5"></rect>
+              <text class="crt-keycap-label" x="9.5" y="7.5">↑</text>
+            </g>
+            <g class="kb-key" id="kb-left" transform="translate(73 20)">
+              <rect class="crt-keycap-side" x="0.5" y="2.5" width="18" height="14" rx="1.5"></rect>
+              <rect class="crt-keycap-top" x="0.5" y="0.5" width="18" height="14" rx="1.5"></rect>
+              <text class="crt-keycap-label" x="9.5" y="7.5">←</text>
+            </g>
+            <g class="kb-key" id="kb-down" transform="translate(92 20)">
+              <rect class="crt-keycap-side" x="0.5" y="2.5" width="18" height="14" rx="1.5"></rect>
+              <rect class="crt-keycap-top" x="0.5" y="0.5" width="18" height="14" rx="1.5"></rect>
+              <text class="crt-keycap-label" x="9.5" y="7.5">↓</text>
+            </g>
+            <g class="kb-key" id="kb-right" transform="translate(111 20)">
+              <rect class="crt-keycap-side" x="0.5" y="2.5" width="18" height="14" rx="1.5"></rect>
+              <rect class="crt-keycap-top" x="0.5" y="0.5" width="18" height="14" rx="1.5"></rect>
+              <text class="crt-keycap-label" x="9.5" y="7.5">→</text>
+            </g>
+            <g class="kb-key" id="kb-enter" transform="translate(113 2)">
+              <path class="crt-keycap-side" d="M.5 2.5h56v32h-18v-18h-38z"></path>
+              <path class="crt-keycap-top" d="M.5.5h56v32h-18v-18h-38z"></path>
+              <text class="crt-keycap-label crt-keycap-label-small" x="25" y="7.5">ENTER</text>
+              <text class="crt-keycap-label crt-keycap-return" x="47.5" y="24">↵</text>
+            </g>
+          </svg>
+        </div>
+
+        <!-- Exact real crimson MAIN AGENT [0] dock -->
+        <div class="sidebar-main-agent" id="main-agent-box" role="button" tabindex="0">
+          <div class="sidebar-main-agent-header">
+            <span>MAIN AGENT</span>
+            <span class="tag0">[0]</span>
+          </div>
+          <div class="sidebar-main-agent-content">
+            <div class="main-dock-title">Main Agent</div>
+            <div class="main-dock-status" id="main-dock-status">running | warm</div>
+            <div class="main-dock-tail" id="main-dock-tail">
+              <div class="main-dock-ln c-dim">ready · press [0]</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+    </div>
+
+    <!-- Real CRT Modal Overlay: Main Agent [0] -->
+    <div class="crt-modal" id="modal-main">
+      <div class="modal-content is-crimson">
+        <div class="modal-header">
+          <div class="modal-title">
+            <span style="padding:1px 6px;background:var(--crt-red);color:#140203;font-size:11px;text-shadow:none;">MAIN AGENT [0]</span>
+            <span>Main Agent</span>
+          </div>
+          <div class="modal-actions">
+            <button class="crt-btn" type="button" id="main-redispatch-btn" data-i18n="redispatchBtn">RUN AGAIN [ENTER]</button>
+            <button class="crt-btn" type="button" id="main-close-btn">CLOSE [CTRL+ESC]</button>
+          </div>
+        </div>
+        <div class="modal-tty" id="main-modal-tty">
+          <div class="codex-banner-box">
+            <div class="c-bright">&gt;_ OpenAI Codex</div>
+            <div style="margin-top:4px;"><span class="c-dim">model:</span>     gpt-5.4 high</div>
+            <div><span class="c-dim">directory:</span> ~/Projects/northstar</div>
+          </div>
+          <div class="full-tty-line c-bright">› <span id="main-prompt"></span><span class="cur"></span></div>
+          <div id="main-output" style="margin-top:6px;display:flex;flex-direction:column;gap:4px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Real CRT Modal Overlay: Opened Worker Session (TTY <-> MSG) -->
+    <div class="crt-modal" id="modal-worker">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div class="modal-title" id="worker-modal-title">scheduler · timer &amp; heap opt</div>
+          <div class="modal-actions">
+            <div class="mode-pill" id="mode-pill">
+              <button class="mode-seg" type="button" id="seg-msg">MSG</button>
+              <button class="mode-seg is-on" type="button" id="seg-tty">TTY</button>
+              <span class="mode-hint">[ALT+M]</span>
+            </div>
+            <button class="crt-btn kill-btn" type="button" id="worker-kill-btn">KILL [CTRL+K]</button>
+            <button class="crt-btn" type="button" id="worker-close-btn">CLOSE [CTRL+ESC]</button>
+          </div>
+        </div>
+        <div class="modal-tty" id="worker-tty"></div>
+        <div class="modal-chat" id="worker-chat" style="display:none;"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const lang = params.get('lang') === 'zh' ? 'zh' : 'en';
+  const waitVisible = params.get('waitVisible') === '1';
+  const autoplay = params.get('autoplay') !== '0';
+
+  const COPY = {
+    en: {
+      emptyTitle: 'No Agents Running',
+      emptyHint0: 'Press <strong>[0]</strong> to open Main Agent',
+      emptyHintN: 'Press <strong>[N]</strong> to start a new agent',
+      emptyHintH: 'Press <strong>[H]</strong> to continue from history',
+      redispatchBtn: 'RE-RUN [ENTER]',
+      mainOrder: 'Find bugs and optimization points across project northstar in parallel — split by module, patch, and verify tests.',
+      mainPlan1: '• Mapped 6 isolated modules in northstar (auth, scheduler, storage, parser, metrics, gateway).',
+      mainPlan2: '• Spawning child agents via farming spawn — continuing dispatch while you monitor the grid…',
+      c1Title: 'auth · lock & JWKS cache',
+      c2Title: 'scheduler · timer & heap opt',
+      c3Title: 'storage · WAL fd & fsync',
+      c4Title: 'parser · EOF & zero-copy',
+      c5Title: 'metrics · NaN & lock-free',
+      c6Title: 'gateway · Retry-After & pool',
+      dockReady: ['ready · press [0]'],
+      dockSpawning: (n, mod) => [`farming spawn [${n}] ${mod}`, `${n}/6 workers launched…`],
+      dockMonitoring: ['6/6 workers streaming', 'watching bugs + perf…'],
+      dockDone: ['6/6 complete · 0 failed', '6 bugs fixed · 6 opts'],
+      chatUser: 'Find bugs and optimization points in northstar/scheduler, fix them, and run vitest + bench.',
+      chatHeading: 'Audit & Optimization Summary · northstar/scheduler',
+      chatLead: 'Fixed 1 P0 timer overflow bug and replaced linear task scan with a binary min-heap:',
+      chatCols: ['Type', 'Scope', 'Change & Measured Result'],
+      chatRows: [
+        ['BUG', 'src/scheduler/cron.ts', 'Clamp <code>setTimeout</code> delays &gt; 2^31-1 ms via <code>scheduleClamped()</code>'],
+        ['OPT', 'src/scheduler/queue.ts', 'Replace O(N) array scan with min-heap · 10k tick <strong>42ms → 0.8ms</strong>'],
+        ['TEST', 'tests/scheduler/ (3 files)', '<strong>22 / 22 vitest passed</strong> · 1.14s · 0 regressions'],
+      ],
+      chatDoneNote: 'Verified: 10,000-timer benchmark improved 52× with zero missed DST boundaries.',
+    },
+    zh: {
+      emptyTitle: 'No Agents Running',
+      emptyHint0: '按 <strong>[0]</strong> 打开 Main Agent 并行派发任务',
+      emptyHintN: '按 <strong>[N]</strong> 启动新的 Agent',
+      emptyHintH: '按 <strong>[H]</strong> 从历史会话继续',
+      redispatchBtn: '重新派发 [ENTER]',
+      mainOrder: '并行找一下项目 northstar 的 bug 与优化点，按模块拆给子 Agent 排查、修复并跑完测试。',
+      mainPlan1: '• 已梳理 northstar 的 6 个独立模块（auth、scheduler、storage、parser、metrics、gateway）。',
+      mainPlan2: '• 正在通过 farming spawn 依次拉起子 Agent，切回控制室可直接看各终端实时刷屏…',
+      c1Title: 'auth · 会话锁与缓存优化',
+      c2Title: 'scheduler · 定时溢出与堆优化',
+      c3Title: 'storage · WAL 泄漏与批刷盘',
+      c4Title: 'parser · 越界与零拷贝优化',
+      c5Title: 'metrics · NaN 与无锁环形缓冲',
+      c6Title: 'gateway · 重试风暴与连接池',
+      dockReady: ['就绪 · 按 [0] 发指令'],
+      dockSpawning: (n, mod) => [`farming spawn [${n}] ${mod}`, `已拉起 ${n}/6 个子 Agent…`],
+      dockMonitoring: ['6/6 子 Agent 并行刷屏中', '同步汇总 bug 与优化点…'],
+      dockDone: ['6/6 全部完成 · 0 失败', '修复 6 bug · 6 项性能优化'],
+      chatUser: '排查 northstar/scheduler 模块的 bug 与性能优化点，完成修复并跑通 vitest 和压测。',
+      chatHeading: '排查与优化结论 · northstar/scheduler',
+      chatLead: '已修复 1 个 32 位定时溢出 bug，并将线性扫描替换为最小堆调度：',
+      chatCols: ['类型', '文件与范围', '改动与实测结果'],
+      chatRows: [
+        ['BUG', 'src/scheduler/cron.ts', '通过 <code>scheduleClamped()</code> 截断超过 2^31-1 ms 的 <code>setTimeout</code> 延迟'],
+        ['OPT', 'src/scheduler/queue.ts', 'O(N) 线性扫描改最小堆 · 10k 定时 tick <strong>42ms → 0.8ms</strong>'],
+        ['TEST', 'tests/scheduler/ (3 files)', '<strong>22 / 22 vitest 全部通过</strong> · 1.14s · 无回归'],
+      ],
+      chatDoneNote: '压测已验证：万级定时任务调度提速 52 倍，夏令时跳变零漏触发。',
+    },
+  }[lang];
+
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    const k = el.getAttribute('data-i18n');
+    if (k && COPY[k]) el.textContent = COPY[k];
+  }
+  for (const el of document.querySelectorAll('[data-i18n-html]')) {
+    const k = el.getAttribute('data-i18n-html');
+    if (k && COPY[k]) el.innerHTML = COPY[k];
+  }
+
+  /* Responsive stage fit */
+  const stage = document.getElementById('crt-stage');
+  const shell = document.getElementById('viewport-shell');
+  function fitStage() {
+    const w = shell.clientWidth || 1200;
+    const h = shell.clientHeight || 720;
+    stage.style.transform = `scale(${Math.min(w / 1200, h / 720)})`;
+  }
+  fitStage();
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitStage).observe(shell);
+  window.addEventListener('resize', fitStage);
+
+  /* Build interactive Billing heatmap */
+  const heatmapGrid = document.getElementById('heatmap-grid');
+  for (let r = 0; r < 7; r++) {
+    for (let c = 0; c < 52; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'hm-cell';
+      let lv = 0;
+      if (c >= 29) {
+        const s = ((c * 37 + r * 17 + c * r * 7) % 100) * 0.55 + ((c - 29) / 22) * 62;
+        lv = s > 86 ? 5 : s > 71 ? 4 : s > 56 ? 3 : s > 40 ? 2 : s > 25 ? 1 : 0;
+      }
+      if (c === 51 && r === 6) { lv = 2; cell.classList.add('is-selected'); }
+      cell.dataset.lv = String(lv);
+      heatmapGrid.appendChild(cell);
+    }
+  }
+  for (const [id, n, cls] of [['b-codex', 15, 'on'], ['b-claude', 9, 'on-cyan']]) {
+    const el = document.getElementById(id);
+    for (let i = 0; i < 24; i++) {
+      const sp = document.createElement('span');
+      if (i < n) sp.className = cls;
+      el.appendChild(sp);
+    }
+  }
+
+  /* =========================================================
+     6 RICH SCROLLING TERMINAL TRANSCRIPTS (28-34 LINES EACH!)
+     Every card genuinely overflows & scrolls downward live!
+     ========================================================= */
+  const AGENTS = {
+    1: {
+      id: 1,
+      mod: 'auth',
+      title: COPY.c1Title,
+      project: 'northstar/auth',
+      provider: 'Codex (gpt-5.4)',
+      lines: [
+        '<span class="c-dim">&gt;_ OpenAI Codex · gpt-5.4 · auth</span>',
+        '• Explored 11 files in src/auth/',
+        '  └ session.ts, jwks.ts, oauth.ts, guard.ts',
+        '• Search "refreshToken" src/auth/',
+        '  └ session.ts:44  getActiveSession()',
+        '  └ session.ts:71  refreshToken(uid)',
+        '  └ guard.ts:118   verifyBearer(hdr)',
+        '• Read src/auth/session.ts:62-114',
+        '• Read src/auth/jwks.ts:19-68',
+        '<span class="c-bug">• BUG</span> concurrent refresh races key',
+        '<span class="c-opt">• OPT</span> jwks verify fetches remote key',
+        '  on every request (p99 = 19.4ms)',
+        '• Patch src/auth/session.ts (+12 -4)',
+        '<span class="c-dim">@@ -71,3 +71,5 @@ refresh()</span>',
+        '<span class="c-del">- const t = await refresh(id)</span>',
+        '<span class="c-add">+ const t = await once(id, refresh)</span>',
+        '• Patch src/auth/jwks.ts (+18 -3)',
+        '<span class="c-del">- const key = await fetchJwks(kid)</span>',
+        '<span class="c-add">+ const key = await jwksCache.get(kid)</span>',
+        '• Ran <span class="c-cyan">npm test -- auth</span>',
+        '  ✓ deduplicates 50 parallel refreshes',
+        '  ✓ expires revoked session immediately',
+        '  ✓ caches JWKS keys with 5m TTL',
+        '  ✓ rotates key on signature mismatch',
+        '  <span class="c-bright">PASS</span> tests/auth.spec.ts (14/14 · 0.78s)',
+        '• Ran <span class="c-cyan">npm run bench -- auth</span>',
+        '  verify p99: <span class="c-bright">19.4ms → 1.4ms (-93%)</span>',
+        '<span class="c-dim">✻ Worked 41s · 1 bug + 1 opt</span>',
+        '<span class="c-bright">›</span> <span class="cur"></span>',
+      ],
+    },
+    2: {
+      id: 2,
+      mod: 'scheduler',
+      title: COPY.c2Title,
+      project: 'northstar/scheduler',
+      provider: 'Claude Code (Opus)',
+      lines: [
+        '<span class="c-amber">▐▛█▜▌</span> <span class="c-dim">Claude Code · Opus</span>',
+        '⏺ Glob("src/scheduler/**/*.ts")',
+        '  ⎿  6 files: cron.ts, queue.ts, clock.ts…',
+        '⏺ Search("setTimeout", "src/scheduler")',
+        '  ⎿  11 matches across 4 files',
+        '⏺ Read(src/scheduler/cron.ts:68-132)',
+        '⏺ Read(src/scheduler/queue.ts:24-96)',
+        '⏺ Profile(10k pending cron jobs)',
+        '  ⎿  linear scan: 42.1ms / tick (hot!)',
+        '<div class="tty-box"><div class="tty-box-row"><span class="c-bug col-sep">BUG</span><span class="c-dim col-sep">cron</span><span>setTimeout &gt;24.8d overflow</span></div><div class="tty-box-row"><span class="c-opt col-sep">OPT</span><span class="c-dim col-sep">heap</span><span>O(N) scan → min-heap</span></div></div>',
+        '⏺ Update(src/scheduler/cron.ts) <span class="c-bright">+9</span> <span class="c-red">-3</span>',
+        '<span class="c-del">- return setTimeout(onTick, delayMs)</span>',
+        '<span class="c-add">+ return scheduleClamped(onTick, delayMs)</span>',
+        '⏺ Update(src/scheduler/queue.ts) <span class="c-bright">+34</span> <span class="c-red">-19</span>',
+        '<span class="c-del">- jobs.sort((a,b) =&gt; a.due - b.due)</span>',
+        '<span class="c-add">+ heap.push(job) // O(log N)</span>',
+        '⏺ Bash(<span class="c-cyan">npx vitest run tests/scheduler</span>)',
+        '  ⎿  ✓ clamps delays &gt; 2^31-1 ms',
+        '  ⎿  ✓ preserves tick across DST jump',
+        '  ⎿  ✓ 0 missed ticks in 365d sim',
+        '  ⎿  ✓ min-heap drains 10k jobs in order',
+        '  ⎿  <span class="c-bright">Test Files 3 passed · 22 passed</span>',
+        '⏺ Bash(<span class="c-cyan">npx tsx bench/scheduler.ts</span>)',
+        '  ⎿  10k tick: <span class="c-bright">42.1ms → 0.8ms (52×)</span>',
+        '<span class="c-dim">✻ Worked 56s · 1 bug + 1 opt</span>',
+        '<span class="c-bright">❯</span> <span class="cur"></span>',
+      ],
+      fullLines: [
+        '<div class="claude-banner-box"><span><span class="c-amber">▐▛███▜▌</span> <strong class="c-bright">Claude Code</strong> <span class="c-dim">· Opus · worker [2]</span></span><span class="c-dim">~/Projects/northstar/scheduler</span></div>',
+        '⏺ Search(<span class="c-cyan">"setTimeout"</span>, path: "src/scheduler")  <span class="c-dim">→ 11 matches across 4 files</span>',
+        '⏺ Read(src/scheduler/cron.ts:68-132) · Read(src/scheduler/queue.ts:24-96)',
+        '<div class="tty-box-full"><div class="tty-box-row is-head"><span class="col-sep">TYPE</span><span class="col-sep">FILE</span><span>FINDING &amp; IMPACT</span></div><div class="tty-box-row"><span class="c-bug col-sep">BUG</span><span class="c-dim col-sep">cron.ts</span><span>setTimeout overflows 32-bit signed int for delays &gt; 24.8 days</span></div><div class="tty-box-row"><span class="c-opt col-sep">OPT</span><span class="c-dim col-sep">queue.ts</span><span>O(N) linear scan every tick hits 42.1ms at 10k jobs → min-heap</span></div></div>',
+        '⏺ Update(src/scheduler/cron.ts)  <span class="c-bright">+9</span> <span class="c-red">-3</span>',
+        '<span class="c-dim">  83 │   const delayMs = nextRunAt - clock.now()</span>',
+        '<span class="c-del">  84 │ - return setTimeout(onTick, delayMs)</span>',
+        '<span class="c-add">  84 │ + return scheduleClamped(onTick, delayMs, MAX_TIMER_MS)</span>',
+        '⏺ Update(src/scheduler/queue.ts)  <span class="c-bright">+34</span> <span class="c-red">-19</span>',
+        '<span class="c-del">  41 │ - this.jobs.sort((a, b) =&gt; a.dueAt - b.dueAt)</span>',
+        '<span class="c-add">  41 │ + this.heap.push(job) // O(log N) binary min-heap</span>',
+        '⏺ Bash(<span class="c-cyan">npx vitest run tests/scheduler/ &amp;&amp; npx tsx bench/scheduler.ts</span>)',
+        '  ⎿  <span class="c-bright">✓</span> clamps delays exceeding 2^31-1 ms (24.8 days) &amp; DST transitions',
+        '  ⎿  <span class="c-bright">Test Files  3 passed (3) · Tests  22 passed (22) · 1.14s</span>',
+        '  ⎿  <span class="c-bright">Bench 10k ticks: 42.1ms → 0.8ms (52× faster · -94% CPU)</span>',
+        '<span class="c-dim">✻ Worked for 56s · 1 bug fixed · 1 optimization verified</span>',
+        '<span class="c-bright">❯</span> <span class="cur"></span>',
+      ],
+    },
+    3: {
+      id: 3,
+      mod: 'storage',
+      title: COPY.c3Title,
+      project: 'northstar/storage',
+      provider: 'Codex (gpt-5.4)',
+      lines: [
+        '<span class="c-dim">&gt;_ OpenAI Codex · gpt-5.4 · storage</span>',
+        '• Explored 9 files in src/storage/',
+        '  └ wal.rs, segment.rs, compactor.rs',
+        '• Search "fsync" src/storage/',
+        '  └ wal.rs:149   flush_seg() per write!',
+        '  └ wal.rs:202   rotate_segment()',
+        '• Read src/storage/wal.rs:110-198',
+        '<span class="c-bug">• BUG</span> WAL fd leaked on partial write err',
+        '<span class="c-opt">• OPT</span> fsync called per record (14k IOPS)',
+        '  group-commit batching cuts syscalls 4×',
+        '• Patch src/storage/wal.rs (+26 -7)',
+        '<span class="c-dim">@@ -148,3 +148,6 @@ flush_seg()</span>',
+        '<span class="c-del">- write_all(fd, buf)?;</span>',
+        '<span class="c-add">+ let _g = FdDropGuard::new(fd);</span>',
+        '<span class="c-del">- fsync(fd)?; // every record</span>',
+        '<span class="c-add">+ batch.commit_or_flush(fd, 64)?;</span>',
+        '• Ran <span class="c-cyan">cargo test -p wal</span>',
+        '  compiling wal v0.4.2 (northstar)',
+        '  running 18 tests',
+        '  test wal::append_single   ... <span class="c-bright">ok</span>',
+        '  test wal::crash_recover   ... <span class="c-bright">ok</span>',
+        '  test wal::fd_drop_on_err  ... <span class="c-bright">ok</span>',
+        '  test wal::group_commit_64 ... <span class="c-bright">ok</span>',
+        '  <span class="c-bright">test result: ok. 18 passed; 0 failed</span>',
+        '• Ran <span class="c-cyan">cargo bench -- wal_write</span>',
+        '  throughput: <span class="c-bright">118 → 486 MB/s (4.1×)</span>',
+        '<span class="c-dim">✻ Worked 51s · 1 bug + 1 opt</span>',
+        '<span class="c-bright">›</span> <span class="cur"></span>',
+      ],
+    },
+    4: {
+      id: 4,
+      mod: 'parser',
+      title: COPY.c4Title,
+      project: 'northstar/parser',
+      provider: 'OpenCode',
+      lines: [
+        '<span class="c-cyan">▣ OpenCode</span> <span class="c-dim">· northstar/parser</span>',
+        '▸ list src/parser/ (7 files)',
+        '▸ read src/parser/lexer.ts (214L)',
+        '▸ read src/parser/ast.ts (162L)',
+        '▸ inspect scanQuotedString() line 84',
+        '<span class="c-bug">▸ BUG</span> unclosed quote loops past EOF',
+        '<span class="c-opt">▸ OPT</span> char-by-char buf += src[i]',
+        '  allocates O(N^2) intermediate strings',
+        '▸ edit src/parser/lexer.ts (+11 -5)',
+        '<span class="c-dim">@@ -88,4 +88,5 @@ scanQuoted()</span>',
+        '<span class="c-del">- while (src[i] !== q) buf += src[i++]</span>',
+        '<span class="c-add">+ const start = i</span>',
+        '<span class="c-add">+ while (i &lt; len &amp;&amp; src[i] !== q) i++</span>',
+        '<span class="c-add">+ return src.slice(start, i)</span>',
+        '▸ run <span class="c-cyan">npm test -- lexer</span>',
+        '  ✓ handles unterminated string at EOF',
+        '  ✓ handles escaped quotes &amp; UTF-8',
+        '  ✓ fuzz 10,000 malformed inputs (0 hangs)',
+        '  <span class="c-bright">PASS</span> tests/lexer.spec.ts (31/31)',
+        '▸ run <span class="c-cyan">npm run bench -- lexer</span>',
+        '  heap allocs: <span class="c-bright">-78% · 2.9× faster</span>',
+        '<span class="c-dim">✓ Done 29s · 1 bug + 1 opt</span>',
+        '<span class="c-bright">$</span> <span class="cur"></span>',
+      ],
+    },
+    5: {
+      id: 5,
+      mod: 'metrics',
+      title: COPY.c5Title,
+      project: 'northstar/metrics',
+      provider: 'Claude Code (Sonnet)',
+      lines: [
+        '<span class="c-amber">▐▛█▜▌</span> <span class="c-dim">Claude Code · Sonnet</span>',
+        '⏺ Read(src/metrics/histogram.go)',
+        '  ⎿  Read 168 lines',
+        '⏺ Read(src/metrics/ring.go)',
+        '  ⎿  Read 112 lines (global sync.Mutex)',
+        '<span class="c-bug">⏺ BUG</span> NaN poisons p99 bucket sum',
+        '<span class="c-opt">⏺ OPT</span> global mutex blocks 32 goroutines',
+        '  contended lock takes 62% CPU in pprof',
+        '⏺ Update(histogram.go) <span class="c-bright">+6</span> <span class="c-red">-1</span>',
+        '<span class="c-del">- h.sum += v; h.count++</span>',
+        '<span class="c-add">+ if math.IsNaN(v) { return }</span>',
+        '⏺ Update(ring.go) <span class="c-bright">+21</span> <span class="c-red">-14</span>',
+        '<span class="c-del">- r.mu.Lock(); defer r.mu.Unlock()</span>',
+        '<span class="c-add">+ idx := r.head.Add(1) &amp; r.mask</span>',
+        '⏺ Bash(<span class="c-cyan">go test -race ./metrics/...</span>)',
+        '  ⎿  === RUN TestHistogramNaNGuard',
+        '  ⎿  --- PASS: TestHistogramNaNGuard',
+        '  ⎿  === RUN TestRingConcurrent32',
+        '  ⎿  --- PASS: TestRingConcurrent32',
+        '  ⎿  <span class="c-bright">ok  northstar/metrics 0.34s (14/14)</span>',
+        '⏺ Bash(<span class="c-cyan">go test -bench=. ./metrics</span>)',
+        '  ⎿  ns/op: <span class="c-bright">184ns → 31ns (-83%)</span>',
+        '<span class="c-dim">✻ Worked 36s · 1 bug + 1 opt</span>',
+        '<span class="c-bright">❯</span> <span class="cur"></span>',
+      ],
+    },
+    6: {
+      id: 6,
+      mod: 'gateway',
+      title: COPY.c6Title,
+      project: 'northstar/gateway',
+      provider: 'Codex (gpt-5.4)',
+      lines: [
+        '<span class="c-dim">&gt;_ OpenAI Codex · gpt-5.4 · gateway</span>',
+        '• Search "429" src/gateway/',
+        '  └ retry.ts:54   nextDelay()',
+        '  └ client.ts:88  sendUpstream()',
+        '• Read src/gateway/retry.ts:30-98',
+        '• Read src/gateway/client.ts:70-126',
+        '<span class="c-bug">• BUG</span> 429 retry ignores Retry-After hdr',
+        '<span class="c-opt">• OPT</span> creates fresh TLS conn per retry',
+        '  TLS handshake adds +38ms per call',
+        '• Patch src/gateway/retry.ts (+9 -2)',
+        '<span class="c-del">- return baseMs * 2 ** attempt</span>',
+        '<span class="c-add">+ return Math.max(hdrMs, backoff)</span>',
+        '• Patch src/gateway/client.ts (+14 -5)',
+        '<span class="c-del">- const agent = new https.Agent()</span>',
+        '<span class="c-add">+ const agent = sharedKeepAlivePool</span>',
+        '• Ran <span class="c-cyan">npm test -- gateway</span>',
+        '  ✓ honors Retry-After delta-seconds',
+        '  ✓ bounds jittered backoff ceiling',
+        '  ✓ reuses pooled keep-alive sockets',
+        '  <span class="c-bright">PASS</span> tests/retry.spec.ts (19/19)',
+        '• Ran <span class="c-cyan">npm run bench -- gateway</span>',
+        '  conn setup: <span class="c-bright">-84% · p95 61ms → 14ms</span>',
+        '<span class="c-dim">✻ Worked 47s · 1 bug + 1 opt</span>',
+        '<span class="c-bright">›</span> <span class="cur"></span>',
+      ],
+    },
+  };
+
+  /* Build Search rows */
+  const searchRecords = document.getElementById('search-records');
+  [2, 1, 3, 4, 5, 6].forEach((id, i) => {
+    const a = AGENTS[id];
+    const row = document.createElement('div');
+    row.className = 'record-row' + (i === 0 ? ' is-selected' : '');
+    row.innerHTML = `<span class="record-num">00${i + 1}</span><div><div class="record-title">${a.title}</div><div class="record-meta">LIVE · ${a.provider} · ~/Projects/${a.project}</div></div><span class="record-action">OPEN</span>`;
+    row.addEventListener('click', () => { enterInteractive(); openWorkerModal(id, 'tty'); });
+    searchRecords.appendChild(row);
+  });
+
+  const SPAWN_COMMANDS = [
+    '• Ran <span class="c-cyan">farming spawn --workspace northstar/auth      --task "bugs &amp; perf" -- codex</span>    <span class="c-bright">→ [1] live</span>',
+    '• Ran <span class="c-cyan">farming spawn --workspace northstar/scheduler --task "bugs &amp; perf" -- claude</span>   <span class="c-bright">→ [2] live</span>',
+    '• Ran <span class="c-cyan">farming spawn --workspace northstar/storage   --task "bugs &amp; perf" -- codex</span>    <span class="c-bright">→ [3] live</span>',
+    '• Ran <span class="c-cyan">farming spawn --workspace northstar/parser    --task "bugs &amp; perf" -- opencode</span> <span class="c-bright">→ [4] live</span>',
+    '• Ran <span class="c-cyan">farming spawn --workspace northstar/metrics   --task "bugs &amp; perf" -- claude</span>   <span class="c-bright">→ [5] live</span>',
+    '• Ran <span class="c-cyan">farming spawn --workspace northstar/gateway   --task "bugs &amp; perf" -- codex</span>    <span class="c-bright">→ [6] live</span>',
+  ];
+
+  const BRAILLE = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+
+  /* State */
+  const mapArea = document.getElementById('map-area');
+  const emptyState = document.getElementById('empty-state');
+  const modalMain = document.getElementById('modal-main');
+  const modalWorker = document.getElementById('modal-worker');
+  const mainAgentBox = document.getElementById('main-agent-box');
+  let activeView = 'dashboard'; // dashboard | main-agent | worker | search | billing | extensions | settings
+  let currentWorker = 2;
+  let workerMode = 'tty';
+  let interactive = false;
+  let started = false;
+  let doneCount = 0;
+  let timers = [];
+  let secondsTick = 0;
+  let spinTick = 0;
+  let spawnedIds = [];
+  const cardRefs = {}; // id -> { block, status, viewport, stream, track, thumb, spinEl, running, spinLabel }
+
+  function clearTimers() {
+    for (const id of timers) clearTimeout(id);
+    timers = [];
+    document.querySelectorAll('.kb-key.is-lit').forEach(el => el.classList.remove('is-lit'));
+    mainAgentBox.classList.remove('crt-nav-selected');
+    document.getElementById('main-close-btn').classList.remove('is-lit');
+    document.getElementById('worker-close-btn').classList.remove('is-lit');
+    document.getElementById('mode-pill').classList.remove('is-lit');
+  }
+
+  function later(ms, fn) {
+    const id = setTimeout(fn, ms);
+    timers.push(id);
+    return id;
+  }
+
+  function lightKey(id, ms = 460) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add('is-lit');
+    later(ms, () => el.classList.remove('is-lit'));
+  }
+
+  function setTop(agents, tok, cpu, mem) {
+    document.getElementById('top-agents').textContent = agents;
+    document.getElementById('top-tok').textContent = tok;
+    document.getElementById('top-cpu').textContent = cpu;
+    document.getElementById('top-mem').textContent = mem;
+  }
+
+  function setMainDock(statusText, tailLines) {
+    document.getElementById('main-dock-status').textContent = statusText;
+    document.getElementById('main-dock-tail').innerHTML = tailLines
+      .map((t, i) => `<div class="main-dock-ln ${i === 0 ? 'c-bright' : 'c-dim'}">${t}</div>`)
+      .join('');
+  }
+
+  /* Exact real calculateCrtAgentPageLayout (frontend/skins/crt/app.ts lines 444-448) */
+  function updateGridGeometry() {
+    const count = spawnedIds.length;
+    mapArea.classList.toggle('empty', count === 0);
+    emptyState.style.display = count === 0 ? 'flex' : 'none';
+    if (count === 0) return;
+    const cols = count <= 4 ? 2 : 3;
+    const rows = 2;
+    mapArea.style.setProperty('--crt-agent-page-columns', String(cols));
+    mapArea.style.setProperty('--crt-agent-page-rows', String(rows));
+    // Re-sync scrollbar thumbs after grid reflow (2x2 -> 3x2 changes card width!)
+    requestAnimationFrame(() => {
+      for (const id of spawnedIds) syncCardScroll(id);
+    });
+  }
+
+  function syncCardScroll(id) {
+    const ref = cardRefs[id];
+    if (!ref) return;
+    const vp = ref.viewport;
+    vp.scrollTop = vp.scrollHeight;
+    const sh = vp.scrollHeight;
+    const ch = vp.clientHeight;
+    if (sh > ch + 4) {
+      ref.track.classList.add('is-visible');
+      const ratio = Math.max(0.18, Math.min(1, ch / sh));
+      const thumbH = Math.round(ch * ratio);
+      ref.thumb.style.height = `${thumbH}px`;
+      ref.thumb.style.top = `${Math.max(0, ch - thumbH)}px`;
+    } else {
+      ref.track.classList.remove('is-visible');
+    }
+  }
+
+  /* Real CRT card creation — snaps directly into #map-area just like renderState() */
+  function spawnAgentCard(id) {
+    if (cardRefs[id]) return cardRefs[id];
+    const a = AGENTS[id];
+    const block = document.createElement('div');
+    block.className = 'agent-block';
+    block.dataset.agentId = String(id);
+    block.setAttribute('role', 'button');
+
+    const keyHint = document.createElement('div');
+    keyHint.className = 'key-hint';
+    keyHint.textContent = `[${id}]`;
+
+    const header = document.createElement('div');
+    header.className = 'agent-header';
+    header.textContent = a.title;
+
+    const status = document.createElement('div');
+    status.className = 'agent-status';
+    status.textContent = `running | hot | ${a.project}`;
+
+    const output = document.createElement('div');
+    output.className = 'agent-output';
+
+    const viewport = document.createElement('div');
+    viewport.className = 'tty-scroll-viewport';
+
+    const stream = document.createElement('div');
+    const spinEl = document.createElement('div');
+    spinEl.className = 'tty-ln c-amber';
+    spinEl.style.display = 'none';
+
+    viewport.appendChild(stream);
+    viewport.appendChild(spinEl);
+
+    const track = document.createElement('div');
+    track.className = 'tty-scroll-track';
+    const thumb = document.createElement('div');
+    thumb.className = 'tty-scroll-thumb';
+    track.appendChild(thumb);
+
+    output.appendChild(viewport);
+    output.appendChild(track);
+
+    block.appendChild(keyHint);
+    block.appendChild(header);
+    block.appendChild(status);
+    block.appendChild(output);
+
+    block.addEventListener('click', () => {
+      enterInteractive();
+      openWorkerModal(id, 'tty');
+    });
+
+    mapArea.appendChild(block);
+    spawnedIds.push(id);
+    cardRefs[id] = {
+      block,
+      status,
+      viewport,
+      stream,
+      track,
+      thumb,
+      spinEl,
+      running: true,
+      spinLabel: `Scanning ${a.project}…`,
+    };
+    updateGridGeometry();
+    return cardRefs[id];
+  }
+
+  function appendCardLine(id, html) {
+    const ref = cardRefs[id];
+    if (!ref) return;
+    if (html.startsWith('<div ')) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = html;
+      ref.stream.appendChild(wrap.firstChild);
+    } else {
+      const ln = document.createElement('div');
+      ln.className = 'tty-ln';
+      ln.innerHTML = html;
+      ref.stream.appendChild(ln);
+    }
+    syncCardScroll(id);
+  }
+
+  function setCardDone(id) {
+    const ref = cardRefs[id];
+    if (!ref) return;
+    ref.running = false;
+    ref.spinEl.style.display = 'none';
+    ref.status.textContent = `running | warm | ${AGENTS[id].project}`;
+    ref.block.classList.add('unread');
+    later(900, () => ref.block.classList.remove('unread'));
+    syncCardScroll(id);
+  }
+
+  function tickSpinners() {
+    spinTick = (spinTick + 1) % BRAILLE.length;
+    const ch = BRAILLE[spinTick];
+    for (const id of spawnedIds) {
+      const ref = cardRefs[id];
+      if (!ref) continue;
+      if (ref.running) {
+        ref.spinEl.style.display = 'block';
+        ref.spinEl.textContent = `${ch} ${ref.spinLabel}`;
+        syncCardScroll(id);
+      } else {
+        ref.spinEl.style.display = 'none';
+      }
+    }
+  }
+
+  /* Views & Modals */
+  function closeModals() {
+    modalMain.classList.remove('active');
+    modalWorker.classList.remove('active');
+  }
+
+  function showSurface(name) {
+    closeModals();
+    activeView = name;
+    const isAgents = name === 'dashboard';
+    mapArea.classList.toggle('hidden', !isAgents);
+    for (const sub of ['search', 'billing', 'extensions', 'settings']) {
+      document.getElementById(`subview-${sub}`).classList.toggle('active', name === sub);
+    }
+    document.querySelectorAll('.sidebar-item').forEach(btn => {
+      const nav = btn.dataset.nav;
+      btn.classList.toggle('active',
+        (name === 'search' && nav === 'search') ||
+        (name === 'billing' && nav === 'billing') ||
+        (name === 'extensions' && nav === 'extensions') ||
+        (name === 'settings' && nav === 'settings')
+      );
+    });
+  }
+
+  function openMainModal() {
+    showSurface('dashboard');
+    activeView = 'main-agent';
+    modalMain.classList.add('active');
+  }
+
+  function openWorkerModal(id, mode = 'tty') {
+    showSurface('dashboard');
+    activeView = 'worker';
+    currentWorker = id;
+    workerMode = mode;
+    const a = AGENTS[id];
+    document.getElementById('worker-modal-title').textContent = a.title;
+    document.getElementById('seg-msg').classList.toggle('is-on', mode === 'chat');
+    document.getElementById('seg-tty').classList.toggle('is-on', mode === 'tty');
+    const ttyEl = document.getElementById('worker-tty');
+    const chatEl = document.getElementById('worker-chat');
+    if (mode === 'tty') {
+      ttyEl.style.display = 'flex';
+      chatEl.style.display = 'none';
+      const lines = a.fullLines || a.lines;
+      ttyEl.innerHTML = lines.map(l => l.startsWith('<div ') ? l : `<div class="full-tty-line">${l}</div>`).join('');
+      ttyEl.scrollTop = ttyEl.scrollHeight;
+    } else {
+      ttyEl.style.display = 'none';
+      chatEl.style.display = 'flex';
+      chatEl.innerHTML = `
+        <div class="chat-transcript">
+          <div class="chat-role">[USER]</div>
+          <div class="chat-text">${COPY.chatUser}</div>
+          <div class="chat-role" style="margin-top:4px;">[AGENT]</div>
+          <div class="chat-h3">${COPY.chatHeading}</div>
+          <div class="chat-text">${COPY.chatLead}</div>
+          <table class="crt-table">
+            <thead><tr><th>${COPY.chatCols[0]}</th><th>${COPY.chatCols[1]}</th><th>${COPY.chatCols[2]}</th></tr></thead>
+            <tbody>
+              <tr><td class="c-bug">${COPY.chatRows[0][0]}</td><td>${COPY.chatRows[0][1]}</td><td>${COPY.chatRows[0][2]}</td></tr>
+              <tr><td class="c-opt">${COPY.chatRows[1][0]}</td><td>${COPY.chatRows[1][1]}</td><td>${COPY.chatRows[1][2]}</td></tr>
+              <tr><td class="c-bright">${COPY.chatRows[2][0]}</td><td>${COPY.chatRows[2][1]}</td><td class="c-bright">${COPY.chatRows[2][2]}</td></tr>
+            </tbody>
+          </table>
+          <div class="chat-text" style="margin-top:4px;">${COPY.chatDoneNote}</div>
+          <hr class="chat-divider" />
+        </div>
+        <div class="chat-composer">
+          <div class="chat-composer-row">
+            <span class="c-dim" style="font-size:12.5px;">Type a message…</span>
+            <button class="crt-btn" type="button">SEND [ENTER]</button>
+          </div>
+          <div class="chat-composer-tools">
+            <span class="chat-chip">[+ FILE]</span>
+            <span class="chat-chip">[CMD]</span>
+            <span class="chat-chip">[claude-opus]</span>
+            <span class="c-dim" style="margin-left:auto;">53K / 200K TOK</span>
+          </div>
+          <div class="c-dim" style="font-size:10.5px;">ACP IDLE · same live session as native PTY [Alt+M]</div>
+        </div>
+      `;
+    }
+    modalWorker.classList.add('active');
+  }
+
+  function resetDashboardCards() {
+    mapArea.querySelectorAll('.agent-block').forEach(el => el.remove());
+    spawnedIds = [];
+    for (const k of Object.keys(cardRefs)) delete cardRefs[k];
+    updateGridGeometry();
+  }
+
+  function populateAllFinal() {
+    document.getElementById('main-prompt').textContent = COPY.mainOrder;
+    const out = document.getElementById('main-output');
+    out.innerHTML = [
+      `<div class="full-tty-line c-dim">${COPY.mainPlan1}</div>`,
+      ...SPAWN_COMMANDS.map(s => `<div class="full-tty-line">${s}</div>`),
+      `<div class="full-tty-line c-amber">${COPY.mainPlan2}</div>`,
+    ].join('');
+    resetDashboardCards();
+    for (let id = 1; id <= 6; id++) {
+      spawnAgentCard(id);
+      for (const l of AGENTS[id].lines) appendCardLine(id, l);
+      const ref = cardRefs[id];
+      ref.running = false;
+      ref.spinEl.style.display = 'none';
+      ref.status.textContent = `running | warm | ${AGENTS[id].project}`;
+      syncCardScroll(id);
+    }
+    setTop('7/7', '1.46M', '26%', '39%');
+    setMainDock('running | warm', COPY.dockDone);
+  }
+
+  /* =========================================================
+     REALISTIC STREAMING SCHEDULE (~22.8s calm-yet-electric loop)
+     0.0s -> 0.7s : Real CRT empty state -> highlight Main Agent [0]
+     0.7s -> 4.5s : Real CRT Main Agent modal opens -> user prompt ->
+                    starts farming spawn [1] & [2] -> close back to grid!
+     4.5s -> 15.6s: WATCH REAL CRT GRID GROW 2x2 ([1]..[4]) -> 3x2 ([5],[6])
+                    while ALL 6 TERMINALS FURIOUSLY SCROLL DOWNWARD (24-29 lines each)!
+     15.6s -> 20.6s: Select [2] scheduler (real inverted CRT header!) ->
+                    open real modal (TTY -> [Alt+M] -> real structured MSG)!
+     20.6s -> 22.8s: Close modal -> live 6-agent 3x2 Control Room hold -> loop
+     ========================================================= */
+  function runFilm() {
+    clearTimers();
+    interactive = false;
+    resetDashboardCards();
+    showSurface('dashboard');
+    setTop('1/1', '14K', '5%', '21%');
+    setMainDock('running | warm', COPY.dockReady);
+
+    // Beat 0: Spotlight Main Agent [0]
+    later(280, () => mainAgentBox.classList.add('crt-nav-selected'));
+
+    // Beat 1: Open Real Main Agent [0] Modal, type prompt & start farming spawn
+    later(720, () => {
+      mainAgentBox.classList.remove('crt-nav-selected');
+      openMainModal();
+      const promptEl = document.getElementById('main-prompt');
+      const outEl = document.getElementById('main-output');
+      promptEl.textContent = '';
+      outEl.innerHTML = '';
+
+      const order = COPY.mainOrder;
+      const stepMs = Math.max(18, Math.floor(1350 / order.length));
+      let ci = 0;
+      function typeNext() {
+        ci += 1;
+        promptEl.textContent = order.slice(0, ci);
+        if (ci < order.length) later(stepMs, typeNext);
+      }
+      later(130, typeNext);
+
+      // Plan + first 2 spawns happen inside modal; [3]..[6] spawn live while viewing Control Room!
+      later(1650, () => {
+        const d = document.createElement('div');
+        d.className = 'full-tty-line c-dim';
+        d.textContent = COPY.mainPlan1;
+        outEl.appendChild(d);
+        setMainDock('running | hot', ['mapping northstar…', '6 isolated modules']);
+      });
+
+      later(2150, () => {
+        const d = document.createElement('div');
+        d.className = 'full-tty-line';
+        d.innerHTML = SPAWN_COMMANDS[0];
+        outEl.appendChild(d);
+        spawnAgentCard(1);
+        setTop('2/2', '96K', '14%', '25%');
+      });
+
+      later(2600, () => {
+        const d = document.createElement('div');
+        d.className = 'full-tty-line';
+        d.innerHTML = SPAWN_COMMANDS[1];
+        outEl.appendChild(d);
+        spawnAgentCard(2);
+        setTop('3/3', '195K', '22%', '29%');
+      });
+
+      later(3150, () => {
+        const d = document.createElement('div');
+        d.className = 'full-tty-line c-amber';
+        d.textContent = COPY.mainPlan2;
+        outEl.appendChild(d);
+      });
+
+      later(3950, () => document.getElementById('main-close-btn').classList.add('is-lit'));
+    });
+
+    // Beat 2: Close Main Agent modal -> watch Control Room grow 2x2 -> 3x2 AND scroll live!
+    later(4450, () => {
+      document.getElementById('main-close-btn').classList.remove('is-lit');
+      showSurface('dashboard');
+      lightKey('kb-esc', 420);
+      setMainDock('running | hot', COPY.dockSpawning(2, 'scheduler'));
+    });
+
+    // Staggered REAL agent spawns:
+    // [1],[2] already in 2x2 grid at 4.45s
+    // [3] enters 2x2 at 5.05s
+    // [4] enters 2x2 at 5.65s
+    // [5] triggers REAL 2x2 -> 3x2 grid expansion at 6.30s!
+    // [6] fills slot 6 of 3x2 at 6.95s!
+    const spawnTimeline = [
+      { id: 1, spawnAt: 4450, alreadySpawned: true, startStreamAt: 4550, baseDelay: 255 },
+      { id: 2, spawnAt: 4450, alreadySpawned: true, startStreamAt: 4700, baseDelay: 350 },
+      { id: 3, spawnAt: 5050, alreadySpawned: false, startStreamAt: 5200, baseDelay: 285 },
+      { id: 4, spawnAt: 5650, alreadySpawned: false, startStreamAt: 5800, baseDelay: 240 },
+      { id: 5, spawnAt: 6300, alreadySpawned: false, startStreamAt: 6450, baseDelay: 250 },
+      { id: 6, spawnAt: 6950, alreadySpawned: false, startStreamAt: 7100, baseDelay: 295 },
+    ];
+
+    let finished = 0;
+
+    spawnTimeline.forEach((cfg) => {
+      if (!cfg.alreadySpawned) {
+        later(cfg.spawnAt, () => {
+          spawnAgentCard(cfg.id);
+          const count = spawnedIds.length;
+          setTop(`${count + 1}/${count + 1}`, `${195 + (count - 2) * 265}K`, `${22 + (count - 2) * 11}%`, `${29 + (count - 2) * 5}%`);
+          setMainDock('running | hot', COPY.dockSpawning(count, AGENTS[cfg.id].mod));
+          // Also append corresponding command into Main Agent modal transcript
+          const row = document.createElement('div');
+          row.className = 'full-tty-line';
+          row.innerHTML = SPAWN_COMMANDS[cfg.id - 1];
+          document.getElementById('main-output').appendChild(row);
+          if (count === 6) {
+            later(450, () => setMainDock('running | hot', COPY.dockMonitoring));
+          }
+        });
+      }
+
+      // Authentic bursty terminal line streaming (overflows viewport & scrolls downward!)
+      const lines = AGENTS[cfg.id].lines;
+      let offset = cfg.startStreamAt;
+      lines.forEach((line, li) => {
+        // Fast bursts for grep / test output lines, slightly calmer pause before diff/bench
+        const isFastBurst = line.includes('  └') || line.includes('  ✓') || line.includes('  ⎿') || line.includes('  test ') || line.includes('c-del') || line.includes('c-add');
+        const dt = li === 0 ? 0 : (isFastBurst ? Math.round(cfg.baseDelay * 0.56) : cfg.baseDelay);
+        offset += dt;
+
+        const fireAt = offset;
+        later(fireAt, () => {
+          appendCardLine(cfg.id, line);
+          const ref = cardRefs[cfg.id];
+          if (ref) {
+            if (li === 6) ref.spinLabel = `Analyzing ${AGENTS[cfg.id].mod} bugs & perf…`;
+            if (li === 13) ref.spinLabel = `Applying patches…`;
+            if (li === lines.length - 7) ref.spinLabel = `Running tests & benchmarks…`;
+          }
+          if (cfg.id === 3 && li === 14) {
+            setTop('7/7', '1.46M', '68%', '48%');
+          }
+          if (li === lines.length - 1) {
+            setCardDone(cfg.id);
+            finished += 1;
+            if (finished === 6) {
+              setMainDock('running | warm', COPY.dockDone);
+              setTop('7/7', '640K', '24%', '39%');
+            }
+          }
+        });
+      });
+    });
+
+    // Beat 3: Highlight [2] scheduler with exact real CRT inverted header -> open modal (TTY -> MSG)
+    later(15600, () => {
+      cardRefs[2]?.block.classList.add('crt-nav-selected');
+      lightKey('kb-enter', 520);
+    });
+
+    later(16200, () => {
+      cardRefs[2]?.block.classList.remove('crt-nav-selected');
+      openWorkerModal(2, 'tty');
+    });
+
+    later(18250, () => {
+      document.getElementById('mode-pill').classList.add('is-lit');
+    });
+
+    later(18600, () => {
+      openWorkerModal(2, 'chat');
+      later(420, () => document.getElementById('mode-pill').classList.remove('is-lit'));
+    });
+
+    later(20400, () => {
+      document.getElementById('worker-close-btn').classList.add('is-lit');
+    });
+
+    // Beat 4: Close modal back to live 6-agent 3x2 Control Room hold, then loop
+    later(20750, () => {
+      document.getElementById('worker-close-btn').classList.remove('is-lit');
+      showSurface('dashboard');
+      lightKey('kb-esc', 420);
+      cardRefs[2]?.block.classList.add('crt-nav-selected');
+      doneCount += 1;
+      later(2200, () => {
+        cardRefs[2]?.block.classList.remove('crt-nav-selected');
+        if (!interactive) runFilm();
+      });
+    });
+  }
+
+  /* Spinner + clock intervals */
+  setInterval(tickSpinners, 130);
+  setInterval(() => {
+    secondsTick += 1;
+    const s = secondsTick % 60;
+    const m = 41 + Math.floor(secondsTick / 60);
+    document.getElementById('top-time').textContent = `09:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    const upS = (34 + secondsTick) % 60;
+    const upM = 12 + Math.floor((34 + secondsTick) / 60);
+    document.getElementById('top-uptime').textContent = `${upM}m ${String(upS).padStart(2, '0')}s`;
+  }, 1000);
+
+  /* Interactive Takeover */
+  function enterInteractive() {
+    if (!interactive) {
+      interactive = true;
+      clearTimers();
+      populateAllFinal();
+    }
+  }
+
+  mainAgentBox.addEventListener('click', () => { enterInteractive(); openMainModal(); });
+  document.getElementById('brand-lockup').addEventListener('click', () => { enterInteractive(); showSurface('dashboard'); });
+  document.getElementById('main-close-btn').addEventListener('click', () => { enterInteractive(); showSurface('dashboard'); });
+  document.getElementById('main-redispatch-btn').addEventListener('click', () => { started = true; runFilm(); });
+  document.getElementById('worker-close-btn').addEventListener('click', () => { enterInteractive(); showSurface('dashboard'); });
+  document.getElementById('worker-kill-btn').addEventListener('click', () => { enterInteractive(); showSurface('dashboard'); });
+  document.getElementById('seg-msg').addEventListener('click', () => { enterInteractive(); openWorkerModal(currentWorker, 'chat'); });
+  document.getElementById('seg-tty').addEventListener('click', () => { enterInteractive(); openWorkerModal(currentWorker, 'tty'); });
+
+  document.querySelectorAll('.sidebar-item').forEach(btn => {
+    btn.addEventListener('click', () => {
+      enterInteractive();
+      const nav = btn.dataset.nav;
+      if (nav === 'new') openMainModal();
+      else if (nav === 'search' || nav === 'history') showSurface('search');
+      else if (nav === 'billing') showSurface('billing');
+      else if (nav === 'extensions') showSurface('extensions');
+      else if (nav === 'settings') showSurface('settings');
+    });
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || (e.ctrlKey && e.key !== 'Escape')) return;
+    const k = e.key;
+    if (k === 'Escape') { e.preventDefault(); enterInteractive(); lightKey('kb-esc'); showSurface('dashboard'); }
+    else if (e.altKey && k.toLowerCase() === 'm' && activeView === 'worker') {
+      e.preventDefault(); enterInteractive(); openWorkerModal(currentWorker, workerMode === 'tty' ? 'chat' : 'tty');
+    }
+    else if (k === 'Enter' && activeView === 'main-agent') {
+      e.preventDefault(); started = true; runFilm();
+    }
+    else if (k >= '1' && k <= '6') { e.preventDefault(); enterInteractive(); openWorkerModal(Number(k), 'tty'); }
+    else if (k === '0' || k.toLowerCase() === 'n') { e.preventDefault(); enterInteractive(); openMainModal(); }
+    else if (k.toLowerCase() === 'f' || k.toLowerCase() === 'h') { e.preventDefault(); enterInteractive(); showSurface('search'); }
+    else if (k.toLowerCase() === 'e') { e.preventDefault(); enterInteractive(); showSurface('extensions'); }
+    else if (k === '$') { e.preventDefault(); enterInteractive(); showSurface('billing'); }
+    else if (k.toLowerCase() === 's') { e.preventDefault(); enterInteractive(); showSurface('settings'); }
+  });
+
+  function startIfNeeded() {
+    if (started) return;
+    started = true;
+    runFilm();
+  }
+
+  window.addEventListener('message', (event) => {
+    if (!event.data || typeof event.data !== 'object') return;
+    if (event.data.type === 'farming-demo-visible') {
+      if (autoplay) startIfNeeded();
+    } else if (event.data.type === 'farming-demo-action' && event.data.action === 'replay') {
+      started = true;
+      runFilm();
+    }
+  });
+
+  window.__crtDemo = {
+    start() { started = true; runFilm(); },
+    replay() { started = true; runFilm(); },
+    getState() { return { view: activeView, spawned: spawnedIds.length, workerMode, doneCount, interactive }; },
+  };
+
+  if (autoplay && !waitVisible) startIfNeeded();
+})();
+</script>
+</body>
+</html>

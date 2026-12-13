@@ -6,7 +6,7 @@ description: Farming 的键盘优先界面，用于巡视 Agent、使用 Chat �
 
 Farming CRT 是键盘优先的第二界面，用来快速巡视 Agent、Chat、Terminal、Search 与 History。它和 Farming Code 连接同一个后端，不会创建第二套 Session。
 
-![Farming CRT 控制室](/cn/assets/crt-dashboard.webp)
+<CrtShowcase :show-title="false" />
 
 ## 主控制屏
 

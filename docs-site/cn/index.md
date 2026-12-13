@@ -50,6 +50,8 @@ hero:
   </a>
 </div>
 
+<CrtShowcase />
+
 ## 插件与实验性功能
 
 - [插件概览](./plugins/overview)：统一管理 Farming 内置能力、Agent Homes 与 Agent 扩展。

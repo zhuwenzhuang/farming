@@ -50,6 +50,8 @@ hero:
   </a>
 </div>
 
+<CrtShowcase />
+
 ## Plugins and experimental features
 
 - [Plugin overview](./plugins/overview): manage built-in Farming capabilities, Agent Homes, and Agent extensions.

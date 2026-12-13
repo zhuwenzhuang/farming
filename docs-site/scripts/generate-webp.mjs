@@ -17,6 +17,8 @@ const readmeImages = [
   'docs/products/code/assets/20-code-desktop-mobile-sync.png',
   'docs/products/code/assets/20-code-desktop-mobile-sync-zh.png',
   'docs/products/crt/assets/01-crt-dashboard.png',
+  'docs/products/crt/assets/01-crt-walkthrough.png',
+  'docs/products/crt/assets/01-crt-walkthrough-zh.png',
 ]
 
 async function pngFiles(directory) {

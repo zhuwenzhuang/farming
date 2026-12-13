@@ -3,6 +3,7 @@ import '@fontsource-variable/fraunces/soft.css'
 import '@fontsource-variable/noto-serif-sc'
 import { h } from 'vue'
 import AppearanceControl from './AppearanceControl.vue'
+import CrtShowcase from './CrtShowcase.vue'
 import HomeHeroVisual from './HomeHeroVisual.vue'
 import HomeInstall from './HomeInstall.vue'
 import ImageViewer from './ImageViewer.vue'
@@ -25,6 +26,7 @@ export default {
     'nav-screen-content-after': () => h(AppearanceControl),
   }),
   enhanceApp({ app, router }) {
+    app.component('CrtShowcase', CrtShowcase)
     app.component('IntegrationIcons', IntegrationIcons)
     app.component('InteractiveShowcase', InteractiveShowcase)
     app.component('ProviderIcons', ProviderIcons)

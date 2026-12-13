@@ -103,11 +103,11 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 ## Farming CRT
 
-Farming CRT 是可选的键盘优先复古控制室，用来扫视多个 Agent、打开它们的 Chat 或 Terminal、搜索 History，以及查看用量遥测。
+Farming CRT 是可选的键盘优先复古控制室：从 `Main Agent [0]` 下达一次指令并拉起多个并行子 Agent，同屏实时监工各路终端输出，并可随时进入任意会话在原生终端（`TTY`）与结构化对话（`MSG`）之间无感切换。
 
-[![Farming CRT 多 Agent 仪表盘](./docs/products/crt/assets/01-crt-dashboard.webp)](./docs/products/crt/assets/01-crt-dashboard.png)
+[![Farming CRT 多 Agent 并行控制室动图：Main Agent 一键拉起 6 个 Codex、Claude Code 与 OpenCode 终端并行排错，并进入单会话在 TTY 与结构化 Chat 间切换](./docs/products/crt/assets/01-crt-walkthrough-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/crt/overview#crt-demo)
 
-Code 与 CRT 使用相同的后端 Agent 和 Session，切换界面不会创建第二个 Agent。Farming Code 仍是默认界面，也是受支持的手机界面。控制方式和完整流程见 [Farming CRT 指南](https://zhuwenzhuang.github.io/farming/cn/crt/overview)。
+Code 与 CRT 使用相同的后端 Agent 和 Session，切换界面不会创建第二个 Agent。Farming Code 仍是默认界面，也是受支持的手机界面。点击上方动图或前往官网体验 [Farming CRT 交互演示](https://zhuwenzhuang.github.io/farming/cn/crt/overview#crt-demo)。
 
 ## 安装与更新
 
@@ -122,10 +122,6 @@ Code 与 CRT 使用相同的后端 Agent 和 Session，切换界面不会创建�
 Farming 会控制开发机上的真实终端和文件。请只运行在可信主机和可信网络中，不要在没有 VPN、SSH Tunnel、HTTPS Reverse Proxy 或等价访问控制时直接暴露到公网。
 
 部署与报告说明见 [SECURITY.zh_cn.md](./SECURITY.zh_cn.md)。
-
-## 隐私与遥测
-
-我们非常重视用户隐私。官方发行版默认开启可选的纯匿名使用体验统计（仅收集版本、系统、运行方式与功能采用计数，托管于欧盟区，服务端丢弃客户端 IP 且不建立个人档案）。Farming 绝不收集代码、提示词、终端输出、文件路径、仓库名或个人身份信息，源码构建默认不发送任何数据。可随时在 **设置 → 隐私** 关闭，或设置 `FARMING_TELEMETRY_DISABLED=1` / `DO_NOT_TRACK=1`。完整字段清单见 [隐私与遥测](https://zhuwenzhuang.github.io/farming/cn/help/privacy)。
 
 ## 文档
 

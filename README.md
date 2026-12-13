@@ -107,11 +107,11 @@ See [Mobile and remote use](https://zhuwenzhuang.github.io/farming/en/code/mobil
 
 ## Farming CRT
 
-Farming CRT is an optional keyboard-first, retro control-room interface for scanning many Agents, opening their Chat or Terminal sessions, searching history, and viewing usage telemetry.
+Farming CRT is an optional keyboard-first, retro control-room interface for orchestrating parallel Agents from `Main Agent [0]`, watching live multi-terminal output side by side, and switching any session between native Terminal (`TTY`) and structured Chat (`MSG`).
 
-[![Farming CRT multi-agent dashboard](./docs/products/crt/assets/01-crt-dashboard.webp)](./docs/products/crt/assets/01-crt-dashboard.png)
+[![Farming CRT live multi-agent walkthrough — Main Agent dispatches 6 parallel Codex, Claude Code, and OpenCode terminals, then zooms into PTY and structured Chat](./docs/products/crt/assets/01-crt-walkthrough.webp)](https://zhuwenzhuang.github.io/farming/en/crt/overview#crt-demo)
 
-Code and CRT use the same backend Agents and sessions. Switching interfaces does not create a second Agent. Farming Code remains the default interface and the supported phone interface. See the [Farming CRT guide](https://zhuwenzhuang.github.io/farming/en/crt/overview) for controls and workflows.
+Code and CRT use the same backend Agents and sessions. Switching interfaces does not create a second Agent. Farming Code remains the default interface and the supported phone interface. Try the [interactive Farming CRT walkthrough](https://zhuwenzhuang.github.io/farming/en/crt/overview#crt-demo) on the docs site.
 
 ## Installation And Updates
 
@@ -127,10 +127,6 @@ Standalone CLI and directory bundles remain available from [GitHub Releases](htt
 Farming controls real terminals and files on the development machine. Run it on a trusted host and network. Do not expose it directly to the public internet without a VPN, SSH tunnel, HTTPS reverse proxy, or equivalent access control.
 
 See [SECURITY.md](./SECURITY.md) for deployment and reporting guidance.
-
-## Privacy And Telemetry
-
-We care about user privacy. Official releases include optional, EU-hosted anonymous usage telemetry (version, OS, launch mode, and feature adoption counts only, with no user profiles and IP discarding enabled). Farming never collects code, prompts, terminal output, file paths, repository names, or personal identities, and source builds send nothing. Disable anytime in **Settings → Privacy** or by setting `FARMING_TELEMETRY_DISABLED=1` / `DO_NOT_TRACK=1`. See [Privacy and telemetry](https://zhuwenzhuang.github.io/farming/en/help/privacy) for the exact event schema.
 
 ## Documentation
 
