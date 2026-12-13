@@ -1,18 +1,27 @@
-// Run after the docs-site build. Captures the "Main Agent dispatches 6 agents"
-// Farming CRT story into compact animated WebP (merging static holds) + 2x PNG cover.
+// Run after the docs-site build. Captures the REAL Farming CRT showcase
+// into compact animated WebP (merging static holds) + 2x PNG cover.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { access, copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 
-const source = new URL('../docs-site/.vitepress/dist/interactive-crt/', import.meta.url)
+const sourceDir = fileURLToPath(new URL('../docs-site/.vitepress/dist/interactive-crt/', import.meta.url))
 const assets = fileURLToPath(new URL('../docs/products/crt/assets/', import.meta.url))
 const scratch = await mkdtemp(join(tmpdir(), 'farming-docs-crt-'))
 const viewport = { width: 1200, height: 720 }
 const sampleMs = 140
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.png': 'image/png',
+}
 
 async function capture(browser, lang) {
   const dir = join(scratch, lang)
@@ -21,40 +30,50 @@ async function capture(browser, lang) {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   try {
-    const base = 'http://localhost/farming/interactive-crt/'
-    await page.route('**/*', route => {
+    const basePrefix = '/farming/interactive-crt/'
+    await page.route('**/*', async (route) => {
       const url = new URL(route.request().url())
-      const name = url.pathname.split('/').pop()
-      if (!url.href.startsWith(base) || !['index.html', 'departure-mono-crt.woff2'].includes(name)) {
+      if (url.origin !== 'http://localhost' || !url.pathname.startsWith(basePrefix)) {
         return route.abort()
       }
-      return route.fulfill({ path: fileURLToPath(new URL(name, source)) })
+      const rel = url.pathname.slice(basePrefix.length) || 'index.html'
+      const fullPath = resolve(sourceDir, rel)
+      if (!fullPath.startsWith(resolve(sourceDir) + sep)) return route.abort()
+      return route.fulfill({
+        path: fullPath,
+        contentType: MIME[extname(fullPath)] || 'application/octet-stream',
+      })
     })
+
     const time = new Date(2026, 11, 13, 9, 41)
     await page.clock.install({ time })
     await page.clock.pauseAt(new Date(time.getTime() + 500))
-    await page.goto(base + 'index.html?autoplay=0&chrome=0&lang=' + lang)
+    await page.goto(`http://localhost${basePrefix}index.html?autoplay=0&lang=${lang}`)
     await page.evaluate(() => document.fonts.ready)
+    // Allow mock WebSocket initial handshake + real app.js bootstrap
+    await page.clock.runFor(250)
     await page.evaluate(() => window.__crtDemo.start())
     await page.clock.runFor(150)
 
     const entries = []
     const views = new Set()
+    const modes = new Set()
     const stem = '01-crt-walkthrough' + (lang === 'zh' ? '-zh' : '')
     let coverSaved = false
     let coverFramePath = ''
     let prevBytes = null
 
-    for (let i = 0; i < 185; i++) {
+    for (let i = 0; i < 195; i++) {
       const state = await page.evaluate(() => window.__crtDemo.getState())
       views.add(state.view)
+      if (state.view === 'worker') modes.add(state.workerMode)
 
       const framePath = join(dir, String(i).padStart(3, '0') + '.png')
       await page.screenshot({ path: framePath, scale: 'css' })
       const bytes = await readFile(framePath)
 
-      // Save the 2x lossless cover at peak 6-agent scrolling storm (~9.8s: all 6 live & actively scrolling!).
-      if (!coverSaved && state.view === 'dashboard' && state.spawned === 6 && i >= 70) {
+      // Save 2x lossless cover during peak 6-agent live scrolling storm (~10.5s)
+      if (!coverSaved && state.view === 'dashboard' && state.spawned === 6 && i >= 74) {
         await page.screenshot({ path: join(scratch, stem + '.png') })
         coverFramePath = framePath
         coverSaved = true
@@ -68,7 +87,6 @@ async function capture(browser, lang) {
       }
 
       if (state.doneCount >= 1) {
-        // Let the all-green control room hold cleanly at the end of the loop.
         entries[entries.length - 1].durationMs += 1400
         break
       }
@@ -76,11 +94,11 @@ async function capture(browser, lang) {
     }
 
     assert.deepEqual([...views], ['dashboard', 'main-agent', 'worker'])
+    assert.deepEqual([...modes].sort(), ['chat', 'tty'])
     assert.ok(coverSaved && coverFramePath, 'cover PNG must be captured')
     assert.deepEqual(errors, [])
 
     const args = ['-loop', '0', '-lossy', '-q', '83', '-m', '4']
-    // Start non-animated viewers on the iconic 6-agent Control Room frame for 600ms, then play from Main Agent dispatch.
     args.push('-d', '600', coverFramePath)
     for (const entry of entries) {
       args.push('-d', String(entry.durationMs), entry.path)
@@ -97,8 +115,9 @@ async function capture(browser, lang) {
 
 let browser
 try {
-  await access(new URL('index.html', source))
-  await access(new URL('departure-mono-crt.woff2', source))
+  await access(join(sourceDir, 'index.html'))
+  await access(join(sourceDir, 'app.js'))
+  await access(join(sourceDir, 'departure-mono-crt.woff2'))
   browser = await chromium.launch({ channel: 'chromium' })
   const images = []
   for (const lang of ['en', 'zh']) images.push(await capture(browser, lang))

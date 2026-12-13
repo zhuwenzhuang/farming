@@ -10,22 +10,37 @@ const props = withDefaults(defineProps<{
 
 const { lang } = useData()
 const sectionRef = ref<HTMLElement | null>(null)
+const wrapRef = ref<HTMLElement | null>(null)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 const iframeLoaded = ref(false)
 const hasBecomeVisible = ref(false)
+const scale = ref(1)
 let visibilityObserver: IntersectionObserver | undefined
+let resizeObserver: ResizeObserver | undefined
 
 const isZh = computed(() => !lang.value || lang.value.startsWith('zh') || lang.value.startsWith('cn'))
 
 const demoSrc = computed(() => {
   const l = isZh.value ? 'zh' : 'en'
-  return withBase(`/interactive-crt/index.html?lang=${l}&waitVisible=1&chrome=0`)
+  return withBase(`/interactive-crt/index.html?lang=${l}&waitVisible=1`)
 })
 
 const fullscreenSrc = computed(() => {
   const l = isZh.value ? 'zh' : 'en'
   return withBase(`/interactive-crt/index.html?lang=${l}`)
 })
+
+const iframeStyle = computed(() => ({
+  width: '1200px',
+  height: '720px',
+  transform: `scale(${scale.value})`,
+  transformOrigin: 'top left',
+}))
+
+function updateScale() {
+  const w = wrapRef.value?.clientWidth
+  if (w && w > 0) scale.value = w / 1200
+}
 
 function replay() {
   iframeRef.value?.contentWindow?.postMessage({ type: 'farming-demo-action', action: 'replay' }, '*')
@@ -43,6 +58,11 @@ function onIframeLoad() {
 }
 
 onMounted(() => {
+  updateScale()
+  if (typeof ResizeObserver !== 'undefined' && wrapRef.value) {
+    resizeObserver = new ResizeObserver(updateScale)
+    resizeObserver.observe(wrapRef.value)
+  }
   if (typeof IntersectionObserver !== 'undefined' && sectionRef.value) {
     visibilityObserver = new IntersectionObserver((entries) => {
       if (entries.some(entry => entry.isIntersecting)) {
@@ -61,6 +81,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   visibilityObserver?.disconnect()
   visibilityObserver = undefined
+  resizeObserver?.disconnect()
+  resizeObserver = undefined
 })
 </script>
 
@@ -88,10 +110,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="farming-crt-showcase-frame-wrap">
+    <div ref="wrapRef" class="farming-crt-showcase-frame-wrap">
       <iframe
         ref="iframeRef"
         class="farming-crt-showcase-iframe"
+        :style="iframeStyle"
         :src="demoSrc"
         :title="isZh ? 'Farming CRT 多 Agent 并行排查演示' : 'Farming CRT parallel multi-agent audit'"
         loading="lazy"
@@ -157,18 +180,20 @@ onBeforeUnmount(() => {
 }
 
 .farming-crt-showcase-frame-wrap {
+  position: relative;
   width: 100%;
   aspect-ratio: 1200 / 720;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid rgba(12, 204, 104, 0.30);
-  background: #010b05;
+  background: #000d06;
   box-shadow: 0 12px 32px rgba(0, 12, 6, 0.20);
 }
 
 .farming-crt-showcase-iframe {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  top: 0;
+  left: 0;
   border: 0;
   display: block;
 }

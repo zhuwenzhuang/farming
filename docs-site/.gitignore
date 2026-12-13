@@ -3,3 +3,5 @@ node_modules/
 .vitepress/dist/
 public/interactive-demo/garden.js
 public/interactive-demo/garden.css
+public/interactive-crt/*
+!public/interactive-crt/departure-mono-crt.woff2

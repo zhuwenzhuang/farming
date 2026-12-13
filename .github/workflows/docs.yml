@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'docs-site/**'
+      - 'frontend/**'
       - 'src/assets/farming-daisy/**'
       - 'src/components/code/pet/FarmingFlowerSupport.tsx'
       - 'src/styles/pet.css'
@@ -14,6 +15,7 @@ on:
   pull_request:
     paths:
       - 'docs-site/**'
+      - 'frontend/**'
       - 'src/assets/farming-daisy/**'
       - 'src/components/code/pet/FarmingFlowerSupport.tsx'
       - 'src/styles/pet.css'
