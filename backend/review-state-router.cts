@@ -53,6 +53,11 @@ interface ReviewStateStore {
   getComments(reviewId: string, patchset: string): unknown[];
   getNotes?(reviewId: string, patchset: string, path?: string): unknown[];
   getPatchsetState(reviewId: string, patchset: string): ReviewPatchsetState;
+  getReviewedPathsForPatchset?(
+    reviewId: string,
+    patchset: string,
+    files?: ReadonlyArray<{ contentHash?: unknown; path?: unknown }>,
+  ): { reviewedPaths: string[]; revision: number };
   putNotes?(input: {
     author?: unknown;
     mode?: unknown;
@@ -69,6 +74,7 @@ interface ReviewStateStore {
     reviewId: string;
   }): unknown;
   setFileReviewedGerrit(input: {
+    contentHash?: unknown;
     path: string;
     patchset: string;
     reviewId: string;
@@ -121,9 +127,27 @@ function createReviewStateRouter(reviewStateStore: ReviewStateStore): ExpressRou
     }
   });
 
+  router.post('/:reviewId/revisions/:patchset/files/reviewed', (req, res) => {
+    try {
+      const files = Array.isArray(req.body?.files) ? req.body.files : [];
+      const result = typeof reviewStateStore.getReviewedPathsForPatchset === 'function'
+        ? reviewStateStore.getReviewedPathsForPatchset(req.params.reviewId, req.params.patchset, files)
+        : reviewStateStore.getPatchsetState(req.params.reviewId, req.params.patchset);
+      reviewStateStore.touchReview?.(req.params.reviewId);
+      res.set('X-Farming-Review-Revision', String(result.revision));
+      res.json(result.reviewedPaths);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
   router.put('/:reviewId/revisions/:patchset/files/:filePath/reviewed', (req, res) => {
     try {
+      const contentHash = typeof req.query.contentHash === 'string'
+        ? req.query.contentHash
+        : req.body?.contentHash;
       const result = reviewStateStore.setFileReviewedGerrit({
+        contentHash,
         reviewId: req.params.reviewId,
         patchset: req.params.patchset,
         path: req.params.filePath,
@@ -138,7 +162,11 @@ function createReviewStateRouter(reviewStateStore: ReviewStateStore): ExpressRou
 
   router.delete('/:reviewId/revisions/:patchset/files/:filePath/reviewed', (req, res) => {
     try {
+      const contentHash = typeof req.query.contentHash === 'string'
+        ? req.query.contentHash
+        : req.body?.contentHash;
       const result = reviewStateStore.setFileReviewedGerrit({
+        contentHash,
         reviewId: req.params.reviewId,
         patchset: req.params.patchset,
         path: req.params.filePath,

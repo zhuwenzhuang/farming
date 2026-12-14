@@ -44,6 +44,7 @@ import {
   type ReviewFileListStats,
   type ReviewFileRowAction,
 } from '@/lib/review/file-list'
+import { reviewFileContentFingerprint, reviewFileFingerprints } from '@/lib/review/file-info'
 import { acpReviewCaptureRequestFromSearch, reviewSnapshotRequestFromLocation } from '@/lib/review/route-target'
 import { createReviewStateFromSnapshot, reviewCatalogFromSnapshot, reviewCatalogWithFile, reviewCatalogWithUnmodifiedPaths, reviewSnapshotRequestKey, type ReviewComparison, type ReviewDiffSnapshotRequest } from '@/lib/review/snapshot'
 import {
@@ -2509,7 +2510,20 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       }
       if (effect.type === 'save-reviewed-status') {
         const effectReviewId = effect.reviewId ?? reviewId
-        void adapterRef.current.saveReviewedFilesStatus({ ...effect, reviewId: effectReviewId })
+        const patchsetCatalogFiles = catalogRef.current[effect.patchset] ?? []
+        const fileByPath = new Map(patchsetCatalogFiles.map(file => [file.path, file]))
+        const fileFingerprints = reviewFileFingerprints(patchsetCatalogFiles)
+        const changesWithHashes = effect.changes.map(change => {
+          const matchedFile = fileByPath.get(change.path)
+          const contentHash = matchedFile ? reviewFileContentFingerprint(matchedFile) : undefined
+          return contentHash ? { ...change, contentHash } : change
+        })
+        void adapterRef.current.saveReviewedFilesStatus({
+          ...effect,
+          changes: changesWithHashes,
+          files: fileFingerprints,
+          reviewId: effectReviewId,
+        })
           .then(saved => {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             applyReviewAction({
@@ -2525,7 +2539,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             const restored = error instanceof ReviewApiError && error.state
               ? error.state
-              : await adapterRef.current.loadReviewedPatchsetState(effectReviewId, effect.patchset).catch(() => null)
+              : await adapterRef.current.loadReviewedPatchsetState(effectReviewId, effect.patchset, fileFingerprints).catch(() => null)
             if (reviewRequestIdentityRef.current !== effectRequestIdentity) return
             if (!restored) {
               applyReviewAction({ patchset: effect.patchset, reviewId: effect.reviewId, type: 'invalidate-reviewed-status' })
@@ -2881,12 +2895,14 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   }, [canCreateComments, patchset])
 
   useEffect(() => {
-    if (!reviewId || !catalogRef.current[patchset]) return
+    const patchsetCatalogFiles = catalogRef.current[patchset]
+    if (!reviewId || !patchsetCatalogFiles) return
     let active = true
     const requestIdentity = reviewRequestIdentityRef.current
     const adapterGen = adapterGenerationRef.current
     const commentSeq = ++commentLoadSeqRef.current
-    void adapterRef.current.loadReviewedPatchsetState(reviewId, patchset)
+    const fileFingerprints = reviewFileFingerprints(patchsetCatalogFiles)
+    void adapterRef.current.loadReviewedPatchsetState(reviewId, patchset, fileFingerprints)
       .then(saved => {
         if (!active || reviewRequestIdentityRef.current !== requestIdentity || adapterGenerationRef.current !== adapterGen) return
         setReviewStatusError('')

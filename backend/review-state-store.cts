@@ -69,8 +69,10 @@ export interface ReviewComment {
 interface ReviewPatchsetState {
   comments: ReviewComment[];
   notes?: ReviewNote[];
+  reviewedFileHashes?: Record<string, string>;
   reviewedPaths: string[];
   revision: number;
+  unreviewedPaths?: string[];
 }
 
 interface ReviewStateEntry {
@@ -302,6 +304,24 @@ function normalizeComments(value: unknown, patchset: string): ReviewComment[] {
   }, []);
 }
 
+function isSafeContentHash(value: unknown): value is string {
+  return typeof value === 'string'
+    && value.length > 0
+    && value.length <= 160
+    && /^[A-Za-z0-9][A-Za-z0-9:_-]*$/.test(value);
+}
+
+function normalizeReviewedFileHashes(value: unknown, reviewedPaths: readonly string[]): Record<string, string> {
+  if (!isObject(value)) return {};
+  const reviewedSet = new Set(reviewedPaths);
+  const result: Record<string, string> = {};
+  for (const [filePath, hash] of Object.entries(value)) {
+    if (!isSafeRepositoryPath(filePath) || !reviewedSet.has(filePath) || !isSafeContentHash(hash)) continue;
+    result[filePath] = hash;
+  }
+  return result;
+}
+
 function normalizePatchsets(value: unknown): Record<string, ReviewPatchsetState> {
   if (!isObject(value)) return {};
   return Object.fromEntries(Object.entries(value)
@@ -314,11 +334,17 @@ function normalizePatchsets(value: unknown): Record<string, ReviewPatchsetState>
         ? candidate.revision
         : 0;
       const notes = normalizeNotes(candidate.notes);
+      const reviewedPaths = uniquePaths(candidate.reviewedPaths);
+      const reviewedSet = new Set(reviewedPaths);
+      const unreviewedPaths = uniquePaths(candidate.unreviewedPaths).filter(filePath => !reviewedSet.has(filePath));
+      const reviewedFileHashes = normalizeReviewedFileHashes(candidate.reviewedFileHashes, reviewedPaths);
       return [patchset, {
         comments: normalizeComments(candidate.comments, patchset),
         ...(notes.length > 0 ? { notes } : {}),
-        reviewedPaths: uniquePaths(candidate.reviewedPaths),
+        ...(Object.keys(reviewedFileHashes).length > 0 ? { reviewedFileHashes } : {}),
+        reviewedPaths,
         revision,
+        ...(unreviewedPaths.length > 0 ? { unreviewedPaths } : {}),
       }];
     }));
 }
@@ -403,12 +429,64 @@ class ReviewStateStore {
     return clone(stored || this.initialPatchsetState(reviewId, patchset));
   }
 
+  getReviewedPathsForPatchset(
+    reviewId: string,
+    patchset: string,
+    files?: ReadonlyArray<{ contentHash?: unknown; path?: unknown }>,
+  ): { reviewedPaths: string[]; revision: number } {
+    const current = this.getPatchsetState(reviewId, patchset);
+    if (!Array.isArray(files) || files.length === 0) {
+      return { reviewedPaths: current.reviewedPaths, revision: current.revision };
+    }
+    const validFiles: Array<{ contentHash: string; path: string }> = [];
+    for (const item of files) {
+      if (!item || !isSafeRepositoryPath(item.path) || !isSafeContentHash(item.contentHash)) continue;
+      validFiles.push({ contentHash: item.contentHash, path: item.path });
+    }
+    if (validFiles.length === 0) {
+      return { reviewedPaths: current.reviewedPaths, revision: current.revision };
+    }
+    const explicitReviewed = new Set(current.reviewedPaths);
+    const explicitUnreviewed = new Set(current.unreviewedPaths || []);
+    const inheritedHashesByPath = new Map<string, Set<string>>();
+    const state = this.ensureState();
+    const review = ownValue(state.reviews, reviewId) || ownValue(this.seedReviews, reviewId);
+    if (review?.patchsets) {
+      for (const patchsetState of Object.values(review.patchsets)) {
+        if (!patchsetState?.reviewedFileHashes) continue;
+        const reviewedSet = new Set(patchsetState.reviewedPaths || []);
+        for (const [filePath, hash] of Object.entries(patchsetState.reviewedFileHashes)) {
+          if (!reviewedSet.has(filePath) || !isSafeContentHash(hash)) continue;
+          let hashes = inheritedHashesByPath.get(filePath);
+          if (!hashes) {
+            hashes = new Set<string>();
+            inheritedHashesByPath.set(filePath, hashes);
+          }
+          hashes.add(hash);
+        }
+      }
+    }
+    const resolved = new Set(explicitReviewed);
+    for (const { contentHash, path: filePath } of validFiles) {
+      if (explicitReviewed.has(filePath) || explicitUnreviewed.has(filePath)) continue;
+      if (inheritedHashesByPath.get(filePath)?.has(contentHash)) {
+        resolved.add(filePath);
+      }
+    }
+    return {
+      reviewedPaths: [...resolved],
+      revision: current.revision,
+    };
+  }
+
   setFileReviewedGerrit({
+    contentHash,
     reviewId,
     patchset,
     path: filePath,
     reviewed,
   }: {
+    contentHash?: unknown;
     reviewId: string;
     patchset: string;
     path: string;
@@ -417,19 +495,51 @@ class ReviewStateStore {
     if (!isSafeKey(reviewId) || !isSafeKey(patchset) || !isSafeRepositoryPath(filePath) || typeof reviewed !== 'boolean') {
       throw new TypeError('invalid review status request');
     }
+    const normalizedHash = isSafeContentHash(contentHash) ? contentHash : undefined;
 
     const current = this.getPatchsetState(reviewId, patchset);
     const reviewedPaths = new Set(current.reviewedPaths);
+    const unreviewedPaths = new Set(current.unreviewedPaths || []);
+    const reviewedFileHashes: Record<string, string> = { ...(current.reviewedFileHashes || {}) };
     const alreadyReviewed = reviewedPaths.has(filePath);
-    if (alreadyReviewed === reviewed) return { changed: false, state: current };
-    if (reviewed) reviewedPaths.add(filePath);
-    else reviewedPaths.delete(filePath);
+    const alreadyExplicitlyUnreviewed = unreviewedPaths.has(filePath);
 
-    const next = {
+    if (reviewed) {
+      const hashChanged = normalizedHash !== undefined && reviewedFileHashes[filePath] !== normalizedHash;
+      if (alreadyReviewed && !alreadyExplicitlyUnreviewed && !hashChanged) {
+        return { changed: false, state: current };
+      }
+      reviewedPaths.add(filePath);
+      unreviewedPaths.delete(filePath);
+      if (normalizedHash) reviewedFileHashes[filePath] = normalizedHash;
+    } else {
+      const state = this.ensureState();
+      const review = ownValue(state.reviews, reviewId) || ownValue(this.seedReviews, reviewId);
+      const hasOtherPatchsetHash = Boolean(
+        review?.patchsets && Object.entries(review.patchsets).some(([psKey, psState]) => (
+          psKey !== patchset
+          && Boolean(psState?.reviewedFileHashes?.[filePath])
+          && (psState?.reviewedPaths || []).includes(filePath)
+        )),
+      );
+      const needsExplicitUnreview = alreadyReviewed || normalizedHash !== undefined || hasOtherPatchsetHash;
+      if (!alreadyReviewed && (!needsExplicitUnreview || alreadyExplicitlyUnreviewed)) {
+        return { changed: false, state: current };
+      }
+      reviewedPaths.delete(filePath);
+      delete reviewedFileHashes[filePath];
+      if (needsExplicitUnreview) {
+        unreviewedPaths.add(filePath);
+      }
+    }
+
+    const next: ReviewPatchsetState = {
       comments: current.comments,
       ...(current.notes?.length ? { notes: current.notes } : {}),
+      ...(Object.keys(reviewedFileHashes).length > 0 ? { reviewedFileHashes } : {}),
       reviewedPaths: [...reviewedPaths],
       revision: current.revision + 1,
+      ...(unreviewedPaths.size > 0 ? { unreviewedPaths: [...unreviewedPaths] } : {}),
     };
     this.writePatchsetState(reviewId, patchset, next);
     return { changed: true, state: clone(next) };
@@ -653,6 +763,14 @@ class ReviewStateStore {
     const previous = this.getPatchsetState(reviewId, previousPatchset);
     const changed = new Set(uniquePaths(changedPaths));
     const inheritedNotes = (previous.notes || []).filter(note => !changed.has(note.path));
+    const inheritedReviewedPaths = previous.reviewedPaths.filter(filePath => !changed.has(filePath));
+    const inheritedHashes: Record<string, string> = {};
+    if (previous.reviewedFileHashes) {
+      for (const filePath of inheritedReviewedPaths) {
+        const hash = previous.reviewedFileHashes[filePath];
+        if (hash) inheritedHashes[filePath] = hash;
+      }
+    }
     const next: ReviewPatchsetState = {
       comments: previous.comments.map((comment): ReviewComment => ({
         ...comment,
@@ -664,7 +782,8 @@ class ReviewStateStore {
           : {}),
       })),
       ...(inheritedNotes.length > 0 ? { notes: inheritedNotes } : {}),
-      reviewedPaths: previous.reviewedPaths.filter(filePath => !changed.has(filePath)),
+      ...(Object.keys(inheritedHashes).length > 0 ? { reviewedFileHashes: inheritedHashes } : {}),
+      reviewedPaths: inheritedReviewedPaths,
       revision: 0,
     };
     this.writePatchsetState(reviewId, nextPatchset, next);

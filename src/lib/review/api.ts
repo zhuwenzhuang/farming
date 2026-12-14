@@ -1,4 +1,5 @@
 import { appPath } from '@/lib/base-path'
+import type { ReviewFileFingerprintRef } from './file-info'
 import { normalizeReviewGitRevision, type GitRangeReviewDiffSnapshotRequest, type ReviewDiffSnapshot, type ReviewDiffSnapshotRequest, type ReviewDiffSource, type WorkingCopyReview } from './snapshot'
 import { isReviewSpecialFilePath, normalizeReviewComment, reviewFileHasLoadedNegativeDiff, validReviewCommentRange } from './state'
 import type { ReviewComment, ReviewDiffCell, ReviewDiffFileMeta, ReviewDiffHunk, ReviewDiffRow, ReviewDiffSyntaxBlock, ReviewDiffWebLink, ReviewFile, ReviewNote, ReviewNoteInput, ReviewPreferences } from './state'
@@ -75,8 +76,14 @@ function revisionFilesPath(reviewId: string, patchset: string) {
   return appPath(`/api/reviews/${encodeURIComponent(reviewId)}/revisions/${encodeURIComponent(patchset)}/files`)
 }
 
-function revisionReviewedFilePath(reviewId: string, patchset: string, path: string) {
-  return appPath(`/api/reviews/${encodeURIComponent(reviewId)}/revisions/${encodeURIComponent(patchset)}/files/${encodeURIComponent(path)}/reviewed`)
+function revisionReviewedFilesQueryPath(reviewId: string, patchset: string) {
+  return appPath(`/api/reviews/${encodeURIComponent(reviewId)}/revisions/${encodeURIComponent(patchset)}/files/reviewed`)
+}
+
+function revisionReviewedFilePath(reviewId: string, patchset: string, path: string, contentHash?: string) {
+  const base = appPath(`/api/reviews/${encodeURIComponent(reviewId)}/revisions/${encodeURIComponent(patchset)}/files/${encodeURIComponent(path)}/reviewed`)
+  if (!contentHash) return base
+  return `${base}?contentHash=${encodeURIComponent(contentHash)}`
 }
 
 function reviewWorkingCopyFileDiffPath(path: string) {
@@ -383,9 +390,19 @@ export function reviewRequestForSessionRevision(
   }
 }
 
-export async function loadReviewedFiles(reviewId: string, patchset: string): Promise<ReviewedPatchsetState> {
-  assertReviewIdentity(reviewId, patchset)
-  const response = await reviewFetch(`${revisionFilesPath(reviewId, patchset)}?reviewed`)
+function normalizeFingerprintRefs(files?: readonly ReviewFileFingerprintRef[]): Array<{ contentHash: string; path: string }> {
+  if (!Array.isArray(files) || files.length === 0) return []
+  const seen = new Set<string>()
+  const result: Array<{ contentHash: string; path: string }> = []
+  for (const item of files) {
+    if (!item || !isReviewPath(item.path) || !item.contentHash || seen.has(item.path)) continue
+    seen.add(item.path)
+    result.push({ contentHash: item.contentHash, path: item.path })
+  }
+  return result
+}
+
+async function parseReviewedFilesResponse(response: Response): Promise<ReviewedPatchsetState> {
   const value: unknown = await response.json().catch(() => null)
   if (!response.ok || !Array.isArray(value) || !value.every(isReviewPath) || !hasUniqueReviewPaths(value)) {
     throw new ReviewApiError(errorMessageFromValue(value, 'reviewed files request failed'))
@@ -396,16 +413,43 @@ export async function loadReviewedFiles(reviewId: string, patchset: string): Pro
   }
 }
 
-export async function loadReviewedPatchsetState(reviewId: string, patchset: string) {
-  return loadReviewedFiles(reviewId, patchset)
+export async function loadReviewedFiles(
+  reviewId: string,
+  patchset: string,
+  files?: readonly ReviewFileFingerprintRef[],
+): Promise<ReviewedPatchsetState> {
+  assertReviewIdentity(reviewId, patchset)
+  const hashedFiles = normalizeFingerprintRefs(files)
+  if (hashedFiles.length > 0) {
+    const response = await reviewFetch(revisionReviewedFilesQueryPath(reviewId, patchset), {
+      body: JSON.stringify({ files: hashedFiles }),
+      headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+    })
+    if (response.status !== 404 && response.status !== 405) {
+      return parseReviewedFilesResponse(response)
+    }
+  }
+  const response = await reviewFetch(`${revisionFilesPath(reviewId, patchset)}?reviewed`)
+  return parseReviewedFilesResponse(response)
+}
+
+export async function loadReviewedPatchsetState(
+  reviewId: string,
+  patchset: string,
+  files?: readonly ReviewFileFingerprintRef[],
+) {
+  return loadReviewedFiles(reviewId, patchset, files)
 }
 
 async function setReviewedFilePrimitive({
+  contentHash,
   patchset,
   path,
   reviewId,
   reviewed,
 }: {
+  contentHash?: string
   patchset: string
   path: string
   reviewId: string
@@ -413,24 +457,33 @@ async function setReviewedFilePrimitive({
 }) {
   assertReviewIdentity(reviewId, patchset)
   assertReviewPath(path)
-  const response = await reviewFetch(revisionReviewedFilePath(reviewId, patchset, path), {
+  const response = await reviewFetch(revisionReviewedFilePath(reviewId, patchset, path, contentHash), {
     method: reviewed ? 'PUT' : 'DELETE',
   })
   if (!response.ok) throw new ReviewApiError(await readError(response, 'review status request failed'))
 }
 
-async function reviewStatusWriteError(error: unknown, reviewId: string, patchset: string) {
-  const state = await loadReviewedPatchsetState(reviewId, patchset).catch(() => undefined)
+async function reviewStatusWriteError(
+  error: unknown,
+  reviewId: string,
+  patchset: string,
+  files?: readonly ReviewFileFingerprintRef[],
+) {
+  const state = await loadReviewedPatchsetState(reviewId, patchset, files).catch(() => undefined)
   const message = error instanceof Error ? error.message : 'review status request failed'
   return new ReviewApiError(message, state)
 }
 
 export async function saveReviewedFileStatus({
+  contentHash,
+  files,
   patchset,
   path,
   reviewId,
   reviewed,
 }: {
+  contentHash?: string
+  files?: readonly ReviewFileFingerprintRef[]
   patchset: string
   path: string
   reviewId: string
@@ -440,14 +493,15 @@ export async function saveReviewedFileStatus({
   assertReviewIdentity(reviewId, patchset)
   assertReviewPath(path)
   try {
-    await setReviewedFilePrimitive({ patchset, path, reviewId, reviewed })
-    return loadReviewedPatchsetState(reviewId, patchset)
+    await setReviewedFilePrimitive({ contentHash, patchset, path, reviewId, reviewed })
+    return loadReviewedPatchsetState(reviewId, patchset, files)
   } catch (error) {
-    throw await reviewStatusWriteError(error, reviewId, patchset)
+    throw await reviewStatusWriteError(error, reviewId, patchset, files)
   }
 }
 
 export type ReviewedFileChange = {
+  contentHash?: string
   path: string
   reviewed: boolean
 }
@@ -460,10 +514,12 @@ export type ReviewedFileChange = {
  */
 export async function saveReviewedFilesStatus({
   changes,
+  files,
   patchset,
   reviewId,
 }: {
   changes: ReviewedFileChange[]
+  files?: readonly ReviewFileFingerprintRef[]
   patchset: string
   reviewId: string
   revision: number
@@ -472,11 +528,17 @@ export async function saveReviewedFilesStatus({
   assertReviewStatusChanges(changes)
   try {
     for (const change of changes) {
-      await setReviewedFilePrimitive({ patchset, path: change.path, reviewId, reviewed: change.reviewed })
+      await setReviewedFilePrimitive({
+        contentHash: change.contentHash,
+        patchset,
+        path: change.path,
+        reviewId,
+        reviewed: change.reviewed,
+      })
     }
-    return loadReviewedPatchsetState(reviewId, patchset)
+    return loadReviewedPatchsetState(reviewId, patchset, files)
   } catch (error) {
-    throw await reviewStatusWriteError(error, reviewId, patchset)
+    throw await reviewStatusWriteError(error, reviewId, patchset, files)
   }
 }
 

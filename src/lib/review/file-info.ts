@@ -143,6 +143,46 @@ export function reviewFileFromGerritFileInfo(path: string, file: unknown = {}): 
   }
 }
 
+export type ReviewFileFingerprintRef = {
+  contentHash?: string
+  path: string
+}
+
+const ZERO_SHA_PATTERN = /^0+$/
+const SAFE_CONTENT_HASH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,159}$/
+
+function normalizedNonZeroSha(sha: unknown): string | undefined {
+  const value = nonEmptyString(sha)?.toLowerCase()
+  if (!value || ZERO_SHA_PATTERN.test(value) || !SAFE_CONTENT_HASH_PATTERN.test(value)) return undefined
+  return value
+}
+
+/**
+ * Deterministic content fingerprint for cross-patchset reviewed state carry-over.
+ * Mirrors Gerrit's Files.java#copy semantics:
+ * - existing/added/modified/renamed files match by target blob SHA (`blob:<newSha>`)
+ * - deleted files match by ancestor blob SHA (`deleted:<oldSha>`)
+ */
+export function reviewFileContentFingerprint(
+  file: Pick<ReviewFile, 'kind' | 'newSha' | 'oldSha'>,
+): string | undefined {
+  if (file.kind === 'deleted') {
+    const oldSha = normalizedNonZeroSha(file.oldSha)
+    return oldSha ? `deleted:${oldSha}` : undefined
+  }
+  const newSha = normalizedNonZeroSha(file.newSha)
+  return newSha ? `blob:${newSha}` : undefined
+}
+
+export function reviewFileFingerprints(
+  files: readonly Pick<ReviewFile, 'kind' | 'newSha' | 'oldSha' | 'path'>[],
+): ReviewFileFingerprintRef[] {
+  return files.map(file => {
+    const contentHash = reviewFileContentFingerprint(file)
+    return contentHash ? { contentHash, path: file.path } : { path: file.path }
+  })
+}
+
 export function reviewFilesFromGerritFileInfoMap(files: unknown = {}): ReviewFile[] {
   const map = objectRecord(files)
   if (!map) throw new TypeError('invalid Gerrit FileInfo map')

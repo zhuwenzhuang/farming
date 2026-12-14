@@ -24,6 +24,7 @@ import {
   type ReviewSession,
   type ReviewSessionRevision,
 } from './api'
+import type { ReviewFileFingerprintRef } from './file-info'
 import type { ReviewDiffSnapshot, ReviewDiffSnapshotRequest } from './snapshot'
 import type { ReviewComment, ReviewFile, ReviewNote, ReviewNoteInput } from './state'
 
@@ -73,7 +74,11 @@ export type ReviewDataAdapter = {
   ) => Promise<ReviewContextRows>
   loadFileDiff: (request: ReviewDiffSnapshotRequest, path: string) => Promise<ReviewFile>
   loadNotes?: (reviewId: string, patchset: string) => Promise<ReviewNote[]>
-  loadReviewedPatchsetState: (reviewId: string, patchset: string) => Promise<ReviewedPatchsetState>
+  loadReviewedPatchsetState: (
+    reviewId: string,
+    patchset: string,
+    files?: readonly ReviewFileFingerprintRef[],
+  ) => Promise<ReviewedPatchsetState>
   loadReviewSession?: (reviewId: string) => Promise<ReviewSession>
   refreshReviewSession?: (reviewId: string) => Promise<ReviewSessionRevision>
   replyToComment?: (reviewId: string, parentComment: ReviewComment, body: string) => Promise<ReviewComment>
@@ -96,6 +101,7 @@ export type ReviewDataAdapter = {
   ) => Promise<ReviewNote[]>
   saveReviewedFilesStatus: (args: {
     changes: ReviewedFileChange[]
+    files?: readonly ReviewFileFingerprintRef[]
     patchset: string
     reviewId: string
     revision: number
