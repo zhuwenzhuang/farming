@@ -12,6 +12,7 @@ import InteractiveShowcase from './InteractiveShowcase.vue'
 import PageActions from './PageActions.vue'
 import ProviderIcons from './ProviderIcons.vue'
 import ThemeImage from './ThemeImage.vue'
+import WorkflowShowcase from './WorkflowShowcase.vue'
 import './custom.css'
 
 export default {
@@ -31,6 +32,7 @@ export default {
     app.component('InteractiveShowcase', InteractiveShowcase)
     app.component('ProviderIcons', ProviderIcons)
     app.component('ThemeImage', ThemeImage)
+    app.component('WorkflowShowcase', WorkflowShowcase)
 
     if (typeof window === 'undefined') return
     const supported = new Set(['light', 'dark', 'paper'])

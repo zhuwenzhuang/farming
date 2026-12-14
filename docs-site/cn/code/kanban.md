@@ -1,12 +1,18 @@
 ---
-description: 在 Farming Code 中通过看板（Kanban）与 Harness 将多个 Agent 组成覆盖设计、实现、验证与评审的自动化产线。
+description: 在 Farming Code 中通过看板追溯 Issue、演进 Harness 并结合带 Note 的增量 Review，将多 Agent 用于严肃软件开发。
+aside: false
+pageClass: wide-showcase-page
 ---
 
 # 看板与自动化产线
 
-看板（Kanban）是 Farming Code 中与 Projects、Files、Review 并列的事项主视角。Projects 按仓库组织在线 Agent 会话，而看板按阶段串联任务，让多个 Agent 可以围绕同一条权威生命周期认领、接力、验证并交付工作。
+一般性的 vibecoding 可以直接验收结果；但面对关键系统，团队既要让多个 Agent 并行推进，又要保留可追溯的 Issue 证据、持续改进执行规范（Harness），并在最终合入前由人把关。
+
+看板（Kanban）是 Farming Code 中与 Projects、Files、[增量 Review](./review) 并列的事项主视角。它把多 Agent 围绕同一个 Issue 的设计、实现、验证、评审和 Harness 演进串成一条权威生命周期。
 
 从 Farming Code 左侧栏顶部的小蜜蜂图标即可打开看板（路由为 `/kanban`）。
+
+<WorkflowShowcase initial-tab="issue" :show-title="false" />
 
 ## 看板与阶段流程
 
@@ -40,8 +46,17 @@ farming kanban show <id>
 - `farming kanban prime` 与 `farming kanban guide` 读取公共规范章节（`kanban/harness/common/`）与个人/角色章节（`kanban/harness/profiles/<owner>/`）；未自定义时使用 Farming 内置通用规范。
 - 从看板顶栏进入 **Harness** 工作台，可检索归档的原始会话轨迹（`farming session archive`）、查看基于轨迹提炼的规范改进提案，并通过快照沙箱 A/B 评测（Baseline vs Candidate）验证达标后再应用。
 
+## 面向严肃软件开发的终审闭环
+
+在关键系统上，看板与 **[带 Note 的增量 Review](./review)** 协同构成最终把关：
+
+- **人工约束显式置顶**：人在卡片中写入约束（例如禁止破坏排序性或限制影响范围），后续认领该卡的 Agent 都必须优先遵守。
+- **证伪同样沉淀证据**：当对抗验证推翻某项优化假设时，卡片按 **已证伪（Disproved）** 带反例关闭，避免隐蔽回归进入主干。
+- **带 Note 的增量终审**：卡片进入 **待评审（Review）** 前，Agent 不仅备齐四栏文档与完整测试集实测，还会把关键不变量写进 [Review Notes](./review)，让人直接跳到精确代码行完成增量核验与最终拍板。
+
 ## 下一步
 
+- [增量 Review 与 Notes](./review)
 - [Farming Code 概览](./overview)
 - [项目与 Agent](./projects-and-agents)
 - [Files](./files)

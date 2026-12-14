@@ -4,15 +4,16 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/generate-webp.mjs && node scripts/copy-installer.mjs && npm run build:garden && npm run build:crt",
-    "prebuild": "node scripts/generate-webp.mjs && node scripts/copy-installer.mjs && npm run build:garden && npm run build:crt",
+    "predev": "node scripts/generate-webp.mjs && node scripts/copy-installer.mjs && npm run build:garden && npm run build:crt && npm run build:workflow",
+    "prebuild": "node scripts/generate-webp.mjs && node scripts/copy-installer.mjs && npm run build:garden && npm run build:crt && npm run build:workflow",
     "dev": "vitepress dev .",
     "build": "vitepress build .",
     "preview": "vitepress preview .",
     "images:readme": "node scripts/generate-webp.mjs --readme",
     "verify:images": "node scripts/verify-image-assets.mjs",
     "build:garden": "esbuild scripts/garden.tsx --bundle --minify --alias:react=preact/compat --alias:@=../src --loader:.webp=dataurl --outfile=public/interactive-demo/garden.js",
-    "build:crt": "node scripts/build-crt.mjs"
+    "build:crt": "node scripts/build-crt.mjs",
+    "build:workflow": "node scripts/build-workflow.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/fraunces": "^5.3.0",
@@ -20,7 +21,9 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
+    "diff": "^9.0.0",
     "esbuild": "^0.21.5",
+    "highlight.js": "^11.12.0",
     "preact": "^10.29.8",
     "sharp": "^0.35.4",
     "vitepress": "^1.6.4"

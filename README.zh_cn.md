@@ -62,7 +62,9 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 ### 看板与自动化产线
 
-通过**待办**、**进行中**、**待评审**、**已结束**四列以及设计、实现、验证阶段串联多 Agent 协作。浏览器看板与 `farming kanban` CLI 共用同一套已鉴权后端，支持多 Agent 接力、过程回放与 Harness 持续迭代。详见[看板与自动化产线](https://zhuwenzhuang.github.io/farming/cn/code/kanban)。
+通过**待办**、**进行中**、**待评审**、**已结束**四列以及设计、实现、验证、评审阶段串联多 Agent 协作。在 Issue 卡片上显式置顶人工约束、沉淀四栏文档与完整实测证据，并通过**过程回放**与 **Harness 工作台**（轨迹归档 → 提炼提案 → 沙箱 A/B 验证 → 晋升规范）持续改进团队规范。浏览器看板与 `farming kanban` CLI 共用同一套已鉴权后端。详见[看板与自动化产线](https://zhuwenzhuang.github.io/farming/cn/code/kanban)。
+
+[![Farming 看板 Issue 追溯、置顶人工约束、四栏文档与 Harness 演进](./docs/products/code/assets/23-code-kanban-pipeline-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/code/kanban#workflow-demo)
 
 ### Agent Homes
 
@@ -70,9 +72,12 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 [![Farming Code Agent Homes](./docs/products/code/assets/19-code-agent-homes.webp)](./docs/products/code/assets/19-code-agent-homes.png)
 
-### Files 与 Review
+### Files 与带 Note 的增量 Review
 
-浏览、搜索并配合 [Language Server](https://zhuwenzhuang.github.io/farming/cn/code/language-server) 导航轻量编辑 Project Files，不需要离开当前任务。需要证据时可以检查修改并打开 Review。详见 [Files](https://zhuwenzhuang.github.io/farming/cn/code/files)。
+浏览、搜索并配合 [Language Server](https://zhuwenzhuang.github.io/farming/cn/code/language-server) 导航轻量编辑 Project Files，不需要离开当前任务。
+面对不能盲目 vibecoding 的关键系统，使用[带 Note 的增量 Review](https://zhuwenzhuang.github.io/farming/cn/code/review)：Agent 在不污染 Git 源码的前提下把只读导读注释（`before` / `eol`）挂载到精确代码行，人在不可变 Patchset（`最终改动` vs `上次评审后的修复`）上配合行内评论完成最终把关。详见 [Files](https://zhuwenzhuang.github.io/farming/cn/code/files) 与[增量 Review 与 Notes](https://zhuwenzhuang.github.io/farming/cn/code/review)。
+
+[![Farming 带行内导读 Notes 的增量 Review 与 Patchset 对比](./docs/products/code/assets/24-code-review-with-notes-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/code/review#workflow-demo)
 
 ### 插件、Browser 与 Computer 资源
 
@@ -125,7 +130,7 @@ Farming 会控制开发机上的真实终端和文件。请只运行在可信主
 
 ## 文档
 
-- [在线中文文档](https://zhuwenzhuang.github.io/farming/cn/)（[快速开始](https://zhuwenzhuang.github.io/farming/cn/get-started/quickstart) · [看板与自动化产线](https://zhuwenzhuang.github.io/farming/cn/code/kanban)）
+- [在线中文文档](https://zhuwenzhuang.github.io/farming/cn/)（[快速开始](https://zhuwenzhuang.github.io/farming/cn/get-started/quickstart) · [看板与 Harness](https://zhuwenzhuang.github.io/farming/cn/code/kanban) · [增量 Review 与 Notes](https://zhuwenzhuang.github.io/farming/cn/code/review)）
 - [仓库架构与开发文档](./docs/README.zh_cn.md)
 - [版本历史](https://github.com/zhuwenzhuang/farming/releases)
 - [参与贡献](./CONTRIBUTING.zh_cn.md)

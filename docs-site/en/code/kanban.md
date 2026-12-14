@@ -1,12 +1,18 @@
 ---
-description: Coordinate multi-Agent tasks across design, implementation, verification, and review with Farming Code Kanban and Harness workflows.
+description: Coordinate multi-Agent work across issue tracing, Harness evolution, and incremental Review with Notes for serious software engineering in Farming Code.
+aside: false
+pageClass: wide-showcase-page
 ---
 
 # Kanban and automated pipeline
 
-Kanban is Farming Code's task-oriented view alongside Projects, Files, and Review. While Projects organize live Agent sessions by repository, Kanban tracks work across stages so multiple Agents can pick up, hand off, verify, and finish tasks through one authoritative lifecycle.
+Casual vibecoding can often skip deep inspection, but critical systems require traceable issue evidence, continuously improved execution rules (Harness), and authoritative human final review before merge.
+
+Kanban is Farming Code's task-oriented view alongside Projects, Files, and [Incremental Review](./review). It connects multi-Agent design, implementation, verification, Harness evolution, and human review into one authoritative lifecycle.
 
 Open **Kanban** from the bee icon in the Farming Code sidebar (or directly at `/kanban`).
+
+<WorkflowShowcase initial-tab="issue" :show-title="false" />
 
 ## Board and stages
 
@@ -40,8 +46,17 @@ Kanban connects directly to Farming's **Harness** workflow so teams can standard
 - `farming kanban prime` and `farming kanban guide` load shared chapters (`kanban/harness/common/`) composed with owner chapters (`kanban/harness/profiles/<owner>/`), or Farming's built-in generic guides.
 - Open the **Harness** workbench from the Kanban header to browse archived raw session traces (`farming session archive`), review distilled guide proposals, and compare Baseline vs Candidate guides in snapshot-based sandbox evaluations before applying changes.
 
+## Closing the loop for serious software engineering
+
+For critical codebases, Kanban pairs directly with **[Incremental Review with Notes](./review)** so humans remain the final authority without drowning in raw diffs:
+
+- **Pinned human constraints**: Constraints written by engineers stay pinned on the card and govern every subsequent Agent stage.
+- **Disproved work keeps its proof**: When adversarial testing refutes an assumption, the card closes as **Disproved** with its counterexample and feeds straight back into the Harness.
+- **Human sign-off with inline Notes**: Before entering **Review**, Agents attach versioned docs, full-suite metrics, and read-only walkthrough [Review Notes](./review) directly onto the diff so reviewers audit invariants and incremental patchset fixes quickly.
+
 ## Next
 
+- [Incremental Review with Notes](./review)
 - [Farming Code overview](./overview)
 - [Projects and Agents](./projects-and-agents)
 - [Files](./files)

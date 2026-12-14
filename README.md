@@ -64,7 +64,9 @@ switch to Terminal to work directly with the interactive CLI over the same backe
 
 ### Kanban and Automated Pipeline
 
-Organize multi-agent work across **Backlog**, **Doing**, **Review**, and **Done** with ordered design, implementation, and verification stages. Browser controls and the `farming kanban` CLI share one authenticated backend, with session replay and Harness evolution. See [Kanban and automated pipeline](https://zhuwenzhuang.github.io/farming/en/code/kanban).
+Organize multi-agent work across **Backlog**, **Doing**, **Review**, and **Done** with ordered design, implementation, verification, and review stages. Pin human constraints directly on Issue cards, trace versioned docs and benchmark evidence, replay multi-agent timelines, and evolve shared **Harness** rules through sandbox A/B evaluation. Browser controls and the `farming kanban` CLI share one authenticated backend. See [Kanban and automated pipeline](https://zhuwenzhuang.github.io/farming/en/code/kanban).
+
+[![Farming Kanban Issue trace, pinned human constraints, versioned docs, and Harness evolution](./docs/products/code/assets/23-code-kanban-pipeline.webp)](https://zhuwenzhuang.github.io/farming/en/code/kanban#workflow-demo)
 
 ### Agent Homes
 
@@ -72,10 +74,12 @@ Configure multiple isolated Homes for the same coding Agent to separate work and
 
 [![Farming Code Agent Homes](./docs/products/code/assets/19-code-agent-homes.webp)](./docs/products/code/assets/19-code-agent-homes.png)
 
-### Files and Review
+### Files and Incremental Review with Notes
 
 Browse, search, and lightly edit Project Files with [Language Server](https://zhuwenzhuang.github.io/farming/en/code/language-server) navigation without leaving the current task.
-Inspect changes and open Review when you need evidence. See [Files](https://zhuwenzhuang.github.io/farming/en/code/files).
+For critical systems that need real human sign-off rather than blind vibecoding, open [Incremental Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review): Agents attach read-only `before` / `eol` walkthrough notes directly to code lines without dirtying Git, and humans audit immutable patchsets (`Final change` vs `Fixes since review`) with inline comments. See [Files](https://zhuwenzhuang.github.io/farming/en/code/files) and [Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review).
+
+[![Farming Incremental Review with inline Agent walkthrough Notes and Patchset delta](./docs/products/code/assets/24-code-review-with-notes.webp)](https://zhuwenzhuang.github.io/farming/en/code/review#workflow-demo)
 
 ### Plugins, Browser, and Computer Resources
 
@@ -130,7 +134,7 @@ See [SECURITY.md](./SECURITY.md) for deployment and reporting guidance.
 
 ## Documentation
 
-- [English user documentation](https://zhuwenzhuang.github.io/farming/en/) ([Quick start](https://zhuwenzhuang.github.io/farming/en/get-started/quickstart) · [Kanban](https://zhuwenzhuang.github.io/farming/en/code/kanban))
+- [English user documentation](https://zhuwenzhuang.github.io/farming/en/) ([Quick start](https://zhuwenzhuang.github.io/farming/en/get-started/quickstart) · [Kanban & Harness](https://zhuwenzhuang.github.io/farming/en/code/kanban) · [Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review))
 - [Repository architecture and development documentation](./docs/README.md)
 - [Release history](https://github.com/zhuwenzhuang/farming/releases)
 - [Contributing](./CONTRIBUTING.md)

@@ -35,9 +35,9 @@ hero:
     <strong>Desktop and mobile remote access</strong>
     <span>Run Farming on a Mac or Linux host and continue the same live sessions from desktop or phone.</span>
   </a>
-  <a class="docs-card" href="./code/files">
-    <strong>Files and Review</strong>
-    <span>Browse, search, and lightly edit project files with Language Server navigation, Git diffs, and review.</span>
+  <a class="docs-card" href="./code/review">
+    <strong>Incremental Review with Notes</strong>
+    <span>Audit immutable Patchset diffs with inline read-only AI walkthrough notes, range comments, and fixes-since-review deltas.</span>
   </a>
   <a class="docs-card" href="./plugins/overview">
     <strong>Plugins and Agent Homes</strong>
@@ -49,6 +49,8 @@ hero:
     <span>A keyboard-first retro interface over the same backend sessions, plus gentle break reminders.</span>
   </a>
 </div>
+
+<WorkflowShowcase />
 
 <CrtShowcase />
 

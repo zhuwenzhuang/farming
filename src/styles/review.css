@@ -2154,10 +2154,10 @@
     column-gap: 6px;
   }
   .review-patch-info:has(.review-gerrit-range) { display: contents; }
-  .review-gerrit-range { grid-column: 1; }
+  .review-gerrit-range { grid-column: 1; flex-wrap: nowrap; }
   .review-patch-info:has(.review-gerrit-range) > .review-total-stats { grid-column: 2; justify-self: end; }
-  .review-quick-presets { grid-column: 1; grid-row: 2; justify-self: start; }
-  .review-files-toolbar:has(.review-gerrit-range) .review-files-actions { grid-column: 2; grid-row: 2; justify-self: end; }
+  .review-quick-presets { grid-column: 1 / -1; grid-row: 2; justify-self: start; max-width: 100%; overflow-x: auto; }
+  .review-files-toolbar:has(.review-gerrit-range) .review-files-actions { grid-column: 1 / -1; grid-row: 3; justify-self: start; flex-wrap: wrap; }
   .review-patch-static { max-width: 25vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .review-review-status button { opacity: 1; }
   .review-diff-code { line-height: 1.3; }

@@ -5,3 +5,4 @@ public/interactive-demo/garden.js
 public/interactive-demo/garden.css
 public/interactive-crt/*
 !public/interactive-crt/departure-mono-crt.woff2
+public/interactive-workflow/
