@@ -250,10 +250,11 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
 
+      - name: Disable unavailable Microsoft APT source
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+
       - name: Install Chromium system dependencies
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          npx playwright install-deps chromium
+        run: npx playwright install-deps chromium
 
       - name: Install Chromium for behavior checks
         run: npx playwright install chromium
@@ -388,10 +389,11 @@ jobs:
       # Split from the browser download on purpose: the apt packages behind
       # `--with-deps` are not part of the cached browser directory, while
       # `install chromium` is a no-op once the cache restores.
+      - name: Disable unavailable Microsoft APT source
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+
       - name: Install Chromium system dependencies
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          npx playwright install-deps chromium
+        run: npx playwright install-deps chromium
 
       - name: Install Chromium for browser checks
         run: npx playwright install chromium
