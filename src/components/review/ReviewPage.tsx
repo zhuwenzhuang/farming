@@ -2,7 +2,7 @@ import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import { writeClipboardText } from '@/lib/clipboard'
 import { replaceInteractionHistoryState } from '@/lib/interaction-layer'
 import { COMPACT_VIEWPORT_QUERY, isCompactViewport } from '@/lib/responsive-mode'
-import { Fragment, memo, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, type ComponentPropsWithoutRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -1376,6 +1376,183 @@ function DiffRows({
   )
 }
 
+const EMPTY_CONTEXT_GAP_EXPANSIONS: Record<string, ContextGapExpansion> = {}
+const EMPTY_COMMENT_THREADS: GroupedCommentThread[] = []
+
+type ExpandedFileDiffCodeProps = {
+  activeCommentTarget: CommentTarget | null
+  annotations?: ReviewInlineAnnotation[]
+  commentDraft: string
+  commentMutationPending: boolean
+  contextKeyPrefix: string
+  file: ReviewFile
+  fileContextGapExpansions: Record<string, ContextGapExpansion>
+  fileThreads: GroupedCommentThread[]
+  fitDiffToScreen: boolean
+  hasSelectionOverlay: boolean
+  hideInactiveThreads: boolean
+  mode: DiffMode
+  pendingSaveCommentId: string | null
+  preferences: DiffPreferences
+  readOnlyComments: boolean
+  reviewSessionActive: boolean
+  reviewView: 'final' | 'fixes'
+  onCancelComment: () => void
+  onExpandContext: (file: ReviewFile, gap: ContextGapDescriptor, direction: ContextGapDirection, range: ReviewContextRange) => void
+  onExpandSkippedContext: (path: string, context: number) => void
+  onRenderThreadCard: (thread: GroupedCommentThread, options?: { collapsed?: boolean; showDiffContext?: boolean }) => ReactNode
+  onSaveComment: () => void
+  onStartComment: (path: string, line: number, side: CommentSide, range?: ReviewCommentRange) => void
+  onSyncSelectionOverlay: (file: ReviewFile, diffCode: HTMLElement) => void
+  onUpdateCommentDraft: (body: string) => void
+}
+
+const ExpandedFileDiffCode = memo(function ExpandedFileDiffCode({
+  activeCommentTarget,
+  annotations,
+  commentDraft,
+  commentMutationPending,
+  contextKeyPrefix,
+  file,
+  fileContextGapExpansions,
+  fileThreads,
+  fitDiffToScreen,
+  hasSelectionOverlay,
+  hideInactiveThreads,
+  mode,
+  pendingSaveCommentId,
+  preferences,
+  readOnlyComments: _readOnlyComments,
+  reviewSessionActive,
+  reviewView,
+  onCancelComment,
+  onExpandContext,
+  onExpandSkippedContext,
+  onRenderThreadCard,
+  onSaveComment,
+  onStartComment,
+  onSyncSelectionOverlay,
+  onUpdateCommentDraft,
+}: ExpandedFileDiffCodeProps) {
+  const expansionPrefix = `${contextKeyPrefix}:${file.path}:`
+  const lineDigits = maxDiffLineNumberDigits(file, fileContextGapExpansions, expansionPrefix)
+  const diffCodeStyle = {
+    '--review-line-digits': lineDigits,
+    fontSize: `${preferences.fontSize}px`,
+    tabSize: preferences.tabSize,
+    minWidth: fitDiffToScreen
+      ? undefined
+      : `${nonWrappingDiffMinWidthPx(file, mode, preferences, fileContextGapExpansions, expansionPrefix, lineDigits)}px`,
+  } as CSSProperties
+  const commentPathForSide = (side: CommentSide) => reviewCommentPathForSide(file, side)
+  const renderLineAttachment = (line: number, sides: CommentSide[]) => {
+    const activeTarget = activeCommentTarget
+      && activeCommentTarget.path === commentPathForSide(activeCommentTarget.side)
+      && activeCommentTarget.line === line
+      && sides.includes(activeCommentTarget.side)
+      ? activeCommentTarget
+      : null
+    const lineThreads = fileThreads.length === 0 ? EMPTY_COMMENT_THREADS : fileThreads.filter(thread => {
+      const comment = thread.root
+      return !(reviewSessionActive && reviewView === 'fixes' && comment.side === 'left')
+        && !(pendingSaveCommentId && pendingSaveCommentId === comment.id)
+        && !comment.outdated
+        && comment.line === line
+        && sides.includes(comment.side)
+        && comment.path === commentPathForSide(comment.side)
+    })
+    if (!activeTarget && lineThreads.length === 0) return null
+    return (
+      <div className="review-line-attachment" data-review-comment-line={line}>
+        {activeTarget ? (
+          <CommentEditor
+            disabled={commentMutationPending}
+            draft={commentDraft}
+            target={activeTarget}
+            onCancel={onCancelComment}
+            onDraftChange={onUpdateCommentDraft}
+            onSave={onSaveComment}
+          />
+        ) : null}
+        {lineThreads.map(thread => onRenderThreadCard(thread, {
+          collapsed: hideInactiveThreads && thread.root.status === 'resolved',
+          showDiffContext: false,
+        }))}
+      </div>
+    )
+  }
+  return (
+    <div
+      className="review-diff-code"
+      tabIndex={0}
+      style={diffCodeStyle}
+      onPointerDown={event => {
+        if (event.button !== 0 || event.shiftKey) return
+        const container = event.currentTarget
+        const resolveSelectionDomain = (node: Node | null): string | undefined => {
+          const codeCell = codeCellForSelectionNode(node, container)
+          if (codeCell) return codeCell.dataset.reviewSide
+          const noteCell = noteCellForSelectionNode(node, container)
+          return noteCell?.dataset.reviewNoteSide ? `note-${noteCell.dataset.reviewNoteSide}` : undefined
+        }
+        const nextSide = resolveSelectionDomain(event.target as Node)
+        if (!nextSide) {
+          delete container.dataset.selectionSide
+          return
+        }
+        const selection = window.getSelection()
+        if (selection && !selection.isCollapsed) {
+          const currentSide = resolveSelectionDomain(selection.anchorNode)
+          if (currentSide && currentSide !== nextSide) {
+            selection.removeAllRanges()
+          }
+        }
+        container.dataset.selectionSide = nextSide
+      }}
+      onScroll={event => {
+        if (hasSelectionOverlay) onSyncSelectionOverlay(file, event.currentTarget)
+      }}
+      onCopy={event => {
+        if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
+        const text = selectedDiffText(event.currentTarget, mode)
+        if (text === null) return
+        event.clipboardData.setData('text/plain', text)
+        event.preventDefault()
+      }}
+      onKeyDown={event => {
+        if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
+        if (event.key !== 'c' || event.metaKey || event.ctrlKey || event.altKey) return
+        const selected = commentRangeFromSelection(event.currentTarget)
+        if (!selected) return
+        event.preventDefault()
+        onStartComment(commentPathForSide(selected.side), selected.line, selected.side, selected.range)
+      }}
+      onClick={event => {
+        if (!(event.target instanceof Element)) return
+        const codeCell = event.target.closest<HTMLElement>('.review-line-number')
+        if (!codeCell) return
+        const line = Number(codeCell.dataset.reviewLine)
+        const side = codeCell.dataset.reviewSide
+        if (!Number.isFinite(line) || (side !== 'left' && side !== 'right' && side !== 'unified')) return
+        onStartComment(commentPathForSide(side), line, side)
+      }}
+      onMouseUp={event => onSyncSelectionOverlay(file, event.currentTarget)}
+    >
+      <DiffRows
+        annotations={annotations}
+        contextKeyPrefix={contextKeyPrefix}
+        contextGapExpansions={fileContextGapExpansions}
+        file={file}
+        mode={mode}
+        preferences={preferences}
+        renderAttachment={renderLineAttachment}
+        onExpandContext={(gap, direction, range) => onExpandContext(file, gap, direction, range)}
+        onExpandSkippedContext={(_gapKey, _hunkIndex, context) => onExpandSkippedContext(file.path, context)}
+      />
+    </div>
+  )
+})
+
 function DiffStatusMessage({ row, onRetry }: { row: ReviewFileRowModel; onRetry: () => void }) {
   if (row.diffLoadError) {
     return <div className="review-diff-message error" role="alert">Could not load diff: {row.diffLoadError} <button type="button" className="code-rich-content-retry" onClick={onRetry}>RETRY</button></div>
@@ -2199,6 +2376,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
   const [reviewingPath, setReviewingPath] = useState('')
   const [selectedPath, setSelectedPath] = useState('')
   const collapseAnchorRef = useRef<{ header: HTMLElement; top: number; scroller: HTMLElement } | null>(null)
+  const headerPointerDownRef = useRef<{ path: string; x: number; y: number; startedOnControl: boolean } | null>(null)
   const scrollTailRef = useRef<HTMLDivElement>(null)
   const reviewScrollerRef = useRef<HTMLElement | null>(null)
   const [contextLoadPaths, setContextLoadPaths] = useState<string[]>([])
@@ -2915,6 +3093,36 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
     applyReviewAction({ path, type: 'toggle-file-expanded' })
   }
 
+  const isIntentionalHeaderPathSelection = (
+    filePath: string,
+    headerEl: HTMLElement | null,
+    event: ReactMouseEvent,
+  ): boolean => {
+    const down = headerPointerDownRef.current
+    headerPointerDownRef.current = null
+    // Keyboard activation (Enter / Space) on a button has detail === 0 and is never a drag selection.
+    if (event.detail === 0) return false
+    if (down && down.path === filePath && down.startedOnControl) return true
+    const selection = window.getSelection()
+    if (!selection || selection.isCollapsed) return false
+    // Selections outside THIS file header (e.g. inside an inline note, diff code, or another file)
+    // must never swallow clicks on this row.
+    if (!headerEl || !selection.anchorNode || !headerEl.contains(selection.anchorNode)) return false
+    // Multi-click (e.g. double-clicking a filename token) intentionally selects text inside this header.
+    if (event.detail > 1) return true
+    if (down && down.path === filePath) {
+      const travel = Math.hypot(event.clientX - down.x, event.clientY - down.y)
+      const selectedLength = selection.toString().length
+      if (travel >= 12 || (travel >= 8 && selectedLength >= 2)) return true
+      // Sub-threshold trackpad jitter accidentally highlighted 1 character on the filename; clear it and toggle.
+      selection.removeAllRanges()
+      return false
+    }
+    // A stale selection already sitting in this header before a fresh click should not block toggling.
+    selection.removeAllRanges()
+    return false
+  }
+
   const copyFilePath = (path: string) => {
     void writeClipboardText(path).then(copied => {
       if (!copied) return
@@ -3545,7 +3753,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       }
     : undefined
 
-  const effectiveNotesByFile = (() => {
+  const effectiveNotesByFile = useMemo(() => {
     const grouped: Record<string, ReviewInlineAnnotation[]> = {}
     if (props.annotationsByFile) {
       for (const [fpath, list] of Object.entries(props.annotationsByFile)) {
@@ -3563,8 +3771,8 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       else grouped[note.path]!.push(item)
     }
     return grouped
-  })()
-  const noteMetaByFile = (() => {
+  }, [props.annotationsByFile, loadedNotes])
+  const noteMetaByFile = useMemo(() => {
     const meta: Record<string, { count: number; sources: string[]; summary: string }> = {}
     for (const note of loadedNotes) {
       const cur = meta[note.path] ?? { count: 0, sources: [], summary: '' }
@@ -3574,8 +3782,151 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
       meta[note.path] = cur
     }
     return meta
-  })()
+  }, [loadedNotes])
   const totalLoadedNoteCount = loadedNotes.length
+
+  const contextGapSliceCacheRef = useRef<Record<string, Record<string, ContextGapExpansion>>>({})
+  const contextGapExpansionsByFile = useMemo(() => {
+    const prefix = `${reviewId}:${patchset}:`
+    const grouped: Record<string, Record<string, ContextGapExpansion>> = {}
+    for (const [key, value] of Object.entries(contextGapExpansions)) {
+      if (!key.startsWith(prefix)) continue
+      const rest = key.slice(prefix.length)
+      const suffixStart = rest.search(/:\d+:\d+>/)
+      if (suffixStart <= 0) continue
+      const filePath = rest.slice(0, suffixStart)
+      if (!grouped[filePath]) grouped[filePath] = {}
+      grouped[filePath]![key] = value
+    }
+    const previous = contextGapSliceCacheRef.current
+    const stabilized: Record<string, Record<string, ContextGapExpansion>> = {}
+    for (const [filePath, nextSlice] of Object.entries(grouped)) {
+      const prevSlice = previous[filePath]
+      if (prevSlice) {
+        const nextKeys = Object.keys(nextSlice)
+        const prevKeys = Object.keys(prevSlice)
+        if (nextKeys.length === prevKeys.length && nextKeys.every(k => prevSlice[k] === nextSlice[k])) {
+          stabilized[filePath] = prevSlice
+          continue
+        }
+      }
+      stabilized[filePath] = nextSlice
+    }
+    contextGapSliceCacheRef.current = stabilized
+    return stabilized
+  }, [contextGapExpansions, reviewId, patchset])
+
+  const patchsetCommentsByPath = useMemo(() => {
+    const byPath = new Map<string, ReviewComment[]>()
+    for (const comment of reviewState.comments) {
+      if (comment.patchset !== patchset) continue
+      const list = byPath.get(comment.path)
+      if (list) list.push(comment)
+      else byPath.set(comment.path, [comment])
+    }
+    return byPath
+  }, [reviewState.comments, patchset])
+  const fileThreadsCacheRef = useRef<{
+    source: Map<string, ReviewComment[]>
+    entries: Map<string, { comments: ReviewComment[]; threads: GroupedCommentThread[] }>
+  }>({ source: patchsetCommentsByPath, entries: new Map() })
+  if (fileThreadsCacheRef.current.source !== patchsetCommentsByPath) {
+    fileThreadsCacheRef.current = { source: patchsetCommentsByPath, entries: new Map() }
+  }
+  const getFileCommentsAndThreads = (commentPaths: readonly string[]) => {
+    const cacheKey = commentPaths.join('\0')
+    const cached = fileThreadsCacheRef.current.entries.get(cacheKey)
+    if (cached) return cached
+    let comments: ReviewComment[] = []
+    for (const commentPath of commentPaths) {
+      const matched = patchsetCommentsByPath.get(commentPath)
+      if (!matched?.length) continue
+      comments = comments.length === 0 ? matched : [...comments, ...matched]
+    }
+    const entry = comments.length === 0
+      ? { comments, threads: EMPTY_COMMENT_THREADS }
+      : { comments, threads: groupCommentThreads(comments) }
+    fileThreadsCacheRef.current.entries.set(cacheKey, entry)
+    return entry
+  }
+
+  const renderThreadCard = (thread: GroupedCommentThread, { collapsed = false, showDiffContext = false }: { collapsed?: boolean; showDiffContext?: boolean } = {}) => (
+    <CommentThread
+      collapsed={collapsed}
+      comment={thread.root}
+      disabled={commentMutationPending}
+      key={thread.root.id}
+      readOnly={readOnlyComments}
+      replies={thread.replies}
+      showDiffContext={showDiffContext}
+      onAiAction={adapter.triageAiComment ? action => triageAiThread(thread.root, action) : undefined}
+      onDelete={adapter.deleteComment ? () => applyReviewAction({ id: thread.root.id, type: 'delete-comment' }) : undefined}
+      onDeleteReply={adapter.deleteComment ? reply => deleteReplyComment(reply) : undefined}
+      onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
+      onJumpToSourcePatchset={jumpToSourcePatchset}
+      onReply={adapter.replyToComment ? body => replyToThread(thread.root, body) : undefined}
+      onStatusChange={adapter.updateCommentStatus ? status => changeCommentStatus(thread.root, status) : undefined}
+    />
+  )
+  const syncSelectionOverlayForFile = (file: ReviewFile, diffCode: HTMLElement) => {
+    if (!canCreateComments) return
+    const inlineDiff = diffCode.closest<HTMLElement>('.review-inline-diff')
+    if (!inlineDiff) return
+    const selected = commentRangeFromSelection(diffCode)
+    if (!selected) {
+      setSelectedCommentTarget(current => current?.filePath === file.path ? null : current)
+      return
+    }
+    setSelectedCommentTarget(measureSelectionOverlay(
+      inlineDiff,
+      diffCode,
+      file.path,
+      reviewCommentPathForSide(file, selected.side),
+      selected,
+    ))
+  }
+  const diffCodeHandlersRef = useRef({
+    applyReviewAction,
+    expandFileContext,
+    expandRemoteContext,
+    renderThreadCard,
+    saveComment,
+    startComment,
+    syncSelectionOverlayForFile,
+  })
+  diffCodeHandlersRef.current = {
+    applyReviewAction,
+    expandFileContext,
+    expandRemoteContext,
+    renderThreadCard,
+    saveComment,
+    startComment,
+    syncSelectionOverlayForFile,
+  }
+  const stableCancelComment = useCallback(() => {
+    diffCodeHandlersRef.current.applyReviewAction({ type: 'cancel-comment' })
+  }, [])
+  const stableExpandContext = useCallback((file: ReviewFile, gap: ContextGapDescriptor, direction: ContextGapDirection, range: ReviewContextRange) => {
+    diffCodeHandlersRef.current.expandFileContext(file, gap, direction, range)
+  }, [])
+  const stableExpandSkippedContext = useCallback((path: string, context: number) => {
+    diffCodeHandlersRef.current.expandRemoteContext(path, context)
+  }, [])
+  const stableRenderThreadCard = useCallback((thread: GroupedCommentThread, options?: { collapsed?: boolean; showDiffContext?: boolean }) => (
+    diffCodeHandlersRef.current.renderThreadCard(thread, options)
+  ), [])
+  const stableSaveComment = useCallback(() => {
+    diffCodeHandlersRef.current.saveComment()
+  }, [])
+  const stableStartComment = useCallback((path: string, line: number, side: CommentSide, range?: ReviewCommentRange) => {
+    diffCodeHandlersRef.current.startComment(path, line, side, range)
+  }, [])
+  const stableSyncSelectionOverlay = useCallback((file: ReviewFile, diffCode: HTMLElement) => {
+    diffCodeHandlersRef.current.syncSelectionOverlayForFile(file, diffCode)
+  }, [])
+  const stableUpdateCommentDraft = useCallback((body: string) => {
+    diffCodeHandlersRef.current.applyReviewAction({ body, type: 'update-comment-draft' })
+  }, [])
 
   return (
     <ReviewLabelsContext.Provider value={t}>
@@ -3876,8 +4227,8 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             const isFirstUnmodified = fileSections.showUnmodifiedSeparator && fileIndex === fileSections.modifiedFiles.length
             const previousRowPath = fileIndex > 0 && !isFirstUnmodified ? displayFiles[fileIndex - 1]?.path : undefined
             const rowModel = reviewFileRowModel(reviewState, file, { mutationPending: reviewMutationPending })
-            const fileComments = commentsForFilePaths(reviewState, rowModel.commentPaths)
-            const fileThreads = groupCommentThreads(fileComments)
+            const { comments: fileComments, threads: fileThreads } = getFileCommentsAndThreads(rowModel.commentPaths)
+            const fileContextGapExpansions = contextGapExpansionsByFile[file.path] ?? EMPTY_CONTEXT_GAP_EXPANSIONS
             const openCommentsCount = collapseInactiveComments
               ? fileThreads.filter(thread => !thread.root.status || thread.root.status === 'open').length
               : fileComments.filter(comment => !comment.status || comment.status === 'open').length
@@ -3885,8 +4236,8 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
             const outdatedThreads = fileThreads.filter(thread => thread.root.outdated || (reviewSessionActive && reviewView === 'fixes' && thread.root.side === 'left'))
             const openOutdatedThreads = outdatedThreads.filter(thread => !thread.root.status || thread.root.status === 'open')
             const resolvedOutdatedThreads = outdatedThreads.filter(thread => thread.root.status === 'resolved')
-            const renderedLines = (embedded || file.kind === 'unmodified')
-              ? renderedLineSetForFile(file, `${reviewId}:${patchset}`, contextGapExpansions, diffPreferences)
+            const renderedLines = fileThreads.length > 0 && (embedded || file.kind === 'unmodified')
+              ? renderedLineSetForFile(file, `${reviewId}:${patchset}`, fileContextGapExpansions, diffPreferences)
               : null
             const commentPathForSide = (side: CommentSide) => reviewCommentPathForSide(file, side)
             const offHunkThreads = renderedLines
@@ -3914,77 +4265,13 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
               }
               return null
             })()
-            const renderThreadCard = (thread: GroupedCommentThread, { collapsed = false, showDiffContext = false }: { collapsed?: boolean; showDiffContext?: boolean } = {}) => (
-              <CommentThread
-                collapsed={collapsed}
-                comment={thread.root}
-                disabled={commentMutationPending}
-                key={thread.root.id}
-                readOnly={readOnlyComments}
-                replies={thread.replies}
-                showDiffContext={showDiffContext}
-                onAiAction={adapter.triageAiComment ? action => triageAiThread(thread.root, action) : undefined}
-                onDelete={adapter.deleteComment ? () => applyReviewAction({ id: thread.root.id, type: 'delete-comment' }) : undefined}
-                onDeleteReply={adapter.deleteComment ? reply => deleteReplyComment(reply) : undefined}
-                onHoverChange={hovering => setHoveredCommentId(hovering ? thread.root.id : current => current === thread.root.id ? null : current)}
-                onJumpToSourcePatchset={jumpToSourcePatchset}
-                onReply={adapter.replyToComment ? body => replyToThread(thread.root, body) : undefined}
-                onStatusChange={adapter.updateCommentStatus ? status => changeCommentStatus(thread.root, status) : undefined}
-              />
-            )
-            const syncSelectionOverlay = (diffCode: HTMLElement) => {
-              if (!canCreateComments) return
-              const inlineDiff = diffCode.closest<HTMLElement>('.review-inline-diff')
-              if (!inlineDiff) return
-              const selected = commentRangeFromSelection(diffCode)
-              if (!selected) {
-                setSelectedCommentTarget(current => current?.filePath === file.path ? null : current)
-                return
-              }
-              setSelectedCommentTarget(measureSelectionOverlay(
-                inlineDiff,
-                diffCode,
-                file.path,
-                commentPathForSide(selected.side),
-                selected,
-              ))
-            }
-            const renderLineAttachment = (line: number, sides: CommentSide[]) => {
-              const activeTarget = canCreateComments && commentTarget
-                && commentTarget.path === commentPathForSide(commentTarget.side)
-                && commentTarget.line === line
-                && sides.includes(commentTarget.side)
-                ? commentTarget
-                : null
-              const lineThreads = fileThreads.filter(thread => {
-                const comment = thread.root
-                return !(reviewSessionActive && reviewView === 'fixes' && comment.side === 'left')
-                  && !(commentMutationPending && patchsetState.pendingComment?.type === 'save' && patchsetState.pendingComment.id === comment.id)
-                  && !comment.outdated
-                  && comment.line === line
-                  && sides.includes(comment.side)
-                  && comment.path === commentPathForSide(comment.side)
-              })
-              if (!activeTarget && lineThreads.length === 0) return null
-              return (
-                <div className="review-line-attachment" data-review-comment-line={line}>
-                  {activeTarget ? (
-                    <CommentEditor
-                      disabled={commentMutationPending}
-                      draft={commentDraft}
-                      target={activeTarget}
-                      onCancel={() => applyReviewAction({ type: 'cancel-comment' })}
-                      onDraftChange={body => applyReviewAction({ body, type: 'update-comment-draft' })}
-                      onSave={saveComment}
-                    />
-                  ) : null}
-                  {lineThreads.map(thread => renderThreadCard(thread, {
-                    collapsed: hideInactiveThreads && thread.root.status === 'resolved',
-                    showDiffContext: false,
-                  }))}
-                </div>
-              )
-            }
+            const activeFileCommentTarget = canCreateComments && commentTarget
+              && commentTarget.path === commentPathForSide(commentTarget.side)
+              ? commentTarget
+              : null
+            const pendingSaveCommentId = fileThreads.length > 0 && commentMutationPending && patchsetState.pendingComment?.type === 'save'
+              ? patchsetState.pendingComment.id
+              : null
             const statusTooltip = rowModel.changeLabel === 'M' ? 'Modified'
               : rowModel.changeLabel === 'A' ? 'Added'
                 : rowModel.changeLabel === 'D' ? 'Deleted'
@@ -4003,6 +4290,24 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                   <header
                     className="review-file-change-header"
                     onFocusCapture={() => setSelectedPath(file.path)}
+                    onPointerDownCapture={event => {
+                      const targetEl = event.target instanceof Element ? event.target : null
+                      const startedOnControl = Boolean(
+                        targetEl?.closest('.review-copy-path-btn, .review-review-status button, .review-file-expand, a, input, select, textarea')
+                        || (targetEl?.closest('button') && !targetEl.closest('.review-file-select'))
+                      )
+                      headerPointerDownRef.current = {
+                        path: file.path,
+                        x: event.clientX,
+                        y: event.clientY,
+                        startedOnControl,
+                      }
+                    }}
+                    onClick={event => {
+                      if (event.target !== event.currentTarget) return
+                      if (isIntentionalHeaderPathSelection(file.path, event.currentTarget, event)) return
+                      toggleExpanded(file.path, event.currentTarget)
+                    }}
                     onCopy={event => {
                       const selection = window.getSelection()
                       if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return
@@ -4032,8 +4337,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                       aria-label={file.path}
                       aria-current={selectedPath === file.path ? 'true' : undefined}
                       onClick={event => {
-                        const selection = window.getSelection()
-                        if (selection && !selection.isCollapsed) return
+                        if (isIntentionalHeaderPathSelection(file.path, event.currentTarget.closest<HTMLElement>('.review-file-change-header'), event)) return
                         toggleExpanded(file.path, event.currentTarget)
                       }}
                     >
@@ -4042,9 +4346,8 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                     <div
                       className="review-file-paths"
                       onClick={event => {
-                        if (event.target instanceof Element && event.target.closest('button')) return
-                        const selection = window.getSelection()
-                        if (selection && !selection.isCollapsed) return
+                        if (event.target instanceof Element && event.target.closest('button, a')) return
+                        if (isIntentionalHeaderPathSelection(file.path, event.currentTarget.closest<HTMLElement>('.review-file-change-header'), event)) return
                         toggleExpanded(file.path, event.currentTarget)
                       }}
                     >
@@ -4157,78 +4460,33 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                         <DiffStatusMessage row={rowModel} onRetry={() => applyReviewAction({ path: file.path, type: 'retry-file-diff' })} />
                       ) : (
                         <>
-                          {(() => {
-                            const expansionPrefix = `${reviewId}:${patchset}:${file.path}:`
-                            const lineDigits = maxDiffLineNumberDigits(file, contextGapExpansions, expansionPrefix)
-                            const diffCodeStyle = {
-                              '--review-line-digits': lineDigits,
-                              fontSize: `${diffPreferences.fontSize}px`,
-                              tabSize: diffPreferences.tabSize,
-                              minWidth: fitDiffToScreen
-                                ? undefined
-                                : `${nonWrappingDiffMinWidthPx(file, fileDiffMode, diffPreferences, contextGapExpansions, expansionPrefix, lineDigits)}px`,
-                            } as CSSProperties
-                            return (
-                          <div
-                            className="review-diff-code"
-                            tabIndex={0}
-                            style={diffCodeStyle}
-                            onPointerDown={event => {
-                              if (event.button !== 0 || event.shiftKey) return
-                              const container = event.currentTarget
-                              const resolveSelectionDomain = (node: Node | null): string | undefined => {
-                                const codeCell = codeCellForSelectionNode(node, container)
-                                if (codeCell) return codeCell.dataset.reviewSide
-                                const noteCell = noteCellForSelectionNode(node, container)
-                                return noteCell?.dataset.reviewNoteSide ? `note-${noteCell.dataset.reviewNoteSide}` : undefined
-                              }
-                              const nextSide = resolveSelectionDomain(event.target as Node)
-                              if (!nextSide) {
-                                delete container.dataset.selectionSide
-                                return
-                              }
-                              const selection = window.getSelection()
-                              if (selection && !selection.isCollapsed) {
-                                const currentSide = resolveSelectionDomain(selection.anchorNode)
-                                if (currentSide && currentSide !== nextSide) {
-                                  selection.removeAllRanges()
-                                }
-                              }
-                              container.dataset.selectionSide = nextSide
-                            }}
-                            onScroll={event => {
-                              if (selectedCommentTarget?.filePath === file.path) syncSelectionOverlay(event.currentTarget)
-                            }}
-                            onCopy={event => {
-                              if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
-                              const text = selectedDiffText(event.currentTarget, fileDiffMode)
-                              if (text === null) return
-                              event.clipboardData.setData('text/plain', text)
-                              event.preventDefault()
-                            }}
-                            onKeyDown={event => {
-                              if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
-                              if (event.key !== 'c' || event.metaKey || event.ctrlKey || event.altKey) return
-                              const selected = commentRangeFromSelection(event.currentTarget)
-                              if (!selected) return
-                              event.preventDefault()
-                              startComment(commentPathForSide(selected.side), selected.line, selected.side, selected.range)
-                            }}
-                            onClick={event => {
-                              if (!(event.target instanceof Element)) return
-                              const codeCell = event.target.closest<HTMLElement>('.review-line-number')
-                              if (!codeCell) return
-                              const line = Number(codeCell.dataset.reviewLine)
-                              const side = codeCell.dataset.reviewSide
-                              if (!Number.isFinite(line) || (side !== 'left' && side !== 'right' && side !== 'unified')) return
-                              startComment(commentPathForSide(side), line, side)
-                            }}
-                            onMouseUp={event => syncSelectionOverlay(event.currentTarget)}
-                          >
-                            <DiffRows annotations={showInlineNotes ? effectiveNotesByFile[file.path] : undefined} contextKeyPrefix={`${reviewId}:${patchset}`} contextGapExpansions={contextGapExpansions} file={file} mode={fileDiffMode} preferences={diffPreferences} renderAttachment={renderLineAttachment} onExpandContext={(gap, direction, range) => expandFileContext(file, gap, direction, range)} onExpandSkippedContext={(_gapKey, _hunkIndex, context) => expandRemoteContext(file.path, context)} />
-                          </div>
-                            )
-                          })()}
+                          <ExpandedFileDiffCode
+                            activeCommentTarget={activeFileCommentTarget}
+                            annotations={showInlineNotes ? effectiveNotesByFile[file.path] : undefined}
+                            commentDraft={activeFileCommentTarget ? commentDraft : ''}
+                            commentMutationPending={fileThreads.length > 0 || activeFileCommentTarget !== null ? commentMutationPending : false}
+                            contextKeyPrefix={`${reviewId}:${patchset}`}
+                            file={file}
+                            fileContextGapExpansions={fileContextGapExpansions}
+                            fileThreads={fileThreads}
+                            fitDiffToScreen={fitDiffToScreen}
+                            hasSelectionOverlay={selectedCommentTarget?.filePath === file.path}
+                            hideInactiveThreads={hideInactiveThreads}
+                            mode={fileDiffMode}
+                            pendingSaveCommentId={pendingSaveCommentId}
+                            preferences={diffPreferences}
+                            readOnlyComments={fileThreads.length > 0 ? readOnlyComments : false}
+                            reviewSessionActive={reviewSessionActive}
+                            reviewView={reviewView}
+                            onCancelComment={stableCancelComment}
+                            onExpandContext={stableExpandContext}
+                            onExpandSkippedContext={stableExpandSkippedContext}
+                            onRenderThreadCard={stableRenderThreadCard}
+                            onSaveComment={stableSaveComment}
+                            onStartComment={stableStartComment}
+                            onSyncSelectionOverlay={stableSyncSelectionOverlay}
+                            onUpdateCommentDraft={stableUpdateCommentDraft}
+                          />
                           {selectedCommentTarget?.filePath === file.path ? (
                             <button
                               ref={selectionActionRef}

@@ -573,3 +573,73 @@ for (const appearance of ['light', 'dark', 'paper']) {
     expect(clipboardValue).toBe(noteBody)
   })
 }
+
+test('file row clicks still expand with active selections elsewhere or minor filename jitter, while preserving deliberate path drag selection', async ({ page }) => {
+  await page.goto('/farming/review?fixture=1')
+  const review = page.getByTestId('review-page')
+
+  // File 1 (clis/diagnose.py) starts expanded in fixture=1; select text inside its diff code.
+  const openRow = review.locator('[data-file-path="clis/diagnose.py"]')
+  const codeLine = openRow.locator('code[data-review-side="right"]').first()
+  await expect(codeLine).toBeVisible()
+  const codeBox = (await codeLine.boundingBox())!
+  await page.mouse.move(codeBox.x + 8, codeBox.y + codeBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(codeBox.x + 120, codeBox.y + codeBox.height / 2, { steps: 6 })
+  await page.mouse.up()
+  expect((await page.evaluate(() => window.getSelection()?.toString() ?? '')).length).toBeGreaterThan(2)
+
+  // 1. Clicking another file's status badge, stats/row background, or filename must still expand immediately.
+  const rowA = review.locator('[data-file-path="clis/fetch_logview.py"]')
+  await expect(rowA).not.toHaveClass(/expanded/)
+  await rowA.locator('.review-file-select').click()
+  await expect(rowA).toHaveClass(/expanded/)
+
+  // Re-select code in openRow, then click rowB over its stats column (which hits .review-file-select::before).
+  await codeLine.scrollIntoViewIfNeeded()
+  const codeBox2 = (await codeLine.boundingBox())!
+  await page.mouse.move(codeBox2.x + 8, codeBox2.y + codeBox2.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(codeBox2.x + 120, codeBox2.y + codeBox2.height / 2, { steps: 6 })
+  await page.mouse.up()
+  const rowB = review.locator('[data-file-path="clis/fetch_meta_timeline.py"]')
+  await rowB.locator('header').scrollIntoViewIfNeeded()
+  const statsBox = (await rowB.locator('.review-file-stats').boundingBox())!
+  await page.mouse.click(statsBox.x + statsBox.width / 2, statsBox.y + statsBox.height / 2)
+  await expect(rowB).toHaveClass(/expanded/)
+
+  // 2. Small trackpad jitter (7px) while clicking a filename still expands and leaves no stale selection.
+  const rowC = review.locator('[data-file-path="clis/parse_logview.py"]')
+  await rowC.locator('header').scrollIntoViewIfNeeded()
+  const nameCBox = (await rowC.locator('.review-file-name').boundingBox())!
+  await page.mouse.move(nameCBox.x + 18, nameCBox.y + nameCBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(nameCBox.x + 25, nameCBox.y + nameCBox.height / 2, { steps: 3 })
+  await page.mouse.up()
+  await expect(rowC).toHaveClass(/expanded/)
+  expect(await page.evaluate(() => window.getSelection()?.isCollapsed ?? true)).toBe(true)
+
+  // 3. Click straddling the boundary between .review-file-select and .review-file-paths still toggles.
+  await rowC.locator('header').scrollIntoViewIfNeeded()
+  const selectCBox = (await rowC.locator('.review-file-select').boundingBox())!
+  const nameCBox2 = (await rowC.locator('.review-file-name').boundingBox())!
+  await page.mouse.move(selectCBox.x + selectCBox.width - 2, selectCBox.y + selectCBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(nameCBox2.x + 4, nameCBox2.y + nameCBox2.height / 2, { steps: 3 })
+  await page.mouse.up()
+  await expect(rowC).not.toHaveClass(/expanded/)
+
+  // 4. Deliberate drag-selection across the filename (> 20px) still selects path text without expanding,
+  //    and a subsequent click on the row still expands cleanly.
+  const rowD = review.locator('[data-file-path="clis/query_sls.py"]')
+  await rowD.locator('header').scrollIntoViewIfNeeded()
+  const nameDBox = (await rowD.locator('.review-file-name').boundingBox())!
+  await page.mouse.move(nameDBox.x + 1, nameDBox.y + nameDBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(nameDBox.x + nameDBox.width + 20, nameDBox.y + nameDBox.height / 2, { steps: 10 })
+  await page.mouse.up()
+  await expect(rowD).not.toHaveClass(/expanded/)
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toContain('query_sls.py')
+  await rowD.locator('.review-file-select').click()
+  await expect(rowD).toHaveClass(/expanded/)
+})
