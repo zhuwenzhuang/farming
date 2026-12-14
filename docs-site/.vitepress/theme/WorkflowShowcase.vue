@@ -7,7 +7,7 @@ const props = withDefaults(defineProps<{
   initialTab?: 'board' | 'issue' | 'harness' | 'review'
 }>(), {
   showTitle: true,
-  initialTab: 'issue',
+  initialTab: 'board',
 })
 
 const { lang } = useData()
@@ -16,13 +16,14 @@ const expandBtnRef = ref<HTMLButtonElement | null>(null)
 const closeBtnRef = ref<HTMLButtonElement | null>(null)
 const currentTheme = ref<'paper' | 'dark' | 'light'>('paper')
 const expanded = ref(false)
+const frameHeight = ref(props.initialTab === 'review' ? 860 : 940)
 let previousBodyOverflow = ''
 
 const isZh = computed(() => !lang.value || lang.value.startsWith('zh') || lang.value.startsWith('cn'))
 
 const demoSrc = computed(() => {
   const l = isZh.value ? 'zh' : 'en'
-  return withBase(`/interactive-workflow/index.html?lang=${l}&theme=${currentTheme.value}&tab=${props.initialTab}`)
+  return withBase(`/interactive-workflow/index.html?lang=${l}&theme=${currentTheme.value}&tab=${props.initialTab}&embed=1`)
 })
 
 const standaloneSrc = computed(() => {
@@ -53,10 +54,23 @@ function toggleExpanded(next?: boolean) {
       document.body.style.overflow = previousBodyOverflow
     }
   }
+  const targetOrigin = typeof window !== 'undefined' ? window.location.origin : '*'
+  iframeRef.value?.contentWindow?.postMessage({ type: 'farming-workflow-embed', embed: !target }, targetOrigin)
   nextTick(() => {
     if (target) closeBtnRef.value?.focus()
     else expandBtnRef.value?.focus()
   })
+}
+
+function onWindowMessage(event: MessageEvent) {
+  if (event.source !== iframeRef.value?.contentWindow) return
+  if (!event.data || typeof event.data !== 'object') return
+  if (event.data.type === 'farming-workflow-height') {
+    const h = Number(event.data.height)
+    if (Number.isFinite(h) && h >= 420 && h <= 4800) {
+      frameHeight.value = Math.ceil(h) + 2
+    }
+  }
 }
 
 function onWindowKeydown(event: KeyboardEvent) {
@@ -69,6 +83,7 @@ function onWindowKeydown(event: KeyboardEvent) {
 onMounted(() => {
   syncAppearanceFromDoc()
   window.addEventListener('farming-docs-appearance-change', syncAppearanceFromDoc)
+  window.addEventListener('message', onWindowMessage)
   window.addEventListener('keydown', onWindowKeydown)
 })
 
@@ -77,6 +92,7 @@ onBeforeUnmount(() => {
     document.body.style.overflow = previousBodyOverflow
   }
   window.removeEventListener('farming-docs-appearance-change', syncAppearanceFromDoc)
+  window.removeEventListener('message', onWindowMessage)
   window.removeEventListener('keydown', onWindowKeydown)
 })
 </script>
@@ -138,11 +154,16 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="farming-workflow-frame-wrap" :class="{ 'is-expanded': expanded }">
+      <div
+        class="farming-workflow-frame-wrap"
+        :class="{ 'is-expanded': expanded }"
+        :style="expanded ? undefined : { height: `${frameHeight}px` }"
+      >
         <iframe
           ref="iframeRef"
           class="farming-workflow-iframe"
           :src="demoSrc"
+          :scrolling="expanded ? 'yes' : 'no'"
           :title="isZh ? 'Farming 看板、Harness 与带 Note 的增量 Review 交互体验' : 'Farming Kanban, Harness, and Review with Notes interactive demo'"
           loading="lazy"
           @load="syncAppearanceFromDoc"
@@ -276,7 +297,7 @@ onBeforeUnmount(() => {
 
 .farming-workflow-frame-wrap {
   width: 100%;
-  height: 760px;
+  min-height: 520px;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid var(--vp-c-divider);
@@ -296,11 +317,5 @@ onBeforeUnmount(() => {
   height: 100%;
   border: 0;
   display: block;
-}
-
-@media (max-width: 720px) {
-  .farming-workflow-frame-wrap {
-    height: 620px;
-  }
 }
 </style>

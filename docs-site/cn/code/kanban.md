@@ -12,7 +12,7 @@ pageClass: wide-showcase-page
 
 从 Farming Code 左侧栏顶部的小蜜蜂图标即可打开看板（路由为 `/kanban`）。
 
-<WorkflowShowcase initial-tab="issue" :show-title="false" />
+<WorkflowShowcase initial-tab="board" :show-title="false" />
 
 ## 看板与阶段流程
 

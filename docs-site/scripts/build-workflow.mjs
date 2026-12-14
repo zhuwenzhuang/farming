@@ -88,6 +88,12 @@ const html = `<!doctype html>
       font-family: var(--code-ui-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
       overflow: hidden;
     }
+    html.wf-embed,
+    html.wf-embed body,
+    html.wf-embed #app {
+      height: auto;
+      overflow: visible;
+    }
     .wf-shell {
       display: flex;
       flex-direction: column;
@@ -95,6 +101,9 @@ const html = `<!doctype html>
       height: 100%;
       background: var(--code-bg-canvas, #f9f8f4);
       color: var(--code-text, #24292f);
+    }
+    html.wf-embed .wf-shell {
+      height: auto;
     }
     .wf-topbar {
       flex: 0 0 auto;
@@ -106,6 +115,9 @@ const html = `<!doctype html>
       border-bottom: 1px solid var(--code-border, rgba(31, 35, 40, 0.14));
       background: var(--code-bg-chrome, var(--code-bg-canvas, #f9f8f4));
       flex-wrap: wrap;
+    }
+    [data-appearance="paper"] .wf-topbar {
+      border-bottom-color: rgba(82, 75, 60, 0.12);
     }
     .wf-tabs {
       display: flex;
@@ -141,85 +153,13 @@ const html = `<!doctype html>
       background: var(--code-bg-inset, #efede7);
       border-color: rgba(82, 75, 60, 0.18);
     }
-    .wf-tab-step {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px;
-      opacity: 0.65;
-    }
-    .wf-topbar-right {
+    .wf-topbar-meta {
       margin-left: auto;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .wf-cta {
-      display: inline-flex;
-      align-items: center;
-      height: 28px;
-      padding: 0 11px;
-      border-radius: 7px;
-      border: 1px solid var(--code-border, rgba(31, 35, 40, 0.16));
-      background: var(--code-accent-soft, rgba(9, 105, 218, 0.08));
-      color: var(--code-accent, #0969da);
       font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background 120ms ease;
-    }
-    [data-appearance="paper"] .wf-cta {
-      border-color: rgba(82, 75, 60, 0.22);
-      background: var(--code-bg-inset, #efede7);
-      color: #2c4f82;
-    }
-    .wf-cta:hover {
-      background: var(--code-bg-hover-strong, rgba(31, 35, 40, 0.1));
-    }
-    .wf-storyline {
-      flex: 0 0 auto;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 6px 14px;
-      border-bottom: 1px solid var(--code-border-subtle, rgba(31, 35, 40, 0.08));
-      background: var(--code-bg-inset, #f0f2ef);
-      color: var(--code-text-muted, #57606a);
-      font-size: 12px;
-      line-height: 1.45;
-    }
-    [data-appearance="paper"] .wf-storyline {
-      border-bottom-color: rgba(82, 75, 60, 0.12);
-    }
-    .wf-storyline-text {
-      min-width: 0;
-      flex: 1 1 auto;
-    }
-    .wf-storyline-mobile-hint {
-      display: none;
-      font-size: 11px;
-      opacity: 0.8;
-    }
-    .wf-storyline-next {
-      flex: 0 0 auto;
-      height: 24px;
-      padding: 0 9px;
-      border-radius: 6px;
-      border: 1px solid var(--code-border, rgba(31, 35, 40, 0.16));
-      background: var(--code-bg-raised, #ffffff);
-      color: var(--code-text, #24292f);
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
+      color: var(--code-text-subtle, #6e7781);
       white-space: nowrap;
     }
-    [data-appearance="paper"] .wf-storyline-next {
-      border-color: rgba(82, 75, 60, 0.2);
-    }
-    .wf-storyline-next:hover {
-      background: var(--code-bg-hover, rgba(31, 35, 40, 0.06));
-    }
-    /* Preserve readable interactive button surfaces in Paper borderless mode inside the demo */
+    /* Preserve readable interactive controls in Paper borderless mode inside the demo */
     [data-appearance="paper"] .kanban-detail button:not(.kb-doc-tab):not(.kb-link-btn),
     [data-appearance="paper"] .kanban-surface input[type="search"],
     [data-appearance="paper"] .kanban-surface select {
@@ -271,18 +211,33 @@ const html = `<!doctype html>
       min-height: 0;
       overflow: auto;
     }
+    html.wf-embed .wf-stage,
+    html.wf-embed .wf-stage > .kanban-surface,
+    html.wf-embed .wf-harness-host,
+    html.wf-embed .wf-review-host {
+      flex: 0 0 auto;
+      overflow: visible;
+    }
+    html.wf-embed .review-root,
+    html.wf-embed .review-files,
+    html.wf-embed .hw-shell,
+    html.wf-embed .hw-shell.kanban-surface {
+      min-height: 0 !important;
+    }
+    html.wf-embed .kanban-surface .kb-col {
+      max-height: none;
+    }
     .wf-harness-host {
       padding: 14px 18px 24px;
     }
     .wf-review-host {
       background: var(--code-bg-canvas, #f9f8f4);
     }
+    @media (max-width: 960px) {
+      .wf-topbar-meta { display: none; }
+    }
     @media (max-width: 720px) {
-      .wf-topbar-right { display: none; }
       .wf-tab { padding: 0 8px; font-size: 11.5px; }
-      .wf-storyline { padding: 6px 10px; gap: 6px; flex-wrap: wrap; }
-      .wf-storyline-text { display: none; }
-      .wf-storyline-mobile-hint { display: inline; }
     }
   </style>
 </head>

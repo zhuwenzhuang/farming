@@ -1,5 +1,5 @@
 import { render } from 'preact'
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../../src/styles/tokens.css'
 import '../../src/styles/ui-design.css'
 import '../../src/styles/markdown.css'
@@ -21,7 +21,7 @@ function normalizeAppearance(raw: string | null): Appearance {
 
 function normalizeTab(raw: string | null): ShowcaseTab {
   if (raw === 'board' || raw === 'issue' || raw === 'harness' || raw === 'review') return raw
-  return 'issue'
+  return 'board'
 }
 
 function applyAppearance(theme: Appearance) {
@@ -38,10 +38,12 @@ function applyAppearance(theme: Appearance) {
 function WorkflowDemoApp() {
   const params = useMemo(() => new URLSearchParams(location.search), [])
   const zh = params.get('lang') !== 'en'
+  const [embed, setEmbed] = useState<boolean>(() => params.get('embed') === '1')
   const [theme, setTheme] = useState<Appearance>(() => normalizeAppearance(params.get('theme')))
   const [tab, setTab] = useState<ShowcaseTab>(() => normalizeTab(params.get('tab')))
   const [cardId, setCardId] = useState<string | null>(() => (normalizeTab(params.get('tab')) === 'issue' ? 'OPT-14' : null))
   const [agentBanner, setAgentBanner] = useState<string>('')
+  const shellRef = useRef<HTMLDivElement | null>(null)
 
   const demo = useMemo(() => createWorkflowDemoData(zh), [zh])
 
@@ -50,10 +52,52 @@ function WorkflowDemoApp() {
   }, [theme])
 
   useEffect(() => {
+    document.documentElement.classList.toggle('wf-embed', embed)
+  }, [embed])
+
+  useEffect(() => {
+    if (!embed || window.parent === window) return
+    const el = shellRef.current
+    if (!el) return
+    let lastHeight = 0
+    let rafId = 0
+
+    const report = () => {
+      rafId = 0
+      const target = shellRef.current
+      if (!target) return
+      const next = Math.max(420, Math.ceil(target.getBoundingClientRect().height))
+      if (Math.abs(next - lastHeight) > 2) {
+        lastHeight = next
+        window.parent.postMessage({ type: 'farming-workflow-height', height: next }, '*')
+      }
+    }
+
+    const schedule = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(report)
+    }
+
+    const ro = new ResizeObserver(schedule)
+    ro.observe(el)
+    window.addEventListener('resize', schedule)
+    schedule()
+    const timer = window.setTimeout(schedule, 180)
+
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', schedule)
+      window.clearTimeout(timer)
+      if (rafId) window.cancelAnimationFrame(rafId)
+    }
+  }, [embed, tab, cardId])
+
+  useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!event.data || typeof event.data !== 'object') return
       if (event.data.type === 'farming-theme') {
         setTheme(normalizeAppearance(String(event.data.theme || '')))
+      } else if (event.data.type === 'farming-workflow-embed') {
+        setEmbed(Boolean(event.data.embed))
       } else if (event.data.type === 'farming-workflow-tab') {
         const next = normalizeTab(String(event.data.tab || ''))
         setTab(next)
@@ -64,10 +108,10 @@ function WorkflowDemoApp() {
     const onHashClick = (event: MouseEvent) => {
       const link = (event.target as HTMLElement | null)?.closest?.('a') as HTMLAnchorElement | null
       const href = link?.getAttribute('href') || ''
-      if (href.startsWith('#demo-review:')) {
+      if (href.includes('#demo-review:')) {
         event.preventDefault()
         setTab('review')
-      } else if (href.startsWith('#demo-harness:')) {
+      } else if (href.includes('#demo-harness:')) {
         event.preventDefault()
         setTab('harness')
       }
@@ -92,67 +136,31 @@ function WorkflowDemoApp() {
     else if (next === 'issue') setCardId(cardId || 'OPT-14')
   }
 
-  const tabs: Array<{ id: ShowcaseTab; step: string; label: string; hint: string }> = [
+  const tabs: Array<{ id: ShowcaseTab; label: string; hint: string }> = [
     {
       id: 'board',
-      step: '01',
-      label: zh ? '看板总览' : 'Kanban Board',
-      hint: zh ? '按阶段追踪多 Agent Issue' : 'Track multi-agent issues by stage',
+      label: zh ? '看板产线（12）' : 'Kanban Pipeline (12)',
+      hint: zh ? '多 Agent 并行推进与多事项追溯' : 'Multiple Agents tracing issues in parallel',
     },
     {
       id: 'issue',
-      step: '02',
-      label: zh ? 'Issue 追溯 · OPT-14' : 'Issue Trace · OPT-14',
-      hint: zh ? '约束、四栏文档、阶段与证据' : 'Constraints, versioned docs & evidence',
+      label: zh ? `Issue 详情 · ${cardId || 'OPT-14'}` : `Issue Detail · ${cardId || 'OPT-14'}`,
+      hint: zh ? '人工约束、四栏文档与阶段证据' : 'Constraints, versioned docs & evidence',
     },
     {
       id: 'harness',
-      step: '03',
       label: zh ? 'Harness 演进' : 'Harness Loop',
-      hint: zh ? '轨迹提炼 → 沙箱 A/B → 晋升' : 'Traces → A/B eval → promote rule',
+      hint: zh ? '返工轨迹 → 提炼提案 → 沙箱 A/B → 晋升' : 'Traces → A/B eval → promote rule',
     },
     {
       id: 'review',
-      step: '04',
       label: zh ? '带 Note 的增量 Review' : 'Review with Notes',
-      hint: zh ? '行内导读 Notes + Patchset 增量' : 'Inline walkthrough notes + incremental diff',
+      hint: zh ? '只读行内导读注释 + Patchset 增量核验' : 'Inline walkthrough notes + incremental diff',
     },
   ]
 
-  const storyline: Record<ShowcaseTab, { text: string; nextTab: ShowcaseTab; nextLabel: string }> = {
-    board: {
-      text: zh
-        ? '同一条案例闭环：OPT-14 经看板推进至待评审；OPT-11 凭反例证伪关闭。点开 OPT-14 查看人工约束与四栏证据。'
-        : 'One connected story: OPT-14 advances to Review; OPT-11 closed as Disproved with a counterexample. Open OPT-14 for constraints & docs.',
-      nextTab: 'issue',
-      nextLabel: zh ? '02 打开 OPT-14 →' : '02 Open OPT-14 →',
-    },
-    issue: {
-      text: zh
-        ? 'OPT-14 第 1 轮返工已归档进 Harness（03）并经 1/3 → 3/3 沙箱 A/B 验证；补齐约束与 6 条导读 Note 后进入终审（04）。'
-        : 'OPT-14 Round 1 rework was archived into Harness (03), verified via 1/3 → 3/3 sandbox A/B, and now awaits Patchset 2 human review (04).',
-      nextTab: 'harness',
-      nextLabel: zh ? '03 查看返工提炼与 A/B →' : '03 View Harness & A/B →',
-    },
-    harness: {
-      text: zh
-        ? '从 OPT-14 第 1 轮返工轨迹提炼新规范 → 沙箱 A/B（1/3 → 3/3，补丁 -32%）验证 → 晋升为团队 Harness 规则。'
-        : 'Distilled from OPT-14 Round 1 rework trace → verified in sandbox A/B (1/3 → 3/3, -32% LOC) → promoted into team Harness guides.',
-      nextTab: 'review',
-      nextLabel: zh ? '04 审阅 OPT-14（6 Notes）→' : '04 Review OPT-14 (6 Notes) →',
-    },
-    review: {
-      text: zh
-        ? 'OPT-14 Patchset 2 挂载 6 条只读导读 Note 并回应 PS1 人工评论；可切换「上次评审后的修复」仅看 4 行增量，或点代码行评论。'
-        : 'OPT-14 Patchset 2 carries 6 read-only walkthrough Notes + resolved PS1 thread; switch to "Fixes since review" for the 4-line delta.',
-      nextTab: 'board',
-      nextLabel: zh ? '← 回到 01 看板总览' : '← Back to 01 Board',
-    },
-  }
-  const activeStory = storyline[tab]
-
   return (
-    <div className="wf-shell" data-tab={tab}>
+    <div ref={shellRef} className="wf-shell" data-tab={tab}>
       <header className="wf-topbar">
         <div className="wf-tabs" role="tablist" aria-label={zh ? '严肃软件开发闭环视图' : 'Serious software engineering workflow views'}>
           {tabs.map(item => {
@@ -168,44 +176,25 @@ function WorkflowDemoApp() {
                 title={item.hint}
                 onClick={() => handleSelectTab(item.id)}
               >
-                <span className="wf-tab-step">{item.step}</span>
                 <span>{item.label}</span>
               </button>
             )
           })}
         </div>
-        <div className="wf-topbar-right">
-          {tab !== 'review' ? (
-            <button type="button" className="wf-cta" onClick={() => handleSelectTab('review')}>
-              {zh ? '进入 OPT-14 终审（6 Notes）→' : 'Inspect OPT-14 Review (6 Notes) →'}
-            </button>
-          ) : (
-            <button type="button" className="wf-cta" onClick={() => handleSelectTab('issue')}>
-              {zh ? '← 回到 OPT-14 看板卡片' : '← Back to OPT-14 Issue Card'}
-            </button>
-          )}
-        </div>
-      </header>
-
-      <div className="wf-storyline">
-        <span className="wf-storyline-text">{activeStory.text}</span>
-        <span className="wf-storyline-mobile-hint">
-          {zh ? '建议点右上方「放大」查看完整视图' : 'Tip: tap Expand above for full view'}
+        <span className="wf-topbar-meta">
+          {zh ? '5 个 Agent 并行运行 · 点击任意卡片查看约束与证据' : '5 Agents running in parallel · Click any card for evidence'}
         </span>
-        <button type="button" className="wf-storyline-next" onClick={() => handleSelectTab(activeStory.nextTab)}>
-          {activeStory.nextLabel}
-        </button>
-      </div>
+      </header>
 
       {agentBanner ? (
         <div className="wf-agent-toast" role="status">
           <span>{agentBanner}</span>
           <div className="wf-agent-toast-actions">
             <button type="button" onClick={() => handleSelectTab('harness')}>
-              {zh ? '查看归档轨迹' : 'View Trace'}
+              {zh ? '查看 Harness' : 'View Harness'}
             </button>
             <button type="button" onClick={() => handleSelectTab('review')}>
-              {zh ? '查看 Review Notes' : 'Open Review'}
+              {zh ? '打开 Review' : 'Open Review'}
             </button>
             <button type="button" onClick={() => setAgentBanner('')} aria-label="Close">✕</button>
           </div>
@@ -219,7 +208,7 @@ function WorkflowDemoApp() {
             id={tab === 'board' ? null : (cardId || 'OPT-14')}
             zh={zh}
             open={openKanbanCard}
-            storageKey="farming.docs.workflow.kanban"
+            storageKey="farming.docs.workflow.kanban.v2"
             openAgent={(agentId, fromCard) => {
               setAgentBanner(
                 zh

@@ -19,30 +19,34 @@ const baseUrl = (() => {
 const targets = [
   {
     name: '23-code-kanban-pipeline.png',
-    url: `${baseUrl}/interactive-workflow/index.html?lang=en&theme=paper&tab=issue`,
-    readySelector: '.kanban-detail',
+    url: `${baseUrl}/interactive-workflow/index.html?lang=en&theme=paper&tab=board&embed=1`,
+    readySelector: '.kb-card',
+    fullPage: true,
   },
   {
     name: '23-code-kanban-pipeline-zh.png',
-    url: `${baseUrl}/interactive-workflow/index.html?lang=zh&theme=paper&tab=issue`,
-    readySelector: '.kanban-detail',
+    url: `${baseUrl}/interactive-workflow/index.html?lang=zh&theme=paper&tab=board&embed=1`,
+    readySelector: '.kb-card',
+    fullPage: true,
   },
   {
     name: '24-code-review-with-notes.png',
-    url: `${baseUrl}/interactive-workflow/index.html?lang=en&theme=paper&tab=review`,
+    url: `${baseUrl}/interactive-workflow/index.html?lang=en&theme=paper&tab=review&embed=1`,
     readySelector: '.review-root',
+    fullPage: false,
   },
   {
     name: '24-code-review-with-notes-zh.png',
-    url: `${baseUrl}/interactive-workflow/index.html?lang=zh&theme=paper&tab=review`,
+    url: `${baseUrl}/interactive-workflow/index.html?lang=zh&theme=paper&tab=review&embed=1`,
     readySelector: '.review-root',
+    fullPage: false,
   },
 ]
 
 const browser = await chromium.launch({ channel: 'chromium' })
 try {
   const ctx = await browser.newContext({
-    viewport: { width: 1280, height: 780 },
+    viewport: { width: 1280, height: 820 },
     deviceScaleFactor: 2,
   })
   const page = await ctx.newPage()
@@ -57,7 +61,7 @@ try {
     await page.goto(target.url, { waitUntil: 'networkidle' })
     await page.waitForSelector(target.readySelector)
     await page.waitForTimeout(300)
-    await page.screenshot({ path: outPath })
+    await page.screenshot({ path: outPath, fullPage: Boolean(target.fullPage) })
     const info = await stat(outPath)
     if (info.size < 20_000) {
       throw new Error(`Captured screenshot ${target.name} unexpectedly small (${info.size} bytes)`)

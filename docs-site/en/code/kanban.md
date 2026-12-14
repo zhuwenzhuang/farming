@@ -12,7 +12,7 @@ Kanban is Farming Code's task-oriented view alongside Projects, Files, and [Incr
 
 Open **Kanban** from the bee icon in the Farming Code sidebar (or directly at `/kanban`).
 
-<WorkflowShowcase initial-tab="issue" :show-title="false" />
+<WorkflowShowcase initial-tab="board" :show-title="false" />
 
 ## Board and stages
 

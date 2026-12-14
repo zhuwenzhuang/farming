@@ -1,4 +1,4 @@
-import type { KanbanDataAdapter, KanbanDetail, KanbanColumn, KanbanMutation } from '../../src/lib/kanban/adapter'
+import type { KanbanDataAdapter, KanbanDetail, KanbanColumn } from '../../src/lib/kanban/adapter'
 import type { KanbanReplay } from '../../shared/kanban'
 import type { KanbanGuide } from '../../shared/kanban-guides'
 import type { HarnessOverviewResponse, HarnessProposal } from '../../shared/harness-loop'
@@ -29,8 +29,8 @@ export function createWorkflowDemoData(zh: boolean) {
   const opt14: KanbanDetail = {
     id: 'OPT-14',
     title: t(
-      'Outer & Anti-Join Hash Distribution Trait Propagation',
-      '外连接与 ANTI JOIN 的 hash(=) 分布 Trait 传递',
+      'Outer & Anti-Join Hash Trait Propagation',
+      '外连接与 ANTI JOIN 分布 Trait 传递',
     ),
     domain: 'OPT',
     column: 'review',
@@ -43,8 +43,8 @@ export function createWorkflowDemoData(zh: boolean) {
     branch: 'agent/opt-14-join-hash-trait',
     flag: 'optimizer.outer_join_hash_trait',
     impact_metric: t(
-      'CU -4.8% · Wall -6.2% · 12/12 pass',
-      'CU -4.8% · Wall -6.2% · 12/12 通过',
+      'CU -4.8% · Wall -6.2%',
+      'CU -4.8% · Wall -6.2%',
     ),
     version: 5,
     tags: ['optimizer', 'trait', 'shuffle', 'review-notes'],
@@ -72,7 +72,7 @@ export function createWorkflowDemoData(zh: boolean) {
         provider: 'codex',
         model: 'gpt-6.3-astra',
         role: t('Independent Correctness Review', '独立正确性终审'),
-        focus: t('Patchset 2 passed · 6/6 edge cases', 'Patchset 2 通过 · 6/6 对抗用例'),
+        focus: t('PS2 · 6/6 edge cases', 'PS2 · 6/6 对抗用例'),
         alive: true,
         bee_color: 2,
         updated_at: '2026-12-13T10:22:00Z',
@@ -279,14 +279,16 @@ export function createWorkflowDemoData(zh: boolean) {
         kind: 'review',
         ref: 'REVIEW: OPT-14 · Patchset 2 (6 Notes)',
         label: t('Open Review with Notes (Patchset 2)', '打开带 Note 的 Review（Patchset 2）'),
-        url: '#demo-review:OPT-14',
+        url: '/farming/interactive-workflow/index.html#demo-review:OPT-14',
+        check: { status: 'verified', status_label: t('Verified', '已核验'), checked_at: '12-13 10:22', checked_by: 'reviewer-astra' },
         note: t('Includes 6 inline walkthrough notes + Patchset 1 → 2 fix delta', '含 6 条代码导读 Note 与 Patchset 1 → 2 增量修补'),
       },
       {
         kind: 'eval',
         ref: 'HARNESS: prop-join-trait-guard (3/3 PASS)',
         label: t('Inspect Harness Proposal & A/B Eval', '查看关联 Harness 提案与沙箱 A/B'),
-        url: '#demo-harness:prop-join-trait-guard',
+        url: '/farming/interactive-workflow/index.html#demo-harness:prop-join-trait-guard',
+        check: { status: 'verified', status_label: t('Verified', '已核验'), checked_at: '12-13 10:15', checked_by: 'harness-eval' },
         note: t('Distilled from Round 1 trace arc-14a9c2e804f1b720', '由第 1 轮轨迹 arc-14a9c2e804f1b720 提炼并验证'),
       },
     ],
@@ -385,8 +387,8 @@ export function createWorkflowDemoData(zh: boolean) {
   const stor24: KanbanDetail = {
     id: 'STOR-24',
     title: t(
-      'WAL Partial-Write Guard & 64-Record Group Commit',
-      'WAL 短写恢复守卫与 64 条组提交批刷盘',
+      'WAL Torn-Write Guard & Group Commit',
+      'WAL 短写守卫与 64 条组提交',
     ),
     domain: 'STOR',
     column: 'doing',
@@ -397,7 +399,7 @@ export function createWorkflowDemoData(zh: boolean) {
     stage_index: 2,
     assignee: 'maintainer',
     branch: 'agent/stor-24-wal-group-commit',
-    impact_metric: t('WAL throughput 118 → 486 MB/s (4.1×)', 'WAL 吞吐 118 → 486 MB/s（4.1×）'),
+    impact_metric: t('WAL 118 → 486 MB/s', 'WAL 118 → 486 MB/s'),
     version: 3,
     tags: ['storage', 'wal', 'durability'],
     badges: [{ label: t('4.1× WAL Throughput', 'WAL 4.1× 吞吐'), measured: true }],
@@ -412,7 +414,7 @@ export function createWorkflowDemoData(zh: boolean) {
         provider: 'codex',
         model: 'gpt-5.4',
         role: t('Implement & Fault-Injection Tests', '实现与故障注入测试'),
-        focus: t('Running torn-write crash replay tests', '正在执行短写崩溃回放测试'),
+        focus: t('Torn-write crash tests', '短写崩溃回放测试'),
         alive: true,
         bee_color: 0,
         updated_at: '2026-12-13T10:28:00Z',
@@ -462,8 +464,8 @@ export function createWorkflowDemoData(zh: boolean) {
   const opt11: KanbanDetail = {
     id: 'OPT-11',
     title: t(
-      'Disproving LENGTH(s) > 0 Rewrite to Non-Empty Check Under Invalid UTF-8',
-      'LENGTH(s) > 0 改写为非空判断的非法 UTF-8 语义证伪',
+      'Disprove LENGTH(s) > 0 Invalid UTF-8 Rewrite',
+      'LENGTH(s) > 0 非法 UTF-8 改写证伪',
     ),
     domain: 'OPT',
     column: 'done',
@@ -502,14 +504,14 @@ export function createWorkflowDemoData(zh: boolean) {
   const backlog18: KanbanDetail = {
     id: 'OPT-18',
     title: t(
-      'Predicate Expansion Budget Guard for Nested OR Expressions',
-      '嵌套 OR 表达式谓词展开预算上限守卫',
+      'Nested OR Predicate Expansion Budget',
+      '嵌套 OR 谓词展开预算上限守卫',
     ),
     domain: 'OPT',
     column: 'backlog',
     column_label: t('Backlog', '待办'),
-    priority: 'medium',
-    priority_label: t('Medium', '中优'),
+    priority: 'high',
+    priority_label: t('High', '高优'),
     stage_label: t('Backlog', '待认领'),
     version: 1,
     tags: ['optimizer', 'budget', 'oom'],
@@ -532,11 +534,398 @@ export function createWorkflowDemoData(zh: boolean) {
     revisions: [],
   }
 
+  const backlog27: KanbanDetail = {
+    id: 'STOR-27',
+    title: t(
+      'Adaptive Index Block Prefetch Window',
+      '冷热索引块预读窗口自适应调参',
+    ),
+    domain: 'STOR',
+    column: 'backlog',
+    column_label: t('Backlog', '待办'),
+    priority: 'medium',
+    priority_label: t('Medium', '中优'),
+    stage_label: t('Backlog', '待认领'),
+    version: 1,
+    tags: ['storage', 'cache', 'prefetch'],
+    summary: t(
+      'Scale prefetch window down during sequential cold scans so point-lookup hot blocks stay resident in block cache.',
+      '大表顺序冷扫时自动收缩预读窗口，避免点查热索引块被逐出缓存。',
+    ),
+    current_summary: {
+      version: 1,
+      author: 'maintainer',
+      created_at: '2026-12-13T08:00:00Z',
+      body_md: t(
+        'Awaiting trace replay fixture from mixed OLAP/lookup benchmark before claiming.',
+        '待补齐混合扫描与点查压测回放基线后认领。',
+      ),
+    },
+    timeline: [],
+    records: [],
+    revisions: [],
+  }
+
+  const backlog09: KanbanDetail = {
+    id: 'EXEC-09',
+    title: t(
+      'Skew-Aware Spill for Multi-Key GroupBy',
+      '多列分组聚合倾斜感知溢写切分',
+    ),
+    domain: 'EXEC',
+    column: 'backlog',
+    column_label: t('Backlog', '待办'),
+    priority: 'medium',
+    priority_label: t('Medium', '中优'),
+    stage_label: t('Backlog', '待认领'),
+    version: 1,
+    tags: ['executor', 'spill', 'memory'],
+    summary: t(
+      'Estimate distinct-key skew before external hash-agg spill to avoid single-bucket OOM on hot tenant keys.',
+      '外部哈希聚合落盘前采样识别倾斜热键，避免单桶溢写 OOM。',
+    ),
+    current_summary: {
+      version: 1,
+      author: 'maintainer',
+      created_at: '2026-12-13T08:05:00Z',
+      body_md: t(
+        'Requires skew-injection harness case before implementation.',
+        '需先补充热键倾斜注入用例，再进入实现阶段。',
+      ),
+    },
+    timeline: [],
+    records: [],
+    revisions: [],
+  }
+
+  const exec12: KanbanDetail = {
+    id: 'EXEC-12',
+    title: t(
+      'SIMD Batch Probe for Hash Join',
+      '向量化 Hash Join 探测 SIMD 批过滤',
+    ),
+    domain: 'EXEC',
+    column: 'doing',
+    column_label: t('Doing', '进行中'),
+    priority: 'high',
+    priority_label: t('High', '高优'),
+    stage_label: t('Verify', '验证中'),
+    stage_index: 3,
+    assignee: 'maintainer',
+    branch: 'agent/exec-12-simd-probe',
+    impact_metric: t('L3 -28% · CPU -14%', 'L3 -28% · CPU -14%'),
+    version: 4,
+    tags: ['executor', 'simd', 'join'],
+    badges: [{ label: t('L3 Miss -28%', 'L3 miss -28%'), measured: true }],
+    summary: t(
+      'Prefetches 8 hash buckets per SIMD batch and filters null probes before random pointer chasing.',
+      '每批预取 8 个哈希桶并在随机指针解引用前做 SIMD 空值过滤，显著降低探测端缓存未命中。',
+    ),
+    active_agents: [
+      {
+        agent_id: 'perf-claude',
+        display_name: 'perf-claude',
+        provider: 'claude',
+        model: 'Claude Opus',
+        role: t('Full-Suite Verification', '全集压测与回归验证'),
+        focus: t('99-query OFF/ON bench', '99 条全集回归对比'),
+        alive: true,
+        bee_color: 1,
+        updated_at: '2026-12-13T10:26:00Z',
+      },
+    ],
+    stage_budget: {
+      current_stage: 'verify',
+      current_label: t('Verify', '验证'),
+      current_index: 3,
+      total_turns: 11,
+      total_tokens: 94_200,
+      done_count: 2,
+      stages: [
+        { key: 'design', label: t('Design', '设计'), status: 'done', turns: 2, tokens: 18_000 },
+        { key: 'implement', label: t('Implement', '实现'), status: 'done', turns: 5, tokens: 44_200 },
+        { key: 'verify', label: t('Verify', '验证'), status: 'current', turns: 4, tokens: 32_000 },
+        { key: 'review', label: t('Review', '评审'), status: 'pending', turns: 0, tokens: 0 },
+      ],
+    },
+    current_summary: {
+      version: 3,
+      author: 'perf-claude',
+      created_at: '2026-12-13T10:26:00Z',
+      body_md: t(
+        'SIMD batch probe implemented behind `exec.simd_hash_probe`. Microbench shows L3 miss -28%; full 99-query OFF/ON verification is 74% complete.',
+        '已完成 `exec.simd_hash_probe` 实现，微基准显示 L3 miss 下降 28%；99 条全集 OFF/ON 实测已完成 74%。',
+      ),
+    },
+    timeline: [],
+    records: [],
+    revisions: [],
+  }
+
+  const opt16: KanbanDetail = {
+    id: 'OPT-16',
+    title: t(
+      'Semi-Join Broadcast Cost Calibration',
+      '半连接小表广播阈值代价校准',
+    ),
+    domain: 'OPT',
+    column: 'doing',
+    column_label: t('Doing', '进行中'),
+    priority: 'medium',
+    priority_label: t('Medium', '中优'),
+    stage_label: t('Design', '设计中'),
+    stage_index: 1,
+    assignee: 'maintainer',
+    branch: 'agent/opt-16-semi-broadcast',
+    version: 2,
+    tags: ['optimizer', 'cbo', 'stats'],
+    summary: t(
+      'Account for post-filter NDV reduction when choosing broadcast vs shuffled semi-join plans.',
+      '在半连接选择广播或重分布计划时引入过滤后 NDV 估算，减少高选择率维表误选 Shuffle。',
+    ),
+    active_agents: [
+      {
+        agent_id: 'planner-codex',
+        display_name: 'planner-codex',
+        provider: 'codex',
+        model: 'gpt-5.4',
+        role: t('Design & Reuse Audit', '设计与存量复用盘点'),
+        focus: t('2/2 cost helpers audited', '2/2 存量函数盘点'),
+        alive: true,
+        bee_color: 3,
+        updated_at: '2026-12-13T10:27:00Z',
+      },
+    ],
+    stage_budget: {
+      current_stage: 'design',
+      current_label: t('Design', '设计'),
+      current_index: 1,
+      total_turns: 3,
+      total_tokens: 22_400,
+      done_count: 0,
+      stages: [
+        { key: 'design', label: t('Design', '设计'), status: 'current', turns: 3, tokens: 22_400 },
+        { key: 'implement', label: t('Implement', '实现'), status: 'pending', turns: 0, tokens: 0 },
+        { key: 'verify', label: t('Verify', '验证'), status: 'pending', turns: 0, tokens: 0 },
+        { key: 'review', label: t('Review', '评审'), status: 'pending', turns: 0, tokens: 0 },
+      ],
+    },
+    current_summary: {
+      version: 2,
+      author: 'planner-codex',
+      created_at: '2026-12-13T10:27:00Z',
+      body_md: t(
+        'Reuse audit completed per Harness rule: reusing `JoinCostModel::effectiveRightBytes()` instead of duplicating selectivity math.',
+        '已按 Harness 规范完成存量盘点：直接复用 `JoinCostModel::effectiveRightBytes()`，不重复手写选择率计算。',
+      ),
+    },
+    timeline: [],
+    records: [],
+    revisions: [],
+  }
+
+  const stor19: KanbanDetail = {
+    id: 'STOR-19',
+    title: t(
+      'LSM Compaction Rate-Limit & Tail QoS',
+      'LSM Compaction 限速与尾延迟隔离',
+    ),
+    domain: 'STOR',
+    column: 'review',
+    column_label: t('Review', '待评审'),
+    priority: 'high',
+    priority_label: t('High', '高优'),
+    stage_label: t('Review', '待人工评审'),
+    stage_index: 4,
+    assignee: 'maintainer',
+    branch: 'agent/stor-19-compaction-qos',
+    impact_metric: t('P99 -34% · Write -18%', 'P99 -34% · 写放大 -18%'),
+    version: 4,
+    tags: ['storage', 'lsm', 'latency', 'review-notes'],
+    badges: [
+      { label: t('P99 -34%', 'P99 -34%'), measured: true },
+      { label: t('4 Review Notes', '4 条评审导读 Note'), measured: true },
+    ],
+    summary: t(
+      'Token-bucket rate limiter throttles background L2+ compaction IO when foreground read queue depth exceeds threshold.',
+      '前台读队列超阈值时以令牌桶平滑限速后台 L2+ Compaction IO，压低查询 P99 尖刺且不触发 L0 写入阻塞。',
+    ),
+    human_constraints: [
+      {
+        author: 'maintainer',
+        body_md: t(
+          'Never throttle L0 → L1 flush compaction; stalling L0 risks write stops under burst ingest.',
+          '严禁对 L0 → L1 刷盘 Compaction 限速，避免突发写入场景触发写停顿。',
+        ),
+      },
+    ],
+    active_agents: [
+      {
+        agent_id: 'reviewer-claude',
+        display_name: 'reviewer-claude',
+        provider: 'claude',
+        model: 'Claude Opus',
+        role: t('Independent Correctness Review', '独立正确性复审'),
+        focus: t('L0 bypass audit', 'L0 豁免边界核验'),
+        alive: true,
+        bee_color: 4,
+        updated_at: '2026-12-13T10:24:00Z',
+      },
+    ],
+    stage_budget: {
+      current_stage: 'review',
+      current_label: t('Review', '评审'),
+      current_index: 4,
+      total_turns: 10,
+      total_tokens: 86_300,
+      done_count: 3,
+      stages: [
+        { key: 'design', label: t('Design', '设计'), status: 'done', turns: 2, tokens: 17_100 },
+        { key: 'implement', label: t('Implement', '实现'), status: 'done', turns: 4, tokens: 35_800 },
+        { key: 'verify', label: t('Verify', '验证'), status: 'done', turns: 3, tokens: 24_200 },
+        { key: 'review', label: t('Review', '评审'), status: 'current', turns: 1, tokens: 9_200 },
+      ],
+    },
+    current_summary: {
+      version: 4,
+      author: 'reviewer-claude',
+      created_at: '2026-12-13T10:24:00Z',
+      body_md: t(
+        'L0 → L1 bypass verified under 3× ingest burst test. 4 inline walkthrough Notes attached for human sign-off.',
+        '已在 3× 突发写入压测下验证 L0 → L1 豁免路径，已挂载 4 条行内导读 Note 等待人工终审。',
+      ),
+    },
+    timeline: [],
+    records: [],
+    revisions: [],
+  }
+
+  const opt09: KanbanDetail = {
+    id: 'OPT-09',
+    title: t(
+      'Constant Folding + Partition Pruning',
+      '聚合前常量折叠与动态分区裁剪',
+    ),
+    domain: 'OPT',
+    column: 'done',
+    column_label: t('Done', '已结束'),
+    outcome: 'resolved',
+    outcome_label: t('Merged', '已合入'),
+    priority: 'high',
+    priority_label: t('High', '高优'),
+    stage_label: t('Merged', '已合入'),
+    assignee: 'maintainer',
+    impact_metric: t('CU -3.1% · Scan -19%', 'CU -3.1% · 扫描 -19%'),
+    version: 5,
+    tags: ['optimizer', 'pruning', 'merged'],
+    badges: [{ label: t('CU -3.1%', '全集 CU -3.1%'), measured: true }],
+    summary: t(
+      'Folds deterministic date-range predicates before partition pruning so downstream aggregations skip cold partitions.',
+      '在分区裁剪前折叠确定性日期范围谓词，下游聚合跳过冷分区，完整基准集实测 CU -3.1%。',
+    ),
+    current_summary: {
+      version: 5,
+      author: 'maintainer',
+      created_at: '2026-12-12T19:40:00Z',
+      body_md: t(
+        'Signed off via Review with Notes and merged to `main`. Verified zero regressions across 99-query suite.',
+        '经带 Note Review 人工拍板并合入 `main`，99 条全集实测零回归。',
+      ),
+    },
+    timeline: [],
+    records: [],
+    revisions: [],
+  }
+
+  const exec06: KanbanDetail = {
+    id: 'EXEC-06',
+    title: t(
+      'Dict-Encoded Prefix Filter Pushdown',
+      '字典编码列前缀过滤下推',
+    ),
+    domain: 'EXEC',
+    column: 'done',
+    column_label: t('Done', '已结束'),
+    outcome: 'resolved',
+    outcome_label: t('Merged', '已合入'),
+    priority: 'medium',
+    priority_label: t('Medium', '中优'),
+    stage_label: t('Merged', '已合入'),
+    assignee: 'maintainer',
+    impact_metric: t('Scan -41% · Skip 78%', '扫描 -41% · 跳过 78%'),
+    version: 4,
+    tags: ['executor', 'columnar', 'merged'],
+    badges: [{ label: t('Scan -41%', '扫描 -41%'), measured: true }],
+    summary: t(
+      'Evaluates `LIKE \'prefix%\'` directly against page dictionaries before decoding strings.',
+      '在字符串解码前直接针对列存字典页求值 `LIKE \'prefix%\'`，行组跳过率达 78%。',
+    ),
+    current_summary: {
+      version: 4,
+      author: 'maintainer',
+      created_at: '2026-12-11T16:20:00Z',
+      body_md: t(
+        'Merged after Patchset 2 review verified UTF-8 collation boundaries.',
+        'Patchset 2 复审确认 UTF-8 边界无误后已合入主干。',
+      ),
+    },
+    timeline: [],
+    records: [],
+    revisions: [],
+  }
+
+  const stor15: KanbanDetail = {
+    id: 'STOR-15',
+    title: t(
+      'Disprove Cross-NUMA Lock-Free Ring',
+      '96 核跨路 NUMA 无锁队列退化证伪',
+    ),
+    domain: 'STOR',
+    column: 'done',
+    column_label: t('Done', '已结束'),
+    outcome: 'disproved',
+    outcome_label: t('Disproved', '已证伪'),
+    close_reason: t(
+      'Cross-socket cache-line bouncing dropped throughput by 38% at 96 threads; closed with perf profile & archived to Harness.',
+      '96 线程跨路缓存行颠簸导致吞吐反降 38%，已附 perf 火焰图证据关闭并沉淀进 Harness。',
+    ),
+    priority: 'medium',
+    priority_label: t('Medium', '中优'),
+    stage_label: t('Disproved', '性能证伪关闭'),
+    assignee: 'maintainer',
+    version: 3,
+    tags: ['storage', 'numa', 'disproved'],
+    summary: t(
+      'Dual-socket 96-core benchmark disproved global lock-free ring gain (-38% throughput from UPI cache bouncing); sharded per-socket queue required instead.',
+      '双路 96 核实测证伪全局无锁环形队列收益（跨路 UPI 缓存颠簸致吞吐 -38%），保留证据并转用单路分片队列方案。',
+    ),
+    current_summary: {
+      version: 3,
+      author: 'verifier-codex',
+      created_at: '2026-12-12T14:15:00Z',
+      body_md: t(
+        'Closed as **disproved** with 96-core perf profile. Prevented a -38% regression on dual-socket hosts.',
+        '已附 96 核 perf 证据按 **已证伪** 关闭，避免双路机器引入 -38% 写吞吐退化。',
+      ),
+    },
+    timeline: [],
+    records: [],
+    revisions: [],
+  }
+
   const details = new Map<string, KanbanDetail>([
-    [opt14.id, opt14],
-    [stor24.id, stor24],
-    [opt11.id, opt11],
     [backlog18.id, backlog18],
+    [backlog27.id, backlog27],
+    [backlog09.id, backlog09],
+    [stor24.id, stor24],
+    [exec12.id, exec12],
+    [opt16.id, opt16],
+    [opt14.id, opt14],
+    [stor19.id, stor19],
+    [opt09.id, opt09],
+    [exec06.id, exec06],
+    [opt11.id, opt11],
+    [stor15.id, stor15],
   ])
 
   function buildColumns(): KanbanColumn[] {
@@ -1091,16 +1480,52 @@ export function createWorkflowDemoData(zh: boolean) {
             last_activity_at: '2026-12-13T10:22:00Z',
           },
           {
+            agent_id: 'reviewer-claude',
+            display_name: 'reviewer-claude',
+            provider: 'claude',
+            model: 'Claude Opus',
+            role: t('Correctness Review', '独立正确性复审'),
+            alive: true,
+            bee_color: 4,
+            issue_ids: ['STOR-19'],
+            record_count: 2,
+            last_activity_at: '2026-12-13T10:24:00Z',
+          },
+          {
             agent_id: 'coder-codex',
             display_name: 'coder-codex',
             provider: 'codex',
             model: 'gpt-5.4',
-            role: t('Implementation', '存储实现'),
+            role: t('Storage Implementation', '存储实现'),
             alive: true,
             bee_color: 0,
             issue_ids: ['STOR-24'],
-            record_count: 1,
+            record_count: 2,
             last_activity_at: '2026-12-13T10:28:00Z',
+          },
+          {
+            agent_id: 'perf-claude',
+            display_name: 'perf-claude',
+            provider: 'claude',
+            model: 'Claude Opus',
+            role: t('SIMD Verification', '全集压测验证'),
+            alive: true,
+            bee_color: 1,
+            issue_ids: ['EXEC-12'],
+            record_count: 3,
+            last_activity_at: '2026-12-13T10:26:00Z',
+          },
+          {
+            agent_id: 'planner-codex',
+            display_name: 'planner-codex',
+            provider: 'codex',
+            model: 'gpt-5.4',
+            role: t('Design & Reuse Audit', '设计与存量盘点'),
+            alive: true,
+            bee_color: 3,
+            issue_ids: ['OPT-16', 'OPT-14'],
+            record_count: 2,
+            last_activity_at: '2026-12-13T10:27:00Z',
           },
           {
             agent_id: 'author-claude',
@@ -1116,38 +1541,8 @@ export function createWorkflowDemoData(zh: boolean) {
           },
         ],
         next_after: null,
-        counts: { total: 3, online: 2, working: 2, resting: 0, matched: 3 },
+        counts: { total: 6, online: 5, working: 5, resting: 0, matched: 6 },
       }
-    },
-    async mutate(item, action: KanbanMutation) {
-      const current = details.get(item.id)
-      if (!current) throw new Error('Card not found')
-      const next = structuredClone(current)
-      next.version = (next.version || 1) + 1
-      if (action.op === 'comment') {
-        if (action.kind === 'human_constraint') {
-          next.human_constraints = [...(next.human_constraints || []), { author: action.actor || 'maintainer', body_md: action.body }]
-        } else {
-          next.timeline = [
-            {
-              uid: `comment-${Date.now()}`,
-              source: 'comment',
-              category: action.kind === 'review' ? 'review' : 'comment',
-              kind: action.kind || 'comment',
-              kind_label: action.kind === 'review' ? t('Review Comment', '评审意见') : t('Comment', '评论'),
-              author: action.actor || 'maintainer',
-              body_md: action.body,
-              created_at: new Date().toISOString(),
-            },
-            ...(next.timeline || []),
-          ]
-        }
-      } else if (action.op === 'move') {
-        next.column = action.column
-        next.column_label = action.column === 'done' ? t('Done', '已结束') : action.column === 'review' ? t('Review', '待评审') : action.column === 'doing' ? t('Doing', '进行中') : t('Backlog', '待办')
-      }
-      details.set(next.id, next)
-      return structuredClone(next)
     },
     async guides() {
       return { owner: 'default', guides: structuredClone(guidesList) }
