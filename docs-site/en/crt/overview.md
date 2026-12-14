@@ -1,5 +1,7 @@
 ---
 description: Farming's keyboard-first interface for monitoring Agents, using Chat and Terminal, and inspecting Token activity.
+aside: false
+pageClass: wide-showcase-page
 ---
 
 # Farming CRT

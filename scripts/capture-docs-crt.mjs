@@ -63,10 +63,20 @@ async function capture(browser, lang) {
     let coverFramePath = ''
     let prevBytes = null
 
-    for (let i = 0; i < 195; i++) {
+    let maxWorkerTtyCols = 0
+    for (let i = 0; i < 220; i++) {
       const state = await page.evaluate(() => window.__crtDemo.getState())
       views.add(state.view)
-      if (state.view === 'worker') modes.add(state.workerMode)
+      if (state.view === 'worker') {
+        modes.add(state.workerMode)
+        if (state.workerMode === 'tty') {
+          const wideCols = await page.evaluate(() => {
+            const rows = Array.from(document.querySelectorAll('#terminal-output .xterm-rows > div'))
+            return rows.reduce((best, el) => Math.max(best, (el.textContent || '').trimEnd().length), 0)
+          })
+          maxWorkerTtyCols = Math.max(maxWorkerTtyCols, wideCols)
+        }
+      }
 
       const framePath = join(dir, String(i).padStart(3, '0') + '.png')
       await page.screenshot({ path: framePath, scale: 'css' })
@@ -95,6 +105,7 @@ async function capture(browser, lang) {
 
     assert.deepEqual([...views], ['dashboard', 'main-agent', 'worker'])
     assert.deepEqual([...modes].sort(), ['chat', 'tty'])
+    assert.ok(maxWorkerTtyCols >= 90, `worker TTY must use wide terminal layout (got ${maxWorkerTtyCols} cols)`)
     assert.ok(coverSaved && coverFramePath, 'cover PNG must be captured')
     assert.deepEqual(errors, [])
 

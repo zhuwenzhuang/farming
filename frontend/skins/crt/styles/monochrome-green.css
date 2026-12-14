@@ -628,6 +628,24 @@
     }
 }
 
+@media (max-width: 640px) {
+    #farming-crt #session-modal .modal-header {
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 6px 8px;
+    }
+
+    #farming-crt #session-modal .session-header-actions {
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-left: auto;
+    }
+
+    #farming-crt #session-modal .crt-runtime-hint {
+        display: none;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     #farming-crt .crt-brand-lockup,
     #farming-crt .crt-brand-lockup::after,

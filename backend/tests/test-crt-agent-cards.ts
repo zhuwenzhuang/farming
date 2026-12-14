@@ -770,6 +770,23 @@ function run() {
   assert.deepStrictEqual(fourthPhases, [], 'Code fallback callback must not publish ready when new output arrived mid-write');
   assert.strictEqual(codeCheckpointRequests, 1, 'Code fallback callback triggers replay recovery when new output arrived mid-write');
 
+  // Switching an agent's runtimeBinding.kind (e.g. ACP MSG <-> terminal TTY) must change dashboard signature
+  // so closing the session modal redraws the card instead of leaving stale CHAT/ACP markup on a terminal card.
+  const sigTerminal = crtDashboardStateSignature({
+    mainAgentId: 'main-0',
+    agents: [{ id: 'agent-2', status: 'running', activityLevel: 'warm', command: 'claude', runtimeBinding: { kind: 'terminal' } }],
+  });
+  const sigAcp = crtDashboardStateSignature({
+    mainAgentId: 'main-0',
+    agents: [{ id: 'agent-2', status: 'running', activityLevel: 'warm', command: 'claude', runtimeBinding: { kind: 'acp' } }],
+  });
+  const sigDefault = crtDashboardStateSignature({
+    mainAgentId: 'main-0',
+    agents: [{ id: 'agent-2', status: 'running', activityLevel: 'warm', command: 'claude' }],
+  });
+  assert.notStrictEqual(sigTerminal, sigAcp, 'CRT dashboard signature must change when runtimeBinding.kind switches between terminal and acp');
+  assert.strictEqual(sigTerminal, sigDefault, 'missing runtimeBinding defaults to terminal in dashboard signature');
+
   console.log('✓ CRT cards use meaningful titles and working-state blink');
 }
 

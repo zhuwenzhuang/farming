@@ -9,6 +9,7 @@ const crtSource = path.join(repoRoot, 'frontend/skins/crt')
 const sharedSource = path.join(repoRoot, 'frontend')
 const xtermRoot = path.join(docsRoot, 'node_modules/@xterm')
 const outDir = path.join(docsRoot, 'public/interactive-crt')
+const demoScripts = ['crt-demo-scenarios.js', 'crt-demo-terminal.js', 'demo-driver.js']
 
 const sharedFiles = [
   'runtime-paths.js',
@@ -54,7 +55,10 @@ await Promise.all([
   copyFile(path.join(xtermRoot, 'addon-fit/lib/addon-fit.js'), path.join(outDir, 'vendor/xterm/addon-fit.js')),
   copyFile(path.join(xtermRoot, 'addon-webgl/lib/addon-webgl.js'), path.join(outDir, 'vendor/xterm/addon-webgl.js')),
   copyFile(path.join(docsRoot, 'scripts/crt-markdown-lite.js'), path.join(outDir, 'crt-markdown-renderer.js')),
-  copyFile(path.join(docsRoot, 'scripts/crt-demo-driver.js'), path.join(outDir, 'demo-driver.js')),
+  ...demoScripts.map(file => copyFile(
+    path.join(docsRoot, 'scripts', file === 'demo-driver.js' ? 'crt-demo-driver.js' : file),
+    path.join(outDir, file),
+  )),
   writeFile(path.join(outDir, 'crt-markdown-renderer.css'), '/* Real CRT markdown styles live in styles/markdown.css */\n'),
 ])
 
@@ -75,10 +79,9 @@ for (const file of crtStyles) {
 let html = await readFile(path.join(crtSource, 'index.html'), 'utf8')
 html = html.replace(/\s*<link rel="manifest" href="\.\.\/farming-2\/site\.webmanifest">\r?\n/, '\n')
 html = html.replaceAll('../vendor/xterm/', './vendor/xterm/')
-html = html.replace(
-  '<script src="shared/runtime-paths.js"></script>',
-  '<script src="demo-driver.js"></script>\n    <script src="shared/runtime-paths.js"></script>',
-)
+const anchor = '<script src="shared/runtime-paths.js"></script>'
+if (!html.includes(anchor)) throw new Error('Missing CRT script entry point')
+html = html.replace(anchor, [...demoScripts.map(file => `<script src="${file}"></script>`), anchor].join('\n    '))
 await writeFile(path.join(outDir, 'index.html'), html)
 
 console.log('Assembled real Farming CRT showcase in docs-site/public/interactive-crt/')

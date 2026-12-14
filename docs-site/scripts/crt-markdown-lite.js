@@ -70,10 +70,14 @@
       }
       if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
         const table = document.createElement('table');
+        table.style.display = 'table';
+        table.style.width = '100%';
+        table.style.overflowWrap = 'anywhere';
         const thead = document.createElement('thead');
         const headRow = document.createElement('tr');
         for (const col of splitTableRow(line)) {
           const th = document.createElement('th');
+          th.scope = 'col';
           appendInline(th, col);
           headRow.appendChild(th);
         }
@@ -92,7 +96,10 @@
           i += 1;
         }
         table.appendChild(tbody);
-        container.appendChild(table);
+        const wrapper = document.createElement('div');
+        wrapper.style.overflowX = 'auto';
+        wrapper.appendChild(table);
+        container.appendChild(wrapper);
         continue;
       }
       if (/^\s*[-*]\s+/.test(line)) {
@@ -113,6 +120,28 @@
     }
   }
 
+  function renderSteps(section, steps) {
+    if (!Array.isArray(steps) || !steps.length) return;
+    const list = document.createElement('ol');
+    list.className = 'crt-structured-message crt-demo-steps';
+    list.style.cssText = 'list-style:none;padding:0;margin:4px 0;line-height:1.45;';
+    for (const step of steps) {
+      const row = document.createElement('li');
+      row.style.cssText = 'display:grid;grid-template-columns:2ch minmax(8ch,12%) 1fr;gap:1ch;overflow-wrap:anywhere;';
+      const status = document.createElement('span');
+      status.textContent = step.status === 'completed' ? '✓' : step.status === 'cancelled' ? '×' : '…';
+      status.setAttribute('aria-label', step.status || 'in progress');
+      const title = document.createElement('strong');
+      title.style.color = 'var(--crt-phosphor-bright)';
+      title.textContent = step.title;
+      const detail = document.createElement('span');
+      detail.textContent = step.detail;
+      row.append(status, title, detail);
+      list.appendChild(row);
+    }
+    section.appendChild(list);
+  }
+
   global.FarmingCrtMarkdownRenderer = {
     render(container, turns) {
       const list = Array.isArray(turns) ? turns : [];
@@ -127,6 +156,7 @@
         for (const turn of list) {
           const section = document.createElement('section');
           section.className = 'crt-structured-turn';
+          section.style.minWidth = '0';
           if (turn.userMessage) {
             const userDiv = document.createElement('div');
             userDiv.className = 'crt-structured-message user';
@@ -135,6 +165,7 @@
             userDiv.appendChild(p);
             section.appendChild(userDiv);
           }
+          renderSteps(section, turn.steps || turn.processItems);
           if (turn.finalMessage) {
             const assistantDiv = document.createElement('div');
             assistantDiv.className = 'crt-structured-message assistant crt-markdown';

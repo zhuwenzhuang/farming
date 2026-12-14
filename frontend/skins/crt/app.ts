@@ -1618,6 +1618,7 @@ function crtDashboardStateSignature(value: CrtWorkspaceState|null) {
       agent.pinned === true,
       agent.projectOrder,
       agent.pinnedOrder,
+      agent.runtimeBinding?.kind || 'terminal',
     ]),
   ]);
 }

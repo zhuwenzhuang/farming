@@ -1,5 +1,7 @@
 ---
 description: Farming 的键盘优先界面，用于巡视 Agent、使用 Chat 和 Terminal，并查看 Token 活动。
+aside: false
+pageClass: wide-showcase-page
 ---
 
 # Farming CRT

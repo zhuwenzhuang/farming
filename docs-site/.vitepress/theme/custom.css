@@ -1396,3 +1396,20 @@
   }
 
 }
+
+/* Wide interactive showcase pages (e.g. CRT overview, Kanban/Review walkthroughs):
+   expand content container to give embedded showcases full desktop legibility while
+   keeping regular prose at a comfortable reading measure and keeping footer PageActions visible. */
+.wide-showcase-page .VPDoc .container,
+.wide-showcase-page .VPDoc .content,
+.wide-showcase-page .VPDoc .content-container {
+  max-width: 1120px !important;
+}
+
+.wide-showcase-page .vp-doc > div > :not(.farming-crt-showcase):not(.farming-workflow-showcase):not(.farming-interactive-showcase) {
+  max-width: 760px;
+}
+
+.wide-showcase-page .docs-page-actions--footer {
+  display: flex !important;
+}
