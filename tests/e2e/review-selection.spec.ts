@@ -200,7 +200,7 @@ for (const appearance of ['light', 'dark', 'paper']) {
 for (const appearance of ['light', 'dark', 'paper']) {
   test(`keeps long Review comparisons readable and resizable in ${appearance}`, async ({ page }, testInfo) => {
     await page.addInitScript(() => Object.assign(window, { __FARMING_BASE_PATH__: '/farming' }))
-    await page.route('**/review?*', async route => {
+    await page.route(/\/review\?/, async route => {
       const response = await route.fetch()
       await route.fulfill({ response, body: (await response.text()).replace(/data-appearance-preference="[^"]*"/, `data-appearance-preference="${appearance}"`) })
     })
@@ -261,7 +261,7 @@ for (const appearance of ['light', 'dark', 'paper']) {
 for (const appearance of ['light', 'dark', 'paper']) {
   test(`compares independently chosen immutable endpoints in ${appearance}`, async ({ page }, testInfo) => {
     await page.addInitScript(() => Object.assign(window, { __FARMING_BASE_PATH__: '/farming' }))
-    await page.route('**/review?*', async route => {
+    await page.route(/\/review\?/, async route => {
       const response = await route.fetch()
       await route.fulfill({ response, body: (await response.text()).replace(/data-appearance-preference="[^"]*"/, `data-appearance-preference="${appearance}"`) })
     })
@@ -407,3 +407,169 @@ test('keeps Reviewed and current diff preferences through collapse, late respons
     expect(new URL(page.url()).searchParams.get('head')).toBe(head)
   } finally { releaseOld() }
 })
+
+for (const appearance of ['light', 'dark', 'paper']) {
+  test(`renders Markdown in inline review notes and supports isolated drag-selection and copy in ${appearance}`, async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+      Object.assign(window, { __FARMING_BASE_PATH__: '/farming' })
+      let copied = ''
+      Object.defineProperty(window, '__copiedNoteText__', { get: () => copied, configurable: true })
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (text: string) => { copied = text },
+          readText: async () => copied,
+        },
+        configurable: true,
+      })
+    })
+    await page.route(/\/review\?/, async route => {
+      const response = await route.fetch()
+      await route.fulfill({
+        response,
+        body: (await response.text()).replace(/data-appearance-preference="[^"]*"/, `data-appearance-preference="${appearance}"`),
+      })
+    })
+    const base = '3'.repeat(40), head = '4'.repeat(40), root = '/workspace/demo'
+    const filePath = 'src/main/java/ProjectPlanNode.java'
+    const noteBody = [
+      '**Project 不裁自身输出，只向输入传需求**：自身保持原 `RowType`/`TraitSet` 不变，避免在无聚合场景下改变既有计划。',
+      '排除 2 种边界（详见 [设计文档](https://example.com/design)）：',
+      '1. **`nestedColumnPaths` 非空**：结构体子字段裁剪路径依赖下标；',
+      '2. **`extraFields` 非空**：`GET_OPERATOR` 命名字段引用无法仅靠 `RexInputRef` 重编。',
+    ].join('\n')
+    await page.route('**/api/review-sessions', route => route.fulfill({ status: 503, json: { error: 'Capture unavailable' } }))
+    await page.route('**/api/reviews/**', async route => {
+      const pathname = new URL(route.request().url()).pathname
+      const source = { base, head, available: true }
+      const filePayload = {
+        path: filePath, added: 5, removed: 0, kind: 'added', diffLoaded: true,
+        diff: {
+          hunks: [{
+            header: '@@ -0,0 +43,5 @@', oldStart: 0, oldLines: 0, newStart: 43, newLines: 5,
+            rows: [
+              { kind: 'added', right: { line: 43, text: '   * @return 可安全重绑的投影节点，否则为 {@code null}' } },
+              { kind: 'added', right: { line: 44, text: '   */' } },
+              { kind: 'added', right: { line: 45, text: '  static ProjectPlanNode tryCreate(' } },
+              { kind: 'added', right: { line: 46, text: '      OdpsPhysicalProject project, PlanNode input) {' } },
+              { kind: 'added', right: { line: 47, text: '    if (project.getProjects().isEmpty()) return null;' } },
+            ],
+          }],
+        },
+      }
+      const body = pathname.endsWith('/comparison-sources') ? {
+        root, currentBranch: 'main', uncommittedPaths: [], uncommittedPathsTruncated: false, branches: [], commits: [],
+        staged: { ...source, id: 'staged', label: 'Staged' }, unstaged: { ...source, id: 'unstaged', label: 'Unstaged' },
+      } : pathname.endsWith('/diff') ? filePayload
+        : pathname.endsWith('/git-range') ? {
+        root, basePatchset: base, patchset: head, reviewId: 'note-md-review', source: 'git-range', isGitRepo: true, truncated: false,
+        files: [filePayload],
+      } : pathname.endsWith('/notes') ? {
+        notes: [
+          { id: 'n1', path: filePath, line: 45, side: 'right', placement: 'before', body: noteBody },
+          { id: 'n2', path: filePath, line: 47, side: 'right', placement: 'eol', body: '**空投影**直接返回 `null`' },
+        ],
+      } : pathname.endsWith('/comments') ? { comments: [] } : []
+      await route.fulfill({ json: body, headers: { 'X-Farming-Review-Revision': '0' } })
+    })
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(`/farming/review?root=${root}&base=${base}&head=${head}`)
+    await expect(page.locator('body')).toHaveAttribute('data-appearance', appearance)
+    const row = page.locator(`[data-file-path="${filePath}"]`)
+    const line45 = row.locator('code[data-review-line="45"]')
+    if (!(await line45.isVisible())) {
+      await row.getByRole('button', { name: 'Expand file diff', exact: true }).click()
+    }
+    await expect(line45).toBeVisible()
+
+    // 1. Markdown elements render cleanly without raw `// ` prefixes or raw `**`/`backtick` syntax.
+    const noteMd = row.locator('.review-ai-note-markdown').first()
+    await expect(noteMd).toBeVisible()
+    await expect(noteMd.locator('strong').first()).toHaveText('Project 不裁自身输出，只向输入传需求')
+    await expect(noteMd.locator('code', { hasText: 'RowType' })).toBeVisible()
+    await expect(noteMd.locator('ol li')).toHaveCount(2)
+    await expect(noteMd.locator('ol li strong code').first()).toHaveText('nestedColumnPaths')
+    const link = noteMd.locator('a[href="https://example.com/design"]')
+    await expect(link).toHaveAttribute('target', '_blank')
+    const noteFullText = await noteMd.innerText()
+    expect(noteFullText).not.toContain('// ')
+    expect(noteFullText).not.toContain('**')
+
+    // EOL inline markdown also renders bold + code cleanly.
+    await expect(row.locator('code[data-review-line="47"] .review-ai-eol-comment strong')).toHaveText('空投影')
+    await expect(row.locator('code[data-review-line="47"] .review-ai-eol-comment code')).toHaveText('null')
+
+    // 2. First select CODE across lines 44..46 (spanning over the note) -> note is NOT included.
+    const line44Box = (await row.locator('code[data-review-line="44"]').boundingBox())!
+    const line46Box = (await row.locator('code[data-review-line="46"]').boundingBox())!
+    await page.mouse.move(line44Box.x + 8, line44Box.y + line44Box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(line46Box.x + 180, line46Box.y + line46Box.height / 2, { steps: 6 })
+    await page.mouse.up()
+    const codeCopied = await row.locator('.review-diff-code').evaluate(el => {
+      const dt = new DataTransfer()
+      el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }))
+      return dt.getData('text/plain')
+    })
+    expect(codeCopied).toContain('static ProjectPlanNode tryCreate(')
+    expect(codeCopied).not.toContain('Project 不裁自身输出')
+
+    // 3. Immediately drag-select INSIDE the note right after selecting code
+    //    -> note IS selectable on the very first drag & isolated from adjacent code lines.
+    const firstPara = noteMd.locator('p').first()
+    const listItem = noteMd.locator('ol li').last()
+    const pBox = (await firstPara.boundingBox())!
+    const liBox = (await listItem.boundingBox())!
+    await page.mouse.move(Math.floor(pBox.x) + 100, Math.floor(pBox.y) + 8)
+    await page.mouse.down()
+    await page.mouse.move(Math.floor(liBox.x) + 260, Math.floor(liBox.y + liBox.height) - 4, { steps: 8 })
+    await page.mouse.up()
+    const noteSelection = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+    expect(noteSelection).toContain('RowType')
+    expect(noteSelection).toContain('extraFields')
+    expect(noteSelection).not.toContain('static ProjectPlanNode tryCreate')
+    expect(noteSelection).not.toContain('note')
+    // Must not falsely open code-selection comment button on a note selection.
+    await expect(row.locator('.review-selection-comment')).toHaveCount(0)
+    // Also verify dragging from the very start of the note captures the bold prefix cleanly.
+    await page.evaluate(() => window.getSelection()?.removeAllRanges())
+    await page.mouse.move(Math.floor(pBox.x) + 2, Math.floor(pBox.y) + 8)
+    await page.mouse.down()
+    await page.mouse.move(Math.floor(pBox.x) + 260, Math.floor(pBox.y) + 8, { steps: 6 })
+    await page.mouse.up()
+    const boldSelection = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+    expect(boldSelection).toContain('Project 不裁自身输出')
+    expect(boldSelection).not.toContain('// ')
+    // Native copy inside note must not be intercepted by diff code onCopy.
+    const copyPrevented = await noteMd.evaluate(el => {
+      const dt = new DataTransfer()
+      const ev = new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true })
+      el.dispatchEvent(ev)
+      return ev.defaultPrevented
+    })
+    expect(copyPrevented).toBe(false)
+
+    // 4. Immediately drag-select CODE again after selecting the note -> works on the first try.
+    await page.mouse.move(line44Box.x + 8, line44Box.y + line44Box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(line46Box.x + 180, line46Box.y + line46Box.height / 2, { steps: 6 })
+    await page.mouse.up()
+    const codeCopiedAgain = await row.locator('.review-diff-code').evaluate(el => {
+      const dt = new DataTransfer()
+      el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }))
+      return dt.getData('text/plain')
+    })
+    expect(codeCopiedAgain).toContain('static ProjectPlanNode tryCreate(')
+    expect(codeCopiedAgain).not.toContain('Project 不裁自身输出')
+
+    // 5. Hover & click one-click Copy button on the note -> copies exact Markdown source.
+    await noteMd.hover()
+    const copyBtn = row.locator('.review-ai-note-copy-btn').first()
+    await expect(copyBtn).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath(`review-note-markdown-${appearance}.png`) })
+    await copyBtn.click()
+    await expect(copyBtn).toHaveClass(/copied/)
+    const clipboardValue = await page.evaluate(() => (window as unknown as { __copiedNoteText__: string }).__copiedNoteText__)
+    expect(clipboardValue).toBe(noteBody)
+  })
+}

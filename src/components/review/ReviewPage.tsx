@@ -2,7 +2,7 @@ import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import { writeClipboardText } from '@/lib/clipboard'
 import { replaceInteractionHistoryState } from '@/lib/interaction-layer'
 import { COMPACT_VIEWPORT_QUERY, isCompactViewport } from '@/lib/responsive-mode'
-import { Fragment, memo, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, memo, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -27,6 +27,8 @@ import {
   SettingsGlyph,
 } from '@/components/IconGlyphs'
 import { CodeSelect } from '@/components/CodeSelect'
+import { MarkdownSurface } from '@/components/markdown/MarkdownSurface'
+import { normalizeMarkdownPreviewSource } from '@/lib/markdown-preview-compatibility'
 import { ReviewEndpointPicker } from './ReviewEndpointPicker'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import { completeReviewFileDiffLoad, createReviewDiffQueue, failReviewFileDiffLoad } from '@/lib/review/effects'
@@ -557,13 +559,32 @@ function stripLeadingCommentPrefix(text: string): string {
   return text.replace(/^\s*(?:\/\/|#|--)\s?/, '')
 }
 
-function formatAnnotationCommentLines(comment: string, language: string, indent: string): string[] {
-  const prefix = commentPrefixForLanguage(language)
-  return comment
-    .split(/\r?\n/)
-    .map(raw => raw.trimEnd())
-    .filter((line, idx, arr) => line.length > 0 || (idx > 0 && idx < arr.length - 1))
-    .map(line => `${indent}${prefix}${stripLeadingCommentPrefix(line)}`)
+function normalizeReviewNoteMarkdown(comment: string): string {
+  const trimmed = comment.replace(/\r\n?/g, '\n').trim()
+  return trimmed ? normalizeMarkdownPreviewSource(trimmed) : ''
+}
+
+function renderEolInlineMarkdownHtml(text: string): string {
+  const tokenRe = /`([^`\n]+)`|\*\*([^*\n]+)\*\*/g
+  let html = ''
+  let lastIndex = 0
+  for (let match = tokenRe.exec(text); match !== null; match = tokenRe.exec(text)) {
+    if (match.index > lastIndex) html += escapeHtml(text.slice(lastIndex, match.index))
+    if (match[1] !== undefined) {
+      html += `<code class="review-ai-eol-code">${escapeHtml(match[1])}</code>`
+    } else if (match[2] !== undefined) {
+      html += `<strong>${escapeHtml(match[2])}</strong>`
+    }
+    lastIndex = match.index + match[0].length
+  }
+  if (lastIndex < text.length) html += escapeHtml(text.slice(lastIndex))
+  return html
+}
+
+const NOTE_MARKDOWN_COMPONENTS = {
+  a: ({ href, children, ...props }: ComponentPropsWithoutRef<'a'>) => (
+    <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+  ),
 }
 
 const CodeCell = memo(function CodeCell({
@@ -600,7 +621,7 @@ const CodeCell = memo(function CodeCell({
     const prefix = commentPrefixForLanguage(language)
     const clean = stripLeadingCommentPrefix(eolComment.replace(/\s*\r?\n\s*/g, ' '))
     if (clean) {
-      html += `<span class="review-ai-eol-comment" aria-hidden="true">  ${escapeHtml(prefix + clean)}</span>`
+      html += `<span class="review-ai-eol-comment" aria-hidden="true">  ${escapeHtml(prefix)}${renderEolInlineMarkdownHtml(clean)}</span>`
     }
   }
   return <code {...commentAttributes} data-review-text={text} dangerouslySetInnerHTML={{ __html: html }} />
@@ -731,29 +752,93 @@ function nonWrappingDiffMinWidthPx(
   return mode === 'split' ? 2 * (gutterPx + cellPx) : gutterPx + 16 + cellPx
 }
 
+const ReviewNoteContent = memo(function ReviewNoteContent({
+  comment,
+  hangingCols,
+  side,
+}: {
+  comment: string
+  hangingCols: number
+  side: 'left' | 'right' | 'unified'
+}) {
+  const labels = useReviewLabels()
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | null>(null)
+  const markdown = useMemo(() => normalizeReviewNoteMarkdown(comment), [comment])
+  const noteStyle = useMemo<CSSProperties | undefined>(
+    () => (hangingCols > 0 ? ({ '--review-note-hanging': `${hangingCols}ch` } as CSSProperties) : undefined),
+    [hangingCols],
+  )
+  const renderedMarkdown = useMemo(
+    () => (markdown ? <MarkdownSurface components={NOTE_MARKDOWN_COMPONENTS}>{markdown}</MarkdownSurface> : null),
+    [markdown],
+  )
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+  }, [])
+
+  if (!renderedMarkdown) return null
+
+  const handleCopy = () => {
+    void writeClipboardText(comment.trim()).then(ok => {
+      if (!ok) return
+      setCopied(true)
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null
+        setCopied(false)
+      }, 1400)
+    })
+  }
+
+  return (
+    <div className="review-ai-note-body">
+      <div
+        className="review-ai-note-code review-ai-note-markdown"
+        data-review-note-side={side}
+        style={noteStyle}
+      >
+        {renderedMarkdown}
+      </div>
+      <button
+        type="button"
+        className={`review-ai-note-copy-btn${copied ? ' copied' : ''}`}
+        aria-label={copied ? labels.noteCopied : labels.copyNote}
+        title={copied ? labels.noteCopied : labels.copyNote}
+        onPointerDown={event => event.stopPropagation()}
+        onMouseDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation()
+          handleCopy()
+        }}
+      >
+        {copied ? <CheckGlyph /> : <CopyGlyph />}
+      </button>
+    </div>
+  )
+})
+
 function UnifiedAnnotationRows({
   comments,
   indent,
-  language,
   tabSize,
 }: {
   comments: string[]
   indent: string
-  language: string
   tabSize: number
 }) {
-  const lines = comments.flatMap(c => formatAnnotationCommentLines(c, language, indent))
-  if (!lines.length) return null
+  const items = comments.map(c => c.trim()).filter(Boolean)
+  if (!items.length) return null
   const hangingCols = annotationIndentColumns(indent, tabSize)
-  const noteStyle = hangingCols > 0 ? ({ '--review-note-hanging': `${hangingCols}ch` } as CSSProperties) : undefined
   return (
     <>
-      {lines.map((lineText, idx) => (
-        <div key={idx} className="review-diff-row unified review-ai-note-row" aria-hidden="true">
-          <span className="review-line-number-blank review-ai-note-gutter">{idx === 0 ? 'note' : ''}</span>
-          <span className="review-diff-sign" />
-          <div className="review-diff-cell unified review-ai-note-cell">
-            <span className="review-ai-note-code" style={noteStyle}>{lineText}</span>
+      {items.map((comment, idx) => (
+        <div key={idx} className="review-diff-row unified review-ai-note-row">
+          <span className="review-line-number-blank review-ai-note-gutter" aria-hidden="true">{idx === 0 ? 'note' : ''}</span>
+          <span className="review-diff-sign" aria-hidden="true" />
+          <div className="review-diff-cell unified review-ai-note-cell" data-review-note-side="unified">
+            <ReviewNoteContent comment={comment} hangingCols={hangingCols} side="unified" />
           </div>
         </div>
       ))}
@@ -764,35 +849,42 @@ function UnifiedAnnotationRows({
 function SplitAnnotationRows({
   comments,
   indent,
-  language,
   side,
   tabSize,
 }: {
   comments: string[]
   indent: string
-  language: string
   side: 'left' | 'right'
   tabSize: number
 }) {
-  const lines = comments.flatMap(c => formatAnnotationCommentLines(c, language, indent))
-  if (!lines.length) return null
+  const items = comments.map(c => c.trim()).filter(Boolean)
+  if (!items.length) return null
   const hangingCols = annotationIndentColumns(indent, tabSize)
-  const noteStyle = hangingCols > 0 ? ({ '--review-note-hanging': `${hangingCols}ch` } as CSSProperties) : undefined
   return (
     <>
-      {lines.map((lineText, idx) => (
-        <div key={idx} className="review-diff-row review-ai-note-row" aria-hidden="true">
-          <span className={`review-line-number-blank${side === 'left' ? ' review-ai-note-gutter' : ''}`}>
+      {items.map((comment, idx) => (
+        <div key={idx} className="review-diff-row review-ai-note-row">
+          <span className={`review-line-number-blank${side === 'left' ? ' review-ai-note-gutter' : ''}`} aria-hidden="true">
             {side === 'left' && idx === 0 ? 'note' : ''}
           </span>
-          <div className={`review-diff-cell left${side === 'left' ? ' review-ai-note-cell' : ' blank'}`}>
-            {side === 'left' ? <span className="review-ai-note-code" style={noteStyle}>{lineText}</span> : <span className="review-diff-blank" />}
+          <div
+            className={`review-diff-cell left${side === 'left' ? ' review-ai-note-cell' : ' blank'}`}
+            data-review-note-side={side === 'left' ? 'left' : undefined}
+          >
+            {side === 'left'
+              ? <ReviewNoteContent comment={comment} hangingCols={hangingCols} side="left" />
+              : <span className="review-diff-blank" aria-hidden="true" />}
           </div>
-          <span className={`review-line-number-blank${side === 'right' ? ' review-ai-note-gutter' : ''}`}>
+          <span className={`review-line-number-blank${side === 'right' ? ' review-ai-note-gutter' : ''}`} aria-hidden="true">
             {side === 'right' && idx === 0 ? 'note' : ''}
           </span>
-          <div className={`review-diff-cell right${side === 'right' ? ' review-ai-note-cell' : ' blank'}`}>
-            {side === 'right' ? <span className="review-ai-note-code" style={noteStyle}>{lineText}</span> : <span className="review-diff-blank" />}
+          <div
+            className={`review-diff-cell right${side === 'right' ? ' review-ai-note-cell' : ' blank'}`}
+            data-review-note-side={side === 'right' ? 'right' : undefined}
+          >
+            {side === 'right'
+              ? <ReviewNoteContent comment={comment} hangingCols={hangingCols} side="right" />
+              : <span className="review-diff-blank" aria-hidden="true" />}
           </div>
         </div>
       ))}
@@ -1178,7 +1270,7 @@ function DiffRows({
               const beforeNotes = beforeFor(noteSide, cell?.line)
               const indent = (cell?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
               return <Fragment key={key}>
-                {beforeNotes.length ? <UnifiedAnnotationRows comments={beforeNotes} indent={indent} language={language} tabSize={preferences.tabSize} /> : null}
+                {beforeNotes.length ? <UnifiedAnnotationRows comments={beforeNotes} indent={indent} tabSize={preferences.tabSize} /> : null}
                 <UnifiedRow baseLine={row.left?.line} eolComment={eolFor(noteSide, cell?.line)} intraline={cell?.intraline} kind="context" language={language} line={cell?.line} side={reviewCommentSideForUnifiedCell('context', Boolean(row.right))} text={cell?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
               </Fragment>
             }
@@ -1187,7 +1279,7 @@ function DiffRows({
               const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
               return <Fragment key={key}>
                 <UnifiedRow eolComment={eolFor('left', row.left?.line)} intraline={row.left?.intraline} kind="deleted" language={language} line={row.left?.line} side={reviewCommentSideForUnifiedCell('deleted', false)} text={row.left?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
-                {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} language={language} tabSize={preferences.tabSize} /> : null}
+                {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} tabSize={preferences.tabSize} /> : null}
                 <UnifiedRow eolComment={eolFor('right', row.right?.line)} intraline={row.right?.intraline} kind="added" language={language} line={row.right?.line} side={reviewCommentSideForUnifiedCell('added', true)} text={row.right?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
               </Fragment>
             }
@@ -1195,14 +1287,14 @@ function DiffRows({
               const leftBefore = beforeFor('left', row.left.line)
               const leftIndent = row.left.text.match(/^[ \t]*/)?.[0] ?? ''
               return <Fragment key={key}>
-                {leftBefore.length ? <UnifiedAnnotationRows comments={leftBefore} indent={leftIndent} language={language} tabSize={preferences.tabSize} /> : null}
+                {leftBefore.length ? <UnifiedAnnotationRows comments={leftBefore} indent={leftIndent} tabSize={preferences.tabSize} /> : null}
                 <UnifiedRow eolComment={eolFor('left', row.left.line)} intraline={row.left.intraline} kind="deleted" language={language} line={row.left.line} side={reviewCommentSideForUnifiedCell('deleted', false)} text={row.left.text} preferences={preferences} renderAttachment={renderAttachment} />
               </Fragment>
             }
             const rightBefore = beforeFor('right', row.right?.line)
             const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
             return <Fragment key={key}>
-              {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} language={language} tabSize={preferences.tabSize} /> : null}
+              {rightBefore.length ? <UnifiedAnnotationRows comments={rightBefore} indent={rightIndent} tabSize={preferences.tabSize} /> : null}
               <UnifiedRow eolComment={eolFor('right', row.right?.line)} intraline={row.right?.intraline} kind="added" language={language} line={row.right?.line} side={reviewCommentSideForUnifiedCell('added', Boolean(row.right))} text={row.right?.text ?? ''} preferences={preferences} renderAttachment={renderAttachment} />
             </Fragment>
           }
@@ -1212,8 +1304,8 @@ function DiffRows({
           const leftIndent = (row.left?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
           const rightIndent = (row.right?.text ?? '').match(/^[ \t]*/)?.[0] ?? ''
           return <Fragment key={key}>
-            {leftBefore.length ? <SplitAnnotationRows comments={leftBefore} indent={leftIndent} language={language} side="left" tabSize={preferences.tabSize} /> : null}
-            {rightBefore.length ? <SplitAnnotationRows comments={rightBefore} indent={rightIndent} language={language} side="right" tabSize={preferences.tabSize} /> : null}
+            {leftBefore.length ? <SplitAnnotationRows comments={leftBefore} indent={leftIndent} side="left" tabSize={preferences.tabSize} /> : null}
+            {rightBefore.length ? <SplitAnnotationRows comments={rightBefore} indent={rightIndent} side="right" tabSize={preferences.tabSize} /> : null}
             <SplitRow kind={row.kind} language={language} leftEolComment={eolFor('left', row.left?.line)} leftIntraline={row.left?.intraline} leftLine={row.left?.line} leftText={row.left?.text} rightEolComment={eolFor('right', row.right?.line)} rightIntraline={row.right?.intraline} rightLine={row.right?.line} rightText={row.right?.text} preferences={preferences} renderAttachment={renderAttachment} />
           </Fragment>
         })}
@@ -1772,6 +1864,13 @@ function CommentThread({
 function codeCellForSelectionNode(node: Node | null, container: HTMLElement) {
   const element = node instanceof Element ? node : node?.parentElement
   const cell = element?.closest<HTMLElement>('code[data-review-line][data-review-side]') ?? null
+  return cell && container.contains(cell) ? cell : null
+}
+
+function noteCellForSelectionNode(node: Node | null, container: HTMLElement) {
+  const element = node instanceof Element ? node : node?.parentElement
+  if (element?.closest('.review-ai-note-copy-btn')) return null
+  const cell = element?.closest<HTMLElement>('.review-ai-note-cell[data-review-note-side]') ?? null
   return cell && container.contains(cell) ? cell : null
 }
 
@@ -4074,9 +4173,28 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
                             className="review-diff-code"
                             tabIndex={0}
                             style={diffCodeStyle}
-                            onMouseDown={event => {
-                              const cell = codeCellForSelectionNode(event.target as Node, event.currentTarget)
-                              if (cell) event.currentTarget.dataset.selectionSide = cell.dataset.reviewSide
+                            onPointerDown={event => {
+                              if (event.button !== 0 || event.shiftKey) return
+                              const container = event.currentTarget
+                              const resolveSelectionDomain = (node: Node | null): string | undefined => {
+                                const codeCell = codeCellForSelectionNode(node, container)
+                                if (codeCell) return codeCell.dataset.reviewSide
+                                const noteCell = noteCellForSelectionNode(node, container)
+                                return noteCell?.dataset.reviewNoteSide ? `note-${noteCell.dataset.reviewNoteSide}` : undefined
+                              }
+                              const nextSide = resolveSelectionDomain(event.target as Node)
+                              if (!nextSide) {
+                                delete container.dataset.selectionSide
+                                return
+                              }
+                              const selection = window.getSelection()
+                              if (selection && !selection.isCollapsed) {
+                                const currentSide = resolveSelectionDomain(selection.anchorNode)
+                                if (currentSide && currentSide !== nextSide) {
+                                  selection.removeAllRanges()
+                                }
+                              }
+                              container.dataset.selectionSide = nextSide
                             }}
                             onScroll={event => {
                               if (selectedCommentTarget?.filePath === file.path) syncSelectionOverlay(event.currentTarget)
