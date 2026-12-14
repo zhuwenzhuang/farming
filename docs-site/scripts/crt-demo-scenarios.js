@@ -7,9 +7,9 @@
     return { name, model, usage: { used, size }, context: `${used / 1000}k / ${size / 1000}k` };
   }
   const providers = {
-    codex: provider('Codex', 'gpt-5.4 high', 37000, 200000),
-    claude: provider('Claude Code', 'Opus', 53000, 200000),
-    opencode: provider('OpenCode', 'Qwen Coder', 24000, 128000),
+    codex: provider('Codex', 'Codex', 37000, 200000),
+    claude: provider('Claude Code', 'Claude Code', 53000, 200000),
+    opencode: provider('OpenCode', 'OpenCode', 24000, 128000),
   };
   const phases = ['scan', 'profile', 'patch', 'test', 'bench', 'done'];
   const labels = [text('Reading source', '阅读源码'), text('Profiling', '分析热点'), text('Editing', '修改代码'),
@@ -18,7 +18,7 @@
     id: 'main-0', title: 'Main Agent', provider: 'codex', workspace: root,
     prompt: text('Audit northstar in parallel. Assign one agent per module, fix bugs, then run tests and benchmarks.',
       '并行检查 northstar，每个模块交给一个 Agent，修复问题后运行测试和性能基准。'),
-    typingAt: 720, typedAt: 2050, planAt: 2270,
+    typingAt: 220, typedAt: 1080, planAt: 1220,
   };
 
   function edit(file, line, finding, change, context, before, after) {

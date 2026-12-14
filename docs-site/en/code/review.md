@@ -8,7 +8,7 @@ pageClass: wide-showcase-page
 
 When multiple Agents produce non-trivial changes across a codebase, merging core paths still requires a human engineer to verify invariants, edge cases, and regression evidence.
 
-Farming Review adapts Gerrit's multi-revision model into an **incremental correctness proof** workspace, separating immutable diff snapshots, Agent-authored read-only walkthrough **Notes**, and human review state & inline comments.
+Farming Review adapts Gerrit's multi-revision model by separating immutable diff snapshots, Agent-authored read-only walkthrough **Notes**, and human review state & inline comments so you can verify changes round by round without hunting for context in raw diffs.
 
 <WorkflowShowcase initial-tab="review" :show-title="false" />
 

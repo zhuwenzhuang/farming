@@ -46,6 +46,10 @@ function WorkflowDemoApp() {
   const shellRef = useRef<HTMLDivElement | null>(null)
 
   const demo = useMemo(() => createWorkflowDemoData(zh), [zh])
+  const boardAdapter = useMemo(() => {
+    const { guides: _g, harnessOverview: _h, ...rest } = demo.kanbanAdapter
+    return rest
+  }, [demo])
 
   useEffect(() => {
     applyAppearance(theme)
@@ -204,7 +208,7 @@ function WorkflowDemoApp() {
       <main className="wf-stage">
         {tab === 'board' || tab === 'issue' ? (
           <KanbanSurface
-            adapter={demo.kanbanAdapter}
+            adapter={boardAdapter}
             id={tab === 'board' ? null : (cardId || 'PTY-14')}
             zh={zh}
             open={openKanbanCard}

@@ -251,7 +251,9 @@ jobs:
           key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium system dependencies
-        run: npx playwright install-deps chromium
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          npx playwright install-deps chromium
 
       - name: Install Chromium for behavior checks
         run: npx playwright install chromium
@@ -387,7 +389,9 @@ jobs:
       # `--with-deps` are not part of the cached browser directory, while
       # `install chromium` is a no-op once the cache restores.
       - name: Install Chromium system dependencies
-        run: npx playwright install-deps chromium
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          npx playwright install-deps chromium
 
       - name: Install Chromium for browser checks
         run: npx playwright install chromium

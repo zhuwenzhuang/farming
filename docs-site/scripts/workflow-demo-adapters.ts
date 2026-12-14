@@ -29,7 +29,7 @@ export function createWorkflowDemoData(zh: boolean) {
     id: 'PTY-14',
     title: t(
       'PTY Reconnect Sequence Dedup & Replay',
-      'WebSocket 重连 PTY 序列去重与增量回放',
+      'WebSocket 重连 PTY 序列去重回放',
     ),
     domain: 'PTY',
     column: 'review',
@@ -41,7 +41,7 @@ export function createWorkflowDemoData(zh: boolean) {
     assignee: 'maintainer',
     branch: 'agent/pty-14-reconnect-seq',
     flag: 'runtime.pty_incremental_replay',
-    impact_metric: t('0 dup frames · Reconnect 34ms', '0 重复帧 · 重连 34ms'),
+    impact_metric: t('0 dup frames · Reconnect 34ms', '重连 180ms → 34ms · 0 重复帧'),
     version: 5,
     tags: ['runtime', 'pty', 'websocket', 'review-notes'],
     badges: [
@@ -391,10 +391,10 @@ export function createWorkflowDemoData(zh: boolean) {
     stage_index: 2,
     assignee: 'maintainer',
     branch: 'agent/kb-24-optimistic-lock',
-    impact_metric: t('0 lost updates · 18/18 pass', '0 并发覆盖 · 18/18 通过'),
+    impact_metric: t('CAS 409 lock · 18 tests', '乐观锁 409 校验 · 18 项单测'),
     version: 3,
     tags: ['kanban', 'concurrency', 'cli'],
-    badges: [{ label: t('0 Lost Updates', '0 并发覆盖'), measured: true }],
+    badges: [],
     summary: t(
       'Enforces atomic --if-version checks on all browser and CLI card writes and returns actionable 409 latest-revision hints.',
       '在浏览器与 CLI 全部写接口强制校验 --if-version 乐观锁，并发冲突返回 409 及最新版本号提示，杜绝静默覆盖。',
@@ -717,7 +717,7 @@ export function createWorkflowDemoData(zh: boolean) {
     id: 'RES-19',
     title: t(
       'Exact Cleanup Guard After Hard-Stop',
-      'Browser 与 Computer 硬停止精确清理守卫',
+      'Browser 与 Computer 硬停止精确清理',
     ),
     domain: 'RES',
     column: 'review',
@@ -728,11 +728,10 @@ export function createWorkflowDemoData(zh: boolean) {
     stage_index: 4,
     assignee: 'maintainer',
     branch: 'agent/res-19-exact-cleanup',
-    impact_metric: t('0 leaked procs · 12/12 pass', '0 残留进程 · 12/12 通过'),
+    impact_metric: t('Exact PID & container cleanup', '精确按归属 PID 与容器回收'),
     version: 4,
     tags: ['extensions', 'browser', 'computer', 'review-notes'],
     badges: [
-      { label: t('0 Leaked Containers', '0 泄漏容器'), measured: true },
       { label: t('4 Review Notes', '4 条评审导读 Note'), measured: true },
     ],
     summary: t(
@@ -750,8 +749,8 @@ export function createWorkflowDemoData(zh: boolean) {
     ],
     active_agents: [
       {
-        agent_id: 'reviewer-claude',
-        display_name: 'reviewer-claude',
+        agent_id: 'audit-claude',
+        display_name: 'audit-claude',
         provider: 'claude',
         role: t('Independent Correctness Review', '独立正确性复审'),
         focus: t('Hard-stop cleanup audit', '核验硬停止容器回收'),
@@ -776,7 +775,7 @@ export function createWorkflowDemoData(zh: boolean) {
     },
     current_summary: {
       version: 4,
-      author: 'reviewer-claude',
+      author: 'audit-claude',
       created_at: '2026-12-13T10:24:00Z',
       body_md: t(
         'Verified exact identity ownership on kill and restart paths across 12/12 Docker & browser fault-injection tests. 4 inline walkthrough Notes attached.',
@@ -792,7 +791,7 @@ export function createWorkflowDemoData(zh: boolean) {
     id: 'CRT-09',
     title: t(
       'CRT Card Refresh & Responsive Columns',
-      'CRT 卡片模式切换刷新与全宽终端列宽',
+      'CRT 卡片切换刷新与全宽终端列宽',
     ),
     domain: 'CRT',
     column: 'done',
@@ -803,10 +802,10 @@ export function createWorkflowDemoData(zh: boolean) {
     priority_label: t('High', '高优'),
     stage_label: t('Merged', '已合入'),
     assignee: 'maintainer',
-    impact_metric: t('0 stale cards · 24/24 pass', '0 残留状态 · 24/24 通过'),
+    impact_metric: t('MSG ↔ TTY redraw · responsive width', 'MSG ↔ TTY 即时重绘 · 全宽自适应'),
     version: 5,
     tags: ['crt', 'terminal', 'merged'],
-    badges: [{ label: t('24/24 E2E Pass', '24/24 全绿'), measured: true }],
+    badges: [],
     summary: t(
       'Includes runtimeBinding.kind in dashboard card signatures so switching MSG ↔ TTY redraws immediately and terminals resize to full viewport width.',
       '将 runtimeBinding.kind 纳入卡片状态签名，修复 MSG ↔ TTY 切换后卡片残留旧画面并支持终端全宽自适应。',
@@ -840,10 +839,10 @@ export function createWorkflowDemoData(zh: boolean) {
     priority_label: t('Medium', '中优'),
     stage_label: t('Merged', '已合入'),
     assignee: 'maintainer',
-    impact_metric: t('0px overflow · 5/5 mobile', '0 溢出 · 5/5 移动套'),
+    impact_metric: t('390px 3-row toolbar · mobile verified', '390px 三行排布 · 移动回归通过'),
     version: 4,
     tags: ['review', 'mobile', 'merged'],
-    badges: [{ label: t('0px Overflow', '0 横向溢出'), measured: true }],
+    badges: [],
     summary: t(
       'Separates endpoint pickers, preset toggles, and diff actions into 3 clean rows below 767px so controls never collide on phones.',
       '在 767px 以下将版本对比、预设切换与操作按钮拆为清晰三行，彻底消除手机端工具栏重叠。',
@@ -866,7 +865,7 @@ export function createWorkflowDemoData(zh: boolean) {
     id: 'STOP-15',
     title: t(
       'Disprove Graceful-Drain Stop Mode',
-      '优雅排空（Graceful Drain）停机模式证伪',
+      '优雅排空（Graceful Drain）模式证伪',
     ),
     domain: 'STOP',
     column: 'done',
@@ -1457,8 +1456,8 @@ export function createWorkflowDemoData(zh: boolean) {
             last_activity_at: '2026-12-13T10:22:00Z',
           },
           {
-            agent_id: 'reviewer-claude',
-            display_name: 'reviewer-claude',
+            agent_id: 'audit-claude',
+            display_name: 'audit-claude',
             provider: 'claude',
             role: t('Correctness Review', '独立正确性复审'),
             alive: true,

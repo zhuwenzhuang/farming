@@ -8,7 +8,7 @@ pageClass: wide-showcase-page
 
 当多个 Agent 并行产出复杂改动时，合入核心代码前仍需要人确认关键不变量、边界条件和回归证据。
 
-Farming Review 借鉴 Gerrit 的多轮 Patchset 模型，把 **不可变的代码差异快照**、**Agent 写入的只读导读 Notes** 和 **人工审阅状态与行内评论** 分层管理，让你围绕演进中的变更做多轮增量正确性证明，而不是在几百行原始 diff 里盲读。
+Farming Review 借鉴 Gerrit 的多轮 Patchset 模型，把 **不可变的代码差异快照**、**Agent 写入的只读导读 Notes** 和 **人工审阅状态与行内评论** 分层管理，方便围绕多轮改动逐项核对，不必在原始 diff 里反复翻找上下文。
 
 <WorkflowShowcase initial-tab="review" :show-title="false" />
 

@@ -181,17 +181,17 @@
 
     const project = spec.mod ? `northstar / ${spec.mod}` : 'northstar';
     if (claude && size >= 78) {
-      const metadata = [['Claude Code', project], [spec.workspace, `model: ${provider.model}`],
-        [spec.subject || spec.title, `context: ${provider.context}`]];
+      const metadata = [['Claude Code', project], [spec.workspace, `context: ${provider.context}`],
+        [spec.subject || spec.title, 'main']];
       metadata.forEach(([left, right], index) => {
         const label = width(left) + width(right) + 13 > size ? project : left;
         lines.push(`${paint(mascot[index], 'orange')}  ${paint(pair(label, right, size - 11), index ? 'dim' : 'bright')}`);
       });
     } else if (spec.provider === 'opencode') {
       both('▀▀  OpenCode   /   build', project, 'bright');
-      both(`    ${provider.model}`, spec.workspace, 'dim');
+      both(`    ${spec.workspace}`, `context: ${provider.context}`, 'dim');
     } else {
-      both(`>_ ${claude ? 'Claude Code' : 'OpenAI Codex'}  ·  ${provider.model}`, project, 'bright');
+      both(`>_ ${claude ? 'Claude Code' : 'OpenAI Codex'}`, project, 'bright');
       both(`   ${spec.workspace}`, `context: ${provider.context}`, 'dim');
     }
     put(rule, 'dim');
@@ -258,7 +258,7 @@
       put(rule, 'dim');
       put(`${prompt} ${record.input}█`, 'bright');
       put(rule, 'dim');
-      both(`  ${project} · main`, `${provider.model} · ${provider.context} context`, 'dim');
+      both(`  ${project} · main`, `${provider.name} · ${provider.context} context`, 'dim');
     }
     return `\x1b[?25l\x1b[3J\x1b[2J\x1b[H${lines.join('\r\n')}`;
   }

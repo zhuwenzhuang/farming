@@ -12,19 +12,21 @@ export function KanbanCreate({ create, zh, close, open }: {
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const ref = useModalFocusScope<HTMLDivElement>({ open: true, onEscape: close, escapeEnabled: !busy })
-  const html = useMemo(() => renderCreateDialog([
-    [{ name: 'id', label: zh ? '卡片编号' : 'Card ID', pattern: '[A-Za-z0-9_\\-]{1,128}', required: true }],
-    [{ name: 'title', label: zh ? '标题' : 'Title', required: true }],
-    [{ name: 'summary', label: zh ? '摘要' : 'Summary', type: 'textarea' }],
-    [{ name: 'assignee', label: zh ? '负责人' : 'Assignee' },
-      { name: 'priority', label: zh ? '优先级' : 'Priority', options: [['medium', 'Medium'], ['high', 'High'], ['low', 'Low']] }],
-    [{ name: 'tags', label: zh ? '标签（逗号分隔）' : 'Tags (comma separated)' }],
-    [{ name: 'constraint', label: zh ? '初始约束（Markdown）' : 'Initial constraint (Markdown)', type: 'textarea' }],
-    [{ name: 'relation', label: zh ? '初始关系' : 'Initial relation', options: [
-      ['', zh ? '无初始关系' : 'No initial relation'], ['related', 'related'], ['blocked_by', 'blocked_by'], ['subtask_of', 'subtask_of'], ['discovered_from', 'discovered_from'], ['duplicates', 'duplicates'],
-    ] }, { name: 'target', label: zh ? '目标卡片' : 'Target card' }],
-    [{ name: 'relation_note', label: zh ? '关系备注' : 'Relation note' }],
-  ], { zh }), [zh])
+  const markup = useMemo(() => ({
+    __html: renderCreateDialog([
+      [{ name: 'id', label: zh ? '卡片编号' : 'Card ID', pattern: '[A-Za-z0-9_\\-]{1,128}', required: true }],
+      [{ name: 'title', label: zh ? '标题' : 'Title', required: true }],
+      [{ name: 'summary', label: zh ? '摘要' : 'Summary', type: 'textarea' }],
+      [{ name: 'assignee', label: zh ? '负责人' : 'Assignee' },
+        { name: 'priority', label: zh ? '优先级' : 'Priority', options: [['medium', 'Medium'], ['high', 'High'], ['low', 'Low']] }],
+      [{ name: 'tags', label: zh ? '标签（逗号分隔）' : 'Tags (comma separated)' }],
+      [{ name: 'constraint', label: zh ? '初始约束（Markdown）' : 'Initial constraint (Markdown)', type: 'textarea' }],
+      [{ name: 'relation', label: zh ? '初始关系' : 'Initial relation', options: [
+        ['', zh ? '无初始关系' : 'No initial relation'], ['related', 'related'], ['blocked_by', 'blocked_by'], ['subtask_of', 'subtask_of'], ['discovered_from', 'discovered_from'], ['duplicates', 'duplicates'],
+      ] }, { name: 'target', label: zh ? '目标卡片' : 'Target card' }],
+      [{ name: 'relation_note', label: zh ? '关系备注' : 'Relation note' }],
+    ], { zh }),
+  }), [zh])
   return <div ref={ref} aria-busy={busy} onClick={e => {
     if (!pending.current && e.target instanceof Element && e.target.closest('[data-close-modals]')) close()
   }} onSubmit={async e => {
@@ -62,7 +64,7 @@ export function KanbanCreate({ create, zh, close, open }: {
       setBusy(false)
     }
   }}>
-    <div dangerouslySetInnerHTML={{ __html: html }} />
+    <div dangerouslySetInnerHTML={markup} />
     {error && <p className="kanban-create-error" role="alert">{error}</p>}
   </div>
 }
