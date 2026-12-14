@@ -155,7 +155,7 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
     {!!(item.active_agents?.length || item.historical_agents?.length) && <section className="kb-side-card kanban-properties"><h3>{zh ? 'Agent 跟进' : 'Agent participation'}</h3>
       {[...(item.active_agents || []), ...(item.historical_agents || [])].map(agent => <div key={agent.agent_id} className="kanban-participant">
         {openAgent ? <button className="kb-agent-link" onClick={() => openAgent(agent.agent_id, item.id)}>{agent.display_name || agent.agent_id}</button> : <span>{agent.display_name || agent.agent_id}</span>}
-        <span className="kb-contribution-meta">{agent.role} · {agent.mode}</span>
+        <span className="kb-contribution-meta">{[agent.role, agent.mode].filter(Boolean).join(' · ')}</span>
         {agent.presence_source === 'reported' && <span className="kb-contribution-meta">{zh ? '声明的在线状态' : 'Reported presence'}</span>}
         {agent.alive === false && <span className="kb-contribution-meta">{zh ? '会话已离线，认领仍保留' : 'Session offline; claim retained'}</span>}
         {agent.worktree && <div className="kanban-action-row"><code>{agent.worktree}</code><button className="kb-btn sm" onClick={() => void copyCoordinate(agent.worktree || '')}>{zh ? '复制工作目录' : 'Copy worktree'}</button></div>}

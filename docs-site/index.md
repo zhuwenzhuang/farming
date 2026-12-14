@@ -35,9 +35,9 @@ hero:
     <strong>桌面与手机远程访问</strong>
     <span>运行在 Mac 或 Linux 开发机上，在电脑和手机浏览器中无缝接续同一实时会话。</span>
   </a>
-  <a class="docs-card" href="./cn/code/files">
-    <strong>Files 与增量 Review</strong>
-    <span>浏览、搜索和轻量编辑文件，查看 Language Server 跳转、Git 改动与评审证据。</span>
+  <a class="docs-card" href="./cn/code/review">
+    <strong>带 Note 的增量 Review</strong>
+    <span>在不可变 Patchset 差异中嵌入 Agent 只读导读 Note，支持多轮增量核对与行内评论终审。</span>
   </a>
   <a class="docs-card" href="./cn/plugins/overview">
     <strong>插件与 Agent Homes</strong>
@@ -49,6 +49,10 @@ hero:
     <span>复用同一后端会话的纯键盘复古工作台，搭配克制的休息提醒陪伴。</span>
   </a>
 </div>
+
+<WorkflowShowcase />
+
+<CrtShowcase />
 
 ## 插件与实验性功能
 

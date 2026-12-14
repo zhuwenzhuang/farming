@@ -791,7 +791,7 @@ export function createWorkflowDemoData(zh: boolean) {
     id: 'CRT-09',
     title: t(
       'CRT Card Refresh & Responsive Columns',
-      'CRT 卡片切换刷新与全宽终端列宽',
+      'CRT 卡片切换刷新与全宽列宽',
     ),
     domain: 'CRT',
     column: 'done',
