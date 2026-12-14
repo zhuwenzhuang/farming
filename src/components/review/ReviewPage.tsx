@@ -4263,7 +4263,7 @@ export function ReviewSurface(props: ReviewSurfaceProps = {}) {
           {displayFiles.length > 0 ? (
             <div className="review-files-totals" aria-label="Changed files summary">
               <span className="review-file-col-status" />
-              <span className="review-file-col-path">{measuredFiles.length} {measuredFiles.length === 1 ? 'file' : 'files'}</span>
+              <span className="review-file-col-path">{t.filesCount(measuredFiles.length)}</span>
               <span className="review-file-col-comments" />
               <span className="review-file-col-size" />
               <span className="review-file-stats">

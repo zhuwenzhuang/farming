@@ -135,9 +135,9 @@ export function timelineParts(e, { expandedIds, recordStyles = {}, formatModel =
     ? `<button type="button" class="kb-agent-link" data-agent-id="${esc(e.agent_id)}" style="display:inline-flex;align-items:center;gap:4px">${tlProvIcon}<strong>${esc(e.author)}</strong>${tlMdlHtml}</button>`
     : `<strong>${esc(e.author)}</strong>`;
   const uidTag = e.source === 'record' ? `<span class="kb-mono" style="color:var(--kb-text-muted)">${esc(e.uid)}</span>` : '';
-  const unsummarizedTag = e.is_unsummarized ? `<span class="kb-badge kb-stalled-pill" title="该记录尚未合并进上方当前说明">最新</span>` : '';
+  const unsummarizedTag = e.is_unsummarized ? `<span class="kb-badge kb-stalled-pill" title="${zh ? '该记录尚未合并进上方当前说明' : 'Not yet merged into the summary above'}">${zh ? '最新' : 'New'}</span>` : '';
   const refsHtml = (e.references && e.references.length)
-    ? `<span style="color:var(--kb-text-muted)">引用 ${e.references.map(esc).join('、')}</span>`
+    ? `<span style="color:var(--kb-text-muted)">${zh ? '引用' : 'Refs'} ${e.references.map(esc).join(zh ? '、' : ', ')}</span>`
     : '';
 
   return { meta: `<div class="kb-comment-meta">

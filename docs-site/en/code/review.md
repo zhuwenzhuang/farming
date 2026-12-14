@@ -18,7 +18,8 @@ Reading raw red/green diffs rarely explains *why* a guard exists, what edge case
 
 ```bash
 farming review notes put --git-dir . --base main --head now --file notes.json
-farming review notes put --review <id> --patchset "Patchset 2" --mode merge --source review-agent --stdin
+farming review notes put --review <id> --patchset "Patchset 2" \
+  --mode merge --source review-agent --stdin
 ```
 
 - **Block notes (`placement: "before"`)**: Render virtual `note` rows above non-obvious hunks using the file's native comment syntax to walk through invariants and worked examples.

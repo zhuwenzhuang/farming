@@ -18,7 +18,8 @@ Farming Review 借鉴 Gerrit 的多轮 Patchset 模型，把 **不可变的代�
 
 ```bash
 farming review notes put --git-dir . --base main --head now --file notes.json
-farming review notes put --review <id> --patchset "Patchset 2" --mode merge --source review-agent --stdin
+farming review notes put --review <id> --patchset "Patchset 2" \
+  --mode merge --source review-agent --stdin
 ```
 
 - **块前导读（`placement: "before"`）**：在关键代码块上方渲染带语言注释语法的虚拟 `note` 行，说明设计意图、不变量和贯通输入示例。

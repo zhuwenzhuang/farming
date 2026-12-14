@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { withBase } from 'vitepress'
+import { computed } from 'vue'
+import { useData, withBase } from 'vitepress'
+
+const { lang } = useData()
+const label = computed(() => (lang.value.startsWith('zh')
+  ? '集成 Agent Browser 与 CUA Driver'
+  : 'Integrates Agent Browser and CUA Driver'))
 </script>
 
 <template>
-  <span class="docs-card-integration-icons" aria-label="集成 Agent Browser 与 CUA Driver">
+  <span class="docs-card-integration-icons" :aria-label="label">
     <img
       class="integration-icon integration-icon-agent-browser"
       :src="withBase('/integration-icons/agent-browser.svg')"

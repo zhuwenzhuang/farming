@@ -75,7 +75,8 @@
       const provider = providers[spec.provider];
       const mark = { codex: '•', claude: '⏺', opencode: '▸' }[spec.provider];
       const phase = spec.stages[stage];
-      add(pair(`${mark} ${provider.name}`, provider.model, cols), spec.provider === 'claude' ? 'orange' : 'bright');
+      const headerRight = provider.model && provider.model !== provider.name ? provider.model : provider.context;
+      add(pair(`${mark} ${provider.name}`, headerRight, cols), spec.provider === 'claude' ? 'orange' : 'bright');
       add(spec.workspace, 'dim');
       add('─'.repeat(cols), 'dim');
       add(spec.subject, 'cyan');

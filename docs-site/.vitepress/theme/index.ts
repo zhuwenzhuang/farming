@@ -11,6 +11,7 @@ import IntegrationIcons from './IntegrationIcons.vue'
 import InteractiveShowcase from './InteractiveShowcase.vue'
 import PageActions from './PageActions.vue'
 import ProviderIcons from './ProviderIcons.vue'
+import RootLangSwitch from './RootLangSwitch.vue'
 import ThemeImage from './ThemeImage.vue'
 import WorkflowShowcase from './WorkflowShowcase.vue'
 import './custom.css'
@@ -23,8 +24,8 @@ export default {
     'aside-outline-after': () => h(PageActions, { variant: 'aside' }),
     'doc-footer-before': () => h(PageActions, { variant: 'footer' }),
     'layout-bottom': () => h(ImageViewer),
-    'nav-bar-content-after': () => h(AppearanceControl),
-    'nav-screen-content-after': () => h(AppearanceControl),
+    'nav-bar-content-after': () => [h(RootLangSwitch, { variant: 'bar' }), h(AppearanceControl)],
+    'nav-screen-content-after': () => [h(RootLangSwitch, { variant: 'screen' }), h(AppearanceControl)],
   }),
   enhanceApp({ app, router }) {
     app.component('CrtShowcase', CrtShowcase)

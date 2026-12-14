@@ -7,9 +7,9 @@ import type { ReviewDataAdapter, ReviewEndpointChoice, ReviewComparisonPreset } 
 import type { ReviewComment, ReviewFile, ReviewNote } from '../../src/lib/review/state'
 import type { ReviewDiffSnapshot, ReviewDiffSnapshotRequest } from '../../src/lib/review/snapshot'
 
-const SHA_GUIDE_V4 = 'a4c8901d2e3f4a5b6c7d8e9f0123456789abcdef0123456789abcdef01234567'
-const SHA_GUIDE_V5 = 'b7e2109c4d5e6f7a8b9c0d1e2f3456789abcdef0123456789abcdef012345678'
-const SHA_GUIDE_V3 = 'c9f1203e5a6b7c8d9e0f1a2b3c4d5e6f7890abcdef1234567890abcdef123456'
+const SHA_GUIDE_V4 = 'a4c8901d2e3f4a5b6c7d8e9f318a4c62d09e7b54f12c8369e4a7105d8f3b26c1'
+const SHA_GUIDE_V5 = 'b7e2109c4d5e6f7a8b9c0d1e942f7a18c53b6e40a81d9275f3c0468e1a9d52b4'
+const SHA_GUIDE_V3 = 'c9f1203e5a6b7c8d9e0f1a2b764d2c91e30a5f82b94c1736d8e5029a4f6c81e7'
 const SHA_TRACE_1 = '11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff'
 const SHA_TRACE_2 = '22334455667788990011bbccddeeff0022334455667788990011bbccddeeff00'
 
@@ -63,8 +63,8 @@ export function createWorkflowDemoData(zh: boolean) {
     ],
     active_agents: [
       {
-        agent_id: 'reviewer-codex',
-        display_name: 'reviewer-codex',
+        agent_id: 'check-codex',
+        display_name: 'check-codex',
         provider: 'codex',
         role: t('Independent Correctness Review', '独立正确性复审'),
         focus: t('PS2 · 6/6 reconnect checks', 'PS2 · 6/6 重连边界用例'),
@@ -75,8 +75,8 @@ export function createWorkflowDemoData(zh: boolean) {
     ],
     historical_agents: [
       {
-        agent_id: 'planner-codex',
-        display_name: 'planner-codex',
+        agent_id: 'plan-codex',
+        display_name: 'plan-codex',
         provider: 'codex',
         role: t('Design & Reuse Audit', '设计与存量复用盘点'),
         alive: false,
@@ -117,8 +117,8 @@ export function createWorkflowDemoData(zh: boolean) {
           substeps_done: 2,
           substeps_all_done: true,
           substeps: [
-            { key: 'reuse_audit', label: t('Reuse audit', '存量复用盘点'), status: 'done', owner_label: 'planner-codex', note: t('Reused AnsiFrameScanner.nextSafeOffset()', '复用既有 AnsiFrameScanner.nextSafeOffset()') },
-            { key: 'plan_review', label: t('Independent plan review', '独立方案评审'), status: 'done', owner_label: 'reviewer-codex', note: t('Caught ring-wrap silent frame drop before coding', '动笔前拦下环形缓冲覆盖静默丢帧隐患') },
+            { key: 'reuse_audit', label: t('Reuse audit', '存量复用盘点'), status: 'done', owner_label: 'plan-codex', note: t('Reused AnsiFrameScanner.nextSafeOffset()', '复用既有 AnsiFrameScanner.nextSafeOffset()') },
+            { key: 'plan_review', label: t('Independent plan review', '独立方案评审'), status: 'done', owner_label: 'check-codex', note: t('Caught ring-wrap silent frame drop before coding', '动笔前拦下环形缓冲覆盖静默丢帧隐患') },
           ],
         },
         {
@@ -159,7 +159,7 @@ export function createWorkflowDemoData(zh: boolean) {
           substeps_done: 1,
           substeps_all_done: false,
           substeps: [
-            { key: 'dual_review', label: t('Quality ∥ Correctness review', '并行质量审 ∥ 正确性审'), status: 'done', owner_label: 'reviewer-codex', note: t('Patchset 1 caught stale post-restart seq -> fixed in Patchset 2', 'Patchset 1 抓出重启后游标超前边界 → Patchset 2 收敛') },
+            { key: 'dual_review', label: t('Quality ∥ Correctness review', '并行质量审 ∥ 正确性审'), status: 'done', owner_label: 'check-codex', note: t('Patchset 1 caught stale post-restart seq -> fixed in Patchset 2', 'Patchset 1 抓出重启后游标超前边界 → Patchset 2 收敛') },
             { key: 'human_signoff', label: t('Human final sign-off', '人工最终拍板'), status: 'current', owner_label: 'maintainer', note: t('Open Review with Notes to inspect Patchset 2 delta', '打开带 Note 的 Review 核对 Patchset 2 增量') },
           ],
         },
@@ -192,7 +192,7 @@ export function createWorkflowDemoData(zh: boolean) {
     docs: {
       design: {
         version: 2,
-        author: 'planner-codex',
+        author: 'plan-codex',
         created_at: '2026-12-13T08:40:00Z',
         body_md: t(
           [
@@ -272,7 +272,7 @@ export function createWorkflowDemoData(zh: boolean) {
         ref: 'REVIEW: PTY-14 · Patchset 2 (6 Notes)',
         label: t('Open Review with Notes (Patchset 2)', '打开带 Note 的 Review（Patchset 2）'),
         url: '/farming/interactive-workflow/index.html#demo-review:PTY-14',
-        check: { status: 'verified', status_label: t('Verified', '已核验'), checked_at: '12-13 10:22', checked_by: 'reviewer-codex' },
+        check: { status: 'verified', status_label: t('Verified', '已核验'), checked_at: '12-13 10:22', checked_by: 'check-codex' },
         note: t('Includes 6 inline walkthrough notes + Patchset 1 → 2 fix delta', '含 6 条代码导读 Note 与 Patchset 1 → 2 增量修补'),
       },
       {
@@ -291,8 +291,8 @@ export function createWorkflowDemoData(zh: boolean) {
         category: 'review',
         kind: 'review',
         kind_label: t('Correctness Review', '正确性复审'),
-        agent_id: 'reviewer-codex',
-        author: 'reviewer-codex',
+        agent_id: 'check-codex',
+        author: 'check-codex',
         references: ['rec-206'],
         body_md: t(
           'APPROVE on Patchset 2 (`ps2-f38b21`). Re-ran all 6 ANSI boundary & post-restart cursor cases; Patchset 1 comment on `sinceSeq > headSeq` is cleanly resolved and covered by tests.',
@@ -347,7 +347,7 @@ export function createWorkflowDemoData(zh: boolean) {
       {
         record_id: 'rec-209',
         item_id: 'PTY-14',
-        agent_id: 'reviewer-codex',
+        agent_id: 'check-codex',
         kind: 'review',
         body_md: t('Patchset 2 correctness audit approved; ready for human final sign-off.', 'Patchset 2 正确性复审通过，可进入人工最终拍板。'),
         references: ['rec-206'],
@@ -370,7 +370,7 @@ export function createWorkflowDemoData(zh: boolean) {
       },
     ],
     revisions: [
-      { version: 5, author: 'reviewer-codex', created_at: '2026-12-13T10:22:00Z', reason: t('Patchset 2 correctness review approved', 'Patchset 2 正确性复审通过'), title: t('PTY Reconnect Sequence Dedup & Replay', 'WebSocket 重连 PTY 序列去重与增量回放'), column: 'review', priority: 'high' },
+      { version: 5, author: 'check-codex', created_at: '2026-12-13T10:22:00Z', reason: t('Patchset 2 correctness review approved', 'Patchset 2 正确性复审通过'), title: t('PTY Reconnect Sequence Dedup & Replay', 'WebSocket 重连 PTY 序列去重与增量回放'), column: 'review', priority: 'high' },
       { version: 4, author: 'author-claude', created_at: '2026-12-13T10:12:00Z', reason: t('Addressed Patchset 1 stale-cursor feedback', '修复 Patchset 1 陈旧游标评论'), title: t('PTY Reconnect Sequence Dedup & Replay', 'WebSocket 重连 PTY 序列去重与增量回放'), column: 'review', priority: 'high' },
       { version: 3, author: 'verifier-codex', created_at: '2026-12-13T09:35:00Z', reason: t('500-cycle reconnect soak passed gate', '500 次重连压测通过门禁，进入待评审'), title: t('PTY Reconnect Sequence Dedup & Replay', 'WebSocket 重连 PTY 序列去重与增量回放'), column: 'review', priority: 'high' },
     ],
@@ -413,14 +413,14 @@ export function createWorkflowDemoData(zh: boolean) {
     ],
     stage_budget: {
       current_stage: 'implement',
-      current_label: t('Implement', '实现'),
+      current_label: t('Build', '实现'),
       current_index: 2,
       total_turns: 6,
       total_tokens: 48_500,
       done_count: 1,
       stages: [
         { key: 'design', label: t('Design', '设计'), status: 'done', turns: 2, tokens: 16_000 },
-        { key: 'implement', label: t('Implement', '实现'), status: 'current', turns: 4, tokens: 32_500 },
+        { key: 'implement', label: t('Build', '实现'), status: 'current', turns: 4, tokens: 32_500 },
         { key: 'verify', label: t('Verify', '验证'), status: 'pending', turns: 0, tokens: 0 },
         { key: 'review', label: t('Review', '评审'), status: 'pending', turns: 0, tokens: 0 },
       ],
@@ -675,8 +675,8 @@ export function createWorkflowDemoData(zh: boolean) {
     ),
     active_agents: [
       {
-        agent_id: 'planner-codex',
-        display_name: 'planner-codex',
+        agent_id: 'plan-codex',
+        display_name: 'plan-codex',
         provider: 'codex',
         role: t('Design & Reuse Audit', '设计与鉴权点盘点'),
         focus: t('2/2 auth guards audited', '2/2 路由鉴权点盘点'),
@@ -701,7 +701,7 @@ export function createWorkflowDemoData(zh: boolean) {
     },
     current_summary: {
       version: 2,
-      author: 'planner-codex',
+      author: 'plan-codex',
       created_at: '2026-12-13T10:27:00Z',
       body_md: t(
         'Reuse audit complete per Harness rule: extending `verifyShareGrant()` at the HTTP router boundary rather than adding per-handler checks.',
@@ -717,7 +717,7 @@ export function createWorkflowDemoData(zh: boolean) {
     id: 'RES-19',
     title: t(
       'Exact Cleanup Guard After Hard-Stop',
-      'Browser 与 Computer 硬停止精确清理',
+      'Browser 与 Computer 硬停止清理',
     ),
     domain: 'RES',
     column: 'review',
@@ -865,7 +865,7 @@ export function createWorkflowDemoData(zh: boolean) {
     id: 'STOP-15',
     title: t(
       'Disprove Graceful-Drain Stop Mode',
-      '优雅排空（Graceful Drain）模式证伪',
+      '优雅排空（Graceful Drain）证伪',
     ),
     domain: 'STOP',
     column: 'done',
@@ -946,7 +946,7 @@ export function createWorkflowDemoData(zh: boolean) {
         id: 'evt-1',
         at: '2026-12-13T08:15:00Z',
         action: t('PTY-14 claimed for Design & Reuse Audit', 'PTY-14 进入设计阶段并开始存量复用盘点'),
-        actor: 'planner-codex',
+        actor: 'plan-codex',
         card: {
           ...pty14,
           column: 'doing',
@@ -993,7 +993,7 @@ export function createWorkflowDemoData(zh: boolean) {
         id: 'evt-6',
         at: '2026-12-13T10:22:00Z',
         action: t('PTY-14 Patchset 2 approved by independent reviewer · ready for sign-off', 'PTY-14 Patchset 2 独立复审通过 · 等待人工最终拍板'),
-        actor: 'reviewer-codex',
+        actor: 'check-codex',
         card: { ...pty14 },
       },
     ],
@@ -1228,7 +1228,9 @@ export function createWorkflowDemoData(zh: boolean) {
       repoSource: { type: 'git', repoPath: '~/Projects/farming', ref: 'a91e4c0' },
       sealedChecks: {
         commands: [{ name: 'pty-reconnect-suite', cmd: 'npm test -- backend/tests/pty_reconnect.spec.ts', expectExitCode: 0, mustContain: ['18 passed'], mustNotContain: [] }],
-        fileChecks: [],
+        fileChecks: [
+          { path: 'backend/runtime/pty_replay_buffer.ts', mustExist: true, mustContain: ['AnsiFrameScanner.nextSafeOffset'], mustNotContain: [] },
+        ],
         maxDiffLines: 240,
       },
       timeoutMs: 180_000,
@@ -1247,7 +1249,12 @@ export function createWorkflowDemoData(zh: boolean) {
       sourceTraceIds: ['arc-14a9c2e804f1b720'],
       prompt: t('Ensure reconnect replay resets stale cursors when client sinceSeq exceeds daemon headSeq.', '确保客户端 sinceSeq 大于服务端 headSeq 时正确重置游标并下发全量快照。'),
       repoSource: { type: 'git', repoPath: '~/Projects/farming', ref: 'a91e4c0' },
-      sealedChecks: { commands: [], fileChecks: [] },
+      sealedChecks: {
+        commands: [{ name: 'stale-cursor-suite', cmd: 'npm test -- backend/tests/stale_cursor.spec.ts', expectExitCode: 0, mustContain: ['6 passed'], mustNotContain: [] }],
+        fileChecks: [
+          { path: 'backend/runtime/pty_replay_buffer.ts', mustExist: true, mustContain: ['resetCursor: true'], mustNotContain: [] },
+        ],
+      },
       timeoutMs: 180_000,
       createdBy: 'maintainer',
       createdAt: now - 4_000_000,
@@ -1264,7 +1271,12 @@ export function createWorkflowDemoData(zh: boolean) {
       sourceTraceIds: ['arc-14a9c2e804f1b720'],
       prompt: t('Attach walkthrough notes explaining replay invariants on the review patchset.', '为评审 Patchset 挂载解释核心不变量的导读 Notes。'),
       repoSource: { type: 'git', repoPath: '~/Projects/farming', ref: 'a91e4c0' },
-      sealedChecks: { commands: [], fileChecks: [] },
+      sealedChecks: {
+        commands: [{ name: 'review-notes-check', cmd: 'farming review notes list --review rev-pty-14 --json', expectExitCode: 0, mustContain: ['before', 'eol'], mustNotContain: [] }],
+        fileChecks: [
+          { path: 'backend/runtime/pty_replay_buffer.ts', mustExist: true, mustContain: [], mustNotContain: ['// REVIEW-NOTE:'] },
+        ],
+      },
       timeoutMs: 180_000,
       createdBy: 'maintainer',
       createdAt: now - 4_000_000,
@@ -1445,8 +1457,8 @@ export function createWorkflowDemoData(zh: boolean) {
       return {
         agents: [
           {
-            agent_id: 'reviewer-codex',
-            display_name: 'reviewer-codex',
+            agent_id: 'check-codex',
+            display_name: 'check-codex',
             provider: 'codex',
             role: t('Correctness Review', '独立正确性复审'),
             alive: true,
@@ -1489,8 +1501,8 @@ export function createWorkflowDemoData(zh: boolean) {
             last_activity_at: '2026-12-13T10:26:00Z',
           },
           {
-            agent_id: 'planner-codex',
-            display_name: 'planner-codex',
+            agent_id: 'plan-codex',
+            display_name: 'plan-codex',
             provider: 'codex',
             role: t('Design & Reuse Audit', '设计与鉴权盘点'),
             alive: true,
@@ -1813,7 +1825,7 @@ export function createWorkflowDemoData(zh: boolean) {
       line: 34,
       placement: 'before',
       source: 'review-agent',
-      author: 'reviewer-codex',
+      author: 'check-codex',
       body: t(
         'Patchset 2 fix (addresses maintainer comment on PS1): after a hard-stop daemon restart, an existing tab may send sinceSeq > headSeq; trigger full snapshot with resetCursor instead of returning an empty delta.',
         'Patchset 2 增量修补（回应 PS1 人工评论）：硬停止重启后旧标签页可能携带 sinceSeq > headSeq，必须发全量快照并重置游标，绝不能返回空增量。',
@@ -1839,7 +1851,7 @@ export function createWorkflowDemoData(zh: boolean) {
       line: 63,
       placement: 'before',
       source: 'review-agent',
-      author: 'reviewer-codex',
+      author: 'check-codex',
       body: t(
         'Independent audit verified attach ordering: live PTY frames queue behind the replay barrier so reconnecting clients never see out-of-order or duplicate prompts.',
         '独立复审已核对附着顺序：在线 PTY 帧先在回放屏障后排队，确保重连客户端绝不乱序或重复打印提示符。',
