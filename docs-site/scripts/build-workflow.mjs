@@ -74,7 +74,7 @@ const html = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Farming · Serious Software Engineering (Kanban + Harness + Review with Notes)</title>
+  <title>Farming · Kanban, Harness & Review with Notes</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./app.css" />
   <style>

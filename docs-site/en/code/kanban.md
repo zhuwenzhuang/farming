@@ -1,14 +1,12 @@
 ---
-description: Coordinate multi-Agent work across issue tracing, Harness evolution, and incremental Review with Notes for serious software engineering in Farming Code.
+description: Track multiple Agents and issues on one Kanban board, evolve shared Harness rules, and hand off cleanly into Incremental Review with Notes.
 aside: false
 pageClass: wide-showcase-page
 ---
 
 # Kanban and automated pipeline
 
-Casual vibecoding can often skip deep inspection, but critical systems require traceable issue evidence, continuously improved execution rules (Harness), and authoritative human final review before merge.
-
-Kanban is Farming Code's task-oriented view alongside Projects, Files, and [Incremental Review](./review). It connects multi-Agent design, implementation, verification, Harness evolution, and human review into one authoritative lifecycle.
+Kanban is Farming Code's task-oriented view alongside Projects, Files, and [Incremental Review](./review). It lets multiple Agents advance multiple issues in parallel across design, implementation, verification, Harness evolution, and human review under one traceable lifecycle.
 
 Open **Kanban** from the bee icon in the Farming Code sidebar (or directly at `/kanban`).
 
@@ -46,9 +44,9 @@ Kanban connects directly to Farming's **Harness** workflow so teams can standard
 - `farming kanban prime` and `farming kanban guide` load shared chapters (`kanban/harness/common/`) composed with owner chapters (`kanban/harness/profiles/<owner>/`), or Farming's built-in generic guides.
 - Open the **Harness** workbench from the Kanban header to browse archived raw session traces (`farming session archive`), review distilled guide proposals, and compare Baseline vs Candidate guides in snapshot-based sandbox evaluations before applying changes.
 
-## Closing the loop for serious software engineering
+## Human review and evidence loop
 
-For critical codebases, Kanban pairs directly with **[Incremental Review with Notes](./review)** so humans remain the final authority without drowning in raw diffs:
+For codebases that need rigorous sign-off, Kanban pairs directly with **[Incremental Review with Notes](./review)** so reviewers focus on invariants instead of wading through raw diffs:
 
 - **Pinned human constraints**: Constraints written by engineers stay pinned on the card and govern every subsequent Agent stage.
 - **Disproved work keeps its proof**: When adversarial testing refutes an assumption, the card closes as **Disproved** with its counterexample and feeds straight back into the Harness.

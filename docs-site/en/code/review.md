@@ -6,7 +6,7 @@ pageClass: wide-showcase-page
 
 # Incremental Review with Notes
 
-Casual vibecoding can often skip line-by-line inspection, but critical systems — query optimizers, storage engines, concurrency primitives, and core protocols — still require a human engineer to verify invariants, edge cases, and regression evidence before merge.
+When multiple Agents produce non-trivial changes across a codebase, merging core paths still requires a human engineer to verify invariants, edge cases, and regression evidence.
 
 Farming Review adapts Gerrit's multi-revision model into an **incremental correctness proof** workspace, separating immutable diff snapshots, Agent-authored read-only walkthrough **Notes**, and human review state & inline comments.
 
@@ -44,7 +44,7 @@ farming review <git-dir> <old-revision> <new-revision|now>
 
 The CLI reuses the active Farming server for the selected Config instance without restarting running Agents, sharing the same Review identity, Reviewed state, comments, and Notes.
 
-## Closing the serious-engineering loop
+## Working together with Kanban and Harness
 
 1. **[Kanban and automated pipeline](./kanban)**: Trace issues across ordered stages, pin human constraints, collect versioned docs and benchmark evidence, and link straight to Review.
 2. **Incremental Review with Notes (this page)**: Audit critical diffs quickly with inline AI walkthrough notes and verify incremental patchset fixes before final sign-off.

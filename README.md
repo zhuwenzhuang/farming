@@ -77,7 +77,7 @@ Configure multiple isolated Homes for the same coding Agent to separate work and
 ### Files and Incremental Review with Notes
 
 Browse, search, and lightly edit Project Files with [Language Server](https://zhuwenzhuang.github.io/farming/en/code/language-server) navigation without leaving the current task.
-For critical systems that need real human sign-off rather than blind vibecoding, open [Incremental Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review): Agents attach read-only `before` / `eol` walkthrough notes directly to code lines without dirtying Git, and humans audit immutable patchsets (`Final change` vs `Fixes since review`) with inline comments. See [Files](https://zhuwenzhuang.github.io/farming/en/code/files) and [Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review).
+When changes need careful human sign-off, open [Incremental Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review): Agents attach read-only `before` / `eol` walkthrough notes directly to code lines without dirtying Git, and humans audit immutable patchsets (`Final change` vs `Fixes since review`) with inline comments. See [Files](https://zhuwenzhuang.github.io/farming/en/code/files) and [Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review).
 
 [![Farming Incremental Review with inline Agent walkthrough Notes and Patchset delta](./docs/products/code/assets/24-code-review-with-notes.webp)](https://zhuwenzhuang.github.io/farming/en/code/review#workflow-demo)
 

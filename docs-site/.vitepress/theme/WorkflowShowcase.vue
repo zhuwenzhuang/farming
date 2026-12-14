@@ -101,8 +101,8 @@ onBeforeUnmount(() => {
   <section id="workflow-demo" class="farming-workflow-showcase">
     <div class="farming-workflow-showcase-header">
       <div v-if="props.showTitle" class="farming-workflow-heading">
-        <h2>{{ isZh ? '严肃软件开发：看板追溯 Issue、Harness 演进与带 Note 的增量 Review' : 'Serious software engineering: Kanban tracing, Harness evolution & Review with Notes' }}</h2>
-        <p>{{ isZh ? '关键系统不能盲目 vibecoding。用看板串联多 Agent 与证据，从返工轨迹提炼并 A/B 验证 Harness，最后在带行内导读 Note 的增量 Review 中由人终审拍板。' : 'Critical systems need more than blind vibecoding. Trace issues across stages, distill and A/B-verify Harness guardrails from real traces, and sign off via incremental diffs with inline AI walkthrough Notes.' }}</p>
+        <h2>{{ isZh ? '多 Agent 协同研发：看板追溯、Harness 演进与带 Note 的增量 Review' : 'Multi-Agent workflow: Kanban tracing, Harness evolution & Review with Notes' }}</h2>
+        <p>{{ isZh ? '用看板并行追踪多个 Agent 与事项证据，从返工轨迹提炼并 A/B 验证 Harness 规范，最后在带行内导读 Note 的增量 Review 中由人终审拍板。' : 'Track multiple Agents and issue evidence on one Kanban board, distill and A/B-verify Harness rules from real traces, and sign off via incremental diffs with inline walkthrough Notes.' }}</p>
       </div>
       <div class="farming-workflow-actions">
         <button

@@ -75,7 +75,7 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 ### Files 与带 Note 的增量 Review
 
 浏览、搜索并配合 [Language Server](https://zhuwenzhuang.github.io/farming/cn/code/language-server) 导航轻量编辑 Project Files，不需要离开当前任务。
-面对不能盲目 vibecoding 的关键系统，使用[带 Note 的增量 Review](https://zhuwenzhuang.github.io/farming/cn/code/review)：Agent 在不污染 Git 源码的前提下把只读导读注释（`before` / `eol`）挂载到精确代码行，人在不可变 Patchset（`最终改动` vs `上次评审后的修复`）上配合行内评论完成最终把关。详见 [Files](https://zhuwenzhuang.github.io/farming/cn/code/files) 与[增量 Review 与 Notes](https://zhuwenzhuang.github.io/farming/cn/code/review)。
+需要人工把关复杂改动时，使用[带 Note 的增量 Review](https://zhuwenzhuang.github.io/farming/cn/code/review)：Agent 在不污染 Git 源码的前提下把只读导读注释（`before` / `eol`）挂载到精确代码行，人在不可变 Patchset（`最终改动` vs `上次评审后的修复`）上配合行内评论完成最终核验。详见 [Files](https://zhuwenzhuang.github.io/farming/cn/code/files) 与[增量 Review 与 Notes](https://zhuwenzhuang.github.io/farming/cn/code/review)。
 
 [![Farming 带行内导读 Notes 的增量 Review 与 Patchset 对比](./docs/products/code/assets/24-code-review-with-notes-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/code/review#workflow-demo)
 

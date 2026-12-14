@@ -41,7 +41,7 @@ function WorkflowDemoApp() {
   const [embed, setEmbed] = useState<boolean>(() => params.get('embed') === '1')
   const [theme, setTheme] = useState<Appearance>(() => normalizeAppearance(params.get('theme')))
   const [tab, setTab] = useState<ShowcaseTab>(() => normalizeTab(params.get('tab')))
-  const [cardId, setCardId] = useState<string | null>(() => (normalizeTab(params.get('tab')) === 'issue' ? 'OPT-14' : null))
+  const [cardId, setCardId] = useState<string | null>(() => (normalizeTab(params.get('tab')) === 'issue' ? 'PTY-14' : null))
   const [agentBanner, setAgentBanner] = useState<string>('')
   const shellRef = useRef<HTMLDivElement | null>(null)
 
@@ -102,7 +102,7 @@ function WorkflowDemoApp() {
         const next = normalizeTab(String(event.data.tab || ''))
         setTab(next)
         if (next === 'board') setCardId(null)
-        else if (next === 'issue') setCardId('OPT-14')
+        else if (next === 'issue') setCardId('PTY-14')
       }
     }
     const onHashClick = (event: MouseEvent) => {
@@ -133,7 +133,7 @@ function WorkflowDemoApp() {
     setAgentBanner('')
     setTab(next)
     if (next === 'board') setCardId(null)
-    else if (next === 'issue') setCardId(cardId || 'OPT-14')
+    else if (next === 'issue') setCardId(cardId || 'PTY-14')
   }
 
   const tabs: Array<{ id: ShowcaseTab; label: string; hint: string }> = [
@@ -144,7 +144,7 @@ function WorkflowDemoApp() {
     },
     {
       id: 'issue',
-      label: zh ? `Issue 详情 · ${cardId || 'OPT-14'}` : `Issue Detail · ${cardId || 'OPT-14'}`,
+      label: zh ? `Issue 详情 · ${cardId || 'PTY-14'}` : `Issue Detail · ${cardId || 'PTY-14'}`,
       hint: zh ? '人工约束、四栏文档与阶段证据' : 'Constraints, versioned docs & evidence',
     },
     {
@@ -162,7 +162,7 @@ function WorkflowDemoApp() {
   return (
     <div ref={shellRef} className="wf-shell" data-tab={tab}>
       <header className="wf-topbar">
-        <div className="wf-tabs" role="tablist" aria-label={zh ? '严肃软件开发闭环视图' : 'Serious software engineering workflow views'}>
+        <div className="wf-tabs" role="tablist" aria-label={zh ? '看板、Harness 与 Review 视图' : 'Kanban, Harness, and Review views'}>
           {tabs.map(item => {
             const active = tab === item.id
             return (
@@ -205,15 +205,15 @@ function WorkflowDemoApp() {
         {tab === 'board' || tab === 'issue' ? (
           <KanbanSurface
             adapter={demo.kanbanAdapter}
-            id={tab === 'board' ? null : (cardId || 'OPT-14')}
+            id={tab === 'board' ? null : (cardId || 'PTY-14')}
             zh={zh}
             open={openKanbanCard}
-            storageKey="farming.docs.workflow.kanban.v2"
+            storageKey="farming.docs.workflow.kanban.v3"
             openAgent={(agentId, fromCard) => {
               setAgentBanner(
                 zh
-                  ? `已定位关联 Agent「${agentId}」（来自 ${fromCard || 'OPT-14'}）— 在真实 Farming 中点击即直达其完整 Chat / Terminal 会话。`
-                  : `Located linked Agent "${agentId}" (from ${fromCard || 'OPT-14'}) — in live Farming, clicking jumps straight to its Chat / Terminal session.`,
+                  ? `已定位关联 Agent「${agentId}」（来自 ${fromCard || 'PTY-14'}）— 在真实 Farming 中点击即直达其完整 Chat / Terminal 会话。`
+                  : `Located linked Agent "${agentId}" (from ${fromCard || 'PTY-14'}) — in live Farming, clicking jumps straight to its Chat / Terminal session.`,
               )
             }}
           />
@@ -241,7 +241,7 @@ function WorkflowDemoApp() {
               comparisonPresets={demo.comparisonPresets}
               endpointOptions={demo.endpointOptions}
               initialComparisonId="final-ps2"
-              initialComparisonLabel={zh ? 'OPT-14 · Patchset 2（含 6 条导读 Note）' : 'OPT-14 · Patchset 2 (6 walkthrough Notes)'}
+              initialComparisonLabel={zh ? 'PTY-14 · Patchset 2（含 6 条导读 Note）' : 'PTY-14 · Patchset 2 (6 walkthrough Notes)'}
               autoExpandMaxFiles={3}
               draftNamespace="docs-workflow-demo"
             />
