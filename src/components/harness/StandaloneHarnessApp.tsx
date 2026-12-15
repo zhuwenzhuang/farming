@@ -13,6 +13,13 @@ import {
 } from '@/lib/kanban/adapter'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import { HarnessTracesView, KanbanHarnessDistillation, KanbanHarnessEvals } from '../kanban/KanbanHarnessEvolution'
+import {
+  buildHarnessUrl,
+  buildTraceShareUrl,
+  parseHarnessUrlState,
+  type HarnessStageTab,
+  type HarnessUrlState,
+} from './harness-url'
 import '../../styles/harness-workbench.css'
 
 const scenarioEntrySchema = z.object({
@@ -57,7 +64,6 @@ const harnessFileContentSchema = z.object({
 })
 
 export type StandaloneHarnessScenario = z.output<typeof scenarioEntrySchema>
-type HarnessStageTab = 'traces' | 'proposals' | 'evals' | 'files'
 type HarnessTheme = 'light' | 'dark' | 'paper'
 
 export interface StandaloneHarnessAppProps {
@@ -495,18 +501,18 @@ export function StandaloneHarnessApp({
   appTitle = 'Ada Harness',
   homeHref = '/',
 }: StandaloneHarnessAppProps) {
+  const initialUrlState = useMemo(() => {
+    try {
+      return parseHarnessUrlState(window.location.search, initialScenario)
+    } catch {
+      return parseHarnessUrlState('', initialScenario)
+    }
+  }, [initialScenario])
   const [scenarios, setScenarios] = useState<StandaloneHarnessScenario[]>([])
   const [viewerName, setViewerName] = useState('')
-  const [scenario, setScenario] = useState(() => {
-    if (initialScenario) return initialScenario
-    try {
-      const q = new URLSearchParams(window.location.search).get('scenario') || ''
-      if (q) return q
-    } catch { /* ignore */ }
-    return 'all'
-  })
+  const [scenario, setScenario] = useState(initialUrlState.scenario)
   const [scenarioError, setScenarioError] = useState('')
-  const [tab, setTab] = useState<HarnessStageTab>('traces')
+  const [tab, setTab] = useState<HarnessStageTab>(initialUrlState.tab)
   const [theme, setTheme] = useState<HarnessTheme>(() => {
     try {
       const saved = window.localStorage.getItem('ada-harness-theme')
@@ -516,12 +522,27 @@ export function StandaloneHarnessApp({
   })
   const [overview, setOverview] = useState<HarnessOverviewResponse>()
   const [overviewError, setOverviewError] = useState('')
-  const [focusedEvalRunId, setFocusedEvalRunId] = useState('')
-  const [focusedTraceId, setFocusedTraceId] = useState('')
-  const [focusedProposalId, setFocusedProposalId] = useState('')
+  const [focusedEvalRunId, setFocusedEvalRunId] = useState(initialUrlState.evalRunId)
+  const [focusedTraceId, setFocusedTraceId] = useState(initialUrlState.traceId)
+  const [focusedProposalId, setFocusedProposalId] = useState(initialUrlState.proposalId)
   const [retry, setRetry] = useState(0)
   const [showCliHelp, setShowCliHelp] = useState(false)
   const [copiedCli, setCopiedCli] = useState(false)
+
+  useEffect(() => {
+    const onPopState = () => {
+      try {
+        const next = parseHarnessUrlState(window.location.search, initialScenario)
+        setScenario(next.scenario)
+        setTab(next.tab)
+        setFocusedTraceId(next.traceId)
+        setFocusedProposalId(next.proposalId)
+        setFocusedEvalRunId(next.evalRunId)
+      } catch { /* ignore */ }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [initialScenario])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -610,15 +631,56 @@ export function StandaloneHarnessApp({
     } catch { /* ignore */ }
   }
 
+  function syncUrl(patch: Partial<HarnessUrlState>) {
+    const next: HarnessUrlState = {
+      scenario: patch.scenario ?? activeScenario,
+      tab: patch.tab ?? tab,
+      traceId: patch.traceId ?? focusedTraceId,
+      proposalId: patch.proposalId ?? focusedProposalId,
+      evalRunId: patch.evalRunId ?? focusedEvalRunId,
+    }
+    try {
+      const nextHref = buildHarnessUrl(window.location.href, next)
+      if (nextHref !== window.location.href) {
+        window.history.replaceState(null, '', nextHref)
+      }
+    } catch { /* ignore */ }
+  }
+
   function switchScenario(id: string) {
     setScenario(id)
     setFocusedProposalId('')
     setFocusedTraceId('')
     setFocusedEvalRunId('')
-    const url = new URL(window.location.href)
-    if (id === 'all') url.searchParams.delete('scenario')
-    else url.searchParams.set('scenario', id)
-    window.history.replaceState(null, '', url.toString())
+    syncUrl({ scenario: id, tab, traceId: '', proposalId: '', evalRunId: '' })
+  }
+
+  function switchTab(nextTab: HarnessStageTab) {
+    setTab(nextTab)
+    syncUrl({ tab: nextTab })
+  }
+
+  function handleSelectTrace(traceId: string) {
+    setFocusedTraceId(traceId)
+    syncUrl({ tab: 'traces', traceId })
+  }
+
+  function handleOpenTrace(traceId: string) {
+    setFocusedTraceId(traceId)
+    setTab('traces')
+    syncUrl({ tab: 'traces', traceId })
+  }
+
+  function handleOpenProposal(proposalId: string) {
+    setFocusedProposalId(proposalId)
+    setTab('proposals')
+    syncUrl({ tab: 'proposals', proposalId })
+  }
+
+  function handleOpenEvalRun(runId: string) {
+    setFocusedEvalRunId(runId)
+    setTab('evals')
+    syncUrl({ tab: 'evals', evalRunId: runId })
   }
 
   const stages: Array<{ id: HarnessStageTab; step: string; label: string; count?: number }> = [
@@ -743,7 +805,7 @@ export function StandaloneHarnessApp({
                   role="tab"
                   aria-selected={tab === st.id}
                   className="hw-stage-btn"
-                  onClick={() => setTab(st.id)}
+                  onClick={() => switchTab(st.id)}
                 >
                   <span className="hw-stage-num" aria-hidden="true">{st.step}</span>
                   <span>{st.label}</span>
@@ -786,8 +848,13 @@ export function StandaloneHarnessApp({
               scenario={activeScenario}
               scenarios={scenarios.map(s => ({ id: s.id, label: s.label }))}
               initialTraceId={focusedTraceId}
+              onSelectTrace={handleSelectTrace}
+              buildTraceUrl={(traceId, traceScenario) => {
+                const effectiveScenario = activeScenario !== 'all' ? activeScenario : (traceScenario || 'all')
+                return buildTraceShareUrl(window.location.href, traceId, effectiveScenario)
+              }}
               onMutated={() => setRetry(v => v + 1)}
-              onOpenProposal={(pid) => { setFocusedProposalId(pid); setTab('proposals') }}
+              onOpenProposal={handleOpenProposal}
             />
           )}
 
@@ -801,8 +868,8 @@ export function StandaloneHarnessApp({
                 standalone
                 initialProposalId={focusedProposalId}
                 onMutated={() => setRetry(v => v + 1)}
-                onOpenEvalRun={(runId) => { setFocusedEvalRunId(runId); setTab('evals') }}
-                onOpenTrace={(traceId) => { setFocusedTraceId(traceId); setTab('traces') }}
+                onOpenEvalRun={handleOpenEvalRun}
+                onOpenTrace={handleOpenTrace}
               />
               : overviewError
                 ? <p role="alert" className="hw-alert">{overviewError}</p>
@@ -815,7 +882,7 @@ export function StandaloneHarnessApp({
                 overview={overview}
                 zh={zh}
                 initialRunId={focusedEvalRunId}
-                onOpenProposal={(pid) => { setFocusedProposalId(pid); setTab('proposals') }}
+                onOpenProposal={handleOpenProposal}
               />
               : overviewError
                 ? <p role="alert" className="hw-alert">{overviewError}</p>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KanbanDataAdapter } from '@/lib/kanban/adapter'
 import {
   buildLineDiff,
@@ -285,6 +285,8 @@ export function HarnessTracesView({
   scenario = 'all',
   scenarios = [],
   initialTraceId,
+  onSelectTrace,
+  buildTraceUrl,
   onMutated,
   onOpenProposal,
 }: {
@@ -294,6 +296,8 @@ export function HarnessTracesView({
   scenario?: string
   scenarios?: Array<{ id: string; label: string }>
   initialTraceId?: string
+  onSelectTrace?: (traceId: string) => void
+  buildTraceUrl?: (traceId: string, traceScenario?: string) => string
   onMutated?: () => void
   onOpenProposal?: (proposalId: string) => void
 }) {
@@ -316,6 +320,8 @@ export function HarnessTracesView({
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
   const [userOnlyTurns, setUserOnlyTurns] = useState(false)
+  const [copiedTraceLink, setCopiedTraceLink] = useState(false)
+  const syncedInitialTraceRef = useRef('')
 
   const [editingCuration, setEditingCuration] = useState(false)
   const [editTitle, setEditTitle] = useState('')
@@ -328,20 +334,16 @@ export function HarnessTracesView({
   const [saveError, setSaveError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
 
+  function selectTrace(traceId: string) {
+    setSelectedTraceId(traceId)
+    onSelectTrace?.(traceId)
+  }
+
   useEffect(() => {
-    if (!initialTraceId) return
+    if (initialTraceId === undefined) return
     setSelectedTraceId(initialTraceId)
-    if (!adapter.archiveDetail) return
-    const controller = new AbortController()
-    adapter.archiveDetail(initialTraceId, AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]))
-      .then((res) => {
-        if (controller.signal.aborted) return
-        const targetPart = archiveParticipationOf(res.archive)
-        setParticipationFilter(prev => (prev === 'all' || prev === targetPart ? prev : targetPart))
-      })
-      .catch(() => { /* ignore lookup failure */ })
-    return () => controller.abort()
-  }, [adapter, initialTraceId])
+    if (!initialTraceId) syncedInitialTraceRef.current = ''
+  }, [initialTraceId])
 
   useEffect(() => {
     setOffset(0)
@@ -420,30 +422,45 @@ export function HarnessTracesView({
   const tagCounts = listData ? listData.tags : (overview?.archiveStats.tags || [])
   const hasMore = listData ? Boolean(listData.hasMore) : false
 
-  const activeTrace = traces.find(t => t.archiveId === selectedTraceId) || traces[0]
-  const activeTraceId = activeTrace?.archiveId || ''
+  const listedActiveTrace = selectedTraceId
+    ? traces.find(t => t.archiveId === selectedTraceId)
+    : traces[0]
+  const activeTraceId = selectedTraceId || listedActiveTrace?.archiveId || ''
+  const activeDetail = detail && detail.archive.archiveId === activeTraceId ? detail : null
+  const activeTrace = listedActiveTrace || activeDetail?.archive
+  const pinnedTrace = activeTrace && !listedActiveTrace ? activeTrace : null
 
   useEffect(() => {
     setEditingCuration(false)
     setConfirmDelete(false)
     setSaveError('')
+    setCopiedTraceLink(false)
   }, [activeTraceId])
 
   useEffect(() => {
     if (!activeTraceId || !adapter.archiveDetail) {
       setDetail(null)
       setDetailError('')
+      setDetailLoading(false)
       return
     }
     const controller = new AbortController()
     setDetailLoading(true)
     setDetailError('')
     adapter.archiveDetail(activeTraceId, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
-      .then((res) => { if (!controller.signal.aborted) setDetail(res) })
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setDetail(res)
+        if (initialTraceId && res.archive.archiveId === initialTraceId && syncedInitialTraceRef.current !== initialTraceId) {
+          syncedInitialTraceRef.current = initialTraceId
+          const targetPart = archiveParticipationOf(res.archive)
+          setParticipationFilter(prev => (prev === 'all' || prev === targetPart ? prev : targetPart))
+        }
+      })
       .catch((err) => { if (!controller.signal.aborted) setDetailError(err instanceof Error ? err.message : String(err)) })
       .finally(() => { if (!controller.signal.aborted) setDetailLoading(false) })
     return () => controller.abort()
-  }, [adapter, activeTraceId, refreshTick])
+  }, [adapter, activeTraceId, initialTraceId, refreshTick])
 
   const relatedProposals = useMemo(() => {
     if (!activeTraceId || !overview) return []
@@ -497,7 +514,7 @@ export function HarnessTracesView({
     try {
       await adapter.deleteArchive(activeTrace.archiveId)
       setConfirmDelete(false)
-      setSelectedTraceId('')
+      selectTrace('')
       setRefreshTick(v => v + 1)
       onMutated?.()
     } catch (err) {
@@ -642,7 +659,7 @@ export function HarnessTracesView({
 
       {listError && <p role="alert" className="hw-alert" style={{ marginBottom: 12 }}>{listError}</p>}
 
-      {!listLoading && totalCount === 0 ? (
+      {!listLoading && totalCount === 0 && !selectedTraceId ? (
         <div className="hw-empty">
           <strong>
             {participationFilter === 'human' && participationCounts.autonomous > 0
@@ -666,10 +683,12 @@ export function HarnessTracesView({
               <span>
                 {listLoading
                   ? (zh ? '正在加载轨迹…' : 'Loading traces…')
-                  : (zh ? `共 ${totalCount} 条（显示 ${rangeStart}–${rangeEnd}）` : `${totalCount} traces (${rangeStart}–${rangeEnd})`)}
+                  : totalCount === 0
+                    ? (zh ? '当前筛选 0 条' : '0 matching traces')
+                    : (zh ? `共 ${totalCount} 条（显示 ${rangeStart}–${rangeEnd}）` : `${totalCount} traces (${rangeStart}–${rangeEnd})`)}
               </span>
             </div>
-            {traces.map(item => {
+            {[...(pinnedTrace ? [pinnedTrace] : []), ...traces].map(item => {
               const part = archiveParticipationOf(item)
               return (
                 <button
@@ -677,7 +696,7 @@ export function HarnessTracesView({
                   type="button"
                   className="hw-list-item dense"
                   aria-current={activeTraceId === item.archiveId ? 'page' : undefined}
-                  onClick={() => setSelectedTraceId(item.archiveId)}
+                  onClick={() => selectTrace(item.archiveId)}
                 >
                   <span className="hw-item-title">{item.title || item.sessionId}</span>
                   <div className="hw-meta-row">
@@ -728,12 +747,46 @@ export function HarnessTracesView({
           </nav>
 
           <div className="hw-detail">
+            {!activeTrace && selectedTraceId && (
+              <section className="hw-card">
+                {detailLoading ? (
+                  <p role="status" className="hw-meta-row">{zh ? '正在加载轨迹…' : 'Loading trace…'}</p>
+                ) : detailError ? (
+                  <div className="hw-meta-row">
+                    <p role="alert" className="hw-alert">
+                      {zh ? `无法查看轨迹 ${selectedTraceId}：${detailError}` : `Unable to open trace ${selectedTraceId}: ${detailError}`}
+                    </p>
+                    <button type="button" className="hw-btn sm" onClick={() => selectTrace('')}>
+                      {zh ? '返回轨迹列表' : 'Back to traces'}
+                    </button>
+                  </div>
+                ) : null}
+              </section>
+            )}
             {activeTrace && (
               <>
                 <section className="hw-card">
                   <div className="hw-card-head">
                     <h2 className="hw-hero-title">{activeTrace.title || activeTrace.sessionId}</h2>
                     <div className="hw-controls-group">
+                      {buildTraceUrl && (
+                        <button
+                          type="button"
+                          data-testid="trace-copy-link"
+                          className="hw-btn sm"
+                          onClick={() => {
+                            const url = buildTraceUrl(activeTrace.archiveId, activeTrace.scenario)
+                            navigator.clipboard?.writeText(url)
+                              .then(() => {
+                                setCopiedTraceLink(true)
+                                window.setTimeout(() => setCopiedTraceLink(false), 1800)
+                              })
+                              .catch(() => { /* ignore */ })
+                          }}
+                        >
+                          {copiedTraceLink ? (zh ? '已复制链接 ✓' : 'Link copied ✓') : (zh ? '复制链接' : 'Copy link')}
+                        </button>
+                      )}
                       {adapter.updateArchive && !editingCuration && (
                         <button type="button" className="hw-btn sm" onClick={startEditCuration}>
                           {zh ? '编辑整理' : 'Edit'}
@@ -778,7 +831,7 @@ export function HarnessTracesView({
                     <span className="hw-pill accent">{scenarioLabelMap.get(activeTrace.scenario) || activeTrace.scenario}</span>
                     <span>{activeTrace.sourceHost}</span>
                     <span>· {fmtBytes(activeTrace.totalBytes)}</span>
-                    {detail?.fileRoles?.map(role => (
+                    {activeDetail?.fileRoles?.map(role => (
                       adapter.archiveRawFileUrl ? (
                         <a key={role} className="hw-chip-btn mono" href={adapter.archiveRawFileUrl(activeTrace.archiveId, role)} download>
                           ↓ {role}
@@ -789,10 +842,10 @@ export function HarnessTracesView({
                     ))}
                   </div>
 
-                  {detail?.archive.workspace && (
+                  {activeDetail?.archive.workspace && (
                     <div className="hw-meta-row">
                       <span>{zh ? '工作目录' : 'Workspace'}:</span>
-                      <code className="hw-code-inline">{detail.archive.workspace}</code>
+                      <code className="hw-code-inline">{activeDetail.archive.workspace}</code>
                     </div>
                   )}
 
@@ -933,7 +986,7 @@ export function HarnessTracesView({
                   </div>
                   {detailLoading && <p role="status" className="hw-meta-row">{zh ? '正在加载轨迹预览…' : 'Loading trace preview…'}</p>}
                   {detailError && <p role="alert" className="hw-alert">{detailError}</p>}
-                  {!detailLoading && detail && <TraceTurnsPreview detail={detail} zh={zh} maxTurns={20} userOnly={userOnlyTurns} />}
+                  {!detailLoading && activeDetail && <TraceTurnsPreview detail={activeDetail} zh={zh} maxTurns={20} userOnly={userOnlyTurns} />}
                 </section>
               </>
             )}
