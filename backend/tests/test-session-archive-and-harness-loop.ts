@@ -38,7 +38,6 @@ async function createFixture({ allowHostEvaluation = false } = {}): Promise<Harn
   const configDir = path.join(tmpRoot, 'config');
   const codexHome = path.join(tmpRoot, 'codex-home');
   await fsp.mkdir(configDir, { recursive: true });
-  await fsp.mkdir(path.join(codexHome, 'sessions', '2026', '12', '09'), { recursive: true });
 
   const ownerToken = 'owner-secret-token';
   const readOnlyToken = 'guest-readonly-token';
@@ -82,28 +81,31 @@ async function createFixture({ allowHostEvaluation = false } = {}): Promise<Harn
   };
 }
 
+// Keep rollout paths and event times inside the archive CLI's rolling --since window.
+const sessionDay = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+
 async function writeCodexSession(
   codexHome: string,
   sessionId: string,
   workspace: string,
   extraLines: string[] = [],
 ): Promise<string> {
-  const dir = path.join(codexHome, 'sessions', '2026', '12', '09');
+  const dir = path.join(codexHome, 'sessions', ...sessionDay.split('-'));
   await fsp.mkdir(dir, { recursive: true });
-  const filePath = path.join(dir, `rollout-2026-12-09T01-00-00-${sessionId}.jsonl`);
+  const filePath = path.join(dir, `rollout-${sessionDay}T01-00-00-${sessionId}.jsonl`);
   const baseLines = [
     JSON.stringify({
-      timestamp: '2026-12-09T01:00:00.000Z',
+      timestamp: `${sessionDay}T01:00:00.000Z`,
       type: 'session_meta',
-      payload: { id: sessionId, cwd: workspace, timestamp: '2026-12-09T01:00:00.000Z' },
+      payload: { id: sessionId, cwd: workspace, timestamp: `${sessionDay}T01:00:00.000Z` },
     }),
     JSON.stringify({
-      timestamp: '2026-12-09T01:00:05.000Z',
+      timestamp: `${sessionDay}T01:00:05.000Z`,
       type: 'event_msg',
       payload: { type: 'user_message', message: 'Fix the config parser without touching unrelated files.' },
     }),
     JSON.stringify({
-      timestamp: '2026-12-09T01:00:15.000Z',
+      timestamp: `${sessionDay}T01:00:15.000Z`,
       type: 'event_msg',
       payload: { type: 'agent_message', message: 'I inspected the parser and applied a surgical fix.' },
     }),
@@ -170,7 +172,7 @@ test('session archive supports single/batch incremental dedup upload, tagging, e
 
       // 3. Append new turn -> incremental upload transfers only delta bytes (< totalBytes)!
       const deltaLine = JSON.stringify({
-        timestamp: '2026-12-09T01:01:00.000Z',
+        timestamp: `${sessionDay}T01:01:00.000Z`,
         type: 'event_msg',
         payload: { type: 'user_message', message: 'Please run unit tests before saying done.' },
       }) + '\n';
@@ -429,7 +431,6 @@ test('strict owner/visibility private isolation and scenario scoping prevent cro
   const configDir = path.join(tmpRoot, 'config');
   const codexHome = path.join(tmpRoot, 'codex-home');
   await fsp.mkdir(configDir, { recursive: true });
-  await fsp.mkdir(path.join(codexHome, 'sessions', '2026', '12', '09'), { recursive: true });
 
   const archiveStore = new SessionArchiveStore(configDir);
   const guideService = createKanbanGuideService(configDir);

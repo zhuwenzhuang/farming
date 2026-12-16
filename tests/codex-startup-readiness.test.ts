@@ -22,3 +22,13 @@ test('fresh Codex waits for SessionConfigured help after the early idle Composer
   // this prerequisite intentionally needs no /status probe or provider ID.
   assert.equal(freshCodexSessionConfigured(configured.replace(/\n/g, '\r\n'), 'idle'), true)
 })
+
+test('Codex 0.178 waits for the full idle Agent home screen', () => {
+  const header = '>_ OpenAI Codex (v0.178.0)\n  /workspace'
+  const footer = '› Ask Codex to do anything\n\nGPT-6-Sol low · /workspace\n  ← for agents · ? for shortcuts'
+  const home = `${header}\n   ⠈⠙⠛⠿⠿⠿⠿⠛⠉\n${footer}`
+  assert.equal(freshCodexSessionConfigured(`${header}\n${footer}`, 'idle'), false)
+  assert.equal(freshCodexSessionConfigured(home, 'working'), false)
+  assert.equal(freshCodexSessionConfigured(home, 'idle'), true)
+  assert.equal(freshCodexSessionConfigured(`Model selection is disabled until startup completes.\n${home}`, 'idle'), false)
+})
