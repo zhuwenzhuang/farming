@@ -62,7 +62,55 @@ interface FarmingPetProps {
 const PET_OWNER_ATTRIBUTE = 'data-farming-pet-owner'
 const PET_OWNER_EVENT = 'farming:pet-owner-change'
 const STAR_PROMPT_TYPING_QUIET_MS = 1_500
-const updateDismissalKey = () => `farming:pet:update:${appPath('/')}`
+const UPDATE_COOLDOWN_MS = 24 * 60 * 60 * 1000
+
+function useUpdateReminder(version?: string) {
+  const key = `farming:pet:update:${appPath('/')}`
+  const [shown, setShown] = useState('')
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    if (!version) {
+      setShown('')
+      return
+    }
+    let cancelled = false
+    let timer: number | undefined
+    const check = () => {
+      if (cancelled || document.hidden) return
+      try {
+        const now = Date.now()
+        const previous = JSON.parse(localStorage.getItem(key) || '{}')
+        if (previous?.viewed === version) return
+        const remaining = Number(previous?.until) - now
+        if (remaining > 0 && remaining <= UPDATE_COOLDOWN_MS) {
+          timer = window.setTimeout(schedule, remaining)
+          return
+        }
+        localStorage.setItem(key, JSON.stringify({ until: now + UPDATE_COOLDOWN_MS }))
+        setShown(version)
+      } catch { /* Skip reminders when the browser cannot store the cooldown. */ }
+    }
+    function schedule() {
+      if (navigator.locks) void navigator.locks.request(key, check).catch(() => {})
+      else check()
+    }
+    schedule()
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [key, version, revision])
+  const dismiss = (viewed: boolean) => {
+    setShown('')
+    try {
+      localStorage.setItem(key, JSON.stringify({
+        until: Date.now() + UPDATE_COOLDOWN_MS, viewed: viewed ? version : undefined,
+      }))
+    } catch { /* The original display time still limits further reminders. */ }
+    setRevision(value => value + 1)
+  }
+  return { visible: Boolean(version && shown === version), dismiss }
+}
 const NON_TYPING_MODIFIER_KEYS = new Set(['Alt', 'Control', 'Meta', 'Shift'])
 
 interface StoredInvitationRuntime {
@@ -330,13 +378,6 @@ function FarmingPetController({
   const [settingsError, setSettingsError] = useState('')
   const [persistenceNoticeDismissed, setPersistenceNoticeDismissed] = useState(false)
   const [starStatus, setStarStatus] = useState<StarPromptStatus | null>(null)
-  const [dismissedVersion, setDismissedVersion] = useState(() => {
-    try { return localStorage.getItem(updateDismissalKey()) } catch { return null }
-  })
-  const dismissUpdate = (version: string) => {
-    setDismissedVersion(version)
-    try { localStorage.setItem(updateDismissalKey(), version) } catch { /* Keep it dismissed in this tab. */ }
-  }
   const [starTypingQuiet, setStarTypingQuiet] = useState(false)
   const lastTypingAtRef = useRef(0)
   const mountedRef = useRef(true)
@@ -484,7 +525,7 @@ function FarmingPetController({
   }, [])
 
   const starCandidateReady = Boolean(starStatus?.eligible && !starStatus.readOnly)
-  const updateCandidate = onOpenUpdates && availableUpdate !== dismissedVersion ? availableUpdate : undefined
+  const updateCandidate = onOpenUpdates ? availableUpdate : undefined
   useEffect(() => {
     if (!starCandidateReady && !updateCandidate) {
       setStarTypingQuiet(false)
@@ -566,7 +607,7 @@ function FarmingPetController({
     void dismissStarPromptForever()
   }, [])
 
-  const intent = useMemo<PetIntent | null>(() => {
+  const restIntent = useMemo<PetIntent | null>(() => {
     if (!settingsLoaded) return null
     if (restReminderEntryBlocked && restReminder?.phase !== 'resting') return null
     if (restReminder?.phase === 'resting' && restReminder.restUntil !== null) {
@@ -596,15 +637,6 @@ function FarmingPetController({
         phase: 'due',
       }
     }
-    if (updateCandidate && starTypingQuiet) {
-      return { kind: 'notification', notification: 'farming-update', version: updateCandidate }
-    }
-    if (starCandidateReady && starTypingQuiet) {
-      return {
-        kind: 'notification',
-        notification: 'github-star',
-      }
-    }
     return null
   }, [
     intervalSeconds,
@@ -613,11 +645,15 @@ function FarmingPetController({
     restReminderEntryBlocked,
     restReminderSetupOption,
     settingsLoaded,
-    starCandidateReady,
-    updateCandidate,
-    starTypingQuiet,
     startupInvitationDismissed,
   ])
+  const canNotify = settingsLoaded && !restReminderEntryBlocked && !restIntent
+    && !appearancePreview && !setupConfirmation && starTypingQuiet
+  const update = useUpdateReminder(canNotify && pageVisible ? updateCandidate : undefined)
+  const intent: PetIntent | null = restIntent ?? (
+    update.visible && updateCandidate ? { kind: 'notification', notification: 'farming-update', version: updateCandidate }
+      : canNotify && starCandidateReady ? { kind: 'notification', notification: 'github-star' } : null
+  )
 
   if (appearancePreview) {
     if (appearancePreview.appearance === 'black-hole') {
@@ -792,11 +828,11 @@ function FarmingPetController({
       <section className="code-pet-bubble code-pet-about-invite" data-pet-ui
         data-testid="pet-update-invitation" role="dialog" aria-modal="false" aria-label={label}>
         <button type="button" className="code-pet-close"
-          aria-label={zh ? '不再提醒此版本' : 'Dismiss this version'}
-          onClick={() => dismissUpdate(intent.version)}>×</button>
+          aria-label={zh ? '24 小时内不再提醒' : 'Remind me in 24 hours'}
+          onClick={() => update.dismiss(false)}>×</button>
         <button type="button" className="code-pet-about-invite-link"
           onClick={event => {
-            dismissUpdate(intent.version)
+            update.dismiss(true)
             onOpenUpdates?.(event)
           }}>
           {label}

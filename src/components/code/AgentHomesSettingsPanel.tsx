@@ -92,6 +92,7 @@ type UpdateStatus = {
 interface AgentHomesSettingsPanelProps {
   open: boolean
   onUpdateAvailable?: (version: string) => void
+  revealUpdates?: boolean
   activeAgentId?: string | null
   language: UiPreferences['language']
   uiPreferences: UiPreferences
@@ -284,6 +285,7 @@ function panelCopy(language: UiPreferences['language']) {
 export function AgentHomesSettingsPanel({
   open,
   onUpdateAvailable,
+  revealUpdates,
   activeAgentId = null,
   language,
   uiPreferences,
@@ -935,14 +937,9 @@ export function AgentHomesSettingsPanel({
     onUpdateAvailable?.(availableVersion)
   }, [availableVersion, onUpdateAvailable])
 
-  // Only move on entry through a marked Settings button, never while the user is editing.
-  const wasOpen = useRef(false)
   useLayoutEffect(() => {
-    if (open && !wasOpen.current && availableVersion && onUpdateAvailable) {
-      updateCardRef.current?.scrollIntoView({ block: 'center' })
-    }
-    wasOpen.current = open
-  }, [open, availableVersion, onUpdateAvailable])
+    if (open && revealUpdates) updateCardRef.current?.scrollIntoView({ block: 'center' })
+  }, [open, revealUpdates])
   useEffect(() => {
     if (!open || !['downloading', 'extracting', 'installing', 'restarting', 'rolling-back'].includes(updatePhase)) return
     const timer = window.setInterval(() => refreshUpdateStatus(false, true), 1500)

@@ -57,9 +57,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await openFarming(page)
     await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance)
     const settings = page.getByTestId('code-sidebar-options')
-    const reminder = settings.getByTestId('code-update-dot')
-    await expect(reminder).toBeVisible()
-    await expect(settings).toHaveAccessibleName(/Upgrade to 2\.2\.8/)
+    await expect(settings).toHaveAccessibleName('Settings')
     await expect(page.getByTestId('code-settings-panel')).toHaveCount(0)
     const invitation = page.getByTestId('pet-update-invitation')
     await expect(invitation).toContainText('2.2.8')
@@ -69,12 +67,17 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await expect(card).toBeInViewport({ ratio: 0.9 })
     await card.getByRole('button', { name: 'Refresh' }).click()
     await expect(card).toContainText('Up to date')
-    await expect(reminder).toHaveCount(0)
+    await expect(invitation).toHaveCount(0)
     expect(checks.every(method => method === 'GET')).toBe(true)
   })
 }
 
-test('dismissing an update quiets only that version and keeps the Settings indicator', async ({ page }) => {
+test('update reminders survive reload and respect a rolling day after dismissal across versions', async ({ page }) => {
+  const start = Date.now()
+  const hour = 3600000
+  // Advancing a day would independently trigger the higher-priority break setup.
+  await page.request.post('/farming/api/settings', { data: { restReminderIntervalSeconds: 0 } })
+  await page.clock.setFixedTime(start)
   let version = '2.2.8'
   await page.route(/\/farming\/api\/update$/, route => {
     const update = updateStatus()
@@ -83,14 +86,32 @@ test('dismissing an update quiets only that version and keeps the Settings indic
   })
   await openFarming(page)
   const bubble = page.getByTestId('pet-update-invitation')
-  await bubble.getByRole('button', { name: 'Dismiss this version' }).click()
+  await expect(bubble).toContainText(version)
+  await page.clock.setFixedTime(start + hour)
+  await bubble.getByRole('button', { name: 'Remind me in 24 hours' }).click()
   await expect(bubble).toHaveCount(0)
-  await page.reload()
-  await expect(page.getByTestId('code-update-dot')).toBeVisible()
-  await expect(bubble).toHaveCount(0)
+  const reminderState = () => page.evaluate(() => {
+    const key = Object.keys(localStorage).find(item => item.startsWith('farming:pet:update:'))
+    return key ? JSON.parse(localStorage.getItem(key) || '{}') : {}
+  })
+  expect((await reminderState()).until).toBe(start + 25 * hour)
   version = '2.2.9'
+  await page.clock.setFixedTime(start + 24 * hour)
+  await page.reload()
+  await page.getByTestId('code-sidebar-options').click()
+  await expect(page.getByTestId('code-settings-interface-section')).toBeInViewport()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('code-settings-panel')).toHaveCount(0)
+  await expect(bubble).toHaveCount(0)
+  await page.clock.setFixedTime(start + 25 * hour)
   await page.reload()
   await expect(bubble).toContainText(version)
+  await bubble.getByRole('button', { name: /View update/ }).click()
+  expect((await reminderState()).viewed).toBe(version)
+  await page.clock.setFixedTime(start + 50 * hour)
+  await page.reload()
+  await expect(page.getByTestId('code-sidebar-options')).toBeVisible()
+  await expect(bubble).toHaveCount(0)
 })
 
 test('update settings use a compact version summary and an explicit update button', async ({ page }) => {
@@ -140,7 +161,7 @@ test('update request errors stay inside the update card', async ({ page }) => {
 
   const updateCard = page.getByTestId('code-settings-update-card')
   await expect(updateCard.getByRole('alert')).toHaveText(message)
-  await expect(page.getByTestId('code-update-dot')).toHaveCount(0)
+  await expect(page.getByTestId('pet-update-invitation')).toHaveCount(0)
 
   const agentPermissionsSection = page.locator('.code-settings-section').filter({
     has: page.getByRole('heading', { name: 'Agent Permissions' }),
@@ -208,7 +229,7 @@ test('non-npm installations expose no update source or enabled update action', a
 
   const card = page.getByTestId('code-settings-update-card')
   await expect(card).toContainText('App bundles update by reinstalling a release package or switching to npm')
-  await expect(page.getByTestId('code-update-dot')).toHaveCount(0)
+  await expect(page.getByTestId('pet-update-invitation')).toHaveCount(0)
   await expect(card.getByRole('textbox')).toHaveCount(0)
   await expect(page.getByTestId('code-settings-update-action')).toHaveCount(0)
 })

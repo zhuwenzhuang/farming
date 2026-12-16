@@ -51,6 +51,6 @@ It measures foreground use of the current Farming tab and does not pause or alte
 
 ## Updates
 
-When an eligible npm installation has an update, a bubble appears above the sidebar icon. Select **View update** to jump to **Updates**. Dismiss the bubble with × to hide it for that version in this browser. A dot stays on the Settings button. Read-only shares hide both reminders.
+When an eligible npm installation has an update, a bubble appears above the sidebar icon. Select **View update** to jump to **Updates**. The bubble appears at most once every 24 hours in this browser. Closing it with × starts a fresh 24-hour pause. Viewing the update silences that version. Read-only shares hide the reminder.
 
 Farming checks when the workspace opens and every six hours while the page is visible. You can also refresh manually under **Updates**. Choose **Prepare** to download the release, then **Restart to update** when your tasks have finished. The reminder never installs or restarts Farming automatically.

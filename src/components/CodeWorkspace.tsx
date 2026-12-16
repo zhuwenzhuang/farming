@@ -917,7 +917,7 @@ export function CodeWorkspace({
   ))
   const [shareTargetRestoreTick, setShareTargetRestoreTick] = useState(0)
   const [lastProjectWorkspace, setLastProjectWorkspace] = useState<string | undefined>(() => loadCodeWorkspaceViewState().lastProjectWorkspace)
-  const [settingsPanelOpen, setSettingsPanelOpen] = useState(false)
+  const [settingsPanelOpen, setSettingsPanelOpen] = useState<boolean | 'updates'>(false)
   const [availableUpdate, setAvailableUpdate] = useState('')
   const [mobileShareTicket, setMobileShareTicket] = useState<QrShareTicket | null>(null)
   const mobileShareTicketRef = useRef<QrShareTicket | null>(null)
@@ -4936,11 +4936,11 @@ export function CodeWorkspace({
     setSettingsPanelOpen(true)
   }, [closeContextMenu])
 
-  const openSettingsFromSidebar = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+  const openSettingsFromSidebar = useCallback((event: ReactMouseEvent<HTMLElement>, section?: 'updates') => {
     event.preventDefault()
     event.stopPropagation()
     closeContextMenu()
-    setSettingsPanelOpen(true)
+    setSettingsPanelOpen(section ?? true)
   }, [closeContextMenu])
 
   const previewPetAppearanceFromSettings = useCallback((appearance: PetAppearance) => {
@@ -6086,7 +6086,7 @@ export function CodeWorkspace({
         language={uiPreferences.language}
         appearancePreference={uiPreferences.appearance}
         restReminderEntryBlocked={
-          settingsPanelOpen
+          Boolean(settingsPanelOpen)
           || Boolean(mobileShareTicket)
           || Boolean(renameDialog)
           || Boolean(archiveExitDialog)
@@ -6188,7 +6188,8 @@ export function CodeWorkspace({
 
       </AgentSidebarDisclosureProvider>
       <AgentHomesSettingsPanel
-        open={settingsPanelOpen}
+        open={Boolean(settingsPanelOpen)}
+        revealUpdates={settingsPanelOpen === 'updates'}
         onUpdateAvailable={readOnly ? undefined : setAvailableUpdate}
         activeAgentId={!agentOpeningBusy && activeView === 'projects' ? activeAgent?.id ?? null : null}
         language={uiPreferences.language}
