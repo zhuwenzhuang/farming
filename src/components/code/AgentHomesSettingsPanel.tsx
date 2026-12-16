@@ -91,6 +91,7 @@ type UpdateStatus = {
 
 interface AgentHomesSettingsPanelProps {
   open: boolean
+  onUpdateAvailable?: (version: string) => void
   activeAgentId?: string | null
   language: UiPreferences['language']
   uiPreferences: UiPreferences
@@ -282,6 +283,7 @@ function panelCopy(language: UiPreferences['language']) {
 
 export function AgentHomesSettingsPanel({
   open,
+  onUpdateAvailable,
   activeAgentId = null,
   language,
   uiPreferences,
@@ -344,6 +346,9 @@ export function AgentHomesSettingsPanel({
     readPetAppearance(undefined, defaultPetAppearance)
   ))
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
+  const updateCardRef = useRef<HTMLDivElement>(null)
+  const lastUpdateCheck = useRef(0)
+  const updateRequest = useRef<AbortController | null>(null)
   const [selectedUpdateAsset, setSelectedUpdateAsset] = useState('')
   const [updateChecking, setUpdateChecking] = useState(false)
   const [updateError, setUpdateError] = useState('')
@@ -594,13 +599,21 @@ export function AgentHomesSettingsPanel({
   }, [copy.agentCompletionNotificationsTestBody, refreshCompletionNotificationPermission])
 
   const refreshUpdateStatus = useCallback((force = true, quiet = false) => {
+    if (quiet && updateRequest.current) return
+    updateRequest.current?.abort()
+    const request = new AbortController()
+    updateRequest.current = request
+    lastUpdateCheck.current = Date.now()
     if (!quiet) {
       setUpdateChecking(true)
       setUpdateError('')
     }
-    fetch(appPath(`/api/update${force ? '?force=1' : ''}`))
+    fetch(appPath(`/api/update${force ? '?force=1' : ''}`), {
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
+    })
       .then(async response => {
         const data = await response.json().catch(() => null) as { update?: UpdateStatus; error?: string } | null
+        if (request.signal.aborted) return
         if (!response.ok) throw new Error(data?.error || copy.loadFailed)
         const nextUpdate = data?.update ?? null
         setUpdateStatus(nextUpdate)
@@ -616,10 +629,11 @@ export function AgentHomesSettingsPanel({
         })
       })
       .catch(error => {
-        if (!quiet) setUpdateError(error instanceof Error ? error.message : copy.loadFailed)
+        if (!request.signal.aborted && !quiet) setUpdateError(error instanceof Error ? error.message : copy.loadFailed)
       })
       .finally(() => {
-        if (!quiet) setUpdateChecking(false)
+        if (updateRequest.current === request) updateRequest.current = null
+        if (!request.signal.aborted && !quiet) setUpdateChecking(false)
       })
   }, [copy.loadFailed])
 
@@ -858,9 +872,29 @@ export function AgentHomesSettingsPanel({
   }, [copy, refreshUpdateStatus, selectedUpdateAsset, updateStatus])
 
   useEffect(() => {
-    if (!open) return
-    refreshUpdateStatus(false)
-  }, [open, refreshUpdateStatus])
+    if (open) {
+      refreshUpdateStatus(false)
+      return
+    }
+    if (!onUpdateAvailable) return
+    const interval = 6 * 60 * 60 * 1000
+    const check = () => {
+      if (!document.hidden && Date.now() - lastUpdateCheck.current >= interval) refreshUpdateStatus(false, true)
+    }
+    check()
+    const timer = window.setInterval(check, interval)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [open, onUpdateAvailable, refreshUpdateStatus])
+
+  useEffect(() => () => {
+    updateRequest.current?.abort()
+    updateRequest.current = null
+    lastUpdateCheck.current = 0
+  }, [])
 
   const saveDangerouslySkipPermissions = useCallback((enabled: boolean) => {
     settingsLoadRequestRef.current += 1
@@ -895,6 +929,20 @@ export function AgentHomesSettingsPanel({
   }, [onUpdateUiPreferences])
 
   const updatePhase = updateStatus?.state?.phase || ''
+  const availableVersion = updateStatus?.method === 'npm' && updateStatus.installable && updateStatus.available
+    ? (updatePhase === 'ready-to-restart' ? updateStatus.state?.version : updateStatus.selected?.version) || '' : ''
+  useEffect(() => {
+    onUpdateAvailable?.(availableVersion)
+  }, [availableVersion, onUpdateAvailable])
+
+  // Only move on entry through a marked Settings button, never while the user is editing.
+  const wasOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (open && !wasOpen.current && availableVersion && onUpdateAvailable) {
+      updateCardRef.current?.scrollIntoView({ block: 'center' })
+    }
+    wasOpen.current = open
+  }, [open, availableVersion, onUpdateAvailable])
   useEffect(() => {
     if (!open || !['downloading', 'extracting', 'installing', 'restarting', 'rolling-back'].includes(updatePhase)) return
     const timer = window.setInterval(() => refreshUpdateStatus(false, true), 1500)
@@ -1347,7 +1395,7 @@ export function AgentHomesSettingsPanel({
                 <h3>{copy.updates}</h3>
               </div>
             </div>
-            <div className={`code-settings-update-card ${updateStatus?.available ? 'available' : ''}`} data-testid="code-settings-update-card">
+            <div ref={updateCardRef} className={`code-settings-update-card ${updateStatus?.available ? 'available' : ''}`} data-testid="code-settings-update-card">
               <div className="code-settings-update-overview">
                 <div className="code-settings-update-versions" aria-label={`${copy.currentVersion} ${currentUpdateVersion}; ${copy.latestVersion} ${latestUpdateVersion}`}>
                   <span>{currentUpdateVersion}</span>

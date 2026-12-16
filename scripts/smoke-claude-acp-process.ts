@@ -168,7 +168,7 @@ async function smokeClaudeAcp(options: SmokeOptions): Promise<void> {
     if (response.result?.agentCapabilities?.sessionCapabilities?.fork == null) {
       throw new Error('Claude ACP initialize omitted session/fork');
     }
-    if (response.result?.agentInfo?.version !== '0.117.1') {
+    if (response.result?.agentInfo?.version !== '0.118.0') {
       throw new Error(`Claude ACP selected unexpected version: ${response.result?.agentInfo?.version}`);
     }
     if (response.result?._meta?.steering?.supported !== true) {

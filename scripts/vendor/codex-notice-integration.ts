@@ -25,11 +25,12 @@ export function integrateCodexNotices(source: string): string {
     }));`);
   replace('      eventHandler = promptEventHandler;', `      eventHandler = promptEventHandler;
       promptEventHandler.farmingRetryMonitor = retryMonitor;`);
-  replace('    if (params.turnId !== this.sessionState.currentTurnId) {\n      if (this.supportsTypedSessionFailures)', `    if (params.turnId !== this.sessionState.currentTurnId) {
-      if (params.willRetry) return null;
-      if (this.supportsTypedSessionFailures)`);
-  replace('        return this.createSessionFailureUpdate(this.recordRetryWarning(params));', `        const update = this.createSessionFailureUpdate(this.recordRetryWarning(params));
-        update._meta.codex = { error: { ...params.error, turnId: params.turnId, willRetry: true } };
+  replace('    if (params.willRetry || params.turnId !== this.sessionState.currentTurnId) {', `    if (params.willRetry && params.turnId !== this.sessionState.currentTurnId) return null;
+    if (params.willRetry || params.turnId !== this.sessionState.currentTurnId) {`);
+  replace(`        const failure3 = params.willRetry ? this.recordRetryWarning(params) : this.recordTypedSessionFailure(params.turnId, params.error);
+        return this.createSessionFailureUpdate(failure3);`, `        const failure3 = params.willRetry ? this.recordRetryWarning(params) : this.recordTypedSessionFailure(params.turnId, params.error);
+        const update = this.createSessionFailureUpdate(failure3);
+        if (params.willRetry) update._meta.codex = { error: { ...params.error, turnId: params.turnId, willRetry: true } };
         return update;`);
   replace('  completeRetryIncidentOnTurnProgress(threadId) {', `  completeRetryIncidentOnTurnProgress(threadId) {
     if (threadId === this.sessionState.sessionId) this.farmingRetryMonitor?.progress();`);

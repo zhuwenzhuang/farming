@@ -106,6 +106,7 @@ function run() {
     assert.deepStrictEqual(removedApp, {
       comments: [savedComment, savedRangeComment],
       reviewedPaths: ['src/review.ts'],
+      unreviewedPaths: ['src/app.ts'],
       revision: 2,
     });
 
@@ -120,6 +121,7 @@ function run() {
     assert.deepStrictEqual(gerritSaved, {
       comments: [savedComment, savedRangeComment],
       reviewedPaths: ['src/review.ts', 'src/other.ts'],
+      unreviewedPaths: ['src/app.ts'],
       revision: 3,
     });
     assert.deepStrictEqual(store.setFileReviewedGerrit({

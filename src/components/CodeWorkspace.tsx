@@ -918,6 +918,7 @@ export function CodeWorkspace({
   const [shareTargetRestoreTick, setShareTargetRestoreTick] = useState(0)
   const [lastProjectWorkspace, setLastProjectWorkspace] = useState<string | undefined>(() => loadCodeWorkspaceViewState().lastProjectWorkspace)
   const [settingsPanelOpen, setSettingsPanelOpen] = useState(false)
+  const [availableUpdate, setAvailableUpdate] = useState('')
   const [mobileShareTicket, setMobileShareTicket] = useState<QrShareTicket | null>(null)
   const mobileShareTicketRef = useRef<QrShareTicket | null>(null)
   const [instanceName, setInstanceName] = useState('Farming')
@@ -6045,6 +6046,7 @@ export function CodeWorkspace({
       {!readOnly && <WorktreeCreationDialog controller={worktreeCreation} copy={copy} onOpenProject={openCreatedWorktreeProject} />}
       <AgentSidebarDisclosureProvider resourceAgentIds={sidebarResourceAgentIds}>
       <CodeSidebar
+        availableUpdate={readOnly ? '' : availableUpdate}
         worktreeCreation={sidebarWorktreeCreation}
         relatedSession={sidebarPane === 'terminal' ? relatedSession : null}
         openMenuTarget={sidebarOpenMenuTarget}
@@ -6187,6 +6189,7 @@ export function CodeWorkspace({
       </AgentSidebarDisclosureProvider>
       <AgentHomesSettingsPanel
         open={settingsPanelOpen}
+        onUpdateAvailable={readOnly ? undefined : setAvailableUpdate}
         activeAgentId={!agentOpeningBusy && activeView === 'projects' ? activeAgent?.id ?? null : null}
         language={uiPreferences.language}
         uiPreferences={uiPreferences}

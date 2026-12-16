@@ -166,6 +166,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', '--test', 'tests/release-lineage.test.ts'],
   },
   {
+    name: 'Review patchset state and explicit unreviewed overrides',
+    args: ['--import', 'tsx', 'backend/tests/test-review-state-store.ts'],
+  },
+  {
     name: 'API route registration and access ordering',
     args: ['--import', 'tsx', 'backend/tests/test-server-route-manifest.ts'],
   },

@@ -608,6 +608,14 @@
   text-align: left;
 }
 
+.code-pet-update-action {
+  display: block;
+  margin-top: 3px;
+  color: var(--code-accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .code-pet-about-invite-dismiss {
   justify-self: start;
   padding: 2px 0;

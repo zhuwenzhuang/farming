@@ -1,6 +1,11 @@
 export type PetNotificationIntent =
   | {
     kind: 'notification'
+    notification: 'farming-update'
+    version: string
+  }
+  | {
+    kind: 'notification'
     notification: 'rest-reminder-setup'
     option: 'invitation' | 'appearance'
   }

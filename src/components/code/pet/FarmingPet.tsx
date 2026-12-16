@@ -1,4 +1,5 @@
 import {
+  type MouseEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -7,6 +8,7 @@ import {
   useState,
 } from 'react'
 import type { UiAppearance, UiLanguage } from '@/lib/ui-preferences'
+import { appPath } from '@/lib/base-path'
 import {
   resolvePetNotificationIntent,
   type PetIntent,
@@ -48,6 +50,8 @@ import { usePetDefaultAppearance } from './usePetDefaultAppearance'
 import { useRestReminderCapability } from './useRestReminderCapability'
 
 interface FarmingPetProps {
+  availableUpdate?: string
+  onOpenUpdates?: (event: MouseEvent<HTMLElement>) => void
   language: UiLanguage
   appearancePreference: UiAppearance
   restReminderEntryBlocked?: boolean
@@ -58,6 +62,7 @@ interface FarmingPetProps {
 const PET_OWNER_ATTRIBUTE = 'data-farming-pet-owner'
 const PET_OWNER_EVENT = 'farming:pet-owner-change'
 const STAR_PROMPT_TYPING_QUIET_MS = 1_500
+const updateDismissalKey = () => `farming:pet:update:${appPath('/')}`
 const NON_TYPING_MODIFIER_KEYS = new Set(['Alt', 'Control', 'Meta', 'Shift'])
 
 interface StoredInvitationRuntime {
@@ -297,6 +302,8 @@ function petCopy(language: UiLanguage) {
 }
 
 function FarmingPetController({
+  availableUpdate,
+  onOpenUpdates,
   language,
   appearancePreference,
   restReminderEntryBlocked = false,
@@ -323,6 +330,13 @@ function FarmingPetController({
   const [settingsError, setSettingsError] = useState('')
   const [persistenceNoticeDismissed, setPersistenceNoticeDismissed] = useState(false)
   const [starStatus, setStarStatus] = useState<StarPromptStatus | null>(null)
+  const [dismissedVersion, setDismissedVersion] = useState(() => {
+    try { return localStorage.getItem(updateDismissalKey()) } catch { return null }
+  })
+  const dismissUpdate = (version: string) => {
+    setDismissedVersion(version)
+    try { localStorage.setItem(updateDismissalKey(), version) } catch { /* Keep it dismissed in this tab. */ }
+  }
   const [starTypingQuiet, setStarTypingQuiet] = useState(false)
   const lastTypingAtRef = useRef(0)
   const mountedRef = useRef(true)
@@ -470,8 +484,9 @@ function FarmingPetController({
   }, [])
 
   const starCandidateReady = Boolean(starStatus?.eligible && !starStatus.readOnly)
+  const updateCandidate = onOpenUpdates && availableUpdate !== dismissedVersion ? availableUpdate : undefined
   useEffect(() => {
-    if (!starCandidateReady) {
+    if (!starCandidateReady && !updateCandidate) {
       setStarTypingQuiet(false)
       return undefined
     }
@@ -489,7 +504,7 @@ function FarmingPetController({
     return () => {
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [starCandidateReady])
+  }, [starCandidateReady, updateCandidate])
 
   useEffect(() => {
     if (!setupConfirmation) return undefined
@@ -581,6 +596,9 @@ function FarmingPetController({
         phase: 'due',
       }
     }
+    if (updateCandidate && starTypingQuiet) {
+      return { kind: 'notification', notification: 'farming-update', version: updateCandidate }
+    }
     if (starCandidateReady && starTypingQuiet) {
       return {
         kind: 'notification',
@@ -596,6 +614,7 @@ function FarmingPetController({
     restReminderSetupOption,
     settingsLoaded,
     starCandidateReady,
+    updateCandidate,
     starTypingQuiet,
     startupInvitationDismissed,
   ])
@@ -763,6 +782,27 @@ function FarmingPetController({
           ))}
         </div>
       </PetBubble>
+    )
+  }
+
+  if (intent.kind === 'notification' && intent.notification === 'farming-update') {
+    const zh = language === 'zh'
+    const label = zh ? `发现新版本 v${intent.version}` : `Update available · v${intent.version}`
+    return (
+      <section className="code-pet-bubble code-pet-about-invite" data-pet-ui
+        data-testid="pet-update-invitation" role="dialog" aria-modal="false" aria-label={label}>
+        <button type="button" className="code-pet-close"
+          aria-label={zh ? '不再提醒此版本' : 'Dismiss this version'}
+          onClick={() => dismissUpdate(intent.version)}>×</button>
+        <button type="button" className="code-pet-about-invite-link"
+          onClick={event => {
+            dismissUpdate(intent.version)
+            onOpenUpdates?.(event)
+          }}>
+          {label}
+          <span className="code-pet-update-action">{zh ? '查看更新' : 'View update'} →</span>
+        </button>
+      </section>
     )
   }
 

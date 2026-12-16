@@ -8,6 +8,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const defaultLaneTimeoutMs = 180_000;
 const mobileLaneTimeoutMs = 300_000;
 const definitions = [
+  ['updates', 'release:fast-screen:updates'],
   ['workspace', 'release:fast-screen:workspace'],
   ['touch-files', 'release:fast-screen:touch-files'],
   ['file-blame', 'release:fast-screen:file-blame'],
@@ -55,6 +56,8 @@ export function selectBrowserScreen(files) {
   for (const filename of files) {
     let mapped = false;
     const select = names => { mapped = true; names.forEach(name => selected.add(name)); };
+    if (['src/components/code/AgentHomesSettingsPanel.tsx', 'tests/e2e/update-settings.spec.ts',
+      'src/components/code/pet/FarmingPet.tsx', 'src/lib/pet/intents.ts', 'src/styles/pet.css'].includes(filename)) select(['updates']);
     if (filename === 'tests/e2e/file-auto-refresh.spec.ts') select(['workspace']);
     if (/^src\/components\/files\/|^src\/lib\/(workspace-|file-editor-diff-preference\.ts$)|^src\/components\/code\/useWorkspaceSurfaceController\.ts$|^src\/styles\/(file-|files\.css$|git-history\.css$|search\.css$)|^tests\/e2e\/(file-|global-file-search|iphone-mobile-layout|mobile-files|mobile-human-story)/.test(filename)) {
       select(['touch-files', 'mobile-files', 'mobile-auth']);

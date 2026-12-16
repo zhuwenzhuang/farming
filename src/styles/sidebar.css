@@ -728,6 +728,7 @@
 }
 
 .code-sidebar-options {
+  position: relative;
   width: 26px;
   height: 26px;
   border: 0;
@@ -739,6 +740,17 @@
   line-height: 1;
   display: inline-grid;
   place-items: center;
+}
+
+.code-sidebar-options .code-update-dot {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--code-accent);
+  pointer-events: none;
 }
 
 .code-sidebar-options svg {

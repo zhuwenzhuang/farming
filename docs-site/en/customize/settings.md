@@ -51,4 +51,6 @@ It measures foreground use of the current Farming tab and does not pause or alte
 
 ## Updates
 
-npm installations can check and prepare releases under Updates. The panel shows current version, target version, installation source, and explicit results.
+When an eligible npm installation has an update, a bubble appears above the sidebar icon. Select **View update** to jump to **Updates**. Dismiss the bubble with × to hide it for that version in this browser. A dot stays on the Settings button. Read-only shares hide both reminders.
+
+Farming checks when the workspace opens and every six hours while the page is visible. You can also refresh manually under **Updates**. Choose **Prepare** to download the release, then **Restart to update** when your tasks have finished. The reminder never installs or restarts Farming automatically.

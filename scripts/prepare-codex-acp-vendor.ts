@@ -12,10 +12,10 @@ import { integrateCodexNotices } from './vendor/codex-notice-integration';
 import { integrateCodexQuestions } from './vendor/codex-question-integration';
 
 const projectRoot = path.join(__dirname, '..');
-const expectedVersion = '2.14.1';
-const expectedUpstreamSha256 = 'fad029f0229c40d5e471bdc011045fa28db80afcd41ff919dbf052a2768ce3cc';
-const expectedBundleSha256 = 'af37ea84179583b14003d7546eaa0e3b0d3d4d5cbd32adf65aeb612b9aa5fea8';
-const expectedPatchedSha256 = '041b925e0bb4f3bfa3994a2f087d3fa8cc759160d300bfe110dcb0b8117cfbb5';
+const expectedVersion = '2.16.0';
+const expectedUpstreamSha256 = '77d7a781f036bd18f6a0b117985654461638f6ade1dbaf9467806954c2be57e6';
+const expectedBundleSha256 = 'bd21b5a65f44336f12f701c3043f40e54d96e283d7a33c9f2a1131327eeb3317';
+const expectedPatchedSha256 = '6aa37e5ef5e1c8c5b58d5ecef6c2dd2773722681ec0213b2d2998e2f091edbf0';
 const packageRoot = path.dirname(require.resolve('@agentclientprotocol/codex-acp/package.json'));
 const packageJsonPath = path.join(packageRoot, 'package.json');
 const sourceEntry = path.join(packageRoot, 'dist', 'index.js');

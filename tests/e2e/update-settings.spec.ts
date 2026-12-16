@@ -44,6 +44,55 @@ function updateStatus({
   }
 }
 
+for (const appearance of ['light', 'dark', 'paper'] as const) {
+  test(`a quiet update reminder opens Updates and clears on refresh in ${appearance}`, async ({ page }, testInfo) => {
+    const checks: string[] = []
+    await page.route(/\/farming\/api\/update(?:\?.*)?$/, route => {
+      const request = route.request()
+      checks.push(request.method())
+      const force = new URL(request.url()).searchParams.has('force')
+      return route.fulfill({ json: { update: updateStatus({ available: !force }) } })
+    })
+    await page.request.post('/farming/api/settings', { data: { appearance } })
+    await openFarming(page)
+    await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance)
+    const settings = page.getByTestId('code-sidebar-options')
+    const reminder = settings.getByTestId('code-update-dot')
+    await expect(reminder).toBeVisible()
+    await expect(settings).toHaveAccessibleName(/Upgrade to 2\.2\.8/)
+    await expect(page.getByTestId('code-settings-panel')).toHaveCount(0)
+    const invitation = page.getByTestId('pet-update-invitation')
+    await expect(invitation).toContainText('2.2.8')
+    await testInfo.attach('update-reminder', { body: await page.locator('.code-sidebar').screenshot(), contentType: 'image/png' })
+    await invitation.getByRole('button', { name: /View update/ }).click()
+    const card = page.getByTestId('code-settings-update-card')
+    await expect(card).toBeInViewport({ ratio: 0.9 })
+    await card.getByRole('button', { name: 'Refresh' }).click()
+    await expect(card).toContainText('Up to date')
+    await expect(reminder).toHaveCount(0)
+    expect(checks.every(method => method === 'GET')).toBe(true)
+  })
+}
+
+test('dismissing an update quiets only that version and keeps the Settings indicator', async ({ page }) => {
+  let version = '2.2.8'
+  await page.route(/\/farming\/api\/update$/, route => {
+    const update = updateStatus()
+    update.selected.version = version
+    return route.fulfill({ json: { update } })
+  })
+  await openFarming(page)
+  const bubble = page.getByTestId('pet-update-invitation')
+  await bubble.getByRole('button', { name: 'Dismiss this version' }).click()
+  await expect(bubble).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByTestId('code-update-dot')).toBeVisible()
+  await expect(bubble).toHaveCount(0)
+  version = '2.2.9'
+  await page.reload()
+  await expect(bubble).toContainText(version)
+})
+
 test('update settings use a compact version summary and an explicit update button', async ({ page }) => {
   await page.route(/\/farming\/api\/update(?:\?.*)?$/, route => route.fulfill({
     contentType: 'application/json',
@@ -91,6 +140,7 @@ test('update request errors stay inside the update card', async ({ page }) => {
 
   const updateCard = page.getByTestId('code-settings-update-card')
   await expect(updateCard.getByRole('alert')).toHaveText(message)
+  await expect(page.getByTestId('code-update-dot')).toHaveCount(0)
 
   const agentPermissionsSection = page.locator('.code-settings-section').filter({
     has: page.getByRole('heading', { name: 'Agent Permissions' }),
@@ -158,6 +208,7 @@ test('non-npm installations expose no update source or enabled update action', a
 
   const card = page.getByTestId('code-settings-update-card')
   await expect(card).toContainText('App bundles update by reinstalling a release package or switching to npm')
+  await expect(page.getByTestId('code-update-dot')).toHaveCount(0)
   await expect(card.getByRole('textbox')).toHaveCount(0)
   await expect(page.getByTestId('code-settings-update-action')).toHaveCount(0)
 })

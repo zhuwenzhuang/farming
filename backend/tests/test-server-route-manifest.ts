@@ -565,6 +565,7 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'GET /api/reviews/git-range/files/:filePath/context',
   'MIDDLEWARE /api/reviews [express.json(limit=256kb)]',
   'GET /api/reviews/:reviewId/revisions/:patchset/files',
+  'POST /api/reviews/:reviewId/revisions/:patchset/files/reviewed',
   'PUT /api/reviews/:reviewId/revisions/:patchset/files/:filePath/reviewed',
   'DELETE /api/reviews/:reviewId/revisions/:patchset/files/:filePath/reviewed',
   'GET /api/reviews/:reviewId/patchsets/:patchset/comments',

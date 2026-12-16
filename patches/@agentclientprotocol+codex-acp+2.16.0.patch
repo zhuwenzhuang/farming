@@ -1,8 +1,8 @@
 diff --git a/node_modules/@agentclientprotocol/codex-acp/dist/index.js b/node_modules/@agentclientprotocol/codex-acp/dist/index.js
-index 0054e82..3700eb4 100755
+index fd1baca..9f9a4b4 100755
 --- a/node_modules/@agentclientprotocol/codex-acp/dist/index.js
 +++ b/node_modules/@agentclientprotocol/codex-acp/dist/index.js
-@@ -28788,6 +28788,8 @@ async function settledWithin(promise2, ms) {
+@@ -28815,6 +28815,8 @@
  var require2 = createRequire(import.meta.url);
  var DRAINED_MARKER_METHOD = "codex-acp/stdoutDrained";
  function startCodexConnection(codexPath, env, appServerStartupArgs = ["app-server"], options = {}) {
@@ -11,17 +11,17 @@ index 0054e82..3700eb4 100755
    const codex = spawnCodexProcess(codexPath, appServerStartupArgs, env ?? process.env);
    attachLogs(codex);
    codex.stdin.on("error", (error62) => logger.log(`[STDIN ERROR] ${error62.message}`));
-@@ -38998,6 +39000,9 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39198,6 +39200,9 @@
+   sessionNotificationQueues = /* @__PURE__ */ new Map();
    subagents;
    storedSessionSettings = new StoredSessionSettings();
-   skillExtraRoots = [];
 +  skillRefreshes = /* @__PURE__ */ new Map();
 +  availableModelsPromise = null;
 +  modelDiscoveryGeneration = 0;
+   threadSkillRoots = new ThreadSkillRoots();
    configPath = null;
    initializing = null;
-   verifiedMcpBridge;
-@@ -39066,6 +39071,10 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39267,6 +39272,10 @@
    getHomePath() {
      return this.configPath;
    }
@@ -32,7 +32,7 @@ index 0054e82..3700eb4 100755
    authenticate(authRequest, urlElicitationRequester, signal) {
      if (!isCodexAuthRequest(authRequest)) {
        return Promise.reject(RequestError.invalidParams());
-@@ -39080,6 +39089,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39281,6 +39290,7 @@
      throwIfRequestCancelled(signal);
      this.gatewayConfig = null;
      this.gatewayConfigSource = null;
@@ -40,7 +40,7 @@ index 0054e82..3700eb4 100755
      switch (authRequest.methodId) {
        case "api-key":
          return await this.authenticateWithApiKey(authRequest, signal);
-@@ -39233,6 +39243,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39434,6 +39444,7 @@
      });
      await this.codexClient.accountLogout();
      await accountUpdatedPromise;
@@ -48,7 +48,7 @@ index 0054e82..3700eb4 100755
    }
    /** Reads whether the agent needs a login, with the account read that gave the answer. */
    async readAuthRequirement() {
-@@ -39333,6 +39344,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39534,6 +39545,7 @@
    setProvider(gatewayConfig) {
      this.gatewayConfigSource = "acpProviders";
      this.gatewayConfig = gatewayConfig;
@@ -56,7 +56,7 @@ index 0054e82..3700eb4 100755
      logger.log("providers/set applied", {
        providerId: OPENAI_PROVIDER_ID,
        apiType: gatewayApiTypeFromConfig(gatewayConfig),
-@@ -39388,6 +39400,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39589,6 +39601,7 @@
      if (request.providerId === OPENAI_PROVIDER_ID) {
        this.gatewayConfig = null;
        this.gatewayConfigSource = null;
@@ -64,37 +64,35 @@ index 0054e82..3700eb4 100755
      }
      const current = this.gatewayConfig ? {
        apiType: gatewayApiTypeFromConfig(this.gatewayConfig),
-@@ -39501,7 +39514,7 @@ var CodexAcpClient = class _CodexAcpClient {
-     const instructions = await this.resolveSessionInstructions(request, previousInstructions);
+@@ -39701,12 +39714,13 @@
+   async restoreSession(request, onSubscribed, options) {
+     const instructions = await this.resolveSessionInstructions(request, options?.instructions);
      const additionalDirectories = readAdditionalDirectories(request.cwd, request.additionalDirectories, request._meta);
-     await this.refreshSkills(request.cwd, additionalDirectories);
--    const { config: config2, skippedMcpServers, defaultPermissionProfileId, ...permissionProfileMetadata } = await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? []);
-+    const { config: config2, skippedMcpServers, defaultPermissionProfileId, ...permissionProfileMetadata } = await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? [], request._meta);
-     const response = await this.resumeThreadWithInstructions({
-       excludeTurns: true,
-       config: config2,
-@@ -39538,7 +39551,7 @@ var CodexAcpClient = class _CodexAcpClient {
++    await this.refreshSkills(request.cwd, additionalDirectories);
+     const reload = options?.reload;
+     let metadata = null;
+     if (reload) metadata = this.readSessionThread(request.sessionId);
+     else if (!options?.live) metadata = this.readSessionThread(request.sessionId).catch(() => null);
+     const [sessionConfig, modelProvider, thread] = await Promise.all([
+-      this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? []),
++      this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? [], request._meta),
+       this.getResumeModelProvider(),
+       metadata
+     ]);
+@@ -39761,7 +39775,7 @@
+     const additionalDirectories = readAdditionalDirectories(request.cwd, request.additionalDirectories, request._meta);
      return await forkSession(request, additionalDirectories, {
        codexClient: this.codexClient,
-       refreshSkills: (cwd, directories) => this.refreshSkills(cwd, directories),
 -      createSessionConfig: (cwd, directories, mcpServers) => this.createSessionConfig(cwd, directories, mcpServers),
 +      createSessionConfig: (cwd, directories, mcpServers) => this.createSessionConfig(cwd, directories, mcpServers, request._meta),
        getResumeModelProvider: () => this.getResumeModelProvider(),
        fetchAvailableModels: () => this.fetchAvailableModels(),
        createCurrentModelId: (models, model, reasoningEffort) => this.createModelId(models, model, reasoningEffort).toString(),
-@@ -39554,7 +39567,7 @@ var CodexAcpClient = class _CodexAcpClient {
-     const instructions = await this.resolveSessionInstructions(request, previousInstructions);
-     const additionalDirectories = readAdditionalDirectories(request.cwd, request.additionalDirectories, request._meta);
-     await this.refreshSkills(request.cwd, additionalDirectories);
--    const { config: config2, skippedMcpServers, defaultPermissionProfileId, ...permissionProfileMetadata } = await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? []);
-+    const { config: config2, skippedMcpServers, defaultPermissionProfileId, ...permissionProfileMetadata } = await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? [], request._meta);
-     const response = await this.resumeThreadWithInstructions({
-       excludeTurns: true,
-       config: config2,
-@@ -39597,6 +39610,25 @@ var CodexAcpClient = class _CodexAcpClient {
-       ...permissionProfileMetadata
+@@ -39792,6 +39806,22 @@
+       thread: { ...thread, turns: [] },
+       history
      };
-   }
++  }
 +  async forkSessionBeforeTurn(request, beforeTurnId = null) {
 +    const additionalDirectories = readAdditionalDirectories(request.cwd, request.additionalDirectories, request._meta);
 +    await this.refreshSkills(request.cwd, additionalDirectories);
@@ -110,23 +108,20 @@ index 0054e82..3700eb4 100755
 +    // Resuming a subscribed thread ignores shell environment overrides.
 +    await this.codexClient.threadUnsubscribe({ threadId: response.thread.id });
 +    return { sessionId: response.thread.id };
-+  }
-+  async readSessionThread(sessionId) {
-+    return (await this.codexClient.threadReadWithHistory(sessionId)).thread;
-+  }
+   }
    async readSessionHistoryMetadata(sessionId) {
      const { thread } = await this.codexClient.threadRead({ threadId: sessionId });
-     if (thread.id !== sessionId) throw sessionNotFoundRequestError(sessionId);
-@@ -39751,7 +39783,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39944,7 +39974,8 @@
      const additionalDirectories = readAdditionalDirectories(request.cwd, request.additionalDirectories, request._meta);
      const developerInstructions = instructions?.developerInstructions;
-     await this.refreshSkills(request.cwd, additionalDirectories);
+     const skillRoots = skillRootsOf(additionalDirectories);
 -    const { config: config2, skippedMcpServers, defaultPermissionProfileId: _defaultPermissionProfileId, ...permissionProfileMetadata } = await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? []);
++    await this.refreshSkills(request.cwd, additionalDirectories);
 +    const { config: config2, skippedMcpServers, defaultPermissionProfileId: _defaultPermissionProfileId, ...permissionProfileMetadata } = await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? [], request._meta);
      const response = await this.codexClient.threadStart({
-       config: config2,
+       config: mergeSandboxWorkspaceWriteRoots(config2, additionalDirectories),
        modelProvider: this.getModelProvider(),
-@@ -39890,13 +39922,11 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40083,13 +40114,11 @@
    }
    async deleteSession(sessionId) {
      try {
@@ -145,10 +140,11 @@ index 0054e82..3700eb4 100755
      }
    }
    async renameSession(sessionId, name) {
-@@ -39916,6 +39946,59 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40108,6 +40137,59 @@
+   async getGoal(sessionId) {
      const response = await this.codexClient.threadGoalGet({ threadId: sessionId });
      return response?.goal ?? null;
-   }
++  }
 +  onClientTransportEvent(callback) {
 +    this.codexClient.onClientTransportEvent(callback);
 +  }
@@ -201,11 +197,10 @@ index 0054e82..3700eb4 100755
 +      )
 +    );
 +    return resolved.filter(Boolean);
-+  }
+   }
    async setGoal(sessionId, objective, onTurnStarted, onGoalSet, onAccepted) {
      const params = {
-       threadId: sessionId,
-@@ -39959,7 +40042,19 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40152,7 +40234,19 @@
    getMcpServerStartupVersion() {
      return this.codexClient.mcpStartup.version();
    }
@@ -226,7 +221,7 @@ index 0054e82..3700eb4 100755
      const activeProvider = this.gatewayConfig ? {
        apiType: gatewayApiTypeFromConfig(this.gatewayConfig),
        baseUrl: this.gatewayConfig.config.base_url
-@@ -39972,7 +40067,15 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40165,7 +40259,15 @@
        baseUrl: activeProvider.baseUrl
      });
      const overrides = mcpServers.length ? expandConfigTables(this.config, "mcp_servers", "features") : this.config;
@@ -241,12 +236,16 @@ index 0054e82..3700eb4 100755
 +      } : {})
 +    };
      const { effectiveConfig, projects, permissionProfileMetadata } = await this.readWorkspaceConfig(projectPath, additionalDirectories);
-     const configWithWorkspaceRoots = mergeSandboxWorkspaceWriteRoots(
-       projects ? { ...mergedConfig, projects } : mergedConfig,
-@@ -40103,6 +40206,23 @@ var CodexAcpClient = class _CodexAcpClient {
-       await this.codexClient.skillsExtraRootsSet({ extraRoots: skillExtraRoots });
-       this.skillExtraRoots = skillExtraRoots;
-     }
+     const config2 = projects ? { ...mergedConfig, projects } : mergedConfig;
+     if (mcpServers.length === 0) {
+@@ -40284,6 +40386,28 @@
+   async getResumeModelProvider() {
+     return await this.getCurrentModelProvider() ?? "openai";
+   }
++  async refreshSkills(cwd, additionalRoots) {
++    if (!cwd) {
++      return;
++    }
 +    const cwds = [cwd, ...additionalRoots];
 +    const scope = JSON.stringify(cwds);
 +    const activeRefresh = this.skillRefreshes.get(scope);
@@ -264,10 +263,11 @@ index 0054e82..3700eb4 100755
 +    });
 +    this.skillRefreshes.set(scope, refresh);
 +    await refresh;
-   }
++  }
    /**
     * Resolves a ModelId using the provided ID and reasoning effort.
-@@ -40180,11 +40300,9 @@ var CodexAcpClient = class _CodexAcpClient {
+    * Falls back to model defaults if parameters are missing or unsupported.
+@@ -40360,11 +40484,9 @@
      });
    }
    async waitForSessionNotifications(sessionId) {
@@ -282,10 +282,11 @@ index 0054e82..3700eb4 100755
    }
    enqueueSessionNotification(sessionId, operation) {
      const run = async () => {
-@@ -40244,6 +40362,14 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40416,6 +40538,14 @@
+       }
      }
      return null;
-   }
++  }
 +  async steerPrompt(sessionId, turnId, prompt, clientMessageId) {
 +    return await this.codexClient.turnSteer({
 +      threadId: sessionId,
@@ -293,11 +294,10 @@ index 0054e82..3700eb4 100755
 +      expectedTurnId: turnId,
 +      clientUserMessageId: clientMessageId ?? null
 +    });
-+  }
+   }
    async setCollaborationMode(sessionId, mode, currentModelId) {
      await this.codexClient.threadSettingsUpdate({
-       threadId: sessionId,
-@@ -40368,13 +40494,36 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40557,13 +40687,36 @@
     * Every model of the app-server `model/list`, in its order. The list is not narrowed to a gateway listing.
     */
    async fetchCodexModels() {
@@ -341,7 +341,7 @@ index 0054e82..3700eb4 100755
      return models;
    }
    filterAvailableModels(models) {
-@@ -40648,7 +40797,7 @@ async function* oneItemPage(items) {
+@@ -40831,7 +40984,7 @@
  }
  function legacyHistoryEntries(turns) {
    return oneItemPage(turns.flatMap((turn) => turn.items.map((item) => ({
@@ -350,7 +350,7 @@ index 0054e82..3700eb4 100755
      turnId: turn.id,
      startedAtMs: null,
      completedAtMs: null
-@@ -42970,6 +43119,10 @@ var GOAL_EXTENSION_VERSION = 1;
+@@ -43154,6 +43307,10 @@
  var GOAL_CONTROL_METHOD = "_session/goal";
  var LEGACY_GOAL_CONTROL_METHOD = "_codex/session/goal_control";
  var GOAL_CONTROL_ACTIONS = ["set", "pause", "resume", "clear"];
@@ -361,7 +361,7 @@ index 0054e82..3700eb4 100755
  
  // src/ThreadGoalSnapshot.ts
  function toGoalStatus(status) {
-@@ -43002,7 +43155,7 @@ function toThreadGoalSnapshot(goal) {
+@@ -43186,7 +43343,7 @@
  function sameThreadGoalSnapshot(left, right) {
    if (left === void 0) return false;
    if (left === null || right === null) return left === right;
@@ -370,7 +370,7 @@ index 0054e82..3700eb4 100755
  }
  function goalSessionInfoUpdate(goal, airClient) {
    if (!airClient) return null;
-@@ -43319,9 +43472,7 @@ var CodexSubagentEventRouter = class _CodexSubagentEventRouter {
+@@ -43503,9 +43660,7 @@
        const childTurn = this.isKnownChild(notification.params.threadId);
        const state = terminalStateFromTurn(notification.params.turn.status);
        if (!state) return childTurn;
@@ -381,7 +381,7 @@ index 0054e82..3700eb4 100755
          if (this.pendingSpawns.has(notification.params.threadId)) {
            this.finishPending(notification.params.threadId);
          } else {
-@@ -44591,7 +44742,7 @@ var StandardSubagentEventRouter = class {
+@@ -44774,7 +44929,7 @@
      if (!child || this.retired) return;
      await this.ensureAnnounced(child);
      if (!this.announced.has(threadId)) return;
@@ -390,7 +390,7 @@ index 0054e82..3700eb4 100755
    }
    async liveTranscript(threadId, turnId, item) {
      if (item?.type !== "subAgentActivity" && !this.hasAgentPaths()) return null;
-@@ -45786,6 +45937,12 @@ ${diff}`, "");
+@@ -45971,6 +46126,12 @@
     * remains installed until the ACP session closes, so terminal errors need a durable session-level path
     * instead of entering a turn buffer that will never be flushed.
     */
@@ -401,9 +401,9 @@ index 0054e82..3700eb4 100755
 +    } } };
 +  }
    async handleSessionScopedNotification(notification) {
-     const threadId = notification.params.threadId;
-     if (this.subagents instanceof StandardSubagentEventRouter && typeof threadId === "string" && threadId !== this.sessionState.sessionId) {
-@@ -46075,12 +46232,14 @@ ${params.turnId}`;
+     if (notification.method !== "error" || !this.supportsTypedSessionFailures || this.subagents instanceof StandardSubagentEventRouter && notification.params.threadId !== this.sessionState.sessionId) {
+       return this.handleNotification(notification);
+@@ -46233,12 +46394,14 @@
          this.sessionState.interruptTurnId = notification.params.turn.id;
          this.sessionState.currentTurnId ??= notification.params.turn.id;
          await this.flushPendingErrors();
@@ -420,7 +420,7 @@ index 0054e82..3700eb4 100755
          this.sessionState.interruptTurnId = null;
          if (this.session.protocolVersion === 2) {
            for (const update of this.sessionState.openToolCalls.finishOutstanding(
-@@ -46093,7 +46252,7 @@ ${params.turnId}`;
+@@ -46251,7 +46414,7 @@
            this.sessionState.openToolCalls.clear();
          }
          this.sessionState.toolCallReports.releaseOpen(this.subagents.notificationSessionId(notification));
@@ -429,7 +429,7 @@ index 0054e82..3700eb4 100755
        case "thread/tokenUsage/updated":
          return this.createUsageUpdate(notification.params);
        case "thread/name/updated": {
-@@ -47592,7 +47751,7 @@ function buildUserInputSchema(questions, clientCapabilities, answersRequired) {
+@@ -47741,7 +47904,7 @@
    const properties = {};
    const required2 = [];
    const questionIds = new Set(questions.map((question) => question.id));
@@ -438,7 +438,7 @@ index 0054e82..3700eb4 100755
    for (const question of questions) {
      const options = question.options ?? [];
      const hasOptions = options.length > 0;
-@@ -47672,7 +47831,7 @@ function userInputAnswers(rawResponse, questions, clientCapabilities) {
+@@ -47821,7 +47984,7 @@
    const answers = {};
    const content = contentRecord(response.content);
    const questionIds = new Set(questions.map((question) => question.id));
@@ -447,7 +447,7 @@ index 0054e82..3700eb4 100755
    for (const question of questions) {
      const answerValues = [];
      const hasOtherAnswer = question.isOther && question.options != null && question.options.length > 0;
-@@ -49042,7 +49201,7 @@ var CodexAppServerClient = class {
+@@ -49188,7 +49351,7 @@
     */
    async *threadItemPages(threadId, options = {}) {
      for await (const page of this.threadItemEntryPages(threadId, options)) {
@@ -456,7 +456,7 @@ index 0054e82..3700eb4 100755
      }
    }
    /**
-@@ -49129,7 +49288,26 @@ var CodexAppServerClient = class {
+@@ -49275,7 +49438,26 @@
      return await this.sendRequest({ method: "thread/delete", params });
    }
    async threadUnsubscribe(params) {
@@ -484,7 +484,7 @@ index 0054e82..3700eb4 100755
    }
    async threadCompactStart(params) {
      return await this.sendRequest({ method: "thread/compact/start", params });
-@@ -51998,7 +52176,7 @@ var LEGACY_SET_SESSION_MODEL_METHOD = "session/set_model";
+@@ -52118,7 +52300,7 @@
  var SESSION_STEERING_METHOD = "_session/steering";
  var PROVIDERS_MODELS_METHOD = "_providers/models";
  function isExtMethodRequest(request) {
@@ -493,7 +493,7 @@ index 0054e82..3700eb4 100755
  }
  
  // src/tool-calls/reporters/PlanReviewReporter.ts
-@@ -55401,6 +55579,53 @@ function clientSupportsAgentFileChangeReports(capabilities) {
+@@ -55517,6 +55699,53 @@
  function isAuthRequiredError(error62) {
    return error62 instanceof RequestError && error62.code === RequestError.authRequired().code;
  }
@@ -547,7 +547,7 @@ index 0054e82..3700eb4 100755
  var CodexAcpServer = class {
    codexAcpClient;
    peer;
-@@ -55495,6 +55720,14 @@ var CodexAcpServer = class {
+@@ -55609,6 +55838,14 @@
    existingSessionOpens = /* @__PURE__ */ new Map();
    /** Counts the opens of a session id, so a rewind sees an open that began after it. */
    sessionOpenCounts;
@@ -562,7 +562,7 @@ index 0054e82..3700eb4 100755
    permissionLifecycleContexts;
    codexProcessState;
    /** Brings the app-server back after a crash; `null` without a process state (tests). */
-@@ -55538,6 +55771,14 @@ var CodexAcpServer = class {
+@@ -55652,6 +55889,14 @@
      this.sessionGenerations = /* @__PURE__ */ new Map();
      this.sessionOpenGenerations = /* @__PURE__ */ new Map();
      this.sessionOpenCounts = /* @__PURE__ */ new Map();
@@ -577,7 +577,7 @@ index 0054e82..3700eb4 100755
      this.permissionLifecycleContexts = /* @__PURE__ */ new WeakMap();
      this.codexAcpClient = codexAcpClient;
      this.peer = this.createPeer(connection);
-@@ -55552,6 +55793,7 @@ var CodexAcpServer = class {
+@@ -55665,6 +55910,7 @@
      this.currentAuthStatus = null;
      this.availableCommands = this.createAvailableCommands(codexAcpClient);
      this.recovery = this.createRecovery();
@@ -585,19 +585,19 @@ index 0054e82..3700eb4 100755
    }
    createPeer(connection) {
      const sessionIsClosing = (id) => this.sessionIsClosing(this.subagentAssociations.get(id)?.rootSessionId ?? id);
-@@ -55587,6 +55829,11 @@ var CodexAcpServer = class {
+@@ -55699,6 +55945,11 @@
+   }
    get subagentProtocol() {
      return subagentProtocol(this.clientCapabilities, this.protocolVersion);
-   }
++  }
 +  bindClientTransportEvents(client) {
 +    client.onClientTransportEvent((event) => {
 +      this.handleSubagentTransportEvent(event);
 +    });
-+  }
+   }
    usesStandardSubagents() {
      return this.subagentProtocol === "standard";
-   }
-@@ -55783,9 +56030,9 @@ var CodexAcpServer = class {
+@@ -55894,9 +56145,9 @@
      const sessionCapabilities = {
        resume: {},
        list: {},
@@ -608,7 +608,7 @@ index 0054e82..3700eb4 100755
        ...this.isSessionConfigEnabled() && { options: {} },
        title: {},
        additionalDirectories: {},
-@@ -55819,6 +56066,12 @@ var CodexAcpServer = class {
+@@ -55930,6 +56181,12 @@
            sse: false
          },
          _meta: {
@@ -621,7 +621,7 @@ index 0054e82..3700eb4 100755
            // Presence means "this agent pushes `_auth/status_update`". It
            // never carries a payload, and the client never asks for one.
            [AUTH_STATUS_META_KEY]: authStatusCapability()
-@@ -55941,6 +56194,77 @@ var CodexAcpServer = class {
+@@ -56052,6 +56309,77 @@
      await this.readyForSessionlessRequest();
      return { trusted: await this.runWithProcessCheck(() => trustCodexHooks(this.codexAcpClient.appServerClient, cwd, hooks)) };
    }
@@ -699,7 +699,7 @@ index 0054e82..3700eb4 100755
    async extMethod(method, params) {
      const methodRequest = { method, params };
      if (!isExtMethodRequest(methodRequest)) {
-@@ -56017,6 +56341,31 @@ var CodexAcpServer = class {
+@@ -56128,6 +56456,31 @@
          }
          return {};
        }
@@ -731,15 +731,15 @@ index 0054e82..3700eb4 100755
      }
    }
    /**
-@@ -56351,6 +56700,7 @@ You have been logged out. Please try again.`);
+@@ -56448,6 +56801,7 @@
        cwd: request.cwd,
        additionalDirectories: sessionMetadata.additionalDirectories,
        mcpServers: requestedMcpServers,
 +      sessionMeta: request._meta,
-       sessionMcpServers,
        goalRevision: 0,
        sessionTitle: sessionMetadata.sessionTitle ?? sessionMetadata.sessionPreviewTitle ?? null,
-@@ -56814,6 +57164,7 @@ You have been logged out. Please try again.`);
+       sessionTitleSource: sessionMetadata.sessionTitle ? "explicit" : operation === "resume" ? "unknown" : "unset",
+@@ -56911,6 +57265,7 @@
        modelId: modelState.currentModelId,
        availableModelCount: modelState.availableModels.length
      });
@@ -747,13 +747,13 @@ index 0054e82..3700eb4 100755
      return {
        models: modelState,
        modes: modeState,
-@@ -57088,8 +57439,30 @@ You have been logged out. Please try again.`);
+@@ -57185,7 +57540,29 @@
      }
      if (this.protocolVersion === 1) await this.getSessionState(sessionId).asyncTasks.reconcile();
      await previousTitleGen?.waitForIdle(TITLE_GENERATION_SETTLE_TIMEOUT_MS);
 +    this.refreshSubagentSnapshotAsync(sessionId);
      return { sessionId, modelState, modeState };
-   }
++  }
 +  async unstable_forkSession(params) {
 +    if (this.providerUpdate !== null) {
 +      await this.providerUpdate;
@@ -774,11 +774,10 @@ index 0054e82..3700eb4 100755
 +      sessionId: response.sessionId
 +    });
 +    return response;
-+  }
-   async resumeSession(params) {
-     return this.trackExistingSessionOpen(params.sessionId, () => this.withSystemPromptUpdate(params, async () => this.recovery === null ? await this.resumeSessionOnce(params) : await this.recovery.trackOpen(params.sessionId, () => this.resumeSessionOnce(params))));
    }
-@@ -57319,6 +57692,70 @@ You have been logged out. Please try again.`);
+   async resumeSession(params) {
+     return this.trackExistingSessionOpen(params, () => this.recovery === null ? this.resumeSessionOnce(params) : this.recovery.trackOpen(params.sessionId, () => this.resumeSessionOnce(params)));
+@@ -57457,6 +57834,70 @@
        })
      };
    }
@@ -849,7 +848,7 @@ index 0054e82..3700eb4 100755
    async closeSession(params) {
      return this.closeSessionOnce(params);
    }
-@@ -57366,6 +57803,7 @@ You have been logged out. Please try again.`);
+@@ -57504,6 +57945,7 @@
          await sessionState.asyncTasks.finishAll("stopped");
        }
        await this.reportCodexTurnState(params.sessionId, { state: "idle", stopReason: "cancelled" });
@@ -857,7 +856,7 @@ index 0054e82..3700eb4 100755
        logger.log("Session closed", { sessionId: params.sessionId });
      } finally {
        if (closeGeneration !== null && this.getSessionGeneration(params.sessionId) === closeGeneration) {
-@@ -57395,7 +57833,257 @@ You have been logged out. Please try again.`);
+@@ -57533,7 +57975,257 @@
      }
      return {};
    }
@@ -1115,7 +1114,7 @@ index 0054e82..3700eb4 100755
      const appServer = this.ensureAppServer();
      if (appServer) await appServer;
      logger.log("Deleting session...", { sessionId: params.sessionId });
-@@ -57672,6 +58360,7 @@ You have been logged out. Please try again.`);
+@@ -57819,6 +58511,7 @@
        }
        await this.finishAllAsyncTasks("stopped", "before the provider restart");
        const replacement = await this.restartCodexClient();
@@ -1123,27 +1122,27 @@ index 0054e82..3700eb4 100755
        const previousClient = this.codexAcpClient;
        for (const session of this.sessions.values()) {
          if (session.subagents instanceof StandardSubagentEventRouter) await session.subagents.finishOutstanding("disconnected");
-@@ -57709,7 +58398,8 @@ You have been logged out. Please try again.`);
+@@ -57856,7 +58549,8 @@
              sessionId: session.sessionId,
              cwd: session.cwd,
              additionalDirectories: session.additionalDirectories,
--            mcpServers: session.mcpServers ?? []
+-            mcpServers: session.mcpServers
 +            mcpServers: session.mcpServers ?? [],
 +            _meta: session.sessionMeta
            };
            let resumed = null;
            const resume = async (onSubscribed) => {
-@@ -57864,7 +58554,8 @@ You have been logged out. Please try again.`);
+@@ -58011,7 +58705,8 @@
            sessionId: session.sessionId,
            cwd: session.cwd,
            additionalDirectories: session.additionalDirectories,
--          mcpServers: session.mcpServers ?? []
+-          mcpServers: session.mcpServers
 +          mcpServers: session.mcpServers ?? [],
 +          _meta: session.sessionMeta
-         }, onSubscribed, session.instructions);
+         }, onSubscribed, { instructions: session.instructions });
          await this.applySessionModels(session, client, metadata.models);
          return { collaborationMode: metadata.collaborationMode };
-@@ -57880,6 +58571,7 @@ You have been logged out. Please try again.`);
+@@ -58027,6 +58722,7 @@
    /** Makes `client`, of a restarted app-server, the client of the agent and of every session. */
    installCodexClient(client) {
      client.adoptRoutingFrom(this.codexAcpClient);
@@ -1151,15 +1150,15 @@ index 0054e82..3700eb4 100755
      this.codexAcpClient = client;
      this.sessionReadCheckpoints.clear();
      this.observeAppServer(client);
-@@ -58883,6 +59575,7 @@ You have been logged out. Please try again.`);
+@@ -59004,6 +59700,7 @@
        cwd: request.cwd,
        additionalDirectories: sessionMetadata.additionalDirectories,
        mcpServers: requestedMcpServers,
 +      sessionMeta: request._meta,
-       sessionMcpServers,
        goalRevision: 0,
        sessionTitle: savedTitle,
-@@ -59428,8 +60121,17 @@ You have been logged out. Please try again.`);
+       sessionTitleSource: savedTitle === null ? "unset" : "explicit",
+@@ -59547,8 +60244,17 @@
    async createHistoryUpdates(item, sessionState) {
      const renderer = new AcpToolCallRenderer(sessionState.clientCapabilities);
      switch (item.type) {
@@ -1179,7 +1178,7 @@ index 0054e82..3700eb4 100755
        case "hookPrompt":
        case "functionCallOutput":
        case "sleep":
-@@ -59481,14 +60183,14 @@ You have been logged out. Please try again.`);
+@@ -59600,14 +60306,14 @@
      const answer = this.protocolVersion === 2 ? asyncQuestionReplyHistory(item) : null;
      return answer === null ? this.createUserMessageUpdates(item) : [new AcpToolCallRenderer(capabilities).render(answer)];
    }
@@ -1188,10 +1187,11 @@ index 0054e82..3700eb4 100755
      if (item.clientId?.startsWith(PLAN_IMPLEMENTATION_MESSAGE_ID_PREFIX)) return [];
 -    const messageId = this.protocolVersion === 2 ? item.clientId ?? item.id : item.id;
 -    return this.userMessageContent(item).map((block) => createUserMessageChunk(block, messageId));
+-  }
+-  userMessageContent(item) {
 +    const messageId = item.clientId || item.id;
 +    return (await this.userMessageContent(item)).map((block) => createUserMessageChunk(block, messageId));
-   }
--  userMessageContent(item) {
++  }
 +  async userMessageContent(item) {
      const content = [];
 -    const contentBlocks = item.content.map((input2) => this.userInputToContentBlocks(input2));
@@ -1199,7 +1199,7 @@ index 0054e82..3700eb4 100755
      const attachmentUris = new Set(contentBlocks.flatMap((blocks, index) => item.content[index]?.type === "text" ? blocks.flatMap((block) => block.type === "resource_link" ? [block.uri] : []) : []));
      for (const [index, input2] of item.content.entries()) {
        const nativePath = input2.type === "localImage" || input2.type === "localAudio" || input2.type === "mention" ? input2.path : (input2.type === "image" || input2.type === "audio") && "url" in input2 ? input2.url : null;
-@@ -59533,20 +60235,34 @@ You have been logged out. Please try again.`);
+@@ -59652,20 +60358,34 @@
        createMessagePhaseMeta("final_answer", this.capabilities.airClient)
      );
    }
@@ -1238,7 +1238,15 @@ index 0054e82..3700eb4 100755
        case "localAudio":
        case "mention": {
          const uri = attachmentFileUri(input2.path);
-@@ -60243,6 +60959,9 @@ You have been logged out. Please try again.`);
+@@ -60250,7 +60970,6 @@
+     let removeAppServerLossListener = () => {
+     };
+     const interactionConnection = this.recovery === null ? this.connection : lossAwareConnection(this.connection, appServerLost.signal);
+-    const subagentWaitSignal = this.recovery === null ? activePrompt.signal : AbortSignal.any([activePrompt.signal, appServerLost.signal]);
+     let pendingInsertion = insertion;
+     const clearRecoveredSessionFailure = async (handler) => {
+       await handler.completeSuccessfulTurn(sessionState.currentTurnId);
+@@ -60347,6 +61066,9 @@
              }
            }
            await observeInteraction(event);
@@ -1248,7 +1256,7 @@ index 0054e82..3700eb4 100755
            if (!promptNotificationsActive) {
              await promptEventHandler.handleSessionScopedNotification(event);
              this.asyncQuestionsFor(sessionState).handleNotification(event);
-@@ -60420,6 +61139,10 @@ You have been logged out. Please try again.`);
+@@ -60515,6 +61237,10 @@
            logger.error(`Prompt for cancelled session ${params.sessionId} failed after prompt returned`, err);
          }
        });
@@ -1259,43 +1267,23 @@ index 0054e82..3700eb4 100755
        let turnCompleted = await Promise.race([
          sendPromptPromise,
          activePrompt.closeSignal,
-@@ -60429,16 +61152,7 @@ You have been logged out. Please try again.`);
-         return cancelledPromptResponse();
+@@ -60525,14 +61251,7 @@
        }
-       await promptClient.waitForSessionNotifications(params.sessionId);
--      if (turnCompleted.turn.status === "completed") {
--        await eventHandler.waitForNativeSubagents(subagentWaitSignal);
--        if (activePrompt.signal.aborted) return cancelledPromptResponse();
--        this.throwIfSubagentWaitLost(appServerLost.signal, sessionState, promptGeneration);
--        await promptClient.waitForSessionNotifications(params.sessionId);
--      } else {
--        await eventHandler.finishOutstandingNativeSubagents(
--          turnCompleted.turn.status === "interrupted" ? "cancelled" : "failed"
--        );
--      }
-+      // Child sessions retain their own lifecycle after this parent turn settles.
-       await eventHandler.flushPendingErrors();
-       await eventHandler.handleFailedTurn(turnCompleted.turn);
-       if (insertion && activePrompt.cancelRequested && turnCompleted.turn.status === "failed") {
-@@ -60530,16 +61244,7 @@ You have been logged out. Please try again.`);
-             return cancelledPromptResponse();
-           }
-           await promptClient.waitForSessionNotifications(params.sessionId);
--          if (turnCompleted.turn.status === "completed") {
--            await eventHandler.waitForNativeSubagents(subagentWaitSignal);
--            if (activePrompt.signal.aborted) return cancelledPromptResponse();
--            this.throwIfSubagentWaitLost(appServerLost.signal, sessionState, promptGeneration);
--            await promptClient.waitForSessionNotifications(params.sessionId);
--          } else {
--            await eventHandler.finishOutstandingNativeSubagents(
--              turnCompleted.turn.status === "interrupted" ? "cancelled" : "failed"
--            );
--          }
-+          // Child sessions retain their own lifecycle after this parent turn settles.
-           await eventHandler.flushPendingErrors();
-           await eventHandler.handleFailedTurn(turnCompleted.turn);
-           if (insertion && activePrompt.cancelRequested && turnCompleted.turn.status === "failed") {
-@@ -60625,11 +61330,8 @@ You have been logged out. Please try again.`);
+       const finishModelTurn = async (turn) => {
+         await promptClient.waitForSessionNotifications(params.sessionId);
+-        if (turn.status === "completed") {
+-          await promptEventHandler.waitForNativeSubagents(subagentWaitSignal);
+-          if (activePrompt.signal.aborted) return cancelledPromptResponse();
+-          this.throwIfSubagentWaitLost(appServerLost.signal, sessionState, promptGeneration);
+-          await promptClient.waitForSessionNotifications(params.sessionId);
+-        } else {
+-          await promptEventHandler.finishOutstandingNativeSubagents(turn.status === "interrupted" ? "cancelled" : "failed");
+-        }
++        // Child sessions retain their own lifecycle after this parent turn settles.
+         await promptEventHandler.flushPendingErrors();
+         promptNotificationsActive = false;
+         return resolveTurn(turn);
+@@ -60670,11 +61389,8 @@
        promptNotificationsActive = false;
        try {
          await promptClient.waitForSessionNotifications(params.sessionId);
@@ -1308,7 +1296,7 @@ index 0054e82..3700eb4 100755
        }
        if (agentFileChangeReportRequest !== null && agentFileChangeWorkspace !== null) {
          if (promptWasCancelled || activePrompt.signal.aborted || this.sessionIsClosing(params.sessionId)) {
-@@ -60652,7 +61354,9 @@ You have been logged out. Please try again.`);
+@@ -60697,7 +61413,9 @@
        await eventHandler?.dispose();
        disposePromptRequestCancellation();
        removeAppServerLossListener();
@@ -1319,7 +1307,7 @@ index 0054e82..3700eb4 100755
        sessionState.interruptTurnId = null;
        const registeredPendingTurnStart = this.pendingTurnStarts.get(params.sessionId);
        if (registeredPendingTurnStart !== void 0) {
-@@ -60851,7 +61555,7 @@ async function* historyEntries(pages, cursors, hideReviewerPrompts) {
+@@ -60897,7 +61615,7 @@
    for await (const page of pages) {
      const items = [];
      for (const entry of page) {
@@ -1328,7 +1316,7 @@ index 0054e82..3700eb4 100755
        cursors.observe(entry.turnId, item);
        const turnStarts = entry.turnId !== turnId;
        turnId = entry.turnId;
-@@ -60879,7 +61583,7 @@ async function* historyEntries(pages, cursors, hideReviewerPrompts) {
+@@ -60925,7 +61643,7 @@
    if (candidate !== null) yield candidate.items;
  }
  async function* itemsOfEntries(pages) {
@@ -1337,7 +1325,7 @@ index 0054e82..3700eb4 100755
  }
  async function* standardHistoryItems(pages) {
    for await (const page of pages) {
-@@ -61933,6 +62637,11 @@ var hooksTrustParamsParser = external_exports.object({
+@@ -61979,6 +62697,11 @@
    cwd: external_exports.string().trim().min(1),
    hooks: external_exports.array(external_exports.object({ key: external_exports.string().min(1), currentHash: external_exports.string().min(1) })).min(1)
  });
@@ -1349,12 +1337,12 @@ index 0054e82..3700eb4 100755
  function createAcpAgentRouter(createAgent) {
    return {
      connect: (stream, options) => connectAgent(createAgent, stream, options)
-@@ -62052,7 +62761,7 @@ function connectAgent(createAgent, stream, options) {
+@@ -62098,7 +62821,7 @@
      ctx,
      () => ctx.client,
      (agent3, replacement) => agent3.initialize(ctx.params, replacement)
--  )).onRequest(methods.agent.session.options, (ctx) => getAgentForPaths(ctx.params).sessionOptions(ctx.params)).onRequest(methods.agent.session.new, (ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).newSession(ctx.params))).onRequest(methods.agent.session.load, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).loadSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.fork, (ctx) => createdSetup(ctx.requestId, () => forStoredSession(ctx.params, (agent3) => agent3.forkSession(ctx.params)))).onRequest(methods.agent.session.list, (ctx) => getAgentForPaths({ cwd: ctx.params.cwd ?? null }).listSessions(ctx.params)).onRequest(methods.agent.session.delete, (ctx) => getAgent(ctx.params).deleteSession(ctx.params)).onRequest(methods.agent.session.resume, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).resumeSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.close, (ctx) => getAgent(ctx.params).closeSession(ctx.params)).onRequest(methods.agent.session.setMode, (ctx) => getAgent(ctx.params).setSessionMode(ctx.params)).onRequest(methods.agent.session.setConfigOption, (ctx) => getAgent(ctx.params).setSessionConfigOption(ctx.params)).onRequest(methods.agent.session.setTitle, (ctx) => getAgent(ctx.params).sessionIndex.setTitle(ctx.params)).onRequest(methods.agent.authenticate, (ctx) => getAgent().authenticate(ctx.params, ctx.requestId, ctx.signal)).onRequest(methods.agent.logout, (ctx) => getAgent().logout(ctx.params)).onRequest(methods.agent.auth.status, () => getAgent().authStatus()).onRequest(methods.agent.quota.status, (ctx) => getAgent().quotaStatus((cb) => responses.afterWrite(ctx.requestId, cb))).onRequest(methods.agent.providers.list, (ctx) => getAgent().listProviders(ctx.params)).onRequest(methods.agent.providers.set, (ctx) => getAgent().setProvider(ctx.params)).onRequest(methods.agent.providers.disable, (ctx) => getAgent().disableProvider(ctx.params)).onRequest(PROVIDERS_MODELS_METHOD, providersModelsParamsParser, (ctx) => getAgent().listKnownModels(ctx.params)).onRequest(methods.agent.session.prompt, (ctx) => getAgent(ctx.params).prompt(ctx.params, ctx.signal)).onNotification(methods.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params)).onRequest("authentication/status", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/status", ctx.params)).onRequest("authentication/logout", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/logout", ctx.params)).onRequest(LEGACY_SET_SESSION_MODEL_METHOD, legacySetSessionModelParamsParser, (ctx) => getAgent(ctx.params).extMethod(LEGACY_SET_SESSION_MODEL_METHOD, ctx.params)).onRequest(SESSION_STEERING_METHOD, sessionSteerParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_STEERING_METHOD, ctx.params)).onRequest(SESSION_READ_METHOD, sessionReadParamsParser, (ctx) => getAgentForPaths({ sessionId: ctx.params.sessionId, cwd: ctx.params.cwd ?? null }).readSession(ctx.params, ctx.signal)).onRequest(ASYNC_TASK_STOP_METHOD, asyncTaskStopParamsParser, (ctx) => getAgent(ctx.params).extMethod(ASYNC_TASK_STOP_METHOD, ctx.params)).onRequest(SESSION_REWIND_METHOD, sessionRewindParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_REWIND_METHOD, ctx.params)).onRequest(CODEX_HOOKS_LIST_METHOD, hooksListParamsParser, (ctx) => getAgent().listHooks(ctx.params.cwd)).onRequest(CODEX_HOOKS_TRUST_METHOD, hooksTrustParamsParser, (ctx) => getAgent().trustHooks(ctx.params.cwd, ctx.params.hooks)).onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(GOAL_CONTROL_METHOD, ctx.params)).onRequest(SESSION_RENAME_METHOD, sessionRenameParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.rename(ctx.params)).onRequest(SESSION_BATCH_GET_METHOD, sessionBatchGetParamsParser, (ctx) => getAgent().sessionIndex.batchGet(ctx.params, ctx.signal)).onRequest(SESSION_ARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, true)).onRequest(SESSION_UNARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, false)).onRequest(SESSION_LIST_SUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.subscribeList(ctx.params)).onRequest(SESSION_LIST_UNSUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.unsubscribeList(ctx.params));
-+  )).onRequest(methods.agent.session.options, (ctx) => getAgentForPaths(ctx.params).sessionOptions(ctx.params)).onRequest(methods.agent.session.new, (ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).newSession(ctx.params))).onRequest(methods.agent.session.load, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).loadSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.fork, (ctx) => getAgent(ctx.params).unstable_forkSession(ctx.params)).onRequest(methods.agent.session.list, (ctx) => getAgentForPaths({ cwd: ctx.params.cwd ?? null }).listSessions(ctx.params)).onRequest(methods.agent.session.delete, (ctx) => getAgent(ctx.params).deleteSession(ctx.params)).onRequest(methods.agent.session.resume, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).resumeSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.close, (ctx) => getAgent(ctx.params).closeSession(ctx.params)).onRequest(methods.agent.session.setMode, (ctx) => getAgent(ctx.params).setSessionMode(ctx.params)).onRequest(methods.agent.session.setConfigOption, (ctx) => getAgent(ctx.params).setSessionConfigOption(ctx.params)).onRequest(methods.agent.session.setTitle, (ctx) => getAgent(ctx.params).sessionIndex.setTitle(ctx.params)).onRequest(methods.agent.authenticate, (ctx) => getAgent().authenticate(ctx.params, ctx.requestId, ctx.signal)).onRequest(methods.agent.logout, (ctx) => getAgent().logout(ctx.params)).onRequest(methods.agent.auth.status, () => getAgent().authStatus()).onRequest(methods.agent.quota.status, (ctx) => getAgent().quotaStatus((cb) => responses.afterWrite(ctx.requestId, cb))).onRequest(methods.agent.providers.list, (ctx) => getAgent().listProviders(ctx.params)).onRequest(methods.agent.providers.set, (ctx) => getAgent().setProvider(ctx.params)).onRequest(methods.agent.providers.disable, (ctx) => getAgent().disableProvider(ctx.params)).onRequest(PROVIDERS_MODELS_METHOD, providersModelsParamsParser, (ctx) => getAgent().listKnownModels(ctx.params)).onRequest(methods.agent.session.prompt, (ctx) => getAgent(ctx.params).prompt(ctx.params, ctx.signal)).onNotification(methods.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params)).onRequest("authentication/status", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/status", ctx.params)).onRequest("authentication/logout", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/logout", ctx.params)).onRequest(LEGACY_SET_SESSION_MODEL_METHOD, legacySetSessionModelParamsParser, (ctx) => getAgent(ctx.params).extMethod(LEGACY_SET_SESSION_MODEL_METHOD, ctx.params)).onRequest(SESSION_STEERING_METHOD, sessionSteerParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_STEERING_METHOD, ctx.params)).onRequest(SESSION_READ_METHOD, sessionReadParamsParser, (ctx) => getAgentForPaths({ sessionId: ctx.params.sessionId, cwd: ctx.params.cwd ?? null }).readSession(ctx.params, ctx.signal)).onRequest(ASYNC_TASK_STOP_METHOD, asyncTaskStopParamsParser, (ctx) => getAgent(ctx.params).extMethod(ASYNC_TASK_STOP_METHOD, ctx.params)).onRequest(SESSION_REWIND_METHOD, sessionRewindParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_REWIND_METHOD, ctx.params)).onRequest(CODEX_HOOKS_LIST_METHOD, hooksListParamsParser, (ctx) => getAgent().listHooks(ctx.params.cwd)).onRequest(CODEX_HOOKS_TRUST_METHOD, hooksTrustParamsParser, (ctx) => getAgent().trustHooks(ctx.params.cwd, ctx.params.hooks)).onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(GOAL_CONTROL_METHOD, ctx.params)).onRequest(SESSION_RENAME_METHOD, sessionRenameParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.rename(ctx.params)).onRequest(SESSION_BATCH_GET_METHOD, sessionBatchGetParamsParser, (ctx) => getAgent().sessionIndex.batchGet(ctx.params, ctx.signal)).onRequest(SESSION_ARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).archiveSession(ctx.params)).onRequest(SESSION_UNARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, false)).onRequest(SESSION_LIST_SUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.subscribeList(ctx.params)).onRequest(SESSION_LIST_UNSUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.unsubscribeList(ctx.params)).onRequest(LEGACY_GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(LEGACY_GOAL_CONTROL_METHOD, ctx.params)).onRequest("_farming/related/list", external_exports.object({ parentSessionId: external_exports.string().trim().min(1) }), (ctx) => getAgent().listRelatedSessions(ctx.params)).onRequest("_farming/related/read", external_exports.object({ parentSessionId: external_exports.string().trim().min(1), sessionId: external_exports.string().trim().min(1), maxTurns: external_exports.number().int().min(1).max(200), cursor: external_exports.string().max(4096).nullable().optional() }), (ctx) => getAgent().readRelatedSession(ctx.params)).onRequest(STEER_METHOD, steerParamsParser, (ctx) => getAgent(ctx.params).extMethod(STEER_METHOD, ctx.params));
+-  )).onRequest(methods.agent.session.options, (ctx) => getAgentForPaths(ctx.params).sessionOptions(ctx.params)).onRequest(methods.agent.session.new, (ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).newSession(ctx.params))).onRequest(methods.agent.session.load, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).loadSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.fork, (ctx) => createdSetup(ctx.requestId, () => forStoredSession(ctx.params, (agent3) => agent3.forkSession(ctx.params)))).onRequest(methods.agent.session.list, (ctx) => getAgentForPaths({ cwd: ctx.params.cwd ?? null }).listSessions(ctx.params)).onRequest(methods.agent.session.delete, (ctx) => getAgent(ctx.params).deleteSession(ctx.params)).onRequest(methods.agent.session.resume, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).resumeSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.close, (ctx) => getAgent(ctx.params).closeSession(ctx.params)).onRequest(methods.agent.session.rewind, (ctx) => getAgent(ctx.params).rewindSession(ctx.params)).onRequest(methods.agent.session.setMode, (ctx) => getAgent(ctx.params).setSessionMode(ctx.params)).onRequest(methods.agent.session.setConfigOption, (ctx) => getAgent(ctx.params).setSessionConfigOption(ctx.params)).onRequest(methods.agent.session.setTitle, (ctx) => getAgent(ctx.params).sessionIndex.setTitle(ctx.params)).onRequest(methods.agent.authenticate, (ctx) => getAgent().authenticate(ctx.params, ctx.requestId, ctx.signal)).onRequest(methods.agent.logout, (ctx) => getAgent().logout(ctx.params)).onRequest(methods.agent.auth.status, () => getAgent().authStatus()).onRequest(methods.agent.quota.status, (ctx) => getAgent().quotaStatus((cb) => responses.afterWrite(ctx.requestId, cb))).onRequest(methods.agent.providers.list, (ctx) => getAgent().listProviders(ctx.params)).onRequest(methods.agent.providers.set, (ctx) => getAgent().setProvider(ctx.params)).onRequest(methods.agent.providers.disable, (ctx) => getAgent().disableProvider(ctx.params)).onRequest(PROVIDERS_MODELS_METHOD, providersModelsParamsParser, (ctx) => getAgent().listKnownModels(ctx.params)).onRequest(methods.agent.session.prompt, (ctx) => getAgent(ctx.params).prompt(ctx.params, ctx.signal)).onNotification(methods.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params)).onRequest("authentication/status", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/status", ctx.params)).onRequest("authentication/logout", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/logout", ctx.params)).onRequest(LEGACY_SET_SESSION_MODEL_METHOD, legacySetSessionModelParamsParser, (ctx) => getAgent(ctx.params).extMethod(LEGACY_SET_SESSION_MODEL_METHOD, ctx.params)).onRequest(SESSION_STEERING_METHOD, sessionSteerParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_STEERING_METHOD, ctx.params)).onRequest(SESSION_READ_METHOD, sessionReadParamsParser, (ctx) => getAgentForPaths({ sessionId: ctx.params.sessionId, cwd: ctx.params.cwd ?? null }).readSession(ctx.params, ctx.signal)).onRequest(ASYNC_TASK_STOP_METHOD, asyncTaskStopParamsParser, (ctx) => getAgent(ctx.params).extMethod(ASYNC_TASK_STOP_METHOD, ctx.params)).onRequest(SESSION_REWIND_METHOD, sessionRewindParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_REWIND_METHOD, ctx.params)).onRequest(CODEX_HOOKS_LIST_METHOD, hooksListParamsParser, (ctx) => getAgent().listHooks(ctx.params.cwd)).onRequest(CODEX_HOOKS_TRUST_METHOD, hooksTrustParamsParser, (ctx) => getAgent().trustHooks(ctx.params.cwd, ctx.params.hooks)).onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(GOAL_CONTROL_METHOD, ctx.params)).onRequest(SESSION_RENAME_METHOD, sessionRenameParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.rename(ctx.params)).onRequest(SESSION_BATCH_GET_METHOD, sessionBatchGetParamsParser, (ctx) => getAgent().sessionIndex.batchGet(ctx.params, ctx.signal)).onRequest(SESSION_ARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, true)).onRequest(SESSION_UNARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, false)).onRequest(SESSION_LIST_SUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.subscribeList(ctx.params)).onRequest(SESSION_LIST_UNSUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.unsubscribeList(ctx.params));
++  )).onRequest(methods.agent.session.options, (ctx) => getAgentForPaths(ctx.params).sessionOptions(ctx.params)).onRequest(methods.agent.session.new, (ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).newSession(ctx.params))).onRequest(methods.agent.session.load, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).loadSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.fork, (ctx) => getAgent(ctx.params).unstable_forkSession(ctx.params)).onRequest(methods.agent.session.list, (ctx) => getAgentForPaths({ cwd: ctx.params.cwd ?? null }).listSessions(ctx.params)).onRequest(methods.agent.session.delete, (ctx) => getAgent(ctx.params).deleteSession(ctx.params)).onRequest(methods.agent.session.resume, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).resumeSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.close, (ctx) => getAgent(ctx.params).closeSession(ctx.params)).onRequest(methods.agent.session.rewind, (ctx) => getAgent(ctx.params).rewindSession(ctx.params)).onRequest(methods.agent.session.setMode, (ctx) => getAgent(ctx.params).setSessionMode(ctx.params)).onRequest(methods.agent.session.setConfigOption, (ctx) => getAgent(ctx.params).setSessionConfigOption(ctx.params)).onRequest(methods.agent.session.setTitle, (ctx) => getAgent(ctx.params).sessionIndex.setTitle(ctx.params)).onRequest(methods.agent.authenticate, (ctx) => getAgent().authenticate(ctx.params, ctx.requestId, ctx.signal)).onRequest(methods.agent.logout, (ctx) => getAgent().logout(ctx.params)).onRequest(methods.agent.auth.status, () => getAgent().authStatus()).onRequest(methods.agent.quota.status, (ctx) => getAgent().quotaStatus((cb) => responses.afterWrite(ctx.requestId, cb))).onRequest(methods.agent.providers.list, (ctx) => getAgent().listProviders(ctx.params)).onRequest(methods.agent.providers.set, (ctx) => getAgent().setProvider(ctx.params)).onRequest(methods.agent.providers.disable, (ctx) => getAgent().disableProvider(ctx.params)).onRequest(PROVIDERS_MODELS_METHOD, providersModelsParamsParser, (ctx) => getAgent().listKnownModels(ctx.params)).onRequest(methods.agent.session.prompt, (ctx) => getAgent(ctx.params).prompt(ctx.params, ctx.signal)).onNotification(methods.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params)).onRequest("authentication/status", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/status", ctx.params)).onRequest("authentication/logout", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/logout", ctx.params)).onRequest(LEGACY_SET_SESSION_MODEL_METHOD, legacySetSessionModelParamsParser, (ctx) => getAgent(ctx.params).extMethod(LEGACY_SET_SESSION_MODEL_METHOD, ctx.params)).onRequest(SESSION_STEERING_METHOD, sessionSteerParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_STEERING_METHOD, ctx.params)).onRequest(SESSION_READ_METHOD, sessionReadParamsParser, (ctx) => getAgentForPaths({ sessionId: ctx.params.sessionId, cwd: ctx.params.cwd ?? null }).readSession(ctx.params, ctx.signal)).onRequest(ASYNC_TASK_STOP_METHOD, asyncTaskStopParamsParser, (ctx) => getAgent(ctx.params).extMethod(ASYNC_TASK_STOP_METHOD, ctx.params)).onRequest(SESSION_REWIND_METHOD, sessionRewindParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_REWIND_METHOD, ctx.params)).onRequest(CODEX_HOOKS_LIST_METHOD, hooksListParamsParser, (ctx) => getAgent().listHooks(ctx.params.cwd)).onRequest(CODEX_HOOKS_TRUST_METHOD, hooksTrustParamsParser, (ctx) => getAgent().trustHooks(ctx.params.cwd, ctx.params.hooks)).onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(GOAL_CONTROL_METHOD, ctx.params)).onRequest(SESSION_RENAME_METHOD, sessionRenameParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.rename(ctx.params)).onRequest(SESSION_BATCH_GET_METHOD, sessionBatchGetParamsParser, (ctx) => getAgent().sessionIndex.batchGet(ctx.params, ctx.signal)).onRequest(SESSION_ARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).archiveSession(ctx.params)).onRequest(SESSION_UNARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, false)).onRequest(SESSION_LIST_SUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.subscribeList(ctx.params)).onRequest(SESSION_LIST_UNSUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.unsubscribeList(ctx.params)).onRequest(LEGACY_GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(LEGACY_GOAL_CONTROL_METHOD, ctx.params)).onRequest("_farming/related/list", external_exports.object({ parentSessionId: external_exports.string().trim().min(1) }), (ctx) => getAgent().listRelatedSessions(ctx.params)).onRequest("_farming/related/read", external_exports.object({ parentSessionId: external_exports.string().trim().min(1), sessionId: external_exports.string().trim().min(1), maxTurns: external_exports.number().int().min(1).max(200), cursor: external_exports.string().max(4096).nullable().optional() }), (ctx) => getAgent().readRelatedSession(ctx.params)).onRequest(STEER_METHOD, steerParamsParser, (ctx) => getAgent(ctx.params).extMethod(STEER_METHOD, ctx.params));
    let advertisedMcp = null;
    const withSupportedMcpServers = (handle) => (ctx) => {
      assertSupportedMcpServers(ctx.params.mcpServers, advertisedMcp);

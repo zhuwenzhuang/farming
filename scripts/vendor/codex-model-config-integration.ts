@@ -24,7 +24,7 @@ export function integrateCodexModelConfig(source: string): string {
   replace('withAirMeta(void 0, AIR_MODEL_REASONING_EFFORTS_KEY, efforts)',
     'withAirMeta(option._meta, AIR_MODEL_REASONING_EFFORTS_KEY, efforts)');
   replace('function modelSpeedTiers(model) {', `function modelTierOptions(model) {
-  if (model?.serviceTiers?.length) return model.serviceTiers.map(({ id, name, description }) => ({ value: id, name, description }));
+  if (model?.serviceTiers?.length) return model.serviceTiers.map(({ id, name, description }) => ({ value: id === "fast" ? "priority" : id, name, description }));
   return (model?.additionalSpeedTiers ?? []).map(tier => tier === "fast"
     ? { value: "priority", name: "Fast" } : { value: tier, name: capitalize(tier) });
 }
@@ -37,10 +37,8 @@ function modelSpeedTiers(model) {`);
     'speedTier: speedTierFromServiceTier(metadata.currentServiceTier),\n      currentModelSpeedTiers: modelSpeedTiers(model),',
     'serviceTier: selectedServiceTier(modelTierOptions(model), metadata.currentServiceTier),\n      tierOptions: modelTierOptions(model),',
   );
-  replace(
-    '        { configId: FAST_MODE_CONFIG_ID, type: "boolean", value: previous.speedTier === "fast" },\n        { configId: ULTRAFAST_MODE_CONFIG_ID, type: "boolean", value: previous.speedTier === "ultrafast" },',
-    '        { configId: FAST_MODE_CONFIG_ID, value: previous.serviceTier },',
-  );
+  replace('{ configId: SPEED_CONFIG_ID, value: previous.speedTier ?? SPEED_OFF }',
+    '{ configId: SPEED_CONFIG_ID, value: previous.serviceTier }');
   replace(
     'currentServiceTier: previous.speedTier,',
     'currentServiceTier: previous.serviceTier === "default" ? null : previous.serviceTier,',
@@ -49,57 +47,38 @@ function modelSpeedTiers(model) {`);
     replace(`sessionState.currentModelSpeedTiers = modelSpeedTiers(${model});`, `sessionState.tierOptions = modelTierOptions(${model});
       sessionState.serviceTier = selectedServiceTier(sessionState.tierOptions, sessionState.serviceTier);`);
   }
-  replace(`  applySpeedChange(sessionState, tier, params) {
-    const value = params.value;
-    if (typeof value !== "boolean" && value !== FAST_MODE_ON && value !== FAST_MODE_OFF) {
+  replace(`  applySpeedChange(sessionState, params) {
+    const speedTier = parseSpeedValue(params.value);
+    if (speedTier === void 0) {
       throw RequestError.invalidParams();
     }
-    const enabled = value === true || value === FAST_MODE_ON;
-    sessionState.speedTier = changeSpeedTier(sessionState.speedTier, tier, enabled);
-  }`, `  applySpeedChange(sessionState, _tier, params) {
+    sessionState.speedTier = speedTier;
+  }`, `  applySpeedChange(sessionState, params) {
     const value = params.value;
-    const tier = value === true || value === FAST_MODE_ON ? (_tier === "ultrafast" ? "ultrafast" : "priority")
-      : value === false || value === FAST_MODE_OFF ? "default" : value;
+    const tier = value === true || value === "on" || value === "fast" ? "priority"
+      : value === false || value === SPEED_OFF ? "default" : value;
     if (tier !== selectedServiceTier(sessionState.tierOptions, tier)) throw RequestError.invalidParams();
     sessionState.serviceTier = tier;
   }`);
-  replace(`    const speedTiers = sessionState.currentModelSpeedTiers;
-    if (speedTiers.fast) {
-      configOptions.push(createFastModeConfigOption(
-        sessionState.speedTier === "fast",
-        this.booleanConfigOptionsSupported
-      ));
-    }
-    if (speedTiers.ultrafast) {
-      configOptions.push(createUltrafastModeConfigOption(
-        sessionState.speedTier === "ultrafast",
-        speedTiers.ultrafast,
-        this.booleanConfigOptionsSupported
-      ));
-    }`, `    if (sessionState.tierOptions.some(option => option.value !== "priority")) {
-      configOptions.push({ id: FAST_MODE_CONFIG_ID, name: "Service tier", category: FAST_MODE_CATEGORY,
+  replace(`    const speedOption = createSpeedConfigOption(sessionState.speedTier, sessionState.currentModelSpeedTiers);
+    if (speedOption !== null) {
+      configOptions.push(speedOption);
+    }`, `    if (sessionState.tierOptions.length) {
+      configOptions.push({ id: SPEED_CONFIG_ID, name: "Service tier", category: SPEED_CATEGORY,
         type: "select", currentValue: sessionState.serviceTier,
         options: [{ value: "default", name: "Standard" }, ...sessionState.tierOptions] });
-    } else if (sessionState.tierOptions.length) {
-      configOptions.push(createFastModeConfigOption(
-        sessionState.serviceTier === "priority",
-        this.booleanConfigOptionsSupported
-      ));
     }`);
   replace('resolveServiceTier(sessionState.speedTier, sessionState.currentModelSpeedTiers)', 'sessionState.serviceTier === "default" ? null : sessionState.serviceTier');
-  for (const method of ['loadSession', 'resumeSession']) {
-    const begin = source.indexOf(`  async ${method}(request, onSubscribed, previousInstructions, live) {`);
-    const end = source.indexOf('\n  }', begin);
-    const body = source.slice(begin, end);
-    const resume = '    const response = await this.resumeThreadWithInstructions({';
-    const catalog = '    const codexModels = await this.fetchAvailableModels();';
-    if (begin < 0 || !body.includes(resume) || !body.includes(catalog)) throw new Error(`Unexpected Codex ${method} boundary`);
-    source = source.slice(0, begin) + body.replace(catalog, '')
-      .replace(resume, `${catalog}
+  // Load and resume share the same restoration path and one model catalog.
+  replace('    const restoreModel = this.canRestoreModel(thread, modelProvider);', `    const models = await this.fetchAvailableModels();
     const savedModel = request._meta?.farming?.resumeModel;
-${resume}
-      ...(typeof savedModel === "string" && codexModels.some(item => item.id === savedModel) ? { model: savedModel } : {}),`)
-      + source.slice(end);
-  }
+    const restoreModel = this.canRestoreModel(thread, modelProvider);`);
+  replace('      ...!restoreModel && { modelProvider },', `      ...!restoreModel && { modelProvider },
+      ...(typeof savedModel === "string" && models.some(item => item.id === savedModel) ? { model: savedModel } : {}),`);
+  replace('      response,\n      sessionId: request.sessionId,', '      response, models,\n      sessionId: request.sessionId,');
+  replace('    const { response, ...metadata } = await this.restoreSession(request, onSubscribed, options);',
+    '    const { response, models, ...metadata } = await this.restoreSession(request, onSubscribed, options);', 2);
+  replace('    const models = await this.fetchAvailableModels();\n    const sessionTitle', '    const sessionTitle');
+  replace('    const models = await this.fetchAvailableModels();\n    return {\n      ...metadata,', '    return {\n      ...metadata,');
   return source;
 }

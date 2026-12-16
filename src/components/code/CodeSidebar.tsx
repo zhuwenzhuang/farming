@@ -305,6 +305,7 @@ interface CodeSidebarProps {
   onDeleteWorkspaceEntries: (agentId: string, deletions: WorkspaceFileDeleteResult[]) => void
   onRefreshProjectOpenFiles: (filesId: string, workspaceRoot: string) => Promise<boolean>
   onOpenOptionsMenu: (event: ReactMouseEvent<HTMLElement>) => void
+  availableUpdate?: string
   onRenameInstance: (name: string) => Promise<boolean>
   copy: CodeCopy
 }
@@ -390,6 +391,7 @@ export const CodeSidebar = memo(function CodeSidebar({
   onDeleteWorkspaceEntries,
   onRefreshProjectOpenFiles,
   onOpenOptionsMenu,
+  availableUpdate,
   onRenameInstance,
   copy,
 }: CodeSidebarProps) {
@@ -716,6 +718,9 @@ export const CodeSidebar = memo(function CodeSidebar({
   ])
   const currentVersion = compactProductVersion(__FARMING_PACKAGE_VERSION__ || '')
   const currentVersionLabel = currentVersion ? `v${currentVersion}` : ''
+  const settingsLabel = availableUpdate
+    ? `${copy.openSettings} · ${copy.upgradeToVersion(availableUpdate)}`
+    : copy.openSettings
   // Keep the numeric agent rail for the collapsed sidebar only in this release.
   // The FILES-pressure compression path made single-agent projects collapse to "1",
   // which saved no space and made the expanded sidebar harder to scan.
@@ -1033,6 +1038,8 @@ export const CodeSidebar = memo(function CodeSidebar({
             </button>
           )}
           <FarmingPet
+            availableUpdate={availableUpdate}
+            onOpenUpdates={onOpenOptionsMenu}
             language={language}
             appearancePreference={appearancePreference}
             restReminderEntryBlocked={
@@ -1073,11 +1080,12 @@ export const CodeSidebar = memo(function CodeSidebar({
               type="button"
               className="code-sidebar-options"
               data-testid="code-sidebar-options"
-              aria-label={copy.openSettings}
-              title={copy.openSettings}
+              aria-label={settingsLabel}
+              title={settingsLabel}
               onClick={onOpenOptionsMenu}
             >
               <SettingsGlyph />
+              {availableUpdate && <span className="code-update-dot" data-testid="code-update-dot" aria-hidden="true" />}
             </button>
           </div>
         </div>
