@@ -17,7 +17,7 @@ const packagedPiBridge = path.join(projectRoot, 'backend', 'acp', 'packaged-pi-a
 const packagedCodexRuntimeBridge = path.join(projectRoot, 'backend', 'acp', 'packaged-codex-acp.cjs');
 const packagedClaudeRuntimeBridge = path.join(projectRoot, 'backend', 'acp', 'packaged-claude-acp.cjs');
 const packagedPiRuntimeBridge = path.join(projectRoot, 'backend', 'acp', 'packaged-pi-acp.cjs');
-const packagedCodexEntry = path.join(projectRoot, 'dist', 'acp', 'codex-acp-2.16.0.mjs');
+const packagedCodexEntry = path.join(projectRoot, 'dist', 'acp', 'codex-acp-2.16.1.mjs');
 const packagedClaudeEntry = path.join(projectRoot, 'dist', 'acp', 'claude-agent-acp-0.118.0.mjs');
 const packagedPiEntry = path.join(projectRoot, 'dist', 'acp', 'pi-acp-0.0.36.mjs');
 
