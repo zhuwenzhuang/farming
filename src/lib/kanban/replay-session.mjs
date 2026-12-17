@@ -31,7 +31,7 @@ function nativeWindow(history) {
     const key = [event.at, event.id, event.action].join('/');
     const ordinal = occurrences.get(key) || 0;
     occurrences.set(key, ordinal + 1);
-    return { id: key + '/' + ordinal, ts: event.at, item_id: event.id, kind, action: event.action, actor: event.actor,
+    return { id: key + '/' + ordinal, ts: event.at, item_id: event.id, kind, action: event.action, actor: event.actor, pop: event.pop,
       agent_id: event.actor && event.actor !== 'user' ? event.actor : undefined,
       actor_kind: event.actor === 'user' ? 'human' : 'agent', patch,
       from_column: old?.column, to_column: next?.column, from_stage: old?.stage_budget?.current_stage,

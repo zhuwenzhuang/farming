@@ -43,12 +43,15 @@ function clock(time: number, zh: boolean) {
   return new Date(time).toLocaleString(zh ? 'zh-CN' : 'en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
-export function KanbanReplay({ read, zh, revision, open, openAgent, storageKey }: {
+export function KanbanReplay({ read, zh, revision, open, openAgent, storageKey, autoPlay = false }: {
+  autoPlay?: boolean
   read: NonNullable<KanbanDataAdapter['replay']>; zh: boolean; revision: number; open: (id: string) => void; openAgent?: (id: string, cardId?: string) => void; storageKey?: string
 }) {
   const [history, setHistory] = useState<ReplayHistory>()
   const [error, setError] = useState('')
-  const [preferences, setPreferences] = useState(() => replayPreferences(storageKey))
+  const [preferences, setPreferences] = useState(() => replayPreferences(autoPlay ? undefined : storageKey))
+  const [automatic, setAutomatic] = useState(() => autoPlay && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [inView, setInView] = useState(false)
   const [settings, showSettings] = useState(false)
   const [shared, setShared] = useState('')
   const [inspection, inspect] = useState<KanbanDetail>()
@@ -68,8 +71,8 @@ export function KanbanReplay({ read, zh, revision, open, openAgent, storageKey }
     return () => controller.abort()
   }, [read, revision, zh])
   useEffect(() => {
-    if (storageKey) try { localStorage.setItem(storageKey + ':replay', JSON.stringify(preferences)) } catch { /* optional reader state */ }
-  }, [preferences, storageKey])
+    if (storageKey && !autoPlay) try { localStorage.setItem(storageKey + ':replay', JSON.stringify(preferences)) } catch { /* optional reader state */ }
+  }, [preferences, storageKey, autoPlay])
   const { flow, activeOnly, ...playback } = preferences
   const { source, speed, mode, compressIdle, milestonesOnly, since, until, tag } = playback
   const session = useMemo(() => history && createReplaySession(history,
@@ -87,13 +90,41 @@ export function KanbanReplay({ read, zh, revision, open, openAgent, storageKey }
     if (index >= 0) session.seek(index + 1)
     else if (Number.isFinite(time) && time > session.start) session.seekTime(time)
     if (prev?.playing && prev.filter === filter) session.toggle()
-    if (document.activeElement === document.body) root.current?.focus({ preventScroll: true })
+    if (!autoPlay && document.activeElement === document.body) root.current?.focus({ preventScroll: true })
     return () => {
       position.current = { at: session.clock, event: session.events[session.frame - 1]?.id, source: session.imported, playing: session.playing, filter }
       session.dispose()
     }
-  }, [session, source, tag, since, until])
+  }, [session, source, tag, since, until, autoPlay])
+  useEffect(() => {
+    if (!automatic || !session || !root.current) return
+    const observer = new IntersectionObserver(([entry]) => {
+      setInView(!!entry && entry.intersectionRatio >= 0.1)
+    }, { threshold: 0.1 })
+    observer.observe(root.current)
+    return () => observer.disconnect()
+  }, [automatic, session])
+  useEffect(() => {
+    if (!automatic || !session || !session.visible().length || inView === session.playing) return
+    if (inView && session.frame === session.events.length) {
+      const timer = window.setTimeout(() => session.toggle(), 2400)
+      return () => clearTimeout(timer)
+    }
+    session.toggle()
+  }, [automatic, inView, session, session?.playing, session?.frame])
   useLayoutEffect(() => { session?.finishTransition() })
+  useEffect(() => {
+    if (!automatic || !inView) return
+    // Follow the active station on narrow screens without scrolling the host page.
+    const station = root.current?.querySelector('.kb-replay-hit')?.closest('.kb-station')
+    const rail = station?.closest('.kb-board-scroll')
+    if (!station || !rail || rail.scrollWidth <= rail.clientWidth) return
+    const target = station.getBoundingClientRect()
+    const bounds = rail.getBoundingClientRect()
+    if (target.left < bounds.left || target.right > bounds.right) {
+      rail.scrollBy({ left: target.left - bounds.left + (target.width - bounds.width) / 2, behavior: 'smooth' })
+    }
+  }, [automatic, inView, session?.frame])
   useLayoutEffect(() => {
     if (!focused) return
     const card = root.current?.querySelector<HTMLElement>('[data-open-item="' + CSS.escape(focused) + '"]')
@@ -147,7 +178,8 @@ export function KanbanReplay({ read, zh, revision, open, openAgent, storageKey }
   const hit = current?.item_id ? { id: current.item_id, title: current.pop?.title || current.action || current.kind,
     detail: current.pop?.detail, tone: current.pop?.tone || current.kind } : undefined
   const percent = Math.max(0, Math.min(100, (session.clock - session.start) / Math.max(1, session.end - session.start) * 100))
-  return <section className="kb-playback" aria-label={label} ref={root} tabIndex={-1} onKeyDown={event => {
+  return <section className="kb-playback" aria-label={label} ref={root} tabIndex={-1}
+    onPointerDownCapture={() => setAutomatic(false)} onKeyDownCapture={() => setAutomatic(false)} onKeyDown={event => {
     if (disabled || inspection) return
     const action = replayShortcut(event, event.target instanceof Element ? event.target : null)
     if (!action) return

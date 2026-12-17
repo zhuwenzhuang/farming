@@ -529,6 +529,15 @@
     highlight(null);
   }
 
+  // A scripted session is only a preview. Restoring the keyboard selection
+  // also scrolls its card into view, including the outer documentation page.
+  function interactiveOnly(callback) {
+    return function (...args) {
+      if (global.parent === global || interactive) return callback.apply(this, args);
+      return false;
+    };
+  }
+
   createRecord(main, true);
   setInterval(() => {
     tick += 1;
@@ -538,17 +547,24 @@
     }
   }, 150);
   setInterval(() => { seconds += 1; stats(); }, 1000);
-  for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, takeover, { capture: true, passive: true });
+  for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, takeover, { capture: true, passive: true });
   global.addEventListener('message', event => {
     if (event.data?.type === 'farming-demo-visible' && autoplay) startIfNeeded();
     if (event.data?.type === 'farming-demo-action' && event.data.action === 'replay') runFilm();
   });
 
   global.addEventListener('DOMContentLoaded', () => {
+    global.restoreCrtNavigationSelection = interactiveOnly(global.restoreCrtNavigationSelection);
+    const composer = document.getElementById('crt-structured-input');
+    composer.focus = interactiveOnly(composer.focus);
     const bridge = global.FarmingTerminalBridge;
     if (bridge?.createInstance) {
       const create = bridge.createInstance.bind(bridge);
-      bridge.createInstance = options => create({ ...options, requireWebgl: false });
+      bridge.createInstance = async options => {
+        const bundle = await create({ ...options, requireWebgl: false });
+        if (bundle) bundle.terminal.focus = interactiveOnly(bundle.terminal.focus);
+        return bundle;
+      };
     }
     const style = document.createElement('style');
     style.textContent = `

@@ -17,7 +17,7 @@ hero:
       link: https://github.com/zhuwenzhuang/farming
 ---
 
-<InteractiveShowcase />
+<WorkflowShowcase />
 
 ## What Farming includes
 
@@ -50,7 +50,7 @@ hero:
   </a>
 </div>
 
-<WorkflowShowcase />
+<InteractiveShowcase />
 
 <CrtShowcase />
 

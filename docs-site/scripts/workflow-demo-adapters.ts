@@ -18,7 +18,7 @@ export const WORKFLOW_BASE_REV = 'main~0'
 export const WORKFLOW_PS1_REV = 'ps1-a91e4c'
 export const WORKFLOW_PS2_REV = 'ps2-f38b21'
 
-export function createWorkflowDemoData(zh: boolean) {
+export function createWorkflowDemoData(zh: boolean, boardVisible: () => boolean) {
   const t = <T,>(en: T, cn: T): T => (zh ? cn : en)
   const now = Date.UTC(2026, 11, 13, 10, 30, 0)
 
@@ -916,7 +916,8 @@ export function createWorkflowDemoData(zh: boolean) {
   ])
 
   function buildColumns(): KanbanColumn[] {
-    const byCol = (col: string) => Array.from(details.values()).filter(item => item.column === col)
+    const cards = liveCards()
+    const byCol = (col: string) => cards.filter(item => item.column === col)
     return [
       { key: 'backlog', label: t('Backlog', '待办'), items: byCol('backlog') },
       { key: 'doing', label: t('Doing', '进行中'), items: byCol('doing') },
@@ -928,75 +929,78 @@ export function createWorkflowDemoData(zh: boolean) {
   /* =========================================================================
      2. Kanban Timeline Replay (real ReplayHistory shape!)
      ========================================================================= */
-  const replayData: KanbanReplay = {
+  // Native replay identifies each mutation by card id and projects its post-change state.
+  function inStage(card: KanbanDetail, key: string, agent: NonNullable<KanbanDetail['active_agents']>[number]): KanbanDetail {
+    const stages = card.stage_budget!.stages!
+    const index = stages.findIndex(stage => stage.key === key)
+    const label = stages[index]!.label
+    return {
+      ...card, column: 'doing', column_label: t('Doing', '进行中'), stage_label: label, stage_index: index + 1,
+      active_agents: [{ ...agent, alive: true, mode: 'working' }],
+      stage_budget: {
+        current_stage: key, current_index: index + 1, current_label: label, done_count: index,
+        stages: stages.map((stage, i) => i < index ? { ...stage, status: 'done' } : {
+          key: stage.key, label: stage.label, status: i === index ? 'current' : 'pending',
+        }),
+      },
+    }
+  }
+
+  const [planner, author, verifier] = pty14.historical_agents!
+  const backlog = (card: KanbanDetail): KanbanDetail => ({
+    ...card, column: 'backlog', column_label: t('Backlog', '待办'), stage_label: t('Backlog', '待办'),
+    stage_index: null, stage_budget: null, active_agents: [],
+  })
+  function change(time: string, action: 'move' | 'stage' | 'close', card: KanbanDetail, actor: string) {
+    const title = card.outcome_label || card.stage_label || card.column_label || action
+    return { id: card.id, at: `2026-12-13T${time}:00Z`, action, actor, card, pop: { title } }
+  }
+  const replayData = {
     baseline: [
-      { ...acp18 },
-      { ...ui27 },
-      { ...ws11, column: 'doing', outcome: null, outcome_label: null },
+      backlog(pty14), acp18, ui27, cli09,
+      inStage(kb24, 'design', kb24.active_agents![0]!),
+      inStage(rev12, 'implement', rev12.active_agents![0]!),
+      backlog(auth16), res19,
+      { ...crt09, column: 'review', column_label: t('Review', '待评审'), stage_label: t('Review', '待评审'), outcome: null, outcome_label: null },
+      mob06, stop15,
       {
-        ...pty14,
-        column: 'backlog',
-        stage_label: t('Backlog', '待办'),
-        active_agents: [],
-        stage_budget: { current_stage: 'design', current_label: t('Design', '设计'), stages: pty14.stage_budget?.stages?.map(s => ({ ...s, status: 'pending' })) },
+        ...ws11, column: 'doing', column_label: t('Doing', '进行中'), stage_label: t('Verify', '验证'),
+        outcome: null, outcome_label: null, close_reason: null,
+        stage_budget: { current_stage: 'verify', stages: [{ key: 'verify', label: t('Verify', '验证'), status: 'current' }] },
+        active_agents: [{ ...verifier!, alive: true, mode: 'working' }],
       },
     ],
     events: [
-      {
-        id: 'evt-1',
-        at: '2026-12-13T08:15:00Z',
-        action: t('PTY-14 claimed for Design & Reuse Audit', 'PTY-14 进入设计阶段并开始存量复用盘点'),
-        actor: 'plan-codex',
-        card: {
-          ...pty14,
-          column: 'doing',
-          stage_label: t('Design', '设计'),
-          active_agents: [pty14.historical_agents![0]],
-          stage_budget: { current_stage: 'design', current_label: t('Design', '设计'), stages: pty14.stage_budget?.stages?.map((s, i) => ({ ...s, status: i === 0 ? 'current' : 'pending' })) },
-        },
-      },
-      {
-        id: 'evt-2',
-        at: '2026-12-13T08:50:00Z',
-        action: t('WS-11 disproved under multi-tab race & archived to Harness', 'WS-11 经多标签竞态反例证伪并沉淀至 Harness'),
-        actor: 'verifier-codex',
-        card: { ...ws11 },
-      },
-      {
-        id: 'evt-3',
-        at: '2026-12-13T09:10:00Z',
-        action: t('PTY-14 enters Implement while KB-24 & REV-12 run in parallel', 'PTY-14 进入实现阶段，KB-24 与 REV-12 并行推进'),
-        actor: 'author-claude',
-        card: {
-          ...pty14,
-          column: 'doing',
-          stage_label: t('Implement', '实现'),
-          active_agents: [pty14.historical_agents![1]],
-          stage_budget: { current_stage: 'implement', current_label: t('Implement', '实现'), stages: pty14.stage_budget?.stages?.map((s, i) => ({ ...s, status: i === 0 ? 'done' : i === 1 ? 'current' : 'pending' })) },
-        },
-      },
-      {
-        id: 'evt-4',
-        at: '2026-12-13T09:35:00Z',
-        action: t('KB-24 optimistic-lock guard & REV-12 diff bench running in parallel', 'KB-24 乐观锁守卫与 REV-12 大补丁压测并行推进'),
-        actor: 'coder-codex',
-        card: { ...kb24 },
-      },
-      {
-        id: 'evt-5',
-        at: '2026-12-13T09:50:00Z',
-        action: t('PTY-14 500-cycle reconnect soak passed (34ms), enters Review', 'PTY-14 500 次重连压测通过（34ms），移入待评审'),
-        actor: 'verifier-codex',
-        card: { ...pty14 },
-      },
-      {
-        id: 'evt-6',
-        at: '2026-12-13T10:22:00Z',
-        action: t('PTY-14 Patchset 2 approved by independent reviewer · ready for sign-off', 'PTY-14 Patchset 2 独立复审通过 · 等待人工最终拍板'),
-        actor: 'check-codex',
-        card: { ...pty14 },
-      },
+      change('08:15', 'move', inStage(pty14, 'design', planner!), 'plan-codex'),
+      change('08:30', 'stage', kb24, 'coder-codex'),
+      change('08:50', 'close', ws11, 'verifier-codex'),
+      change('09:10', 'stage', inStage(pty14, 'implement', author!), 'author-claude'),
+      change('09:18', 'move', auth16, 'plan-codex'),
+      change('09:25', 'stage', rev12, 'perf-claude'),
+      change('09:30', 'stage', inStage(pty14, 'verify', verifier!), 'verifier-codex'),
+      change('09:35', 'move', pty14, 'verifier-codex'),
+      change('09:47', 'close', crt09, 'user'),
+      change('10:12', 'move', inStage(pty14, 'review', pty14.active_agents![0]!), 'check-codex'),
+      change('10:22', 'move', pty14, 'check-codex'),
     ],
+  } satisfies KanbanReplay
+
+  const boardPollIntervalMs = 2200
+  let boardFrame = 0
+  const live = new Map<string, KanbanDetail>()
+  function liveCards() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return Array.from(details.values())
+    // Keep the last displayed state while the reader is elsewhere in the article.
+    if (!live.size || boardVisible()) {
+      if (boardFrame === 0) {
+        for (const card of replayData.baseline) live.set(card.id, card)
+      } else {
+        const event = replayData.events[boardFrame - 1]!
+        live.set(event.id, event.card)
+      }
+      boardFrame = (boardFrame + 1) % (replayData.events.length + 1)
+    }
+    return Array.from(live.values())
   }
 
   /* =========================================================================
@@ -1434,11 +1438,12 @@ export function createWorkflowDemoData(zh: boolean) {
      4. Thin In-Memory KanbanDataAdapter (powers REAL KanbanSurface & KanbanGuides)
      ========================================================================= */
   const kanbanAdapter: KanbanDataAdapter = {
+    boardPollIntervalMs,
     async columns() {
       return buildColumns()
     },
     async item(id) {
-      const found = details.get(id)
+      const found = live.get(id) || details.get(id)
       if (!found) throw new Error(`Card ${id} not found`)
       return structuredClone(found)
     },

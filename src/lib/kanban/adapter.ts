@@ -89,6 +89,7 @@ export interface HarnessFileContent {
 }
 
 export interface KanbanDataAdapter {
+  boardPollIntervalMs?: number
   columns(signal: AbortSignal): Promise<KanbanColumn[]>
   item(id: string, signal: AbortSignal): Promise<KanbanDetail>
   replay?(signal: AbortSignal): Promise<KanbanReplay & { recording?: ReplayWindow }>

@@ -1,5 +1,5 @@
 import { render } from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../../src/styles/tokens.css'
 import '../../src/styles/ui-design.css'
 import '../../src/styles/markdown.css'
@@ -38,6 +38,7 @@ function applyAppearance(theme: Appearance) {
 function WorkflowDemoApp() {
   const params = useMemo(() => new URLSearchParams(location.search), [])
   const zh = params.get('lang') !== 'en'
+  const startInReplay = params.get('tab') === 'replay' && !params.has('replay')
   const [embed, setEmbed] = useState<boolean>(() => params.get('embed') === '1')
   const [theme, setTheme] = useState<Appearance>(() => normalizeAppearance(params.get('theme')))
   const [tab, setTab] = useState<ShowcaseTab>(() => normalizeTab(params.get('tab')))
@@ -45,7 +46,19 @@ function WorkflowDemoApp() {
   const [agentBanner, setAgentBanner] = useState<string>('')
   const shellRef = useRef<HTMLDivElement | null>(null)
 
-  const demo = useMemo(() => createWorkflowDemoData(zh), [zh])
+  const boardVisible = useRef(false)
+  const demo = useMemo(() => createWorkflowDemoData(zh, () => boardVisible.current), [zh])
+  useEffect(() => {
+    if (tab !== 'board' || !shellRef.current) return
+    const observer = new IntersectionObserver(([entry]) => {
+      boardVisible.current = !!entry?.isIntersecting
+    })
+    observer.observe(shellRef.current)
+    return () => {
+      observer.disconnect()
+      boardVisible.current = false
+    }
+  }, [tab])
   const boardAdapter = useMemo(() => {
     const { guides: _g, harnessOverview: _h, ...rest } = demo.kanbanAdapter
     return rest
@@ -95,8 +108,10 @@ function WorkflowDemoApp() {
     }
   }, [embed, tab, cardId])
 
-  useEffect(() => {
+  // Listen before the host's iframe load event sends the initial appearance.
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.origin !== location.origin) return
       if (!event.data || typeof event.data !== 'object') return
       if (event.data.type === 'farming-theme') {
         setTheme(normalizeAppearance(String(event.data.theme || '')))
@@ -186,7 +201,7 @@ function WorkflowDemoApp() {
           })}
         </div>
         <span className="wf-topbar-meta">
-          {zh ? '5 个 Agent 并行运行 · 点击任意卡片查看约束与证据' : '5 Agents running in parallel · Click any card for evidence'}
+          {zh ? '点击卡片查看阶段与交接记录' : 'Select a card to inspect stages and handoffs'}
         </span>
       </header>
 
@@ -209,6 +224,7 @@ function WorkflowDemoApp() {
         {tab === 'board' || tab === 'issue' ? (
           <KanbanSurface
             adapter={boardAdapter}
+            autoPlayReplay={startInReplay}
             id={tab === 'board' ? null : (cardId || 'PTY-14')}
             zh={zh}
             open={openKanbanCard}

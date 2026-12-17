@@ -227,6 +227,29 @@ const html = `<!doctype html>
     html.wf-embed .kanban-surface .kb-col {
       max-height: none;
     }
+    /* Reserve space for the fullest station so handoffs don't move the article below. */
+    html.wf-embed .kb-playback:has(.is-zoom-flow) {
+      display: flex;
+      flex-direction: column;
+    }
+    html.wf-embed .kb-playback .kb-rp-deck { order: 1; }
+    html.wf-embed .kb-playback .kb-board-scroll.is-zoom-flow {
+      height: 360px;
+      max-height: none;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .wf-stage .kb-col .kb-card {
+        animation: wf-arrival 480ms ease-out;
+      }
+      @keyframes wf-arrival {
+        from { transform: translateY(-6px); background: var(--kb-hover); }
+      }
+    }
+    @media (max-width: 720px) {
+      .kb-playback .kb-deck-ticker { flex-basis: 100%; }
+      .kb-playback .kb-deck-transport .kb-rp-seg { grid-column-end: 6; }
+      .kb-playback .kb-wave-scrub { grid-column-start: 6; }
+    }
     .wf-harness-host {
       padding: 14px 18px 24px;
     }

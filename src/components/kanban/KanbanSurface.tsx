@@ -189,16 +189,20 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
 }
 
 /** The host owns routing and authentication, the surface owns the current read. */
-export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, storageKey }: {
+export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, storageKey, autoPlayReplay }: {
   adapter: KanbanDataAdapter
   id: string | null
   zh: boolean
   open: (id: string | null) => void
   actions?: ReactNode
+  autoPlayReplay?: boolean
   openAgent?: (id: string, cardId?: string) => void
   storageKey?: string
 }) {
-  const [replay, setReplay] = useState(() => !!adapter.replay && new URLSearchParams(location.search).get('replay') === '1')
+  const [replay, setReplay] = useState<boolean | 'auto'>(() => {
+    if (!adapter.replay) return false
+    return autoPlayReplay ? 'auto' : new URLSearchParams(location.search).get('replay') === '1'
+  })
   const [agentsOpen, showAgents] = useState(false)
   const [creating, setCreating] = useState(false)
   const [guidesOpen, setGuidesOpen] = useState(() => {
@@ -273,7 +277,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
         </>}
         {!guidesOpen && !id && !replay && adapter.agents && adapter.agent && <button className="kb-btn" onClick={() => showAgents(true)}>Agents</button>}
         {!guidesOpen && adapter.guides && <button className="kb-btn" onClick={() => openHarness(true)}>{adapter.harnessOverview ? 'Harness' : (zh ? '研发规范' : 'Guides')}</button>}
-        {!guidesOpen && !id && adapter.replay && <button className={replay ? 'kb-btn is-active' : 'kb-btn'} aria-pressed={replay} onClick={() => setReplay(value => !value)}>
+        {!guidesOpen && !id && adapter.replay && <button className={replay ? 'kb-btn is-active' : 'kb-btn'} aria-pressed={!!replay} onClick={() => setReplay(value => !value)}>
           {replay ? (zh ? '返回实时看板' : 'Live board') : (zh ? '▶ 回放' : '▶ Replay')}</button>}
         {!guidesOpen && !id && !replay && adapter.create && <button className="kb-btn primary" onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
         <button className="kb-btn" disabled={guidesOpen ? guidesBusy : (readingPaused || creating || agentsOpen)} aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
@@ -284,7 +288,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
     {guidesOpen
       ? <KanbanGuides adapter={adapter} zh={zh} revision={revision} onBusyChange={setGuidesBusy} close={() => openHarness(false)} />
       : !id && replay && adapter.replay
-        ? <KanbanReplay revision={revision} read={adapter.replay} zh={zh} open={select} openAgent={openAgent} storageKey={storageKey} />
+        ? <KanbanReplay revision={revision} read={adapter.replay} zh={zh} open={select} openAgent={openAgent} storageKey={storageKey} autoPlay={replay === 'auto'} />
         : <KanbanRead key={JSON.stringify([id, zh])} revision={revision} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
             paused={readingPaused || creating || agentsOpen} pause={pauseReading} openAgent={openAgent}
             storageKey={storageKey}
@@ -309,9 +313,9 @@ function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, 
       const pointerReading = matchMedia('(hover: hover) and (pointer: fine)').matches && !!document.querySelector('.kanban-surface .kb-card:hover')
       const keyboardReading = document.activeElement?.closest('.kanban-surface .kb-card')
       if (!paused && !document.hidden && !pointerReading && !keyboardReading) poll(value => value + 1)
-    }, 15000)
+    }, id ? 15000 : adapter.boardPollIntervalMs ?? 15000)
     return () => clearInterval(timer)
-  }, [paused])
+  }, [paused, id, adapter.boardPollIntervalMs])
   useEffect(() => {
     if (paused && !initial.current) return
     const controller = new AbortController()

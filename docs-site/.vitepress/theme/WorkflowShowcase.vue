@@ -4,10 +4,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 const props = withDefaults(defineProps<{
   showTitle?: boolean
-  initialTab?: 'board' | 'issue' | 'harness' | 'review'
+  initialTab?: 'replay' | 'board' | 'issue' | 'harness' | 'review'
 }>(), {
   showTitle: true,
-  initialTab: 'board',
+  initialTab: 'replay',
 })
 
 const { lang } = useData()
@@ -23,7 +23,8 @@ const isZh = computed(() => !lang.value || lang.value.startsWith('zh') || lang.v
 
 const demoSrc = computed(() => {
   const l = isZh.value ? 'zh' : 'en'
-  return withBase(`/interactive-workflow/index.html?lang=${l}&theme=${currentTheme.value}&tab=${props.initialTab}&embed=1`)
+  // Theme changes are sent by message. Reloading the iframe would reset playback.
+  return withBase(`/interactive-workflow/index.html?lang=${l}&tab=${props.initialTab}&embed=1`)
 })
 
 const standaloneSrc = computed(() => {
@@ -101,8 +102,8 @@ onBeforeUnmount(() => {
   <section id="workflow-demo" class="farming-workflow-showcase">
     <div class="farming-workflow-showcase-header">
       <div v-if="props.showTitle" class="farming-workflow-heading">
-        <h2>{{ isZh ? '多 Agent 协同研发：看板追溯、Harness 演进与带 Note 的增量 Review' : 'Multi-Agent workflow: Kanban tracing, Harness evolution & Review with Notes' }}</h2>
-        <p>{{ isZh ? '用看板并行追踪多个 Agent 与事项证据，从返工轨迹提炼并 A/B 验证 Harness 规范，最后在带行内导读 Note 的增量 Review 中由人终审拍板。' : 'Track multiple Agents and issue evidence on one Kanban board, distill and A/B-verify Harness rules from real traces, and sign off via incremental diffs with inline walkthrough Notes.' }}</p>
+        <h2>{{ isZh ? '多 Agent 协作回放' : 'Multi-agent workflow replay' }}</h2>
+        <p>{{ isZh ? '跟随 PTY-14，看不同 Agent 如何接力完成设计、实现和验证，再提交人工评审。' : 'Follow PTY-14 as agents take turns designing, implementing and testing a change before human review.' }}</p>
       </div>
       <div class="farming-workflow-actions">
         <button
