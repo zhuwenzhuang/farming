@@ -168,3 +168,88 @@ test('keeps an active ACP turn with process evidence in progress', () => {
   assert.equal(transcript.turns[0]?.status, 'inProgress')
   assert.equal(transcript.turns[0]?.processItems.at(-1)?.lastActivityAt, 1_725_000_000_000)
 })
+
+test('surfaces the first thought after a steer when no commentary follows', () => {
+  const transcript = projectAcpTranscript({
+    sessionId: 'steer-thought-only-session',
+    state: 'working',
+    entries: [
+      {
+        id: 'user-1',
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'text', text: 'Advance the optimization CR' }],
+      },
+      {
+        id: 'thought-0',
+        type: 'thought',
+        content: [{ type: 'text', text: 'Inspecting the current diff and gates.' }],
+      },
+      {
+        id: 'tool-0',
+        type: 'tool',
+        title: 'Run gate check',
+        kind: 'execute',
+        status: 'completed',
+      },
+      {
+        id: 'steer-1',
+        type: 'message',
+        role: 'user',
+        _meta: { farming: { steer: true } },
+        content: [{ type: 'text', text: 'Inject the switch externally instead of fuxiTask.cpp' }],
+      },
+      {
+        id: 'tool-inflight',
+        type: 'tool',
+        title: 'Read fuxiTask.cpp',
+        kind: 'read',
+        status: 'completed',
+      },
+      {
+        id: 'thought-1',
+        type: 'thought',
+        content: [{ type: 'text', text: 'Feature flag configuration belongs externally rather than hardcoded locally. Tracing JobSettings.java next.' }],
+      },
+      {
+        id: 'tool-1',
+        type: 'tool',
+        title: 'Read JobSettings.java',
+        kind: 'read',
+        status: 'completed',
+      },
+      {
+        id: 'thought-2',
+        type: 'thought',
+        content: [{ type: 'text', text: 'Removing the redundant snapshot wrapper.' }],
+      },
+      {
+        id: 'tool-2',
+        type: 'tool',
+        title: 'Edit reader_options.h',
+        kind: 'edit',
+        status: 'in_progress',
+      },
+    ],
+  })
+
+  const flow = acpProgressFlowEntries(transcript.turns[0]?.processItems || [])
+  assert.equal(
+    transcript.turns[0]?.processItems.find(item => item.id === 'thought-1')?.title,
+    'Feature flag configuration belongs externally rather than hardcoded locally.',
+  )
+  assert.deepEqual(
+    flow.map(entry => (
+      entry.kind === 'group'
+        ? { kind: entry.kind, ids: entry.items.map(item => item.id) }
+        : { kind: entry.kind, id: entry.item.id, type: entry.item.type }
+    )),
+    [
+      { kind: 'group', ids: ['thought-0', 'tool-0'] },
+      { kind: 'item', id: 'acp-steer-steer-1', type: 'user-steer' },
+      { kind: 'group', ids: ['tool-inflight'] },
+      { kind: 'item', id: 'thought-1', type: 'thought' },
+      { kind: 'group', ids: ['tool-1', 'thought-2', 'tool-2'] },
+    ],
+  )
+})

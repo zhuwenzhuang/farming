@@ -5,6 +5,7 @@ import { isUnavailableAcpPeerReceipt, normalizeAcpPeerMessage, type AcpPeerMessa
 import { normalizeAgentHandoffContext, type AgentHandoffContext } from '../../../../shared/agent-handoff-context'
 import { normalizeAgentGoal, type AgentGoal } from '../../../../shared/agent-goal'
 import { createTwoFilesPatch, diffLines } from 'diff'
+import { acpThoughtSummary } from './acp-activity-label'
 import type { AcpTerminalDisplay } from './types'
 
 const MAX_RENDERED_DIFF_CHARS = 64 * 1024
@@ -265,6 +266,8 @@ function contentText(content: unknown) {
 }
 
 function thoughtTitle(detail: string) {
+  const summary = acpThoughtSummary(detail, 96)
+  if (summary) return summary
   const firstLine = detail.split(/\r?\n/)
     .map(line => line.trim())
     .find(Boolean)

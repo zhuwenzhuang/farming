@@ -672,7 +672,11 @@ and [interaction](../../development/ui-interaction-protocol.md) contracts. Keep
 conversation progress readable, detailed evidence reversible and live activity
 compact. Elapsed time and grouped tool summaries follow the workspace language, including in restored history. User disclosure and history-reading intent survive updates and settlement.
 While a Turn is active or its history is partial, progress stays visible in the
-compact flow. Once it settles with a final answer, collapsed activity hides
+compact flow. When a post-Steering segment emits reasoning and tool actions without
+intermediate assistant prose, its first reasoning entry stays directly visible in
+chronological order alongside the collapsed action group, and live activity falls
+back to a single-sentence summary of plain-prose thoughts when no bold heading is
+present. Once it settles with a final answer, collapsed activity hides
 commentary, tool evidence, accepted steering, settled questions and Agent messages
 together. The initial request and final result of each Turn remain directly visible,
 whether the request came from the user or another Agent. The disclosure summarizes

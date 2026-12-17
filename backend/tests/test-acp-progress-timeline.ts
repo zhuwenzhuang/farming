@@ -89,4 +89,62 @@ assert.deepStrictEqual(
   'incoming messages and steering retain their place between tool groups',
 );
 
+assert.deepStrictEqual(
+  acpProgressFlowEntries([
+    { id: 'thought-0', type: 'thought' },
+    { id: 'tool-0', type: 'tool', kind: 'execute' },
+    { id: 'steer-1', type: 'user-steer' },
+    { id: 'thought-1', type: 'thought' },
+    { id: 'tool-1', type: 'tool', kind: 'read' },
+    { id: 'thought-2', type: 'thought' },
+    { id: 'tool-2', type: 'tool', kind: 'edit' },
+    { id: 'steer-2', type: 'user-steer' },
+    { id: 'tool-prev', type: 'tool', kind: 'execute' },
+    { id: 'thought-3', type: 'thought' },
+    { id: 'tool-3', type: 'tool', kind: 'read' },
+    { id: 'steer-3', type: 'user-steer' },
+    { id: 'thought-4', type: 'thought' },
+    { id: 'tool-4', type: 'tool', kind: 'read' },
+    { id: 'comment-3', type: 'progress' },
+  ]).map(entry => (
+    entry.kind === 'group'
+      ? { kind: entry.kind, id: entry.id, ids: entry.items.map(item => item.id) }
+      : { kind: entry.kind, id: entry.item.id }
+  )),
+  [
+    { kind: 'group', id: 'group:thought-0', ids: ['thought-0', 'tool-0'] },
+    { kind: 'item', id: 'steer-1' },
+    { kind: 'item', id: 'thought-1' },
+    { kind: 'group', id: 'group:tool-1', ids: ['tool-1', 'thought-2', 'tool-2'] },
+    { kind: 'item', id: 'steer-2' },
+    { kind: 'group', id: 'group:tool-prev', ids: ['tool-prev'] },
+    { kind: 'item', id: 'thought-3' },
+    { kind: 'group', id: 'group:tool-3', ids: ['tool-3'] },
+    { kind: 'item', id: 'steer-3' },
+    { kind: 'group', id: 'group:thought-4', ids: ['thought-4', 'tool-4'] },
+    { kind: 'item', id: 'comment-3' },
+  ],
+  'surfaces the first thought in each post-steer segment that lacks prose progress while keeping exact chronological order',
+);
+
+assert.deepStrictEqual(
+  acpProgressFlowEntries([
+    { id: 'steer-1', type: 'user-steer' },
+    { id: 'tool-prev', type: 'tool', kind: 'execute' },
+    { id: 'thought-1', type: 'thought' },
+    { id: 'thought-2', type: 'thought' },
+  ]).map(entry => (
+    entry.kind === 'group'
+      ? { kind: entry.kind, id: entry.id, ids: entry.items.map(item => item.id) }
+      : { kind: entry.kind, id: entry.item.id }
+  )),
+  [
+    { kind: 'item', id: 'steer-1' },
+    { kind: 'group', id: 'group:tool-prev', ids: ['tool-prev'] },
+    { kind: 'item', id: 'thought-1' },
+    { kind: 'item', id: 'thought-2' },
+  ],
+  'does not wrap trailing post-steer thoughts into a Reasoning-only group',
+);
+
 console.log('test-acp-progress-timeline passed');

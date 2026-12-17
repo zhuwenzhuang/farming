@@ -47,6 +47,66 @@ function isAcpProgressBoundary(item: AcpProgressTimelineItem) {
     || type === 'peer-message' || type === 'peer-receipt'
 }
 
+function isThoughtItem(item: AcpProgressTimelineItem) {
+  return String(item.type || '').trim().toLowerCase() === 'thought'
+}
+
+function isUserSteerItem(item: AcpProgressTimelineItem) {
+  return String(item.type || '').trim().toLowerCase() === 'user-steer'
+}
+
+function hasProgressFeedback<T extends AcpProgressTimelineItem>(segment: AcpProgressFlowEntry<T>[]) {
+  return segment.some(entry => (
+    entry.kind === 'item'
+    && (isAcpProgressUpdate(entry.item) || isAcpAnswerSegment(entry.item))
+  ))
+}
+
+function surfaceFirstPostSteerThought<T extends AcpProgressTimelineItem>(
+  segment: AcpProgressFlowEntry<T>[],
+): AcpProgressFlowEntry<T>[] {
+  if (hasProgressFeedback(segment)) return segment
+  if (segment.some(entry => entry.kind === 'item' && isThoughtItem(entry.item))) return segment
+
+  const result: AcpProgressFlowEntry<T>[] = []
+  let surfaced = false
+  for (const entry of segment) {
+    if (surfaced || entry.kind !== 'group') {
+      result.push(entry)
+      continue
+    }
+    const thoughtIndex = entry.items.findIndex(isThoughtItem)
+    if (thoughtIndex < 0) {
+      result.push(entry)
+      continue
+    }
+    surfaced = true
+    const before = entry.items.slice(0, thoughtIndex)
+    const thought = entry.items[thoughtIndex]!
+    const after = entry.items.slice(thoughtIndex + 1)
+    if (before.length > 0) {
+      result.push({
+        kind: 'group',
+        id: `group:${String(before[0]?.id || '')}`,
+        items: before,
+      })
+    }
+    result.push({ kind: 'item', item: thought })
+    if (after.length > 0) {
+      if (after.every(item => actionKind(item) === null)) {
+        result.push(...after.map(item => ({ kind: 'item' as const, item })))
+      } else {
+        result.push({
+          kind: 'group',
+          id: `group:${String(after[0]?.id || '')}`,
+          items: after,
+        })
+      }
+    }
+  }
+  return result
+}
+
 export function acpProgressFlowEntries<T extends AcpProgressTimelineItem>(
   items: T[],
 ): AcpProgressFlowEntry<T>[] {
@@ -77,5 +137,26 @@ export function acpProgressFlowEntries<T extends AcpProgressTimelineItem>(
     entries.push({ kind: 'item', item })
   }
   flushEvidence()
-  return entries
+
+  const flowed: AcpProgressFlowEntry<T>[] = []
+  let afterSteer = false
+  let postSteerSegment: AcpProgressFlowEntry<T>[] = []
+  const flushPostSteer = () => {
+    if (!afterSteer) return
+    flowed.push(...surfaceFirstPostSteerThought(postSteerSegment))
+    postSteerSegment = []
+  }
+
+  for (const entry of entries) {
+    if (entry.kind === 'item' && isUserSteerItem(entry.item)) {
+      flushPostSteer()
+      flowed.push(entry)
+      afterSteer = true
+      continue
+    }
+    if (afterSteer) postSteerSegment.push(entry)
+    else flowed.push(entry)
+  }
+  flushPostSteer()
+  return flowed
 }

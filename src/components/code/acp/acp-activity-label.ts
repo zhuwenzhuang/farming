@@ -80,6 +80,59 @@ export function acpLiveToolActivity(
   }
 }
 
+function truncateCodePoints(value: string, maxCharacters: number) {
+  const limit = Math.max(0, Math.floor(maxCharacters))
+  if (limit <= 0) return ''
+  const characters = [...value]
+  if (characters.length <= limit) return value
+  if (limit === 1) return '…'
+  return `${characters.slice(0, limit - 1).join('')}…`
+}
+
+function firstPlainThoughtSentence(line: string) {
+  // Break on ASCII sentence punctuation only before whitespace or EOL so dotted
+  // identifiers (such as filenames or version numbers) remain intact.
+  const pattern = /[.!?](?=\s|$)|[。！？]/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(line)) !== null) {
+    const end = match.index + match[0].length
+    const candidate = line.slice(0, end).trim()
+    if ([...candidate].length >= 16 || end >= line.length) return candidate
+  }
+  return line
+}
+
+export function acpThoughtSummary(detail: string, maxCharacters = 120) {
+  const trimmed = String(detail || '').trimStart()
+  if (!trimmed) return ''
+
+  let label = ''
+  if (trimmed.startsWith('**')) {
+    const closing = trimmed.indexOf('**', 2)
+    if (closing < 0) return ''
+    label = trimmed.slice(2, closing).trim().replace(/\s+/g, ' ')
+  } else {
+    const firstLine = trimmed.split(/\r?\n/)
+      .map(line => line.trim())
+      .find(Boolean) || ''
+    if (!firstLine) return ''
+    const cleaned = firstLine
+      .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+      .replace(/^(?:[>#]+|\d+[.)]|[-*+])\s+/, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/^[\s*_`]+|[\s*_`]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!cleaned || cleaned.toLowerCase() === 'reasoning') return ''
+    label = firstPlainThoughtSentence(cleaned)
+  }
+
+  if (!label || label.toLowerCase() === 'reasoning') return ''
+  return truncateCodePoints(label, maxCharacters)
+}
+
 export function acpThoughtActivityLabel(items: AcpActivityItem[], maxCharacters = 120) {
   let detail = ''
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -88,20 +141,7 @@ export function acpThoughtActivityLabel(items: AcpActivityItem[], maxCharacters 
     detail = String(item?.detail || '')
     break
   }
-
-  const opening = detail.indexOf('**')
-  if (opening < 0) return ''
-  const closing = detail.indexOf('**', opening + 2)
-  if (closing < 0) return ''
-  const label = detail.slice(opening + 2, closing).trim().replace(/\s+/g, ' ')
-  if (!label) return ''
-
-  const limit = Math.max(0, Math.floor(maxCharacters))
-  if (limit <= 0) return ''
-  const characters = [...label]
-  if (characters.length <= limit) return label
-  if (limit === 1) return '…'
-  return `${characters.slice(0, limit - 1).join('')}…`
+  return acpThoughtSummary(detail, maxCharacters)
 }
 
 export function acpRecentToolActivity(items: AcpActivityItem[]) {

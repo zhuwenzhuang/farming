@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { acpActivityKind, acpCompactPlanLabel, acpLiveToolActivity, acpRecentToolActivity, acpPlanProgress, acpThoughtActivityLabel } = require('../../src/components/code/acp/acp-activity-label.ts');
+const { acpActivityKind, acpCompactPlanLabel, acpLiveToolActivity, acpRecentToolActivity, acpPlanProgress, acpThoughtActivityLabel, acpThoughtSummary } = require('../../src/components/code/acp/acp-activity-label.ts');
 const { codeCopyForLanguage } = require('../../src/components/code/copy.ts');
 
 assert.strictEqual(acpActivityKind([]), 'processing');
@@ -52,6 +52,46 @@ assert.strictEqual(
 );
 assert.strictEqual(
   acpThoughtActivityLabel([{ type: 'thought', detail: 'Planning secure inspection' }]),
+  'Planning secure inspection',
+);
+assert.strictEqual(
+  acpThoughtActivityLabel([{
+    type: 'thought',
+    detail: 'Examining `JobSettings.java` around line 1430 alongside `reader_options.h` to trace flag flow. Next step checks unit tests.',
+  }]),
+  'Examining JobSettings.java around line 1430 alongside reader_options.h to trace flag flow.',
+);
+assert.strictEqual(
+  acpThoughtActivityLabel([{
+    type: 'thought',
+    detail: 'Target module contains **fuxiTask.cpp** coupling. Previous search paths pointed elsewhere.',
+  }]),
+  'Target module contains fuxiTask.cpp coupling.',
+);
+assert.strictEqual(
+  acpThoughtActivityLabel([{
+    type: 'thought',
+    detail: '已定位到开关透传链路，准备改由优化器外部注入。接着清理多余的快照结构。',
+  }]),
+  '已定位到开关透传链路，准备改由优化器外部注入。',
+);
+assert.strictEqual(
+  acpThoughtActivityLabel([{
+    type: 'thought',
+    detail: '1. Inspect [planner](file:///tmp/planner.cpp) for redundant checks. Then remove dead branches.',
+  }]),
+  'Inspect planner for redundant checks.',
+);
+assert.strictEqual(
+  acpThoughtActivityLabel([{ type: 'thought', detail: 'e.g. checking v1.5.11 flags. Then verify tests.' }]),
+  'e.g. checking v1.5.11 flags.',
+);
+assert.strictEqual(
+  acpThoughtActivityLabel([{ type: 'thought', detail: 'Reasoning' }]),
+  '',
+);
+assert.strictEqual(
+  acpThoughtSummary('**   **'),
   '',
 );
 assert.strictEqual(
