@@ -93,6 +93,7 @@ const html = `<!doctype html>
     html.wf-embed #app {
       height: auto;
       overflow: visible;
+      overscroll-behavior: auto;
     }
     .wf-shell {
       display: flex;
@@ -159,12 +160,6 @@ const html = `<!doctype html>
       color: var(--code-text-subtle, #6e7781);
       white-space: nowrap;
     }
-    /* Preserve readable interactive controls in Paper borderless mode inside the demo */
-    [data-appearance="paper"] .kanban-detail button:not(.kb-doc-tab):not(.kb-link-btn),
-    [data-appearance="paper"] .kanban-surface input[type="search"],
-    [data-appearance="paper"] .kanban-surface select {
-      box-shadow: inset 0 0 0 1px rgba(82, 75, 60, 0.16);
-    }
     [data-appearance="paper"] .hw-search-input,
     [data-appearance="paper"] .hw-select {
       box-shadow: inset 0 0 0 1px rgba(82, 75, 60, 0.18);
@@ -224,40 +219,11 @@ const html = `<!doctype html>
     html.wf-embed .hw-shell.kanban-surface {
       min-height: 0 !important;
     }
-    html.wf-embed .kanban-surface .kb-col {
-      max-height: none;
-    }
-    /* Reserve space for the fullest station so handoffs don't move the article below. */
-    html.wf-embed .kb-playback:has(.is-zoom-flow) {
-      display: flex;
-      flex-direction: column;
-    }
-    html.wf-embed .kb-playback .kb-rp-deck { order: 1; }
-    html.wf-embed .kb-playback .kb-board-scroll.is-zoom-flow {
-      height: 360px;
-      max-height: none;
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      .wf-stage .kb-col .kb-card {
-        animation: wf-arrival 480ms ease-out;
-      }
-      @keyframes wf-arrival {
-        from { transform: translateY(-6px); background: var(--kb-hover); }
-      }
-    }
-    @media (max-width: 720px) {
-      .kb-playback .kb-deck-ticker { flex-basis: 100%; }
-      .kb-playback .kb-deck-transport .kb-rp-seg { grid-column-end: 6; }
-      .kb-playback .kb-wave-scrub { grid-column-start: 6; }
-    }
     .wf-harness-host {
       padding: 14px 18px 24px;
     }
     .wf-review-host {
       background: var(--code-bg-canvas, #f9f8f4);
-    }
-    @media (max-width: 960px) {
-      .wf-topbar-meta { display: none; }
     }
     @media (max-width: 720px) {
       .wf-tab { padding: 0 8px; font-size: 11.5px; }

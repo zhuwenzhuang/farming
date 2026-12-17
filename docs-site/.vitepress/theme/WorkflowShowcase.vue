@@ -102,8 +102,8 @@ onBeforeUnmount(() => {
   <section id="workflow-demo" class="farming-workflow-showcase">
     <div class="farming-workflow-showcase-header">
       <div v-if="props.showTitle" class="farming-workflow-heading">
-        <h2>{{ isZh ? '多 Agent 协作回放' : 'Multi-agent workflow replay' }}</h2>
-        <p>{{ isZh ? '跟随 PTY-14，看不同 Agent 如何接力完成设计、实现和验证，再提交人工评审。' : 'Follow PTY-14 as agents take turns designing, implementing and testing a change before human review.' }}</p>
+        <h2>{{ isZh ? 'Agent 蜂群' : 'Agent Swarm' }}</h2>
+        <p>{{ isZh ? '从需求到交付，多个 Agent 分工协作，自动推进设计、实现与验证，关键设计与最终产物由人把关。' : 'From requirements to delivery, agents share the work of design, implementation and verification. People review key design decisions and approve the final deliverables.' }}</p>
       </div>
       <div class="farming-workflow-actions">
         <button
@@ -137,7 +137,7 @@ onBeforeUnmount(() => {
     >
       <div v-if="expanded" class="farming-workflow-expanded-bar">
         <span class="farming-workflow-expanded-title">
-          {{ isZh ? '真实 Farming 组件实时渲染 · 可自由点击卡片、切换 Harness 沙箱验证与带 Note 的增量 Review' : 'Live Farming components · Click cards, inspect Harness A/B evals, toggle Review Notes & comment inline' }}
+          {{ isZh ? 'Agent 蜂群 · 示例数据' : 'Agent Swarm · Sample data' }}
         </span>
         <div class="farming-workflow-expanded-actions">
           <a class="farming-workflow-expanded-btn" :href="standaloneSrc" target="_blank" rel="noopener">

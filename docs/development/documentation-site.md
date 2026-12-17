@@ -40,7 +40,9 @@ sections, customer-proof patterns, or repeated feature inventories. Screenshots
 should explain a specific workflow or interface; they are evidence, not a
 substitute for documentation.
 
-The homepage Agent Kanban starts in stage-flow replay when visible. Replay and
+The Agent Swarm demo follows the desktop and phone demo and the feature cards.
+It labels the sample data and uses the product's Kanban styles and control order.
+The board starts in stage-flow replay when visible. Replay and
 the live board show the same task handoffs. Manual playback controls take
 precedence over automatic playback. Embedded demos must leave the reader's
 keyboard focus and page position alone until the reader interacts with them.

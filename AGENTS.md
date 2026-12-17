@@ -224,6 +224,12 @@ Update documentation in the same change when behavior or structure changes:
   or substantially rewrite existing content while adding a feature or release
   note.
 
+- Ground documentation site copy, screenshots, and demos in the actual Farming
+  experience. Preserve the product's layout, styles, controls, and interactions.
+  Label sample data and simulated runs clearly. Never invent or exaggerate
+  capabilities, automation, or results for visual impact. Verify claims and
+  compare demos against the shipped interface before publishing.
+
 - `README.md`: top-level product promise, primary setup, and first-use path;
 - `docs/README.md`: short public documentation index;
 - `docs/products/*/README.md`: short product landing pages;

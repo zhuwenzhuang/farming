@@ -2,6 +2,8 @@ import { render } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../../src/styles/tokens.css'
 import '../../src/styles/ui-design.css'
+import '../../src/styles/scrollbars.css'
+import '../../src/styles/main.css'
 import '../../src/styles/markdown.css'
 import '../../src/styles/kanban.css'
 import '../../src/styles/harness-workbench.css'
@@ -201,7 +203,7 @@ function WorkflowDemoApp() {
           })}
         </div>
         <span className="wf-topbar-meta">
-          {zh ? '点击卡片查看阶段与交接记录' : 'Select a card to inspect stages and handoffs'}
+          {zh ? '示例数据' : 'Sample data'}
         </span>
       </header>
 
