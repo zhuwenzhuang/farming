@@ -58,7 +58,11 @@ try {
 
   await page.setViewportSize({ width: 320, height: 844 })
   await page.goto(base + '/en/')
-  await page.locator('#workflow-demo iframe').scrollIntoViewIfNeeded()
+  // The initial scroll starts the lazy iframe. Navigation can reset it while the demo loads.
+  await expect(async () => {
+    await page.locator('#workflow-demo iframe').scrollIntoViewIfNeeded()
+    await expect(demo.locator('.kb-replay-play.is-playing')).toBeVisible({ timeout: 1500 })
+  }).toPass({ timeout: 15000 })
   await demo.locator('.kb-replay-play.is-playing').click()
   await checkReplayLayout()
   await page.setViewportSize({ width: 1440, height: 900 })
