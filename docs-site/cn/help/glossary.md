@@ -1,3 +1,7 @@
+---
+description: Farming Code 术语表：统一说明 Project、Agent、ACP、PTY、Agent Homes、Kanban、Harness 与 Review 等核心概念。
+---
+
 # 术语表
 
 Farming 保留了一些产品和开发工具中的英文名称，以便与界面、CLI 和 Provider 文档保持一致。

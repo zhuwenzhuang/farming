@@ -1,3 +1,7 @@
+---
+description: Workflow guide for diagnosing and fixing bugs with AI coding Agents in Farming Code from observable symptoms to verified diffs.
+---
+
 # Find and fix a problem
 
 A good fix builds an evidence chain from the observable symptom to the root cause and verification—not merely a quick file edit.

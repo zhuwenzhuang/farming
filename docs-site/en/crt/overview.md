@@ -1,5 +1,5 @@
 ---
-description: Farming's keyboard-first interface for monitoring Agents, using Chat and Terminal, and inspecting Token activity.
+description: Farming CRT is a keyboard-first retro CRT control room for supervising parallel Codex, Claude Code, and OpenCode terminals, switching TTY and Chat, and tracking Token activity.
 aside: false
 pageClass: wide-showcase-page
 ---

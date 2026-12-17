@@ -1,3 +1,7 @@
+---
+description: Farming Browser lets AI coding Agents and humans share a live web browser in the workspace so you can watch and take over anytime.
+---
+
 # Farming Browser
 
 Farming Browser lets an Agent open and operate webpages. You can watch the page

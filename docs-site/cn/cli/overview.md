@@ -1,3 +1,7 @@
+---
+description: Farming CLI 命令总览：启动后台服务、管理多实例配置，以及供 Agent 调用的看板、Review 与 Browser 命令。
+---
+
 # Farming CLI
 
 `farming` CLI 用于启动和维护服务，也为 Agent 提供实例精确的 Browser 等能力入口。

@@ -1,3 +1,7 @@
+---
+description: Organize parallel AI coding Agents, native shells, and resumable sessions by Git repository in Farming Code.
+---
+
 # Projects and Agents
 
 Farming organizes work around repositories. A Project may contain current Agents, Shell Sessions, and resumable historical work.

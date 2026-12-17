@@ -1,3 +1,7 @@
+---
+description: Overview of the farming CLI for starting the daemon, managing isolated Config instances, and driving Kanban, Review, and Browser workflows.
+---
+
 # Farming CLI
 
 The `farming` CLI starts and maintains the service and gives Agents an instance-exact entry point to capabilities such as Browser.

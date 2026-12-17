@@ -1,3 +1,7 @@
+---
+description: "Frequently asked questions about Farming Code: self-hosted architecture, supported coding Agents, mobile security, and session persistence."
+---
+
 # Frequently asked questions
 
 ## Is Farming a cloud service?

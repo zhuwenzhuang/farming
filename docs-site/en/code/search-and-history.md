@@ -1,3 +1,7 @@
+---
+description: Search across active Projects, Agents, and files, and inspect or resume past Codex, Claude Code, and OpenCode sessions in History.
+---
+
 # Search and History
 
 Search finds current Projects, Agents, and files. History finds Sessions that have ended or no longer appear in the current list.

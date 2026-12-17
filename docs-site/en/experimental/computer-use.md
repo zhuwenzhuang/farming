@@ -1,3 +1,7 @@
+---
+description: "Farming Computer Use (experimental): let AI coding Agents operate an isolated graphical desktop under human supervision."
+---
+
 # Computer Use (Experimental)
 
 <Badge type="warning" text="Experimental" />

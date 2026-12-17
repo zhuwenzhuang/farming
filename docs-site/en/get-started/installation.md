@@ -1,3 +1,7 @@
+---
+description: Install and update Farming Code (farming-code) on macOS and Linux via npm or standalone directory bundles with Node.js 22.13+ support.
+---
+
 # Installation and updates
 
 Choose one installation method. Both download from npm and start separately through the Farming CLI.

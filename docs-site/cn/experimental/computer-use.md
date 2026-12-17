@@ -1,3 +1,7 @@
+---
+description: Farming Computer Use（实验性）：在隔离的图形桌面中让 AI 编程 Agent 执行真实 GUI 操作并接受人工监督。
+---
+
 # Computer Use（实验性）
 
 <Badge type="warning" text="实验性功能" />

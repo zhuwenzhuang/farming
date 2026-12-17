@@ -1,3 +1,7 @@
+---
+description: 配置 Codex、Claude Code、Antigravity、OpenCode、Pi、Qoder 与 Qwen Code 等 Provider，管理权限与默认模式。
+---
+
 # Provider 与权限
 
 Farming 连接不同的 Coding Agent。Provider 继续负责自己的登录、模型和 Session 能力，Farming 则提供一致的 Project、Chat、Terminal 和 Files 使用方式。

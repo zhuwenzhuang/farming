@@ -1,3 +1,7 @@
+---
+description: 连接开发机真实 PTY 的网页 Terminal：在浏览器中直接使用 Codex、Claude Code、OpenCode 等原生 CLI 与 Shell。
+---
+
 # Terminal
 
 Terminal 连接 Farming Host 上的真实 PTY。它不是网页中的模拟命令框，而是 Coding CLI、Shell 和开发工具实际运行的地方。

@@ -187,6 +187,7 @@
     "release:fast-screen:outbox": "FARMING_VISUAL_OUTPUT_DIR=${FARMING_PLAYWRIGHT_OUTPUT_DIR:-.tmp/release-outbox}/visual playwright test tests/e2e/composer-outbox.spec.ts tests/e2e/visual-regression.spec.ts --project=chromium --workers=1 --retries=0 --grep 'stages messages immediately|uncertain delivery pauses|keeps an acknowledged message visible|only definite failure|shows the outbox capacity|captures queued follow-ups'"
   },
   "keywords": [
+    "farming-code",
     "coding-agent-workspace",
     "agent-supervision",
     "agent-orchestration",
@@ -197,7 +198,14 @@
     "self-hosted",
     "codex",
     "claude-code",
-    "opencode"
+    "antigravity",
+    "opencode",
+    "pi",
+    "webui",
+    "kanban",
+    "code-review",
+    "crt",
+    "ai-coding"
   ],
   "author": "",
   "license": "MIT",

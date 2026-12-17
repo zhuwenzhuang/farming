@@ -1,3 +1,7 @@
+---
+description: "Troubleshooting guide for Farming Code: isolate issues across the daemon, coding Agent providers, Projects, Browser, and experimental tools."
+---
+
 # Troubleshooting
 
 First identify the failing layer: Farming service, Provider, Project, Browser, or an experimental capability.

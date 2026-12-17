@@ -1,3 +1,7 @@
+---
+description: Farming Code 概览：开源自托管的浏览器多 Agent 工作区，在一个界面统一管理 Codex、Claude Code、Files、Chat、Terminal 与看板。
+---
+
 # Farming Code
 
 Farming Code 是默认的浏览器工作区。你可以在这里启动或继续 Agent，并在同一个界面中查看 Files、Chat、Terminal 与 History。

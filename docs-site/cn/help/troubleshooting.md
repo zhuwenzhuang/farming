@@ -1,3 +1,7 @@
+---
+description: Farming Code 故障排查指南：按服务、Provider、Project、Browser 与实验功能分层定位常见问题。
+---
+
 # 故障排查
 
 排障时先确定失败发生在哪一层：Farming 服务、Provider、Project、Browser，还是实验性能力。

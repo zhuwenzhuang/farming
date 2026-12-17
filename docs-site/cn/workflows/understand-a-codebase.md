@@ -1,3 +1,7 @@
+---
+description: 使用 Codex、Claude Code 等 Agent 在 Farming Code 中快速理解陌生代码库，结合 Files 与 Terminal 核对结构事实。
+---
+
 # 理解一个代码库
 
 面对不熟悉的仓库，先让 Agent 建立一张可验证的结构地图，再决定是否修改。Farming 的 Files、Chat 与 Terminal 可以把解释和真实证据放在同一个工作区里。

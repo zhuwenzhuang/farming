@@ -1,3 +1,7 @@
+---
+description: Verify Agent changes before merging in Farming Code by checking real files, command outputs, and user-visible behavior.
+---
+
 # Verify and finish
 
 An Agent saying “done” is a conclusion that still needs evidence. Confirm that real files, command results, and user-visible behavior support it.

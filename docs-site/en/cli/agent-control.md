@@ -1,3 +1,7 @@
+---
+description: Reference for Farming CLI Agent control commands used for bounded automation against an authenticated Farming instance.
+---
+
 # Agent control commands
 
 Agent control commands support bounded automation. Except for `skills`, most commands connect to a running Farming instance and read that instance's Token.

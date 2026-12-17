@@ -1,3 +1,7 @@
+---
+description: Use Codex, Claude Code, and other Agents in Farming Code to map an unfamiliar repository with verifiable file and terminal evidence.
+---
+
 # Understand a codebase
 
 In an unfamiliar repository, ask the Agent to build a verifiable structural map before changing anything. Farming keeps explanations and real evidence together through Files, Chat, and Terminal.

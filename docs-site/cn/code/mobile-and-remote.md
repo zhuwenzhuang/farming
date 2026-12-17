@@ -1,3 +1,7 @@
+---
+description: 通过手机或远程浏览器访问开发机上的 Farming Code，随时继续同一个 Codex、Claude Code 与 Terminal 实时会话。
+---
+
 # 手机与远程使用
 
 Farming 后端运行在开发机上，电脑或手机浏览器通过带鉴权 URL 连接。Agent、Terminal 和项目文件不会因为你换了一台浏览器就迁移到客户端设备。

@@ -1,3 +1,7 @@
+---
+description: 全局搜索项目、运行中的 Agent 与代码文件，并在 History 中检索、预览或恢复过往 Codex、Claude Code 会话。
+---
+
 # 搜索与 History
 
 搜索用于找到当前 Project、Agent 和文件；History 用于查找已经结束或不再显示在当前列表中的 Session。

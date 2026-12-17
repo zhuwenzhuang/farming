@@ -1,3 +1,7 @@
+---
+description: Farming Code 结构化 Chat 视图：按时间线清晰查看 Codex、Claude Code 等 Agent 的推理过程、工具调用与改动证据。
+---
+
 # Chat
 
 Chat 把 Coding Agent 的消息、过程和工具活动整理成可阅读的时间线。它适合跟进任务、检查证据，并在不离开上下文的情况下继续追问。

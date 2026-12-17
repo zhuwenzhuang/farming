@@ -1,5 +1,8 @@
 ---
 layout: home
+title: Farming Code — 开源自部署的多 AI 编程智能体工作台
+titleTemplate: false
+description: 在浏览器中使用 Codex、Claude Code、Antigravity 和 OpenCode，支持多 Agent 并行开发、看板自动化、增量 Review、手机远程访问和复古 CRT 界面。
 
 hero:
   name: Farming

@@ -1,3 +1,7 @@
+---
+description: Configure Codex, Claude Code, Antigravity, OpenCode, Pi, Qoder, and Qwen Code providers, permissions, and launch modes in Farming Code.
+---
+
 # Providers and permissions
 
 Farming connects to different coding Agents. Providers continue to own authentication, models, and Session capabilities; Farming supplies a consistent Project, Chat, Terminal, and Files experience.

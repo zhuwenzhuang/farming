@@ -1,3 +1,7 @@
+---
+description: 在 macOS 和 Linux 上作为后台守护进程管理 Farming Code 服务，浏览器断开后 Agent 仍持续运行。
+---
+
 # 服务管理
 
 Farming 可以作为后台服务持续运行。浏览器断开不会自动停止服务或 Agent。

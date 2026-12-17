@@ -1,3 +1,7 @@
+---
+description: 通过 Farming Browser Connector 连接本机已登录的 Chrome，让 Codex、Claude Code 等 Agent 直接复现和检查真实页面。
+---
+
 # 连接用户已有 Chrome
 
 安装 **Farming Browser Connector** 后，Agent 可以直接使用你当前 Chrome 中的页面和登录状态。

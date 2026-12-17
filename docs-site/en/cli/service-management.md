@@ -1,3 +1,7 @@
+---
+description: Run Farming Code as a persistent background daemon on macOS and Linux so coding Agents keep working after you close the browser.
+---
+
 # Service management
 
 Farming can run continuously as a background service. Disconnecting the browser does not stop the service or Agents.

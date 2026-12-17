@@ -228,8 +228,8 @@ const enTheme = {
 
 export default defineConfig({
   lang: 'zh-CN',
-  title: 'Farming 文档',
-  description: 'Farming Code 与 Farming CRT 的使用文档',
+  title: 'Farming Code',
+  description: '在浏览器中使用 Codex、Claude Code、Antigravity 和 OpenCode，支持多 Agent 并行开发、看板自动化、增量 Review、手机远程访问和复古 CRT 界面。',
   base,
   cleanUrls: true,
   lastUpdated: true,
@@ -239,59 +239,100 @@ export default defineConfig({
       label: '简体中文',
       lang: 'zh-CN',
       link: '/cn/',
-      title: 'Farming 文档',
-      description: 'Farming Code 与 Farming CRT 的中文使用文档',
+      title: 'Farming Code',
+      description: '在浏览器中使用 Codex、Claude Code、Antigravity 和 OpenCode，支持多 Agent 并行开发、看板自动化、增量 Review、手机远程访问和复古 CRT 界面。',
       themeConfig: zhTheme,
     },
     en: {
       label: 'English',
       lang: 'en-US',
       link: '/en/',
-      title: 'Farming Documentation',
-      description: 'User documentation for Farming Code and Farming CRT',
+      title: 'Farming Code',
+      description: 'Run Codex, Claude Code, Antigravity, and OpenCode in your browser. Manage parallel AI coding agents with Kanban workflows, Review with Notes, mobile access, and a retro CRT interface.',
       themeConfig: enTheme,
     },
   },
-  sitemap: { hostname: absoluteDocsUrl() },
+  sitemap: {
+    hostname: absoluteDocsUrl(),
+    transformItems(items) {
+      return items.filter((item) => {
+        const normalized = item.url.replace(/^\/+/, '')
+        return normalized !== ''
+          && normalized !== 'index.html'
+          && normalized !== '404'
+          && normalized !== '404.html'
+          && !normalized.startsWith('public/')
+      })
+    },
+  },
   transformHead({ pageData }) {
     if (pageData.relativePath === '404.md' || pageData.relativePath.startsWith('public/')) {
       return [['meta', { name: 'robots', content: 'noindex, nofollow' }]]
     }
 
+    const isRootHome = pageData.relativePath === 'index.md'
+    const isHome = isRootHome || pageData.relativePath === 'cn/index.md' || pageData.relativePath === 'en/index.md'
     const relativePath = routeFromRelativePath(pageData.relativePath)
-    const canonical = absoluteDocsUrl(relativePath)
     const english = pageData.relativePath.startsWith('en/')
     const localizedPath = pageData.relativePath.replace(/^(cn|en)\//, '')
     const chineseUrl = absoluteDocsUrl(routeFromRelativePath(`cn/${localizedPath}`))
     const englishUrl = absoluteDocsUrl(routeFromRelativePath(`en/${localizedPath}`))
-    const defaultTitle = english ? 'Farming Documentation' : 'Farming 文档'
+    const canonical = isRootHome ? chineseUrl : absoluteDocsUrl(relativePath)
+    const defaultTitle = english
+      ? 'Farming Code — Self-hosted Web UI for AI Coding Agents'
+      : 'Farming Code — 开源自部署的多 AI 编程智能体工作台'
     const defaultDescription = english
-      ? 'User documentation for Farming Code and Farming CRT'
-      : 'Farming Code 与 Farming CRT 的中文使用文档'
+      ? 'Run Codex, Claude Code, Antigravity, and OpenCode in your browser. Manage parallel AI coding agents with Kanban workflows, Review with Notes, mobile access, and a retro CRT interface.'
+      : '在浏览器中使用 Codex、Claude Code、Antigravity 和 OpenCode，支持多 Agent 并行开发、看板自动化、增量 Review、手机远程访问和复古 CRT 界面。'
     const title = pageData.title || defaultTitle
     const description = pageData.description || defaultDescription
     const image = absoluteDocsUrl('farming-hero.png')
-    return [
+    const head: Array<[string, Record<string, string>] | [string, Record<string, string>, string]> = [
       ['link', { rel: 'canonical', href: canonical }],
       ['link', { rel: 'alternate', hreflang: 'zh-CN', href: chineseUrl }],
       ['link', { rel: 'alternate', hreflang: 'en-US', href: englishUrl }],
-      ['link', { rel: 'alternate', hreflang: 'x-default', href: absoluteDocsUrl() }],
+      ['link', { rel: 'alternate', hreflang: 'x-default', href: englishUrl }],
       ['meta', { property: 'og:title', content: title }],
       ['meta', { property: 'og:description', content: description }],
-      ['meta', { property: 'og:type', content: pageData.relativePath === 'index.md' ? 'website' : 'article' }],
+      ['meta', { property: 'og:type', content: isHome ? 'website' : 'article' }],
       ['meta', { property: 'og:url', content: canonical }],
-      ['meta', { property: 'og:site_name', content: 'Farming Documentation' }],
+      ['meta', { property: 'og:site_name', content: 'Farming Code' }],
       ['meta', { property: 'og:locale', content: english ? 'en_US' : 'zh_CN' }],
       ['meta', { property: 'og:locale:alternate', content: english ? 'zh_CN' : 'en_US' }],
       ['meta', { property: 'og:image', content: image }],
       ['meta', { property: 'og:image:width', content: '1254' }],
       ['meta', { property: 'og:image:height', content: '1254' }],
-      ['meta', { property: 'og:image:alt', content: english ? 'Farming documentation' : 'Farming 文档' }],
+      ['meta', { property: 'og:image:alt', content: english ? 'Farming Code browser workspace for AI coding agents' : 'Farming Code 开源自部署的多 AI 编程智能体工作台' }],
       ['meta', { name: 'twitter:card', content: 'summary' }],
       ['meta', { name: 'twitter:title', content: title }],
       ['meta', { name: 'twitter:description', content: description }],
       ['meta', { name: 'twitter:image', content: image }],
     ]
+    if (isHome) {
+      head.push([
+        'script',
+        { type: 'application/ld+json' },
+        JSON.stringify({
+          '@context': 'https://schema.org',
+          '@type': 'SoftwareApplication',
+          name: 'Farming Code',
+          alternateName: ['Farming', 'farming-code', 'Farming CRT'],
+          applicationCategory: 'DeveloperApplication',
+          operatingSystem: 'macOS, Linux',
+          url: english ? englishUrl : chineseUrl,
+          codeRepository: 'https://github.com/zhuwenzhuang/farming',
+          license: 'https://opensource.org/licenses/MIT',
+          isAccessibleForFree: true,
+          offers: {
+            '@type': 'Offer',
+            price: '0',
+            priceCurrency: 'USD',
+          },
+          description,
+        }),
+      ])
+    }
+    return head
   },
   head: [
     ['script', {}, themeFromUrlScript],

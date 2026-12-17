@@ -1,3 +1,7 @@
+---
+description: 了解 Coding Agent 如何通过 Farming CLI 发现并操作受控 Browser Resource，完成网页检查、交互与验证。
+---
+
 # Agent 使用 Browser 的流程
 
 受支持且能够执行命令的 Agent，通过当前 Farming 实例的 CLI 发现和操作 Browser Resource。

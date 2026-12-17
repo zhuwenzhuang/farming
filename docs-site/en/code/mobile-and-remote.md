@@ -1,3 +1,7 @@
+---
+description: Access Codex, Claude Code, and live terminals on your dev machine from a phone or remote browser without losing session state.
+---
+
 # Mobile and remote use
 
 The Farming backend runs on the development machine. Desktop and phone browsers connect through an authenticated URL; Agents, Terminals, and Project files do not move to the client device.

@@ -1,3 +1,7 @@
+---
+description: Farming CLI 的 Agent 控制与自动化命令参考，用于安全连接运行中的实例并调用受控能力。
+---
+
 # Agent 控制命令
 
 Agent 控制命令用于受控自动化。除 `skills` 外，大多数命令需要连接正在运行的 Farming 实例，并读取实例 Token。

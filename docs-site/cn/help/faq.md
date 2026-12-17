@@ -1,3 +1,7 @@
+---
+description: Farming Code 常见问题解答：自托管架构、支持的 Coding Agent、远程访问安全、会话持久化与与云 IDE 的区别。
+---
+
 # 常见问题
 
 ## Farming 是云服务吗？

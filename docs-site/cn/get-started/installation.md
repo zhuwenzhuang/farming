@@ -1,3 +1,7 @@
+---
+description: 在 macOS 和 Linux 上通过 npm 或独立目录安装与更新 Farming Code（farming-code），支持 Node.js 22.13+ 与旧 Linux 兼容包。
+---
+
 # 安装与更新
 
 任选一种安装方式。两者均通过 npm 下载，再用 Farming CLI 单独启动。

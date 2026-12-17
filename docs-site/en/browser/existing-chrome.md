@@ -1,3 +1,7 @@
+---
+description: Connect Farming Browser Connector to your existing logged-in Chrome so Codex, Claude Code, and other Agents can inspect live pages directly.
+---
+
 # Connect an existing Chrome
 
 Install **Farming Browser Connector** to let Agents use pages and signed-in sessions already open in

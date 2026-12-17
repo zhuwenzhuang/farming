@@ -1,3 +1,7 @@
+---
+description: "Farming Code overview: an open-source, self-hosted browser workspace for Codex, Claude Code, OpenCode, Files, Chat, Terminal, and Kanban."
+---
+
 # Farming Code
 
 Farming Code is the default browser workspace. Start or continue Agents here, and inspect Files, Chat, Terminal, and History in one interface.

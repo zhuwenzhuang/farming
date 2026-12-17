@@ -1,3 +1,7 @@
+---
+description: Farming Code glossary explaining Projects, Agents, ACP, PTY, Agent Homes, Kanban, Harness evolution, and Incremental Review.
+---
+
 # Glossary
 
 Farming keeps several English product and development terms so they match the interface, CLI, and Provider documentation.

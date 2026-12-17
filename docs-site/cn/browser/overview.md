@@ -1,3 +1,7 @@
+---
+description: Farming Browser 让 AI 编程 Agent 与开发者共享同一个网页浏览器，随时查看页面并人工接手操作。
+---
+
 # Farming Browser
 
 Farming Browser 让 Agent 打开和操作网页。你可以在 Farming 中看到 Agent 正在使用的页面，

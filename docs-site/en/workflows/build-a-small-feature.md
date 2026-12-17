@@ -1,3 +1,7 @@
+---
+description: Workflow guide for building a small feature with AI coding Agents in Farming Code using Chat, Files, Terminal, and verification gates.
+---
+
 # Build a small feature
 
 Small features are ideal for establishing a reliable Agent workflow: the scope is clear, feedback is fast, and completion is easier to judge.

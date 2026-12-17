@@ -1,5 +1,5 @@
 ---
-description: Farming 的键盘优先界面，用于巡视 Agent、使用 Chat 和 Terminal，并查看 Token 活动。
+description: Farming CRT 键盘优先复古 CRT 控制室：同屏并行监督 Codex、Claude Code、OpenCode 等多个终端，随时在 TTY 与结构化 Chat 间切换并查看 Token 活动。
 aside: false
 pageClass: wide-showcase-page
 ---

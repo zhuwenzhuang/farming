@@ -1,3 +1,7 @@
+---
+description: How coding Agents discover and operate controlled Browser Resources through the Farming CLI for live web inspection and verification.
+---
+
 # Agent Browser workflow
 
 Supported command-capable Agents discover and operate Browser Resources through the CLI of the current Farming instance.

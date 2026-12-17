@@ -1,5 +1,8 @@
 ---
 layout: home
+title: Farming Code — Self-hosted Web UI for AI Coding Agents
+titleTemplate: false
+description: Run Codex, Claude Code, Antigravity, and OpenCode in your browser. Manage parallel AI coding agents with Kanban workflows, Review with Notes, mobile access, and a retro CRT interface.
 
 hero:
   name: Farming

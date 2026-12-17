@@ -1,3 +1,7 @@
+---
+description: "Farming Code privacy and telemetry policy: code, terminals, and sessions stay on your host; source checkouts and private installs send zero telemetry."
+---
+
 # Privacy and telemetry
 
 Farming cares deeply about user privacy. It runs on your own development machine

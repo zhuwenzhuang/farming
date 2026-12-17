@@ -1,3 +1,7 @@
+---
+description: 按代码仓库组织多个并行 Coding Agent、Shell 会话与可恢复历史任务，支持多模型与隔离工作区。
+---
+
 # 项目与 Agent
 
 Farming 以代码仓库为中心组织工作。一个 Project 可以包含当前 Agent、Shell Session 与可恢复的历史任务。

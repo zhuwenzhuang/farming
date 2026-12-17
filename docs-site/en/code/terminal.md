@@ -1,3 +1,7 @@
+---
+description: "Browser Terminal connected to a real PTY on your host: run Codex, Claude Code, OpenCode, and native CLI tools directly in Farming Code."
+---
+
 # Terminal
 
 Terminal connects to a real PTY on the Farming Host. It is not a simulated command box in the browser; it is where coding CLIs, shells, and development tools actually run.

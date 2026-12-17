@@ -1,3 +1,7 @@
+---
+description: "Structured Chat in Farming Code: follow Codex, Claude Code, Antigravity, and OpenCode tool calls, plans, and results in a clean timeline."
+---
+
 # Chat
 
 Chat arranges coding Agent messages, progress, and tool activity into a readable timeline. Use it to follow work, inspect evidence, and continue the conversation without losing context.
