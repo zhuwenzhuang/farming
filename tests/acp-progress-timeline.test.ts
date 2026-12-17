@@ -169,7 +169,7 @@ test('keeps an active ACP turn with process evidence in progress', () => {
   assert.equal(transcript.turns[0]?.processItems.at(-1)?.lastActivityAt, 1_725_000_000_000)
 })
 
-test('surfaces the first thought after a steer when no commentary follows', () => {
+test('surfaces the first and latest thoughts after a steer when no commentary follows', () => {
   const transcript = projectAcpTranscript({
     sessionId: 'steer-thought-only-session',
     state: 'working',
@@ -219,6 +219,18 @@ test('surfaces the first thought after a steer when no commentary follows', () =
         status: 'completed',
       },
       {
+        id: 'thought-mid',
+        type: 'thought',
+        content: [{ type: 'text', text: 'Tracing remaining reader call sites.' }],
+      },
+      {
+        id: 'tool-mid',
+        type: 'tool',
+        title: 'Read storage_reader_factory.cpp',
+        kind: 'read',
+        status: 'completed',
+      },
+      {
         id: 'thought-2',
         type: 'thought',
         content: [{ type: 'text', text: 'Removing the redundant snapshot wrapper.' }],
@@ -249,7 +261,9 @@ test('surfaces the first thought after a steer when no commentary follows', () =
       { kind: 'item', id: 'acp-steer-steer-1', type: 'user-steer' },
       { kind: 'group', ids: ['tool-inflight'] },
       { kind: 'item', id: 'thought-1', type: 'thought' },
-      { kind: 'group', ids: ['tool-1', 'thought-2', 'tool-2'] },
+      { kind: 'group', ids: ['tool-1', 'thought-mid', 'tool-mid'] },
+      { kind: 'item', id: 'thought-2', type: 'thought' },
+      { kind: 'group', ids: ['tool-2'] },
     ],
   )
 })

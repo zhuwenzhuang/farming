@@ -266,7 +266,7 @@ function contentText(content: unknown) {
 }
 
 function thoughtTitle(detail: string) {
-  const summary = acpThoughtSummary(detail, 96)
+  const summary = acpThoughtSummary(detail, 120)
   if (summary) return summary
   const firstLine = detail.split(/\r?\n/)
     .map(line => line.trim())
@@ -276,7 +276,7 @@ function thoughtTitle(detail: string) {
     .replace(/\s+/g, ' ')
     .trim() || ''
   if (!firstLine || firstLine.toLowerCase() === 'reasoning') return 'Reasoning'
-  return firstLine.length <= 96 ? firstLine : `${firstLine.slice(0, 95).trimEnd()}…`
+  return firstLine.length <= 120 ? firstLine : `${firstLine.slice(0, 119).trimEnd()}…`
 }
 
 function isInternalCompactionMessage(text: string) {

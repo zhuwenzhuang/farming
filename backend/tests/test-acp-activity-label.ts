@@ -99,6 +99,10 @@ assert.strictEqual(
   '12345…',
 );
 assert.strictEqual(
+  acpThoughtSummary('clip active runtimes quickly', 13),
+  'clip active…',
+);
+assert.strictEqual(
   acpActivityKind([
     { type: 'plan', status: 'running' },
     { type: 'tool', kind: 'read', status: 'pending' },

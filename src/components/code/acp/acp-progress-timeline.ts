@@ -62,47 +62,80 @@ function hasProgressFeedback<T extends AcpProgressTimelineItem>(segment: AcpProg
   ))
 }
 
-function surfaceFirstPostSteerThought<T extends AcpProgressTimelineItem>(
+function pushGroupOrThoughtItems<T extends AcpProgressTimelineItem>(
+  target: AcpProgressFlowEntry<T>[],
+  slice: T[],
+) {
+  if (slice.length === 0) return
+  if (slice.every(item => actionKind(item) === null)) {
+    target.push(...slice.map(item => ({ kind: 'item' as const, item })))
+    return
+  }
+  target.push({
+    kind: 'group',
+    id: `group:${String(slice[0]?.id || '')}`,
+    items: slice,
+  })
+}
+
+function surfacePostSteerThoughts<T extends AcpProgressTimelineItem>(
   segment: AcpProgressFlowEntry<T>[],
 ): AcpProgressFlowEntry<T>[] {
   if (hasProgressFeedback(segment)) return segment
-  if (segment.some(entry => entry.kind === 'item' && isThoughtItem(entry.item))) return segment
+
+  // Locate the earliest and latest thought across this post-steer segment.
+  // Surfacing both (when distinct) keeps the immediate reaction stable while
+  // still revealing the agent's latest reasoning after in-flight tools finish.
+  type ThoughtRef = { entryIndex: number; itemIndex: number }
+  let firstThought: ThoughtRef | null = null
+  let lastThought: ThoughtRef | null = null
+  for (let entryIndex = 0; entryIndex < segment.length; entryIndex += 1) {
+    const entry = segment[entryIndex]!
+    if (entry.kind === 'item') {
+      if (isThoughtItem(entry.item)) {
+        const ref = { entryIndex, itemIndex: -1 }
+        firstThought ??= ref
+        lastThought = ref
+      }
+      continue
+    }
+    for (let itemIndex = 0; itemIndex < entry.items.length; itemIndex += 1) {
+      if (!isThoughtItem(entry.items[itemIndex]!)) continue
+      const ref = { entryIndex, itemIndex }
+      firstThought ??= ref
+      lastThought = ref
+    }
+  }
+  if (!firstThought) return segment
+
+  const splitByEntry = new Map<number, Set<number>>()
+  for (const ref of [firstThought, lastThought]) {
+    if (!ref || ref.itemIndex < 0) continue
+    let indices = splitByEntry.get(ref.entryIndex)
+    if (!indices) {
+      indices = new Set<number>()
+      splitByEntry.set(ref.entryIndex, indices)
+    }
+    indices.add(ref.itemIndex)
+  }
+  if (splitByEntry.size === 0) return segment
 
   const result: AcpProgressFlowEntry<T>[] = []
-  let surfaced = false
-  for (const entry of segment) {
-    if (surfaced || entry.kind !== 'group') {
+  for (let entryIndex = 0; entryIndex < segment.length; entryIndex += 1) {
+    const entry = segment[entryIndex]!
+    const indices = splitByEntry.get(entryIndex)
+    if (!indices || entry.kind !== 'group') {
       result.push(entry)
       continue
     }
-    const thoughtIndex = entry.items.findIndex(isThoughtItem)
-    if (thoughtIndex < 0) {
-      result.push(entry)
-      continue
+    const sorted = [...indices].sort((a, b) => a - b)
+    let cursor = 0
+    for (const splitIndex of sorted) {
+      pushGroupOrThoughtItems(result, entry.items.slice(cursor, splitIndex))
+      result.push({ kind: 'item', item: entry.items[splitIndex]! })
+      cursor = splitIndex + 1
     }
-    surfaced = true
-    const before = entry.items.slice(0, thoughtIndex)
-    const thought = entry.items[thoughtIndex]!
-    const after = entry.items.slice(thoughtIndex + 1)
-    if (before.length > 0) {
-      result.push({
-        kind: 'group',
-        id: `group:${String(before[0]?.id || '')}`,
-        items: before,
-      })
-    }
-    result.push({ kind: 'item', item: thought })
-    if (after.length > 0) {
-      if (after.every(item => actionKind(item) === null)) {
-        result.push(...after.map(item => ({ kind: 'item' as const, item })))
-      } else {
-        result.push({
-          kind: 'group',
-          id: `group:${String(after[0]?.id || '')}`,
-          items: after,
-        })
-      }
-    }
+    pushGroupOrThoughtItems(result, entry.items.slice(cursor))
   }
   return result
 }
@@ -143,7 +176,7 @@ export function acpProgressFlowEntries<T extends AcpProgressTimelineItem>(
   let postSteerSegment: AcpProgressFlowEntry<T>[] = []
   const flushPostSteer = () => {
     if (!afterSteer) return
-    flowed.push(...surfaceFirstPostSteerThought(postSteerSegment))
+    flowed.push(...surfacePostSteerThoughts(postSteerSegment))
     postSteerSegment = []
   }
 

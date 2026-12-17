@@ -86,7 +86,7 @@ function truncateCodePoints(value: string, maxCharacters: number) {
   const characters = [...value]
   if (characters.length <= limit) return value
   if (limit === 1) return '…'
-  return `${characters.slice(0, limit - 1).join('')}…`
+  return `${characters.slice(0, limit - 1).join('').trimEnd()}…`
 }
 
 function firstPlainThoughtSentence(line: string) {

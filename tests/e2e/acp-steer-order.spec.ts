@@ -200,17 +200,21 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
         await expect(compactList).toBeVisible()
 
         // Pre-steer thought stays inside the collapsed action group; each
-        // post-steer segment without prose surfaces its first thought in order.
-        await expect(compactList.locator(':scope > [data-testid="code-agent-transcript-process-item"][data-type="thought"]')).toHaveCount(2)
+        // post-steer segment without prose surfaces its first and latest
+        // thoughts in chronological order.
+        await expect(compactList.locator(':scope > [data-testid="code-agent-transcript-process-item"][data-type="thought"]')).toHaveCount(3)
         const thought1 = compactList.locator('[data-process-item-id="thought-s1"]')
         const thought2 = compactList.locator('[data-process-item-id="thought-s2"]')
+        const thoughtLive = compactList.locator('[data-process-item-id="thought-live"]')
         await expect(thought1).toBeVisible()
         await expect(thought2).toBeVisible()
+        await expect(thoughtLive).toBeVisible()
         await expect(thought1.locator('.code-agent-transcript-process-title-text')).toHaveText('Feature flag configuration belongs externally rather than hardcoded locally.')
         await expect(thought2.locator('.code-agent-transcript-process-title-text')).toHaveText('Removing the redundant snapshot wrapper and simplifying the planner conditionals.')
+        await expect(thoughtLive.locator('.code-agent-transcript-process-title-text')).toHaveText('Audit execution verifies external flag injection in JobSettings.java with minimal diff footprint.')
         await expect(compactList.locator('[data-process-item-id="thought-pre"]')).toHaveCount(0)
 
-        // Verify chronological order: pre-group -> steer-1 -> thought-s1 -> s1-group -> steer-2 -> inflight-group -> thought-s2 -> s2-group.
+        // Verify chronological order: pre-group -> steer-1 -> thought-s1 -> s1-group -> steer-2 -> inflight-group -> thought-s2 -> s2-group -> thought-live.
         const compactFlow = await compactList.evaluate(element => Array.from(element.children).map(child => {
           if (child.matches('[data-testid="code-agent-transcript-steer"]')) return 'steer'
           if (child.matches('[data-testid="code-agent-transcript-process-group"]')) return 'group'
@@ -228,6 +232,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
           'group',
           'item:thought-s2',
           'group',
+          'item:thought-live',
         ])
 
         // Bottom live activity displays the plain-prose first sentence of the latest thought.

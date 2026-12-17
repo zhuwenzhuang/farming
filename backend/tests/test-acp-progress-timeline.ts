@@ -96,6 +96,8 @@ assert.deepStrictEqual(
     { id: 'steer-1', type: 'user-steer' },
     { id: 'thought-1', type: 'thought' },
     { id: 'tool-1', type: 'tool', kind: 'read' },
+    { id: 'thought-mid', type: 'thought' },
+    { id: 'tool-mid', type: 'tool', kind: 'execute' },
     { id: 'thought-2', type: 'thought' },
     { id: 'tool-2', type: 'tool', kind: 'edit' },
     { id: 'steer-2', type: 'user-steer' },
@@ -115,7 +117,9 @@ assert.deepStrictEqual(
     { kind: 'group', id: 'group:thought-0', ids: ['thought-0', 'tool-0'] },
     { kind: 'item', id: 'steer-1' },
     { kind: 'item', id: 'thought-1' },
-    { kind: 'group', id: 'group:tool-1', ids: ['tool-1', 'thought-2', 'tool-2'] },
+    { kind: 'group', id: 'group:tool-1', ids: ['tool-1', 'thought-mid', 'tool-mid'] },
+    { kind: 'item', id: 'thought-2' },
+    { kind: 'group', id: 'group:tool-2', ids: ['tool-2'] },
     { kind: 'item', id: 'steer-2' },
     { kind: 'group', id: 'group:tool-prev', ids: ['tool-prev'] },
     { kind: 'item', id: 'thought-3' },
@@ -124,7 +128,7 @@ assert.deepStrictEqual(
     { kind: 'group', id: 'group:thought-4', ids: ['thought-4', 'tool-4'] },
     { kind: 'item', id: 'comment-3' },
   ],
-  'surfaces the first thought in each post-steer segment that lacks prose progress while keeping exact chronological order',
+  'surfaces the first and latest thoughts in each post-steer segment that lacks prose progress while keeping exact chronological order',
 );
 
 assert.deepStrictEqual(

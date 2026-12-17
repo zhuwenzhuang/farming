@@ -118,6 +118,10 @@ Turn and recovery state. A Provider Session has at most one live owner within a
 Host. Releasing one Session cannot stop another. Sharing cannot leak session
 credentials or operational environment into the process-wide environment.
 
+OpenCode runs one ACP process per Agent, even in the same Project and Home.
+Its shell tools inherit the process environment, so sharing that process would
+prevent the Farming CLI from identifying the calling Agent safely.
+
 Browser and Computer use the instance's shared capability services. Session
 identity routes requests but is not itself authorization. Operational context
 and bootstrap instructions do not establish the user's preferred language.
@@ -365,6 +369,11 @@ history access; permissions keep their original child ownership.
   omissions require it. A full snapshot is reserved for an explicitly retained
   offline side-chat view or an in-memory Fork transfer. Reconnection always uses
   authoritative provider replay; a legacy checkpoint cannot authorize skipping it.
+- During a runtime switch, the live ACP Host can fill in missing turn timings
+  and edit diffs from bounded memory for the same Home, Session and directory.
+  The ordered input prefix must match. Diffs also require a matching completed
+  edit ID and input. Native diffs take precedence. Eviction or a Host restart
+  leaves only what the provider can replay.
 - Prompt and Steer dispatch and acknowledgement never wait for checkpoint or
   Agent-state persistence. In-memory state owns ordering and deduplication;
   background snapshots coalesce updates and cannot roll back a newer live state.
@@ -673,10 +682,10 @@ conversation progress readable, detailed evidence reversible and live activity
 compact. Elapsed time and grouped tool summaries follow the workspace language, including in restored history. User disclosure and history-reading intent survive updates and settlement.
 While a Turn is active or its history is partial, progress stays visible in the
 compact flow. When a post-Steering segment emits reasoning and tool actions without
-intermediate assistant prose, its first reasoning entry stays directly visible in
-chronological order alongside the collapsed action group, and live activity falls
-back to a single-sentence summary of plain-prose thoughts when no bold heading is
-present. Once it settles with a final answer, collapsed activity hides
+intermediate assistant prose, its first and latest reasoning entries stay directly
+visible in chronological order alongside collapsed action groups, and live activity
+falls back to a single-sentence summary of plain-prose thoughts when no bold heading
+is present. Once it settles with a final answer, collapsed activity hides
 commentary, tool evidence, accepted steering, settled questions and Agent messages
 together. The initial request and final result of each Turn remain directly visible,
 whether the request came from the user or another Agent. The disclosure summarizes
