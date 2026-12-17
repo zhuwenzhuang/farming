@@ -213,6 +213,55 @@ const html = `<!doctype html>
       flex: 0 0 auto;
       overflow: visible;
     }
+    /* Keep the sample's five-card stack and each station's track even when
+       a station empties. The product sets per-frame track weights inline. */
+    .wf-shell[data-tab="board"] .kb-playback .kb-pipeline:not(.is-companion) {
+      grid-template-columns: none !important;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(var(--kb-station-min, 112px), 1fr);
+      min-height: 340px;
+      align-items: stretch;
+    }
+    /* Keep transport groups from overlapping on narrow embeds. */
+    @container (max-width: 420px) {
+      .wf-shell .kb-playback .kb-deck-main {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+      }
+      .wf-shell .kb-playback .kb-wave-scrub { flex-basis: min(120px, 50%); }
+    }
+    /* Reserve the same space for the keyboard hint, event and counter deltas. */
+    .wf-shell .kb-deck-sub :is(.kb-deck-hint, .kb-deck-ticker) {
+      min-height: 22px;
+      width: min(100%, 184px);
+    }
+    .wf-shell .kb-deck-sub .kb-rc-quiet {
+      padding-inline-end: 26px;
+    }
+    .wf-shell .kb-deck-sub .kb-bump-delta {
+      position: absolute;
+      inset-inline-end: 7px;
+    }
+    /* Reserve each live lane's busiest stack so the native 4/2/1-column
+       layout can reflow on resize without moving the next row on each poll. */
+    .wf-shell[data-tab="board"] .kb-board-scroll:not(.is-replay) > .kb-board {
+      align-items: stretch;
+      --lane-height: 650px;
+      --doing-height: 800px;
+    }
+    @container kanban-lanes (width < 266px) or (880px < width < 1100px) {
+      .wf-shell[data-tab="board"] .kb-board-scroll:not(.is-replay) > .kb-board {
+        --lane-height: 700px;
+        --doing-height: 920px;
+      }
+    }
+    .wf-shell[data-tab="board"] .kb-board-scroll:not(.is-replay) .kb-col {
+      min-height: var(--lane-height);
+    }
+    .wf-shell[data-tab="board"] .kb-board-scroll:not(.is-replay) .kb-col[data-column="doing"] {
+      min-height: var(--doing-height);
+    }
     html.wf-embed .review-root,
     html.wf-embed .review-files,
     html.wf-embed .hw-shell,

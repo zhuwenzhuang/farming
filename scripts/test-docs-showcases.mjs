@@ -17,6 +17,23 @@ try {
   await page.locator('#workflow-demo iframe').scrollIntoViewIfNeeded()
   const demo = page.frameLocator('#workflow-demo iframe')
   const track = demo.getByRole('slider')
+  const layout = () => demo.locator('.wf-shell').evaluate(el => ({
+    height: el.offsetHeight,
+    columns: [...el.querySelectorAll('.kb-station, .kb-col')].map(col =>
+      [col.offsetLeft, col.offsetTop, col.offsetWidth, col.offsetHeight]),
+  }))
+  async function checkReplayLayout() {
+    await track.fill('0')
+    const start = await layout()
+    assert.ok(start.columns.length > 0)
+    const end = Number(await track.getAttribute('max'))
+    assert.ok(end > 0)
+    for (let n = 1; n <= end; n++) {
+      await track.fill(String(n))
+      await expect(demo.locator('.kb-clock small')).toHaveText(`${n}/${end}`)
+      assert.deepEqual(await layout(), start, `Board shifted at replay event ${n}`)
+    }
+  }
   const task = '[data-open-item="PTY-14"]'
   await expect(demo.locator(`[data-station="stage:design"] ${task}`)).toContainText('plan-codex')
   await expect(demo.getByText('示例数据', { exact: true })).toBeVisible()
@@ -31,10 +48,20 @@ try {
   await expect(demo.locator('html')).toHaveAttribute('data-appearance', 'dark')
   await expect(demo.locator('.kb-replay-play')).toHaveText('播放')
   await expect(track).toHaveValue(paused)
+  await checkReplayLayout()
   await demo.getByRole('button', { name: '返回实时看板' }).click()
   await page.mouse.move(0, 0)
   await expect(demo.locator(`[data-column="backlog"] ${task}`)).toBeVisible()
+  const live = await layout()
   await expect(demo.locator(`[data-column="doing"] ${task}`)).toContainText('plan-codex')
+  assert.deepEqual(await layout(), live, 'Live task handoff shifted the board')
+
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.goto(base + '/en/')
+  await page.locator('#workflow-demo iframe').scrollIntoViewIfNeeded()
+  await demo.locator('.kb-replay-play.is-playing').click()
+  await checkReplayLayout()
+  await page.setViewportSize({ width: 1440, height: 900 })
 
   // Leave only the top of CRT visible, with keyboard focus outside its iframe.
   await page.goto(base + '/en/')
