@@ -12,6 +12,7 @@ const expectedSources = [
   'src/styles/scrollbars.css',
   'src/styles/main.css',
   'src/styles/file-editor.css',
+  'src/styles/markdown-outline.css',
   'src/styles/pet.css',
   'src/styles/git-history.css',
   'src/styles/composer.css',
@@ -48,9 +49,14 @@ assert.strictEqual(
   'File Editor base styles must load immediately after main.css',
 );
 assert.strictEqual(
-  CODE_STYLE_SOURCES.indexOf('src/styles/pet.css'),
+  CODE_STYLE_SOURCES.indexOf('src/styles/markdown-outline.css'),
   CODE_STYLE_SOURCES.indexOf('src/styles/file-editor.css') + 1,
-  'Pet base styles must load immediately after File Editor',
+  'Markdown outline styles must load immediately after File Editor',
+);
+assert.strictEqual(
+  CODE_STYLE_SOURCES.indexOf('src/styles/pet.css'),
+  CODE_STYLE_SOURCES.indexOf('src/styles/markdown-outline.css') + 1,
+  'Pet base styles must load immediately after the Markdown outline',
 );
 assert.strictEqual(
   CODE_STYLE_SOURCES.indexOf('src/styles/git-history.css'),
