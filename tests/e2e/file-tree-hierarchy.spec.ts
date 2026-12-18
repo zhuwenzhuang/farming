@@ -1326,7 +1326,7 @@ test('keeps file operation states distinguishable across light, dark, and paper'
   }
 })
 
-test('copies relative file and directory paths when the Clipboard API is unavailable', async ({ page, workspaceRoot }) => {
+test('copies relative and absolute file and directory paths when the Clipboard API is unavailable', async ({ page, workspaceRoot }) => {
   const workspace = path.join(workspaceRoot, 'copy-relative-path')
   fs.mkdirSync(path.join(workspace, 'nested'), { recursive: true })
   fs.writeFileSync(path.join(workspace, 'root-file.txt'), 'copy me\n')
@@ -1352,19 +1352,21 @@ test('copies relative file and directory paths when the Clipboard API is unavail
   const filesTitle = files.getByRole('button', { name: 'Files', exact: true })
   if (await filesTitle.getAttribute('aria-expanded') !== 'true') await filesTitle.click()
   const menu = page.getByTestId('code-file-context-menu')
-  const copyRelativePath = async (filePath: string) => {
+  const copyPath = async (filePath: string, kind: 'Relative' | 'Absolute') => {
     const row = files.locator(`[data-testid="code-file-row"][data-file-path="${filePath}"]`)
     await row.click({ button: 'right' })
-    await menu.getByRole('menuitem', { name: 'Copy Relative Path' }).click()
+    await menu.getByRole('menuitem', { name: `Copy ${kind} Path` }).click()
     await expect(menu).toHaveCount(0)
     await expect(files.getByTestId('code-file-open-error')).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => (
       window as Window & { __farmingFallbackCopyText?: string }
-    ).__farmingFallbackCopyText)).toBe(filePath)
+    ).__farmingFallbackCopyText)).toBe(kind === 'Absolute' ? path.join(workspace, filePath) : filePath)
   }
 
-  await copyRelativePath('root-file.txt')
-  await copyRelativePath('nested')
+  for (const target of ['root-file.txt', 'nested']) {
+    await copyPath(target, 'Relative')
+    await copyPath(target, 'Absolute')
+  }
 })
 
 test('completes file-menu copy, share, and refresh actions with focus recovery', async ({ page, workspaceRoot }) => {
@@ -1432,6 +1434,11 @@ test('completes file-menu copy, share, and refresh actions with focus recovery',
   await composer.click()
   await composer.press('Control+V')
   await expect(composer).toHaveValue('nested/fixture.txt')
+
+  await fileRow.click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Copy Absolute Path' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(path.join(workspace, 'nested', 'fixture.txt'))
+  await expect(tree).toBeFocused()
 
   await fileRow.click({ button: 'right' })
   await menu.getByRole('menuitem', { name: 'Copy Share URL' }).click()

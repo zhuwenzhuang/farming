@@ -28,6 +28,8 @@ Project 边界，即使 Git 操作属于外层 worktree。Git 拥有 worktree，
 文件身份由规范 workspace 和相对路径决定，与选中 Agent 无关。来源 Agent 只是导航关联，
 不拥有文件。URI 边界只编码/解码一次；自由终端文本不能把任意空格解释成路径组成部分。
 
+在文件或目录的右键菜单中，可复制相对于所属项目的路径，或复制 Farming 主机上的绝对路径。
+
 所有绝对路径入口复用后端 worktree 解析。已证明所属 worktree 时走普通 Project 路径；
 仓库外文件走有界只读全局访问，不伪造 Explorer 目标。桌面 Reveal 需要权威本地后端能力，
 不能从主机名猜测。

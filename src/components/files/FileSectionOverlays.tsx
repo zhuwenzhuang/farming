@@ -2,6 +2,7 @@ import type { RefObject } from 'react'
 import type {
   WorkspaceFileContextMenuState as FileContextMenuState,
   WorkspaceFileOperationKind,
+  WorkspaceFilePathKind,
   WorkspaceFileOperationState,
 } from '@/lib/workspace-file-operation-model'
 import type { AgentLaunchOption } from '../code/agent-launch-options'
@@ -20,7 +21,7 @@ interface FileSectionOverlaysProps {
   onCloseFileMenu: () => void
   onCloseFileMenuWithFocusRestore: () => void
   onCloseFileOperation: () => void
-  onCopyFileMenuPath: () => void
+  onCopyFileMenuPath: (kind: WorkspaceFilePathKind) => void
   onCopyFileMenuShareUrl: () => void
   onOpenNewAgent: () => void
   onRefreshFileMenuTarget: () => void
@@ -63,7 +64,7 @@ export function FileSectionOverlays({
         menuRef={fileMenuRef}
         onClose={onCloseFileMenu}
         onCloseWithFocusRestore={onCloseFileMenuWithFocusRestore}
-        onCopyRelativePath={onCopyFileMenuPath}
+        onCopyPath={onCopyFileMenuPath}
         onCopyShareUrl={onCopyFileMenuShareUrl}
         onOpenNewAgent={onOpenNewAgent}
         onRefreshTarget={onRefreshFileMenuTarget}

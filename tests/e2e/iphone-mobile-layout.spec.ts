@@ -1497,7 +1497,8 @@ test.describe('iPhone mobile layout', () => {
     expect(menuBounds.top).toBeGreaterThanOrEqual(menuBounds.viewportTop + 7)
     expect(menuBounds.bottom).toBeLessThanOrEqual(menuBounds.viewportBottom - 7)
 
-    const agentCountBeforeLaunch = await page.locator('[data-testid="code-agent-row"][data-agent-id]').count()
+    const agentRows = project.locator('[data-testid="code-agent-row"][data-agent-id]')
+    const previousIds = await agentRows.evaluateAll(rows => rows.map(row => row.getAttribute('data-agent-id')))
     await menu.getByTestId('file-new-agent-submenu-trigger').tap()
     const agentSubmenu = page.getByTestId('file-new-agent-submenu')
     await expect(agentSubmenu).toBeVisible()
@@ -1512,7 +1513,12 @@ test.describe('iPhone mobile layout', () => {
     expect(submenuBounds.bottom).toBeLessThanOrEqual(submenuBounds.height - 8)
     await agentSubmenu.getByTestId('agent-launch-bash').tap()
     await expect(menu).toBeHidden()
-    await expect.poll(() => page.locator('[data-testid="code-agent-row"][data-agent-id]').count()).toBeGreaterThan(agentCountBeforeLaunch)
+    await expect(agentRows).toHaveCount(previousIds.length + 1)
+    await page.waitForFunction(ids => {
+      const pane = document.querySelector<HTMLElement>('[data-testid="code-agent-work-pane"].active')
+      const id = pane?.dataset.agentId
+      return id && !ids.includes(id) && window.__farmingTerminalTest?.isReady(id)
+    }, previousIds)
     if (await page.getByTestId('code-sidebar').getAttribute('class').then(value => value?.includes('collapsed'))) {
       await page.getByTestId('code-mobile-menu').tap()
     }
@@ -1530,6 +1536,13 @@ test.describe('iPhone mobile layout', () => {
     await expect.poll(() => page.evaluate(() => (
       (window as typeof window & { __mobileCopiedTexts?: string[] }).__mobileCopiedTexts?.at(-1) || ''
     ))).toBe('README.md')
+
+    await readmeRow.getByRole('button', { name: /File actions for README\.md|README\.md 的文件操作/ }).tap()
+    await menu.getByRole('menuitem', { name: /Copy Absolute Path|复制绝对路径/ }).tap()
+    await expect(menu).toBeHidden()
+    await expect.poll(() => page.evaluate(() => (
+      (window as typeof window & { __mobileCopiedTexts?: string[] }).__mobileCopiedTexts?.at(-1) || ''
+    ))).toBe(path.join(projectDir, 'README.md'))
 
     await readmeRow.getByRole('button', { name: /File actions for README\.md|README\.md 的文件操作/ }).tap()
     await menu.getByRole('menuitem', { name: /Copy Share URL|拷贝分享 URL/ }).tap()

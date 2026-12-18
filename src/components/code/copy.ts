@@ -655,6 +655,7 @@ export interface CodeCopy {
   refresh: string
   rename: string
   copyRelativePath: string
+  copyAbsolutePath: string
   copyShareUrl: string
   delete: string
   deleteFolderContents: (path?: string) => string
@@ -1536,6 +1537,7 @@ const EN_COPY: CodeCopy = {
   refresh: 'Refresh',
   rename: 'Rename',
   copyRelativePath: 'Copy Relative Path',
+  copyAbsolutePath: 'Copy Absolute Path',
   copyShareUrl: 'Copy Share URL',
   delete: 'Delete',
   deleteFolderContents: path => `Delete folder and all contents: ${path || ''}`,
@@ -2450,6 +2452,7 @@ const ZH_COPY: CodeCopy = {
   refresh: '刷新',
   rename: '重命名',
   copyRelativePath: '复制相对路径',
+  copyAbsolutePath: '复制绝对路径',
   copyShareUrl: '拷贝分享 URL',
   delete: '删除',
   deleteFolderContents: path => `删除文件夹及其所有内容：${path || ''}`,

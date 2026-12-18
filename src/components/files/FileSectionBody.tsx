@@ -2,6 +2,7 @@ import type { RefObject } from 'react'
 import type {
   WorkspaceFileContextMenuState as FileContextMenuState,
   WorkspaceFileOperationKind,
+  WorkspaceFilePathKind,
 } from '@/lib/workspace-file-operation-model'
 import type {
   WorkspaceFileJumpQuery,
@@ -54,7 +55,7 @@ interface FileSectionBodyProps {
   tree: FileSectionBodyTree
   onCloseFileMenu: () => void
   onCloseFileMenuWithFocusRestore: () => void
-  onCopyFileMenuPath: () => void
+  onCopyFileMenuPath: (kind: WorkspaceFilePathKind) => void
   onCopyFileMenuShareUrl: () => void
   onOpenNewAgentFromFileMenu: () => void
   onRefreshFileMenuTarget: () => void

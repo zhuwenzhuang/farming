@@ -83,13 +83,14 @@ async function openHumanCaseChat(page: Page, workspace: string) {
   const compactLayout = await page.locator('body').evaluate(element => element.classList.contains('code-compact-layout'))
   if (compactLayout) {
     await expect(page.getByTestId('code-mobile-menu')).toBeVisible()
-    await page.getByTestId('code-mobile-menu').click()
+    await page.getByTestId('code-mobile-menu').tap()
   }
   await expect(agentRow(page, agentId)).toBeVisible()
-  await agentRow(page, agentId).click()
   if (compactLayout) {
+    await agentRow(page, agentId).locator('.code-agent-row-copy').tap()
     await expect(page.getByTestId('code-agent-chat-view')).toBeVisible()
   } else {
+    await agentRow(page, agentId).click()
     await expect(agentRow(page, agentId)).toHaveClass(/active/)
   }
   return { agentId, compactLayout }

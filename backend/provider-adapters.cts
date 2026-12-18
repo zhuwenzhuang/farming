@@ -860,7 +860,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     acp: {
       executablePolicy: 'managed',
       packageName: '@agentclientprotocol/claude-agent-acp',
-      version: '0.118.0',
+      version: '0.118.1',
       sharedRuntime: true,
       config: {
         approvalModes: {

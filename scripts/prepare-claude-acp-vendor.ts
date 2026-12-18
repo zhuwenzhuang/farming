@@ -5,9 +5,9 @@ import path from 'node:path';
 import * as esbuild from 'esbuild';
 
 const projectRoot = path.join(__dirname, '..');
-const expectedVersion = '0.118.0';
+const expectedVersion = '0.118.1';
 const expectedSdkVersion = '0.3.347';
-const expectedBundleSha256 = '962b76c7721e0a641785277d7429e04e11e0b2eb33f4308ccf0ab7f4b5610982';
+const expectedBundleSha256 = '766b668ef8db48609eb5c3bc712ed4cfb7bcb567ee34a9a98781c0acf6eed206';
 const packageRoot = path.dirname(require.resolve('@agentclientprotocol/claude-agent-acp/package.json'));
 const packageJsonPath = path.join(packageRoot, 'package.json');
 // Pinned ACP SDK 2 resolves its stable entry under dist/v1/stable.
@@ -30,7 +30,7 @@ const executableFunctionStart = 'export async function claudeCliPath() {';
 const executableFunctionEnd = '/** Whether the client\'s `extraArgs` name `sdk-url`: a remote session. */';
 const upstreamDeleteMethod = [
   '    async deleteSession(params) {',
-  '        return this.sessionReads.transition(params.sessionId, "close", () => this.sessionIndex.deleteSession(params));',
+  '        return this.sessionReads.transition(params.sessionId, "close", () => this.inLifecycleQueue(params.sessionId, () => this.sessionIndex.deleteSession(params)));',
   '    }',
 ].join('\n');
 
@@ -115,13 +115,13 @@ function farmingClaudePlugin(): esbuild.Plugin {
               + `import { farmingClaudePeerUpdate } from ${JSON.stringify(path.join(projectRoot, 'scripts/vendor/claude-peer-messages.mjs'))};\n`
               + executableSource.replace(upstreamDeleteMethod, [
                 '    async deleteSession(params) {',
-                '        return this.sessionReads.transition(params.sessionId, "close", async () => {',
+                '        return this.sessionReads.transition(params.sessionId, "close", () => this.inLifecycleQueue(params.sessionId, async () => {',
                 '            if (this.sessions[params.sessionId]) {',
                 '                await this.teardownSession(params.sessionId);',
                 '            }',
                 '            await farmingDeleteSession(params.sessionId);',
                 '            return {};',
-                '        });',
+                '        }));',
                 '    }',
               ].join('\n')),
             loader: 'js',

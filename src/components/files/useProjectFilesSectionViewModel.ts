@@ -2,6 +2,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type R
 import type {
   WorkspaceFileContextMenuState,
   WorkspaceFileOperationKind,
+  WorkspaceFilePathKind,
   WorkspaceFileOperationState,
 } from '@/lib/workspace-file-operation-model'
 import type { WorkspaceFileOpenTarget } from '@/lib/workspace-file-search'
@@ -61,7 +62,7 @@ interface UseProjectFilesSectionViewModelOptions {
   onCloseFileMenuWithoutFocus: () => void
   onCloseFileOperation: () => void
   onCloseOpenFile?: (agentId: string, filePath: string, workspaceRoot?: string) => void
-  onCopyFileMenuPath: () => void
+  onCopyFileMenuPath: (kind: WorkspaceFilePathKind) => void
   onCopyFileMenuShareUrl: () => void
   onFocusFileTreeTarget: (item: WorkspaceFileTreeNode | null) => void
   onOpenFileContextMenu: (x: number, y: number, item: WorkspaceFileTreeNode | null) => void

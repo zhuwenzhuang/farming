@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type {
   WorkspaceFileContextMenuState as FileContextMenuState,
   WorkspaceFileOperationKind as FileOperationKind,
+  WorkspaceFilePathKind,
 } from '@/lib/workspace-file-operation-model'
 import type { AgentLaunchOption } from '../code/agent-launch-options'
 import { AgentLaunchSubmenu } from '../code/AgentLaunchSubmenu'
@@ -16,7 +17,7 @@ interface FileContextMenuProps {
   menuRef: RefObject<HTMLDivElement | null>
   onClose: () => void
   onCloseWithFocusRestore: () => void
-  onCopyRelativePath: () => void
+  onCopyPath: (kind: WorkspaceFilePathKind) => void
   onCopyShareUrl: () => void
   onOpenNewAgent: () => void
   onRefreshTarget: () => void
@@ -32,7 +33,7 @@ export function FileContextMenu({
   menuRef,
   onClose,
   onCloseWithFocusRestore,
-  onCopyRelativePath,
+  onCopyPath,
   onCopyShareUrl,
   onOpenNewAgent,
   onRefreshTarget,
@@ -102,8 +103,11 @@ export function FileContextMenu({
               {copy.rename}
             </button>
           )}
-          <button type="button" role="menuitem" onClick={onCopyRelativePath}>
+          <button type="button" role="menuitem" onClick={() => onCopyPath('relative')}>
             {copy.copyRelativePath}
+          </button>
+          <button type="button" role="menuitem" onClick={() => onCopyPath('absolute')}>
+            {copy.copyAbsolutePath}
           </button>
           {(fileMenu.item.type === 'file' || fileMenu.item.type === 'directory') && (
             <button type="button" role="menuitem" onClick={onCopyShareUrl}>

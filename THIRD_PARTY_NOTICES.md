@@ -86,8 +86,8 @@ files under `dist/acp/`:
 | Package | Version | License | Purpose |
 | --- | --- | --- | --- |
 | `@agentclientprotocol/codex-acp` | 2.16.1 | Apache-2.0 | Reviewed and patched Codex ACP adapter |
-| `@openai/codex` | 0.178.0 | Apache-2.0 | Codex executable discovery and launch bridge; platform CLI binaries are excluded |
-| `@agentclientprotocol/claude-agent-acp` | 0.118.0 | Apache-2.0 | Claude Code ACP adapter |
+| `@openai/codex` | 0.179.0 | Apache-2.0 | Codex executable discovery and launch bridge; platform CLI binaries are excluded |
+| `@agentclientprotocol/claude-agent-acp` | 0.118.1 | Apache-2.0 | Claude Code ACP adapter |
 | `@agentclientprotocol/sdk` | 2.15.0 | Apache-2.0 | Protocol runtime bundled inside the Codex and Claude ACP adapters |
 | `diff` | 9.0.0 | BSD-3-Clause | Exact patch generation bundled inside the Claude ACP adapter |
 | `@anthropic-ai/claude-agent-sdk` | 0.3.347 | Anthropic commercial terms | Claude Agent SDK bridge; platform CLI binaries are excluded |

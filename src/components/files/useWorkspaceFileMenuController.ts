@@ -11,6 +11,7 @@ import {
   workspaceFileOperationTargetDirectory,
   type WorkspaceFileContextMenuState,
   type WorkspaceFileOperationKind,
+  type WorkspaceFilePathKind,
 } from '@/lib/workspace-file-operation-model'
 import type { WorkspaceFileTreeNode } from '@/lib/workspace-file-tree'
 
@@ -97,18 +98,19 @@ export function useWorkspaceFileMenuController({
     focusFileTreeTarget(item)
   }, [agentId, fileMenu?.item, focusFileTreeTarget, refreshDirectories])
 
-  const copyFileMenuPath = useCallback(async () => {
+  const copyFileMenuPath = useCallback(async (kind: WorkspaceFilePathKind) => {
     const item = fileMenu?.item
     if (!item) return
     setFileMenu(null)
     focusFileTreeTarget(item)
     setOpenFileError(null)
     try {
-      if (!await writeClipboardText(item.path)) throw new Error('Copy failed')
+      const path = kind === 'absolute' ? workspaceShareAbsolutePath(projectWorkspace, item.path) : item.path
+      if (!await writeClipboardText(path)) throw new Error('Copy failed')
     } catch {
       setOpenFileError('Copy failed')
     }
-  }, [fileMenu?.item, focusFileTreeTarget, setOpenFileError])
+  }, [fileMenu?.item, focusFileTreeTarget, projectWorkspace, setOpenFileError])
 
   const copyFileMenuShareUrl = useCallback(async () => {
     const item = fileMenu?.item

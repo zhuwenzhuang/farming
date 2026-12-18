@@ -6,6 +6,7 @@ import type {
 } from './workspace-files'
 
 export type WorkspaceFileOperationKind = 'new-file' | 'new-folder' | 'rename' | 'delete'
+export type WorkspaceFilePathKind = 'relative' | 'absolute'
 
 export interface WorkspaceFileContextMenuState {
   x: number
@@ -153,7 +154,7 @@ export function workspaceFileContextMenuPosition(
   viewportHeight: number,
   agentLaunchOptionCount = 0
 ): Pick<WorkspaceFileContextMenuState, 'x' | 'y'> {
-  const menuItems = item ? 8 : 4
+  const menuItems = item ? 9 : 4
   const separators = item ? 4 : 2
   void agentLaunchOptionCount
   const menuHeight = FILE_CONTEXT_MENU_PADDING_HEIGHT

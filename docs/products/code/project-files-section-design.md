@@ -38,6 +38,9 @@ Agent selection. A source-Agent association is navigation metadata, not file
 ownership. URI boundaries encode/decode once; free-form terminal text cannot
 reinterpret arbitrary whitespace as a path.
 
+The Files context menu copies a file or directory path relative to its Project
+or as an absolute path on the Farming host.
+
 Absolute-path entry points share backend worktree resolution. A proven containing
 worktree uses the normal Project path; files outside repositories use bounded
 read-only global access. An external file has no invented Explorer target. Desktop
