@@ -57,14 +57,22 @@ for (const size of ['ordinary', 'large'] as const) {
     const panel = page.getByTestId('code-file-markdown-preview')
     await expect(panel.locator('h2').first()).toBeVisible()
     await expect(panel.locator('.code-markdown-large-virtual')).toHaveCount(size === 'large' ? 1 : 0)
+    const source = page.getByRole('button', { name: 'Show Markdown source' })
+    const outline = page.getByRole('navigation', { name: 'Document outline' })
+    await panel.evaluate(el => { el.scrollTop = el.scrollHeight * 0.6 })
     for (const appearance of ['light', 'dark', 'paper']) {
       await page.evaluate(value => { document.documentElement.dataset.appearance = document.body.dataset.appearance = value }, appearance)
-      await panel.evaluate(el => { el.scrollTop = el.scrollHeight * 0.6 })
-      await page.getByRole('button', { name: 'Show Markdown source' }).tap()
+      await expect(source).not.toBeInViewport()
+      await panel.evaluate(el => el.scrollBy(0, -80))
+      await expect(outline).toBeInViewport()
+      await expect(source).toBeInViewport()
+      await source.tap()
       const previewAction = appearance === 'paper' ? 'Open Markdown preview to side' : 'Open Markdown preview'
       await page.getByRole('button', { name: previewAction, exact: true }).tap()
       await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBeGreaterThan(200)
-      expect(await panel.evaluate(el => {
+      await panel.evaluate(el => el.scrollBy(0, 80))
+      await expect(outline).not.toBeInViewport()
+      await expect.poll(() => panel.evaluate(el => {
         const box = el.getBoundingClientRect()
         const main = el.closest('main')!.getBoundingClientRect()
         return Math.max(Math.abs(box.top - main.top), Math.abs(main.bottom - box.bottom))
