@@ -1137,6 +1137,10 @@ test.describe('real Codex pre-release composite case', () => {
     await row.click()
     await waitForCodeTerminal(page, agentId)
     await continueWithoutUntrustedHooks(page, agentId)
+    // The Agent home can show a temporary default footer before /model is available.
+    await expect.poll(async () => codexTerminalReportsModel(
+      (await codeRows(page, agentId)).join('\n'), catalog, launchModel.value, PRIMARY_EFFORT,
+    ), { timeout: 60_000 }).toBe(true)
     let terminalProfileResponse
     let terminalProfileBody: { error?: string } = {}
     const terminalProfileDeadline = Date.now() + 60_000
