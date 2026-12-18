@@ -249,6 +249,9 @@ test('opening, native child state, rich content, paths and model isolation selec
       'src/components/code/NativeRelatedRows.tsx', 'src/components/code/RelatedSessionPanel.tsx',
       'src/components/code/related-session-status.ts']],
     ['crt-markdown', 'crt-markdown.spec.ts', ['src/crt-markdown-renderer.tsx']],
+    ['markdown-preview', 'file-markdown-preview.spec.ts', [
+      'src/components/files/FileEditorMarkdownPreview.tsx', 'src/components/files/MarkdownOutline.tsx',
+      'src/lib/large-markdown-sections.ts', 'src/lib/reading-anchor.ts', 'src/styles/markdown-outline.css']],
     ['rich-content', 'mermaid-streaming-stability.spec.ts', [
       'src/components/files/FileEditorMarkdownPreview.tsx', 'tests/e2e/mermaid-streaming-stability.spec.ts',
       'tests/e2e/rich-content-viewer.spec.ts']],

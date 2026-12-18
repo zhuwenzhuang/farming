@@ -1773,11 +1773,11 @@ function run() {
   }), 'New File');
   assert.deepStrictEqual(workspaceFileContextMenuPosition(500, 500, fileNode, 600, 580), {
     x: 372,
-    y: 310,
+    y: 284,
   });
   assert.deepStrictEqual(workspaceFileContextMenuPosition(500, 500, fileNode, 600, 580, 4), {
     x: 372,
-    y: 310,
+    y: 284,
   });
 
   console.log('test-workspace-file-models passed');

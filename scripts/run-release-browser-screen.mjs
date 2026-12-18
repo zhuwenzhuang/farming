@@ -11,6 +11,7 @@ const definitions = [
   ['updates', 'release:fast-screen:updates'],
   ['workspace', 'release:fast-screen:workspace'],
   ['touch-files', 'release:fast-screen:touch-files'],
+  ['markdown-preview', 'release:fast-screen:markdown-preview'],
   ['file-blame', 'release:fast-screen:file-blame'],
   ['native-acp', 'release:fast-screen:native-acp'],
   ['mobile-files', 'release:fast-screen:mobile'],
@@ -59,6 +60,9 @@ export function selectBrowserScreen(files) {
     if (['src/components/code/AgentHomesSettingsPanel.tsx', 'tests/e2e/update-settings.spec.ts',
       'src/components/code/pet/FarmingPet.tsx', 'src/lib/pet/intents.ts', 'src/styles/pet.css'].includes(filename)) select(['updates']);
     if (filename === 'tests/e2e/file-auto-refresh.spec.ts') select(['workspace']);
+    if (['src/components/files/FileEditorMarkdownPreview.tsx', 'src/components/files/MarkdownOutline.tsx',
+      'src/lib/large-markdown-sections.ts', 'src/lib/reading-anchor.ts', 'src/styles/markdown-outline.css',
+      'tests/e2e/file-markdown-preview.spec.ts'].includes(filename)) select(['markdown-preview']);
     if (/^src\/components\/files\/|^src\/lib\/(workspace-|file-editor-diff-preference\.ts$)|^src\/components\/code\/useWorkspaceSurfaceController\.ts$|^src\/styles\/(file-|files\.css$|git-history\.css$|search\.css$)|^tests\/e2e\/(file-|global-file-search|iphone-mobile-layout|mobile-files|mobile-human-story)/.test(filename)) {
       select(['touch-files', 'mobile-files', 'mobile-auth']);
     }
