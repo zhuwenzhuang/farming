@@ -17,6 +17,8 @@ import {
   type ReactNode,
 } from 'react'
 import { defaultUrlTransform, type Components } from 'react-markdown'
+import { flushSync } from 'react-dom'
+import { MarkdownOutline } from './MarkdownOutline'
 import { MarkdownSurface } from '../markdown/MarkdownSurface'
 import { TransformComponent, TransformWrapper, type ReactZoomPanPinchRef } from 'react-zoom-pan-pinch'
 import { parse as parseYaml } from 'yaml'
@@ -537,7 +539,7 @@ const LargeMarkdownVirtualSection = memo(function LargeMarkdownVirtualSection({
   const sectionContext = {
     ...previewContext,
     nextHeadingId: (children: ReactNode) => (
-      section.headingIds[headingIndex++] ?? markdownHeadingSlug(markdownTextContent(children))
+      section.headings[headingIndex++]?.id ?? markdownHeadingSlug(markdownTextContent(children))
     ),
   }
 
@@ -574,10 +576,12 @@ const LargeMarkdownVirtualSection = memo(function LargeMarkdownVirtualSection({
 function LargeMarkdownVirtualPreview({
   layout,
   panelRef,
+  mountSectionRef,
   sections,
 }: {
   layout: MarkdownPreviewLayout
   panelRef: RefObject<HTMLElement | null>
+  mountSectionRef: RefObject<((index: number) => void) | null>
   sections: LargeMarkdownSection[]
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -631,6 +635,14 @@ function LargeMarkdownVirtualPreview({
       updateRenderRange()
     })
   }, [updateRenderRange])
+
+  useImperativeHandle(mountSectionRef, () => (index: number) => {
+    // A jump needs the real heading before measuring its position inside the section.
+    flushSync(() => setRenderRange(range => index >= range.start && index < range.end
+      ? range
+      : { start: index, end: index + 1 }))
+    scheduleRenderRangeUpdate()
+  }, [scheduleRenderRangeUpdate])
 
   const publishSectionHeight = useCallback((index: number, height: number) => {
     const layoutHeights = measuredHeightsByLayoutRef.current[layout]
@@ -972,6 +984,9 @@ export const FileEditorMarkdownPreview = forwardRef<FileEditorMarkdownPreviewHan
   const previewIdentity = `${openFile.agentId}:${openFile.file.path}`
   const readingIdentity = workspaceEditorModelKey(openFile)
   const readingIdentityRef = useRef(readingIdentity)
+  const mountSectionRef = useRef<((index: number) => void) | null>(null)
+  const openingPosition = useRef(initialScrollTop)
+  if (readingIdentityRef.current !== readingIdentity) openingPosition.current = initialScrollTop
   readingIdentityRef.current = readingIdentity
   const previousLayoutRef = useRef({ layout, readingIdentity })
   const source = openFile.draft ?? openFile.file.content ?? ''
@@ -1042,6 +1057,7 @@ export const FileEditorMarkdownPreview = forwardRef<FileEditorMarkdownPreviewHan
       return
     }
     restoreMarkdownReadingAnchor(panel, anchor, readingIdentityRef.current)
+    appliedScrollTopRef.current = panel.scrollTop
   }, [cancelLayoutRestore])
   const queueLayoutRestore = useCallback(() => {
     if (layoutRestoreFrameRef.current !== null || !activeLayoutAnchorRef.current) return
@@ -1126,7 +1142,7 @@ export const FileEditorMarkdownPreview = forwardRef<FileEditorMarkdownPreviewHan
   useLayoutEffect(() => {
     const panel = previewPanelRef.current
     if (!panel) return undefined
-    const target = Math.max(0, initialScrollTop)
+    const target = Math.max(0, openingPosition.current)
     restoringScrollRef.current = true
     panel.style.setProperty('overflow-anchor', 'none')
     let frameId: number | null = null
@@ -1178,7 +1194,7 @@ export const FileEditorMarkdownPreview = forwardRef<FileEditorMarkdownPreviewHan
       restoringScrollRef.current = false
       panel.style.removeProperty('overflow-anchor')
     }
-  }, [initialScrollTop, onScrollTopChange, queueReadingAnchorCapture, readingIdentity])
+  }, [onScrollTopChange, queueReadingAnchorCapture, readingIdentity])
 
   useEffect(() => () => {
     if (captureAnchorFrameRef.current !== null) {
@@ -1198,77 +1214,113 @@ export const FileEditorMarkdownPreview = forwardRef<FileEditorMarkdownPreviewHan
     finishLayoutRestoreRef.current = null
   }, [])
 
+  const isRestoredPosition = useCallback((top: number) => (
+    (restoringScrollRef.current || activeLayoutAnchorRef.current !== null)
+    && Math.abs(top - appliedScrollTopRef.current) <= 1
+  ), [])
+
+  const jumpToHeading = useCallback((element: HTMLElement | null) => {
+    const panel = previewPanelRef.current
+    if (!panel) return
+    finishScrollRestoreRef.current?.()
+    if (element) {
+      beginLayoutRestore({
+        element, readingIdentity, progress: 0, viewportY: 24,
+        fallbackSectionIndex: null, fallbackSectionProgress: 0,
+      })
+    } else {
+      finishLayoutRestore()
+      panel.scrollTop = 0
+    }
+    onScrollTopChange?.(panel.scrollTop)
+  }, [beginLayoutRestore, finishLayoutRestore, onScrollTopChange, readingIdentity])
+
   return (
-    <section
-      ref={previewPanelRef}
-      className="code-file-preview-panel markdown"
-      data-testid="code-file-markdown-preview"
-      role="tabpanel"
-      aria-labelledby={activeTabDomId}
-      aria-label={copy.markdownPreviewFor(openFile.file.path)}
-      tabIndex={-1}
-      onScroll={event => {
-        const scrollTop = event.currentTarget.scrollTop
-        if (restoringScrollRef.current) {
-          if (Math.abs(scrollTop - appliedScrollTopRef.current) > 1) {
-            finishScrollRestoreRef.current?.()
-          }
-          return
-        }
-        if (activeLayoutAnchorRef.current) return
-        onScrollTopChange?.(scrollTop)
-        queueReadingAnchorCapture()
-      }}
+    <MarkdownOutline
+      copy={copy}
+      identity={readingIdentity}
+      filename={workspaceEditorBasename(openFile.file.path)}
+      source={previewSource}
+      sections={largeDocumentSections}
+      panelRef={previewPanelRef}
+      mountSectionRef={mountSectionRef}
+      wide={wideLayout}
+      isRestoredPosition={isRestoredPosition}
+      onJump={jumpToHeading}
+      endJump={finishLayoutRestore}
     >
-      <MarkdownPreviewContext.Provider value={contextValue}>
-        <article
-          className={`code-markdown-preview${isLargeDocument ? ' large-document' : ''}${wideLayout ? ' wide-layout' : ''}`}
-          data-layout={layout}
-          data-syntax-highlight={isLargeDocument ? 'disabled' : 'enabled'}
-        >
-          {markdownDocument.frontMatter && (
-            <MarkdownFrontMatterTable frontMatter={markdownDocument.frontMatter} copy={copy} />
-          )}
-          <LocalErrorBoundary
-            label="file Markdown preview"
-            resetKey={source}
-            fallback={(_error, retry) => (
-              <>
-                <div className="code-file-diff-state error" data-testid="code-file-markdown-render-error" role="alert">
-                  <span>{copy.filesRefreshFailed}</span>
-                  <button
-                    type="button"
-                    className="code-file-editor-action reload"
-                    aria-label={copy.retry}
-                    title={copy.retry}
-                    onClick={retry}
-                  >
-                    <RefreshGlyph className="code-file-editor-action-svg" />
-                  </button>
-                </div>
-                <pre>{markdownDocument.body}</pre>
-              </>
-            )}
+      <section
+        ref={previewPanelRef}
+        className="code-file-preview-panel markdown"
+        data-testid="code-file-markdown-preview"
+        role="tabpanel"
+        aria-labelledby={activeTabDomId}
+        aria-label={copy.markdownPreviewFor(openFile.file.path)}
+        tabIndex={-1}
+        onScroll={event => {
+          const scrollTop = event.currentTarget.scrollTop
+          if (restoringScrollRef.current) {
+            if (Math.abs(scrollTop - appliedScrollTopRef.current) > 1) {
+              finishScrollRestoreRef.current?.()
+            }
+            return
+          }
+          if (activeLayoutAnchorRef.current) return
+          onScrollTopChange?.(scrollTop)
+          queueReadingAnchorCapture()
+        }}
+      >
+        <MarkdownPreviewContext.Provider value={contextValue}>
+          <article
+            className={`code-markdown-preview${isLargeDocument ? ' large-document' : ''}${wideLayout ? ' wide-layout' : ''}`}
+            data-layout={layout}
+            data-syntax-highlight={isLargeDocument ? 'disabled' : 'enabled'}
           >
-            <LocalRenderFault surface="file-markdown" identity={previewIdentity}>
-              {isLargeDocument ? (
-                <LargeMarkdownVirtualPreview
-                  layout={layout}
-                  panelRef={previewPanelRef}
-                  sections={largeDocumentSections}
-                />
-              ) : (
-                <MarkdownSurface
-                  components={MARKDOWN_COMPONENTS}
-                  urlTransform={markdownPreviewUrlTransform}
-                >
-                  {previewSource}
-                </MarkdownSurface>
+            {markdownDocument.frontMatter && (
+              <MarkdownFrontMatterTable frontMatter={markdownDocument.frontMatter} copy={copy} />
+            )}
+            <LocalErrorBoundary
+              label="file Markdown preview"
+              resetKey={source}
+              fallback={(_error, retry) => (
+                <>
+                  <div className="code-file-diff-state error" data-testid="code-file-markdown-render-error" role="alert">
+                    <span>{copy.filesRefreshFailed}</span>
+                    <button
+                      type="button"
+                      className="code-file-editor-action reload"
+                      aria-label={copy.retry}
+                      title={copy.retry}
+                      onClick={retry}
+                    >
+                      <RefreshGlyph className="code-file-editor-action-svg" />
+                    </button>
+                  </div>
+                  <pre>{markdownDocument.body}</pre>
+                </>
               )}
-            </LocalRenderFault>
-          </LocalErrorBoundary>
-        </article>
-      </MarkdownPreviewContext.Provider>
-    </section>
+            >
+              <LocalRenderFault surface="file-markdown" identity={previewIdentity}>
+                {isLargeDocument ? (
+                  <LargeMarkdownVirtualPreview
+                    layout={layout}
+                    panelRef={previewPanelRef}
+                    mountSectionRef={mountSectionRef}
+                    sections={largeDocumentSections}
+                  />
+                ) : (
+                  <MarkdownSurface
+                    components={MARKDOWN_COMPONENTS}
+                    urlTransform={markdownPreviewUrlTransform}
+                  >
+                    {previewSource}
+                  </MarkdownSurface>
+                )}
+              </LocalRenderFault>
+            </LocalErrorBoundary>
+          </article>
+        </MarkdownPreviewContext.Provider>
+      </section>
+    </MarkdownOutline>
   )
 })

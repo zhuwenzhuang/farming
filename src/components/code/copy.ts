@@ -683,6 +683,11 @@ export interface CodeCopy {
   markdownPreviewFor: (path: string) => string
   markdownFrontMatter: string
   markdownHeadingAnchor: string
+  markdownOutline: string
+  markdownCloseOutline: string
+  markdownBackToTitle: (title: string) => string
+  markdownOpenOutline: (title: string) => string
+  markdownToggleHeading: (name: string, expanded: boolean) => string
   mermaidDiagram: string
   mermaidDiagramControls: string
   mermaidGenerating: string
@@ -1565,6 +1570,11 @@ const EN_COPY: CodeCopy = {
   markdownPreviewFor: path => `Markdown preview for ${path}`,
   markdownFrontMatter: 'Front matter',
   markdownHeadingAnchor: 'Link to heading',
+  markdownOutline: 'Document outline',
+  markdownCloseOutline: 'Close document outline',
+  markdownBackToTitle: title => `Back to top, ${title}`,
+  markdownOpenOutline: title => `Show outline for ${title}`,
+  markdownToggleHeading: (name, expanded) => `${expanded ? 'Collapse' : 'Expand'} ${name}`,
   mermaidDiagram: 'Mermaid diagram',
   mermaidDiagramControls: 'Mermaid diagram controls',
   mermaidGenerating: 'Generating diagram…',
@@ -2480,6 +2490,11 @@ const ZH_COPY: CodeCopy = {
   markdownPreviewFor: path => `${path} 的 Markdown 预览`,
   markdownFrontMatter: 'Front matter',
   markdownHeadingAnchor: '跳转到这个标题',
+  markdownOutline: '文档目录',
+  markdownCloseOutline: '关闭文档目录',
+  markdownBackToTitle: title => `回到文首，${title}`,
+  markdownOpenOutline: title => `查看目录，${title}`,
+  markdownToggleHeading: (name, expanded) => `${expanded ? '收起' : '展开'}${name}`,
   mermaidDiagram: 'Mermaid 图表',
   mermaidDiagramControls: 'Mermaid 图表控制',
   mermaidGenerating: '正在生成图表…',

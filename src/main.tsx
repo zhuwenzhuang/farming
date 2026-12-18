@@ -315,6 +315,7 @@ async function renderApplication() {
   await import('./styles/scrollbars.css')
   await import('./styles/main.css')
   await import('./styles/file-editor.css')
+  await import('./styles/markdown-outline.css')
   await import('./styles/pet.css')
   await import('./styles/git-history.css')
   await import('./styles/composer.css')

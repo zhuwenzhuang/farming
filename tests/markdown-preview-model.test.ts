@@ -124,7 +124,7 @@ test('segments large Markdown at real block boundaries with stable headings and 
 
   const sections = splitLargeMarkdownSections(source, 40)
   assert.equal(sections.length, 2)
-  assert.deepEqual(sections.map(section => section.headingIds), [
+  assert.deepEqual(sections.map(section => section.headings.map(heading => heading.id)), [
     ['repeated-title'],
     ['repeated-title-1'],
   ])
@@ -180,10 +180,19 @@ test('keeps protected Markdown content out of heading and definition discovery',
   ].join('\n')
 
   const sections = splitLargeMarkdownSections(source, 2)
-  assert.deepEqual(sections.flatMap(section => section.headingIds), ['httpsexampletest-b', 'setext-title'])
+  assert.deepEqual(sections.flatMap(section => section.headings.map(heading => heading.id)), ['httpsexampletest-b', 'setext-title'])
   assert.match(sections.find(section => section.source.includes('Shared reference'))?.renderSource ?? '', /example\.com\/right/)
   assert.doesNotMatch(sections.find(section => section.source.includes('Shared reference'))?.renderSource ?? '', /example\.com\/wrong/)
   assert.match(sections.find(section => section.source.includes('shortcut'))?.renderSource ?? '', /example\.com\/shortcut/)
+})
+
+test('virtual Markdown keeps heading levels and labels across section boundaries', () => {
+  const source = '# Root\n\n## **Detail**\n\n#### `DATA_PATH`\n\n~~~\n## ignored\n~~~\n\n## Detail'
+  const headings = splitLargeMarkdownSections(source, 40).flatMap(section => section.headings)
+  assert.deepEqual(headings.map(({ name, level }) => [name, level]), [
+    ['Root', 1], ['Detail', 2], ['DATA_PATH', 4], ['Detail', 2],
+  ])
+  assert.equal(headings[3]?.id, 'detail-1')
 })
 
 test('keeps separator-rich large Markdown normalization linear and non-destructive', () => {

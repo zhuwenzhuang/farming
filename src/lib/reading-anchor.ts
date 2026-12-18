@@ -80,9 +80,11 @@ export function clearReadingAnchor(key: string) {
   fallbackAnchors.delete(key)
 }
 
-export function terminalReadingAnchorFingerprint(lines: string[]) {
-  return runtime()?.fingerprint(lines) || fallbackFingerprint(lines)
+export function readingAnchorFingerprint(parts: string[]) {
+  return runtime()?.fingerprint(parts) || fallbackFingerprint(parts)
 }
+
+export const terminalReadingAnchorFingerprint = readingAnchorFingerprint
 
 export function encodeReadingAnchorForKey(key: string) {
   const anchor = readReadingAnchor(key)

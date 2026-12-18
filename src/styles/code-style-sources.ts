@@ -5,6 +5,7 @@ export const CODE_STYLE_SOURCES = [
   'src/styles/scrollbars.css',
   'src/styles/main.css',
   'src/styles/file-editor.css',
+  'src/styles/markdown-outline.css',
   'src/styles/pet.css',
   'src/styles/git-history.css',
   'src/styles/composer.css',

@@ -24,7 +24,7 @@ export type LargeMarkdownSection = {
   source: string
   renderSource: string
   estimatedHeight: number
-  headingIds: string[]
+  headings: { id: string; name: string; level: number }[]
 }
 
 export function markdownHeadingSlug(value: string) {
@@ -117,7 +117,7 @@ function inlineHeadingText(value: string) {
         ? String.fromCodePoint(codePoint)
         : ''
     })
-    .replace(/[`*_~]/g, '')
+    .replace(/[`*~]|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, '')
     .replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\]^_`{|}~])/g, '$1')
 }
 
@@ -332,23 +332,28 @@ function sectionIndexForOffset(starts: readonly number[], offset: number) {
   return low
 }
 
-function headingIdsBySection(headings: readonly MarkdownHeading[], starts: number[]) {
-  const headingIds = starts.map(() => [] as string[])
+function headingsBySection(headings: readonly MarkdownHeading[], starts: number[]) {
+  const result = starts.map(() => [] as LargeMarkdownSection['headings'])
   const headingCounts = new Map<string, number>()
 
   headings.forEach(heading => {
-    const base = markdownHeadingSlug(inlineHeadingText(heading.value))
+    const name = inlineHeadingText(heading.value)
+    const base = markdownHeadingSlug(name)
     const count = headingCounts.get(base) ?? 0
     headingCounts.set(base, count + 1)
-    headingIds[sectionIndexForOffset(starts, heading.start)]?.push(count === 0 ? base : `${base}-${count}`)
+    result[sectionIndexForOffset(starts, heading.start)]?.push({
+      id: count === 0 ? base : `${base}-${count}`,
+      name,
+      level: heading.depth,
+    })
   })
 
-  return headingIds
+  return result
 }
 
 export function splitLargeMarkdownSections(source: string, maximumSectionBlocks: number): LargeMarkdownSection[] {
   if (!source) {
-    return [{ source, renderSource: source, estimatedHeight: estimateSectionHeight(source), headingIds: [] }]
+    return [{ source, renderSource: source, estimatedHeight: estimateSectionHeight(source), headings: [] }]
   }
 
   // Large previews only need safe source boundaries before first paint. Parsing
@@ -360,7 +365,7 @@ export function splitLargeMarkdownSections(source: string, maximumSectionBlocks:
   const headings = markdownHeadings(lines, protectedLines)
   const starts = sectionStarts(lines, protectedLines, headings, maximumSectionBlocks)
   const definitions = markdownDefinitions(source, lines, protectedLines)
-  const headingIds = headingIdsBySection(headings, starts)
+  const sectionHeadings = headingsBySection(headings, starts)
   const referencesBySection = referencedDefinitionsBySection(lines, protectedLines, starts)
 
   return starts.map((start, index) => {
@@ -377,7 +382,7 @@ export function splitLargeMarkdownSections(source: string, maximumSectionBlocks:
       source: sectionSource,
       renderSource: definitionSource ? `${sectionSource}\n\n${definitionSource}` : sectionSource,
       estimatedHeight: estimateSectionHeight(sectionSource),
-      headingIds: headingIds[index] ?? [],
+      headings: sectionHeadings[index] ?? [],
     }
   })
 }

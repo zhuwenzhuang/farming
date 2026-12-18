@@ -127,6 +127,14 @@ only its first 10 MiB with explicit truncation. Large trees and Markdown preview
 keep a bounded mounted viewport, not a full-document DOM. Width/theme changes
 preserve reading anchors.
 
+The Markdown outline uses the document title or filename to return to the top.
+Each branch folds independently. The browser remembers folds per file. Wide
+reading panes keep the right outline visible. When the outline sits above the
+text, scrolling down hides it and scrolling up restores it in any orientation.
+The mobile toolbar follows the same behavior even without an outline.
+Hovering over the outline reveals a close button. Reopening the file shows the
+outline again. Large previews navigate from the section index and mount only nearby rows.
+
 Markdown supports safe GFM/math and bounded compatibility without rewriting source
 or executing arbitrary HTML. Static HTML uses the existing preview isolation.
 Images, PDFs and binary content remain read-only. Invalid or unsupported content
