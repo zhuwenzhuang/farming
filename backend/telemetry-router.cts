@@ -1,6 +1,7 @@
 const express = require('express');
 import {
   validateClientTelemetryReport,
+  type KanbanView,
   type TelemetryAccessScope,
   type TelemetryFeature,
   type TelemetryStatusSnapshot,
@@ -37,6 +38,7 @@ interface ExpressFactory {
 
 export interface TelemetryServicePort {
   getStatus(): TelemetryStatusSnapshot;
+  recordKanbanAction(action: KanbanView, source: 'web'): void;
   recordClientConnected(input: {
     surface: TelemetrySurface;
     accessScope: TelemetryAccessScope;
@@ -93,7 +95,9 @@ function createTelemetryRouter(telemetryService: TelemetryServicePort): ExpressR
     }
     const accessScope = resolveRequestAccessScope(req);
     const report = validation.value;
-    if (report.kind === 'client_connected') {
+    if (report.kind === 'kanban_view') {
+      telemetryService.recordKanbanAction(report.action, 'web');
+    } else if (report.kind === 'client_connected') {
       telemetryService.recordClientConnected({
         surface: report.surface,
         accessScope,

@@ -189,8 +189,9 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
 }
 
 /** The host owns routing and authentication, the surface owns the current read. */
-export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, storageKey, autoPlayReplay }: {
+export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, storageKey, autoPlayReplay, onView }: {
   adapter: KanbanDataAdapter
+  onView?: () => void
   id: string | null
   zh: boolean
   open: (id: string | null) => void
@@ -292,13 +293,17 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
         : <KanbanRead key={JSON.stringify([id, zh])} revision={revision} adapter={adapter} id={id} query={query} filter={filter} open={select} zh={zh}
             paused={readingPaused || creating || agentsOpen} pause={pauseReading} openAgent={openAgent}
             storageKey={storageKey}
-            onLoaded={() => { if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current }} />}
+            onView={onView}
+            onLoaded={() => {
+              if (scroll.current) scroll.current.scrollTop = id ? 0 : boardTop.current
+            }} />}
   </div>
 }
 
-function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, paused, pause, openAgent, storageKey }: {
+function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, onView, paused, pause, openAgent, storageKey }: {
   adapter: KanbanDataAdapter; id: string | null; zh: boolean; open: (id: string) => void
   query: string; filter: string; revision: number; onLoaded: () => void
+  onView?: () => void
   paused: boolean; pause: (value: boolean) => void; openAgent?: (id: string, cardId?: string) => void
   storageKey?: string
 }) {
@@ -308,6 +313,19 @@ function KanbanRead({ adapter, id, zh, revision, open, query, filter, onLoaded, 
   const restore = useRef(onLoaded)
   const initial = useRef(true)
   useEffect(() => { if (result && initial.current) { initial.current = false; restore.current() } }, [result])
+  const viewed = useRef(false)
+  useEffect(() => {
+    if (!result || !onView || viewed.current) return
+    function reportVisible() {
+      if (document.visibilityState !== 'visible' || viewed.current) return
+      viewed.current = true
+      document.removeEventListener('visibilitychange', reportVisible)
+      onView?.()
+    }
+    document.addEventListener('visibilitychange', reportVisible)
+    reportVisible()
+    return () => document.removeEventListener('visibilitychange', reportVisible)
+  }, [result, onView])
   useEffect(() => {
     const timer = window.setInterval(() => {
       const pointerReading = matchMedia('(hover: hover) and (pointer: fine)').matches && !!document.querySelector('.kanban-surface .kb-card:hover')

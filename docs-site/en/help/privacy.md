@@ -44,14 +44,14 @@ Farming. Free-form text is rejected. Farming **never** collects:
 | Field | Example / values | Purpose |
 | --- | --- | --- |
 | `distinct_id` | Random UUID v4 | Anonymous per-Config instance retention |
-| `schema_version` | `1` | Schema compatibility |
+| `schema_version` | `2` | Schema compatibility |
 | `app_version` | `2.2.107` | Version adoption and bug triage |
 | `install_method` | `npm`, `dir_bundle`, `standalone_cli`, `desktop`, `unknown` | Packaging distribution |
 | `os_platform` / `os_arch` | `darwin`, `linux`, `win32`, `other`; `arm64`, `x64`, `other` | Platform support priorities |
 | `node_major` | `22`, `24` | Node runtime compatibility |
 | `ui_locale` | `en`, `zh` | Interface language distribution |
 
-### Events (7 total)
+### Events (9 total)
 
 1. **`daemon_started`** (once per server start): `is_first_launch`,
    `has_projects`, `configured_provider_count_bucket` (`0`, `1`, `2_3`, `4_plus`),
@@ -64,8 +64,16 @@ Farming. Free-form text is rejected. Farming **never** collects:
    `launch_kind` (`new` or `resume`), `is_first_agent`.
 4. **`agent_turn_completed`**: `provider`, `mode`, `outcome` (`completed`,
    `failed`, `cancelled`), `duration_bucket` (`lt_10s`, `10s_1m`, `1m_5m`, `5m_plus`).
-5. **`agent_start_failed`**: `provider`, `mode`, `error_category` (`cli_not_found`,
-   `auth_missing`, `acp_handshake`, `spawn_failed`, `timeout`, `unknown`).
+5. **`agent_start_failed`** includes `provider`, `mode`, `launch_kind`,
+   `failure_stage` (`preflight`, `host`, `spawn`, `initialize`, `session_new`,
+   `session_load`, `session_resume`, `session_fork`, `configure`, `unknown`) and
+   `error_category` (`cli_not_found`, `auth_missing`, `acp_handshake`,
+   `executable_invalid`, `session_failed`, `protocol_mismatch`, `process_exited`,
+   `config_invalid`, `spawn_failed`, `timeout`, `unknown`).
+   `error_code` accepts only `ENOENT`, `EACCES`, `ETIMEDOUT`, `ECONNRESET`,
+   `EPIPE`, `-32000`, `-32601`, `-32602`, `-32603`,
+   `ACP_RUNTIME_HOST_PROTOCOL_MISMATCH`, `ACP_RUNTIME_HOST_REQUEST_TIMEOUT`,
+   or `unknown` for all other values.
 6. **`daily_active`** (at most once per local calendar day on real human
    interaction—idle background daemons never trigger it): `trigger_surface`,
    `access_scope`, `trigger_action` (`agent_prompt`, `agent_start`,
@@ -74,6 +82,15 @@ Farming. Free-form text is rejected. Farming **never** collects:
 7. **`feature_used`** (at most once/day per feature): `feature` (`review`,
    `review_comment`, `kanban`, `browser_resource`, `computer_resource`,
    `files_viewer`, `session_history`, `chat_terminal_switch`, `a2a`, `harness`).
+8. **`kanban_action`** includes `action` (`board_opened`, `card_viewed`, `created`,
+   `claimed`, `moved`, `stage_changed`, `completed`, `closed`, `reopened`) and
+   `source` (`web` or `api`). Board and card views count once per visible
+   navigation in the built-in web interface. Polling does not count. No card
+   content, agent identity or card ID is sent.
+9. **`agent_start_recovered`** includes the first failure's fields and
+   `duration_bucket` when a matching ACP launch succeeds within 30 minutes.
+   The server matches attempts in memory only. It never sends the matching
+   digest, command, workspace, provider home, session ID or error text.
 
 ## How to disable or inspect telemetry
 

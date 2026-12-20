@@ -5209,10 +5209,10 @@ class AgentManager extends EventEmitter {
 
     let outcome = null;
     let callbackCalled = false;
-    const reservedCallback: AgentStartCallback = (agentId, error) => {
+    const reservedCallback: AgentStartCallback = (agentId, error, metadata) => {
       callbackCalled = true;
       outcome = { agentId: agentId || null, error: error || null };
-      if (callback) callback(agentId, error);
+      if (callback) callback(agentId, error, metadata);
     };
     try {
       const agentId = await this.startAgentUnreserved(command, customWorkspace, reservedCallback, {
@@ -6063,7 +6063,7 @@ class AgentManager extends EventEmitter {
           message = `${message}; failed to persist Create failure: ${persistError.message || persistError}`;
         }
         finishStartLifecycle();
-        if (callback) callback(null, message);
+        if (callback) callback(null, message, { startupStage: error.startupStage, startupCode: error.startupCode ?? error.code });
         return null;
       }
     }
@@ -6362,6 +6362,10 @@ class AgentManager extends EventEmitter {
     } catch (caughtError: unknown) {
       const error = caughtError as ErrorRecord;
       console.error('Failed to start agent:', error);
+      const failure = {
+        startupStage: error?.startupStage ?? (String(error?.code || '').startsWith('ACP_RUNTIME_HOST_') ? 'host' : 'unknown'),
+        startupCode: error?.startupCode ?? error?.code,
+      };
       let runtimeCleanupError = null;
       if (
         useAcp
@@ -6442,7 +6446,7 @@ class AgentManager extends EventEmitter {
         }
         finishStartLifecycle();
         this.emitStateChange({ agentIds: [agentId] });
-        if (callback) callback(agentId, `${startupError}${runtimeCleanupSuffix}${cleanupSuffix}`);
+        if (callback) callback(agentId, `${startupError}${runtimeCleanupSuffix}${cleanupSuffix}`, failure);
         return null;
       }
       try {
@@ -6461,7 +6465,7 @@ class AgentManager extends EventEmitter {
         const message = `${startupError}; failed to persist Create failure: ${persistError.message || persistError}`;
         finishStartLifecycle();
         this.emitStateChange({ agentIds: [agentId] });
-        if (callback) callback(agentId, message);
+        if (callback) callback(agentId, message, failure);
         return null;
       }
       this.deleteAgentRecord(agentId);
@@ -6479,7 +6483,7 @@ class AgentManager extends EventEmitter {
         removedAgentIds: [agentId],
         ...(mainIdentityChange.changed ? { mainAgentIdChanged: true } : {}),
       });
-      if (callback) callback(null, `${startupError}${runtimeCleanupSuffix}${cleanupSuffix}`);
+      if (callback) callback(null, `${startupError}${runtimeCleanupSuffix}${cleanupSuffix}`, failure);
       return null;
     }
   }

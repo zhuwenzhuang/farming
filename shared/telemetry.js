@@ -2,6 +2,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TELEMETRY_EVENT_NAMES = exports.TELEMETRY_CONSENT_REASONS = exports.TELEMETRY_FEATURES = exports.TELEMETRY_DAYS_SINCE_FIRST_LAUNCH_BUCKETS = exports.TELEMETRY_ACTIVE_TRIGGER_ACTIONS = exports.TELEMETRY_PROVIDER_COUNT_BUCKETS = exports.TELEMETRY_ERROR_CATEGORIES = exports.TELEMETRY_DURATION_BUCKETS = exports.TELEMETRY_TURN_OUTCOMES = exports.TELEMETRY_LAUNCH_KINDS = exports.TELEMETRY_AGENT_MODES = exports.TELEMETRY_PROVIDERS = exports.TELEMETRY_ACCESS_SCOPES = exports.TELEMETRY_SURFACES = exports.TELEMETRY_UI_LOCALES = exports.TELEMETRY_OS_ARCHES = exports.TELEMETRY_OS_PLATFORMS = exports.TELEMETRY_INSTALL_METHODS = exports.TELEMETRY_DOCS_URL_ZH = exports.TELEMETRY_DOCS_URL_EN = exports.DEFAULT_TELEMETRY_HOST = exports.TELEMETRY_SCHEMA_VERSION = void 0;
+exports.normalizeTelemetryStartCode = normalizeTelemetryStartCode;
+exports.isStartStage = isStartStage;
 exports.isValidAppVersion = isValidAppVersion;
 exports.normalizeTelemetryInstallMethod = normalizeTelemetryInstallMethod;
 exports.normalizeTelemetryOsPlatform = normalizeTelemetryOsPlatform;
@@ -16,7 +18,7 @@ exports.bucketDaysSinceFirstLaunch = bucketDaysSinceFirstLaunch;
 exports.validateTelemetryCommonProps = validateTelemetryCommonProps;
 exports.validateTelemetryEventProps = validateTelemetryEventProps;
 exports.validateClientTelemetryReport = validateClientTelemetryReport;
-exports.TELEMETRY_SCHEMA_VERSION = 1;
+exports.TELEMETRY_SCHEMA_VERSION = 2;
 exports.DEFAULT_TELEMETRY_HOST = 'https://eu.i.posthog.com';
 exports.TELEMETRY_DOCS_URL_EN = 'https://zhuwenzhuang.github.io/farming/en/help/privacy';
 exports.TELEMETRY_DOCS_URL_ZH = 'https://zhuwenzhuang.github.io/farming/cn/help/privacy';
@@ -61,10 +63,36 @@ exports.TELEMETRY_ERROR_CATEGORIES = [
     'cli_not_found',
     'auth_missing',
     'acp_handshake',
+    'executable_invalid',
+    'session_failed',
+    'protocol_mismatch',
+    'process_exited',
+    'config_invalid',
     'spawn_failed',
     'timeout',
     'unknown',
 ];
+const START_ERROR_CODES = [
+    'ENOENT', 'EACCES', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', '-32000', '-32601', '-32602', '-32603',
+    'ACP_RUNTIME_HOST_PROTOCOL_MISMATCH', 'ACP_RUNTIME_HOST_REQUEST_TIMEOUT', 'unknown',
+];
+const START_CODE_SET = new Set(START_ERROR_CODES);
+function normalizeTelemetryStartCode(value) {
+    const code = typeof value === 'string' || typeof value === 'number' ? String(value).toUpperCase() : '';
+    return isEnumValue(code, START_CODE_SET) ? code : 'unknown';
+}
+const START_STAGES = [
+    'preflight', 'host', 'spawn', 'initialize', 'session_new', 'session_load',
+    'session_resume', 'session_fork', 'configure', 'unknown',
+];
+const START_STAGE_SET = new Set(START_STAGES);
+function isStartStage(value) {
+    return isEnumValue(value, START_STAGE_SET);
+}
+const KANBAN_VIEWS = ['board_opened', 'card_viewed'];
+const KANBAN_MUTATIONS = ['created', 'claimed', 'moved', 'stage_changed', 'completed', 'closed', 'reopened'];
+const KANBAN_VIEW_SET = new Set(KANBAN_VIEWS);
+const KANBAN_MUTATION_SET = new Set(KANBAN_MUTATIONS);
 exports.TELEMETRY_PROVIDER_COUNT_BUCKETS = ['0', '1', '2_3', '4_plus'];
 exports.TELEMETRY_ACTIVE_TRIGGER_ACTIONS = [
     'agent_prompt',
@@ -106,6 +134,8 @@ exports.TELEMETRY_EVENT_NAMES = [
     'agent_started',
     'agent_turn_completed',
     'agent_start_failed',
+    'agent_start_recovered',
+    'kanban_action',
     'daily_active',
     'feature_used',
 ];
@@ -161,7 +191,7 @@ function normalizeTelemetryUiLocale(value) {
 function normalizeTelemetryProvider(value) {
     if (typeof value !== 'string')
         return 'other';
-    const normalized = value.trim().toLowerCase();
+    const normalized = value.trim().toLowerCase().split(/\s+/, 1)[0] || '';
     if (!normalized)
         return 'other';
     if (normalized === 'codex' || normalized.startsWith('codex-'))
@@ -198,25 +228,20 @@ function normalizeTelemetryAgentMode(value) {
     }
     return 'terminal';
 }
-function classifyTelemetryErrorCategory(rawError) {
-    const code = rawError && typeof rawError === 'object' && 'code' in rawError
-        ? String(rawError.code || '').toLowerCase()
-        : '';
-    const text = (rawError instanceof Error
-        ? `${code} ${rawError.message}`
-        : typeof rawError === 'string'
-            ? rawError
-            : `${code} ${String(rawError || '')}`).toLowerCase();
-    if (code === 'enoent'
-        || text.includes('enoent')
-        || text.includes('not found')
-        || text.includes('command not found')
-        || text.includes('executable') && text.includes('missing')) {
+function classifyTelemetryErrorCategory(rawError, stage = 'unknown', startupCode) {
+    const code = startupCode ?? normalizeTelemetryStartCode(rawError && typeof rawError === 'object' && 'code' in rawError ? rawError.code : undefined);
+    const message = rawError instanceof Error ? rawError.message : String(rawError || '');
+    const text = `${code} ${message}`.toLowerCase();
+    if (/protocol version mismatch|host_protocol_mismatch/.test(text))
+        return 'protocol_mismatch';
+    if (/not executable|executable must be an absolute path|eacces|permission denied/.test(text))
+        return 'executable_invalid';
+    if (/\benoent\b|(?:command|cli|executable) not found|executable.*(?:missing|none is available)/.test(text))
         return 'cli_not_found';
-    }
     if (text.includes('unauth')
-        || text.includes('401')
-        || text.includes('403')
+        || code === '-32000'
+        || /\b(?:401|403)\b/.test(text)
+        || text.includes('authenticat')
         || text.includes('login')
         || text.includes('sign in')
         || text.includes('api key')
@@ -224,15 +249,19 @@ function classifyTelemetryErrorCategory(rawError) {
         || text.includes('token expired')) {
         return 'auth_missing';
     }
-    if (text.includes('timeout') || text.includes('timed out') || code === 'etimedout') {
+    if (text.includes('timeout') || text.includes('timed out') || code === 'ETIMEDOUT') {
         return 'timeout';
     }
-    if (text.includes('acp') || text.includes('handshake') || text.includes('initialize') || text.includes('json-rpc')) {
-        return 'acp_handshake';
-    }
-    if (text.includes('spawn') || text.includes('pty') || code === 'eacces' || text.includes('eacces')) {
+    if (/process (?:\d+ )?(?:closed|exited)|unexpected eof|broken pipe|\bepipe\b/.test(text))
+        return 'process_exited';
+    if (stage === 'configure' || /adapter .*unavailable/.test(text))
+        return 'config_invalid';
+    if (stage === 'spawn' || /\b(?:spawn|pty)\b/.test(text))
         return 'spawn_failed';
-    }
+    if (stage.startsWith('session_') || /session\/(?:new|load|resume|fork)\b/.test(text))
+        return 'session_failed';
+    if (stage === 'initialize' || /\b(?:handshake|initialize)\b/.test(text))
+        return 'acp_handshake';
     return 'unknown';
 }
 function bucketProviderCount(count) {
@@ -419,13 +448,33 @@ function validateTelemetryEventProps(event, rawProps) {
                 },
             };
         }
+        case 'kanban_action': {
+            const { action, source } = rawProps;
+            if (!hasExactKeys(rawProps, ['action', 'source'])
+                || (source !== 'web' && source !== 'api')
+                || !(isEnumValue(action, KANBAN_MUTATION_SET)
+                    || (source === 'web' && isEnumValue(action, KANBAN_VIEW_SET)))) {
+                return { ok: false, reason: 'invalid kanban_action' };
+            }
+            return { ok: true, value: { event: event, props: { action, source } } };
+        }
+        case 'agent_start_recovered':
         case 'agent_start_failed': {
-            const keys = ['provider', 'mode', 'error_category'];
+            const keys = ['provider', 'mode', 'launch_kind', 'failure_stage', 'error_category', 'error_code'];
+            if (event === 'agent_start_recovered') {
+                keys.push('duration_bucket');
+                if (rawProps.mode !== 'acp_chat' || !isEnumValue(rawProps.duration_bucket, DURATION_BUCKET_SET)) {
+                    return { ok: false, reason: 'invalid agent_start_recovered' };
+                }
+            }
             if (!hasExactKeys(rawProps, keys))
                 return { ok: false, reason: 'invalid agent_start_failed keys' };
             if (!isEnumValue(rawProps.provider, PROVIDER_SET)
                 || !isEnumValue(rawProps.mode, AGENT_MODE_SET)
-                || !isEnumValue(rawProps.error_category, ERROR_CATEGORY_SET)) {
+                || !isEnumValue(rawProps.launch_kind, LAUNCH_KIND_SET)
+                || !isStartStage(rawProps.failure_stage)
+                || !isEnumValue(rawProps.error_category, ERROR_CATEGORY_SET)
+                || !isEnumValue(rawProps.error_code, START_CODE_SET)) {
                 return { ok: false, reason: 'invalid agent_start_failed values' };
             }
             return {
@@ -436,6 +485,10 @@ function validateTelemetryEventProps(event, rawProps) {
                         provider: rawProps.provider,
                         mode: rawProps.mode,
                         error_category: rawProps.error_category,
+                        error_code: rawProps.error_code,
+                        launch_kind: rawProps.launch_kind,
+                        failure_stage: rawProps.failure_stage,
+                        ...(event === 'agent_start_recovered' ? { duration_bucket: rawProps.duration_bucket } : {}),
                     },
                 },
             };
@@ -491,6 +544,12 @@ function validateClientTelemetryReport(raw) {
     if (!isPlainRecord(raw))
         return { ok: false, reason: 'payload must be an object' };
     const kind = raw.kind;
+    if (kind === 'kanban_view') {
+        if (!hasExactKeys(raw, ['kind', 'action']) || !isEnumValue(raw.action, KANBAN_VIEW_SET)) {
+            return { ok: false, reason: 'invalid kanban_view report' };
+        }
+        return { ok: true, value: { kind, action: raw.action } };
+    }
     if (kind === 'client_connected') {
         if (!hasExactKeys(raw, ['kind', 'surface']) || !isEnumValue(raw.surface, SURFACE_SET)) {
             return { ok: false, reason: 'invalid client_connected report' };

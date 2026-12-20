@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { appPath } from '@/lib/base-path'
 import { kanbanHttpAdapter, kanbanSourcePath } from '@/lib/kanban/adapter'
 import { kanbanUrl } from '@/lib/kanban/navigation'
+import { reportClientTelemetry } from '@/lib/telemetry-client'
 import { KanbanSurface } from './KanbanSurface'
 import { SettingsGlyph } from '../IconGlyphs'
 
@@ -49,7 +50,10 @@ export function KanbanPage({ zh, openAgent, readOnly = false }: { zh: boolean; o
       <button className="primary">{zh ? '连接' : 'Connect'}</button>
     </div>
   </form>
-  return <KanbanSurface key={source} adapter={adapter} id={id} zh={zh} open={open} openAgent={source === appPath('/api/kanban') ? openAgent : undefined} storageKey={'farming.kanban.view:' + source} actions={
+  const native = source === appPath('/api/kanban')
+  return <KanbanSurface key={source} adapter={adapter} id={id} zh={zh} open={open} openAgent={native ? openAgent : undefined}
+    onView={native && !readOnly ? () => reportClientTelemetry({ kind: 'kanban_view', action: id ? 'card_viewed' : 'board_opened' }) : undefined}
+    storageKey={'farming.kanban.view:' + source} actions={
     <button className="kb-btn" aria-label={zh ? '数据源' : 'Source'} title={zh ? '数据源' : 'Source'} onClick={() => edit(true)}><SettingsGlyph /></button>
   } />
 }

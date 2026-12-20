@@ -895,6 +895,12 @@ test('read-only Kanban shares retain a ready replay link after delayed Agent inv
 })
 
 test('native adjacent navigation retains search and ignores obsolete saved filters', async ({ page }) => {
+  const views: string[] = []
+  page.on('request', request => {
+    if (!request.url().endsWith('/api/telemetry/client-event') || request.method() !== 'POST') return
+    const body = request.postDataJSON()
+    if (body.kind === 'kanban_view') views.push(body.action)
+  })
   await page.request.post('/farming/api/settings', { data: { language: 'en' } })
   await openFarming(page)
   const prefix = 'NEIGHBOR-' + crypto.randomUUID()
@@ -909,11 +915,23 @@ test('native adjacent navigation retains search and ignores obsolete saved filte
   for (const item of fixtures) await createNativeCard(page, { ...item, column: 'backlog' })
   await page.evaluate(query => localStorage.setItem('farming.kanban.view:/farming/api/kanban',
     JSON.stringify({ query, filter: 'all', facets: { tag: 'obsolete' }, scopes: { mineOnly: true }, top: 0 })), tag)
+  await page.addInitScript(() => {
+    if (!location.search && location.pathname.endsWith('/kanban')) {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    }
+  })
   await page.goto('/farming/kanban')
   await expect(page.getByRole('searchbox', { name: 'Search cards', exact: true })).toHaveValue(tag)
   await expect(page.locator('.kanban-surface').getByRole('combobox')).toHaveCount(1)
   await expect(page.locator('.kanban-surface').getByRole('checkbox')).toHaveCount(0)
   await expect(page.locator('.kb-card')).toHaveCount(2)
+  expect(views).toEqual([])
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'visibilityState')
+    document.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect.poll(() => views).toEqual(['board_opened'])
   await page.getByRole('link', { name: first + ' · First scoped card', exact: true }).click()
   const previous = page.getByRole('button', { name: 'Previous card', exact: true })
   const next = page.getByRole('button', { name: 'Next card', exact: true })
@@ -934,6 +952,7 @@ test('native adjacent navigation retains search and ignores obsolete saved filte
   await page.getByRole('button', { name: /← Kanban/ }).click()
   await expect(page.getByRole('searchbox', { name: 'Search cards', exact: true })).toHaveValue(tag)
   await expect(page.locator('.kb-card')).toHaveCount(1)
+  await expect.poll(() => views).toEqual(['board_opened', 'card_viewed', 'card_viewed', 'card_viewed', 'card_viewed', 'board_opened'])
 })
 
 test('an imported replay opens the exact same-second event and returns to the inspected frame', async ({ page }) => {

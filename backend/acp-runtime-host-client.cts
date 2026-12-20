@@ -68,7 +68,7 @@ function connectRetryable(error: unknown): boolean {
 function responseError(value: unknown): Error & UnknownRecord {
   const detail = value && typeof value === 'object' ? value as UnknownRecord : {};
   const error = new Error(String(detail.message || value || 'ACP runtime host request failed')) as Error & UnknownRecord;
-  for (const key of ['code', 'uncertain', 'retryable', 'operationId']) {
+  for (const key of ['code', 'uncertain', 'retryable', 'operationId', 'startupStage', 'startupCode']) {
     if (detail[key] !== undefined) error[key] = detail[key];
   }
   return error;

@@ -10,6 +10,7 @@ import { atomicWriteJsonAsync } from './atomic-json-store.cjs';
 import { replayWindow } from '../shared/kanban-replay-window.js';
 import { KanbanViewerPreferences, KanbanPreferenceConflict, kanbanViewerPreferenceUpdate } from './kanban-viewer-preferences.cjs';
 import type { AuthAccessMode } from './auth.cjs';
+import type { KanbanMutationEvent } from '../shared/telemetry.js';
 
 const lanes = { backlog: 'Backlog', doing: 'Doing', review: 'Review', done: 'Done' } as const satisfies Record<z.infer<typeof lane>, string>;
 const lane = z.enum(['backlog', 'doing', 'review', 'done']);
@@ -85,8 +86,13 @@ export interface KanbanRuntimeAgent {
 }
 
 export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: string) => KanbanRuntimeAgent | null | undefined,
-  viewerScope: (request: express.Request) => string = () => 'owner') {
+  viewerScope: (request: express.Request) => string = () => 'owner',
+  onMutation?: (action: KanbanMutationEvent, source: 'web' | 'api') => void) {
   const router = express.Router();
+  function committed(req: express.Request, action: KanbanMutationEvent) {
+    if ((req as express.Request & { authAccessMode?: AuthAccessMode }).authAccessMode === 'read-only') return;
+    onMutation?.(action, req.get('X-Farming-Kanban-Client') === 'web' ? 'web' : 'api');
+  }
   const file = path.join(configDir, 'kanban', 'items.json');
   const preferences = new KanbanViewerPreferences(configDir);
   let writes: Promise<unknown> = Promise.resolve();
@@ -254,6 +260,7 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
       item.version = (item.version ?? 0) + 1;
       revision(item, parsed.data.actor);
       await persistFrame(store, item, parsed.data.op, before, parsed.data.actor);
+      committed(req, 'claimed');
       const presented = await presentFor(req, items);
       return detailed(presented.find(record => record.id === item.id)!, presented);
     });
@@ -372,6 +379,15 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
       if (action.op === 'append') store.record_sequence++;
       revision(record, action.actor, 'reason' in action ? action.reason : undefined);
       await persistFrame(store, record, action.op, before, action.actor);
+      switch (action.op) {
+        case 'claim': committed(req, 'claimed'); break;
+        case 'stage': committed(req, 'stage_changed'); break;
+        case 'reopen': committed(req, 'reopened'); break;
+        case 'close': committed(req, action.outcome === 'resolved' ? 'completed' : 'closed'); break;
+        case 'move':
+          if (record.column !== before.column) committed(req, record.column === 'done' ? 'completed' : 'moved');
+          break;
+      }
       const presented = await presentFor(req, items);
       return detailed(presented.find(item => item.id === record.id)!, presented);
     });
@@ -429,6 +445,7 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
       items.push(next);
       revision(next, 'user', 'Created');
       await persistFrame(store, next, 'created', undefined, 'user');
+      committed(req, 'created');
       const presented = await presentFor(req, items);
       return detailed(presented.find(record => record.id === next.id)!, presented);
     });

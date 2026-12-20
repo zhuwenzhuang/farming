@@ -374,8 +374,10 @@ async function run() {
     cwd: process.cwd(),
     env: process.env,
   });
-  rejectOldInitialize(new Error('old initialize failed'));
-  await assert.rejects(stalePreparation, /old initialize failed/);
+  rejectOldInitialize(Object.assign(new Error('old initialize failed'), { code: 'ETIMEDOUT' }));
+  await assert.rejects(stalePreparation, {
+    message: /old initialize failed/, startupStage: 'initialize', startupCode: 'ETIMEDOUT',
+  });
   assert.strictEqual(replacementPreparation.sessionId, 'replacement-session');
   assert.strictEqual(
     stalePrepareRuntime.getSession('agent-stale-preparation').sessionId,

@@ -67,7 +67,20 @@ timers, and emits zero opt-out packets.
   on startup and first-agent milestones), and milestone/daily deduplication
   markers persist atomically in `<configDir>/telemetry-state.json`.
 
-## Event Contract (Schema v1)
+Native Kanban views count only on the first successful load of a visible board
+or card per navigation. Polls, read-only shares and rejected writes do not count.
+The router reports mutations after persistence. A resolved close or a move to
+Done counts as completion. Other closures are separate.
+
+An ACP start failure opens a 30-minute window for the same command, workspace,
+provider home and launch kind. A matching start begun after the failure and
+completed within that window consumes it once. Repeated failures preserve the
+first failure time. Overlapping starts cannot claim a later failure. Matching
+uses at most 100 local in-memory digests, cleared on opt-out or restart. Neither
+identifiers nor digests leave the process. Recovery measures a matching launch
+and cannot establish user intent or successful conversation.
+
+## Event Contract (Schema v2)
 
 Common properties attached to every event: `$geoip_disable`,
 `$process_person_profile`, `schema_version`, `app_version`, `install_method`,
@@ -79,7 +92,9 @@ Common properties attached to every event: `$geoip_disable`,
 | `client_connected` | Authenticated UI visible ≥10s (once/day per surface & scope) | `surface`, `access_scope` (`local` \| `remote`) |
 | `agent_started` | Successful new or resumed Agent start | `provider`, `mode`, `launch_kind`, `is_first_agent` |
 | `agent_turn_completed` | Completed, failed, or cancelled Agent turn | `provider`, `mode`, `outcome`, `duration_bucket` |
-| `agent_start_failed` | Agent launch or ACP connection failure | `provider`, `mode`, `error_category` (enum only) |
+| `agent_start_failed` | Agent launch failure | `provider`, `mode`, `launch_kind`, `failure_stage`, `error_category`, `error_code` |
+| `agent_start_recovered` | Matching ACP start succeeds | First failure fields plus `duration_bucket` |
+| `kanban_action` | Native view or committed workflow action | `action`, `source` (web or API) |
 | `daily_active` | First real human interaction per local calendar day (never triggered by idle background daemons or read-only shares) | `trigger_surface`, `access_scope`, `trigger_action`, `days_since_first_launch_bucket` |
 | `feature_used` | Active owner use of a product feature (once/day per feature) | `feature` |
 

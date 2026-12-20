@@ -545,6 +545,8 @@ class AcpRuntimeHostProcess {
         ok: false,
         error: {
           message: errorMessage(error),
+          ...(typeof detail.startupStage === 'string' ? { startupStage: detail.startupStage } : {}),
+          ...(detail.startupCode != null ? { startupCode: String(detail.startupCode) } : {}),
           ...(detail.code ? { code: String(detail.code) } : {}),
           ...(detail.uncertain === true ? { uncertain: true } : {}),
           ...(detail.retryable === true ? { retryable: true } : {}),

@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
+import { parseCommand } from './cli-agents.cjs';
+import { providerArgsContinueSession, providerForProgram } from './provider-adapters.cjs';
 import {
   DEFAULT_TELEMETRY_HOST,
   TELEMETRY_DOCS_URL_EN,
@@ -10,12 +13,14 @@ import {
   bucketDurationMs,
   bucketProviderCount,
   classifyTelemetryErrorCategory,
+  isStartStage,
   isValidAppVersion,
   normalizeTelemetryAgentMode,
   normalizeTelemetryInstallMethod,
   normalizeTelemetryOsArch,
   normalizeTelemetryOsPlatform,
   normalizeTelemetryProvider,
+  normalizeTelemetryStartCode,
   normalizeTelemetryUiLocale,
   validateTelemetryCommonProps,
   validateTelemetryEventProps,
@@ -45,6 +50,9 @@ import {
 } from './telemetry-transport.cjs';
 
 const MAX_QUEUE_SIZE = 100;
+const RECOVERY_WINDOW_MS = 30 * 60_000;
+const MAX_PENDING_FAILURES = 100;
+type StartFailure = TelemetryEventPropsMap['agent_start_failed'];
 const FLUSH_AT = 5;
 const FLUSH_INTERVAL_MS = 15_000;
 const PER_EVENT_BUCKET_CAPACITY = 10;
@@ -328,6 +336,7 @@ export class TelemetryService {
   private backoffIndex = 0;
   private inFlightFlush: Promise<void> | null = null;
   private readonly eventBuckets = new Map<string, EventTokenBucket>();
+  private readonly startFailures = new Map<string, { at: number; props: StartFailure }>();
   private dailyCountDay = '';
   private dailyCount = 0;
 
@@ -462,6 +471,7 @@ export class TelemetryService {
     const consent = this.resolveConsent();
     if (!consent.enabled) {
       this.state = 'disabled';
+      this.startFailures.clear();
       this.queue = [];
       this.backoffIndex = 0;
       this.clearTimers();
@@ -811,16 +821,69 @@ export class TelemetryService {
     });
   }
 
-  recordAgentStartFailed(input: {
-    provider: unknown;
+  beginAgentStart(input: {
+    command: string;
+    workspace: string | null;
+    home: string;
     mode: unknown;
-    error: unknown;
-  }): boolean {
-    return this.capture('agent_start_failed', {
-      provider: normalizeTelemetryProvider(input.provider),
-      mode: normalizeTelemetryAgentMode(input.mode),
-      error_category: classifyTelemetryErrorCategory(input.error),
-    });
+    resume: boolean;
+  }) {
+    const enabled = this.syncConsent().enabled;
+    if (!enabled && !this.isDebugEnabled()) return () => false;
+    const parts = parseCommand(input.command);
+    const index = parts.findIndex(token => token !== 'env' && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
+    const program = path.basename(parts[index] || '');
+    const adapter = providerForProgram(program);
+    const provider = normalizeTelemetryProvider(adapter || program);
+    const mode = normalizeTelemetryAgentMode(input.mode);
+    const launchKind = input.resume || providerArgsContinueSession(adapter, parts.slice(index + 1)) ? 'resume' : 'new';
+    // Keep exact launch scope local. Never key recovery on provider alone.
+    const key = enabled && mode === 'acp_chat' && provider !== 'other'
+      ? crypto.createHash('sha256').update(JSON.stringify([
+        provider, launchKind, input.command, input.workspace, input.home,
+      ])).digest('hex') : '';
+    const prior = this.startFailures.get(key);
+    let settled = false;
+    return (result: { error?: string | null; stage?: unknown; code?: unknown; provider?: unknown; mode?: unknown }) => {
+      if (settled) return false;
+      settled = true;
+      const now = this.now();
+      const previous = this.startFailures.get(key);
+      const inWindow = previous && now >= previous.at && now - previous.at <= RECOVERY_WINDOW_MS;
+      if (previous && !inWindow) this.startFailures.delete(key);
+      if (result.error) {
+        const stage = isStartStage(result.stage) ? result.stage : 'preflight';
+        const code = normalizeTelemetryStartCode(result.code);
+        const props: StartFailure = {
+          provider, mode, launch_kind: launchKind, failure_stage: stage,
+          error_category: classifyTelemetryErrorCategory(result.error, stage, code),
+          error_code: code,
+        };
+        const sent = this.capture('agent_start_failed', props);
+        if (sent && key && !inWindow) {
+          if (this.startFailures.size >= MAX_PENDING_FAILURES) {
+            const oldest = this.startFailures.keys().next().value;
+            if (oldest !== undefined) this.startFailures.delete(oldest);
+          }
+          this.startFailures.set(key, { at: now, props });
+        }
+        return sent;
+      }
+      const actualProvider = normalizeTelemetryProvider(result.provider || provider);
+      const actualMode = normalizeTelemetryAgentMode(result.mode || mode);
+      const sent = this.recordAgentStarted({ provider: actualProvider, mode: actualMode, launchKind });
+      if (inWindow && previous === prior && this.startFailures.get(key) === prior
+        && actualProvider === provider && actualMode === mode) {
+        this.startFailures.delete(key);
+        this.capture('agent_start_recovered', { ...previous.props, duration_bucket: bucketDurationMs(now - previous.at) });
+      }
+      return sent;
+    };
+  }
+
+  recordKanbanAction(action: TelemetryEventPropsMap['kanban_action']['action'], source: 'web' | 'api'): void {
+    this.capture('kanban_action', { action, source });
+    this.recordFeatureUsed({ feature: 'kanban' });
   }
 
   recordFeatureUsed(input: {

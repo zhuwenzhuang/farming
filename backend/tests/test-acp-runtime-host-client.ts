@@ -29,6 +29,11 @@ class FakeRuntime extends EventEmitter {
   }
 
   async prepareAgent(options) {
+    if (options.agentId === 'agent-failure') {
+      throw Object.defineProperties(new Error('initialization failed'), {
+        startupStage: { value: 'initialize' }, startupCode: { value: 'ETIMEDOUT' },
+      });
+    }
     const session = {
       agentId: options.agentId,
       bindingEpoch: options.capabilityRuntimeEpoch,
@@ -183,6 +188,9 @@ async function main() {
     } finally {
       fs.rmSync(wrongConfigDir, { recursive: true, force: true });
     }
+    await assert.rejects(first.request('prepareAgent', {
+      options: { agentId: 'agent-failure', capabilityRuntimeEpoch: 'binding-failure' },
+    }), { message: 'initialization failed', startupStage: 'initialize', startupCode: 'ETIMEDOUT' });
     await first.request('prepareAgent', {
       options: {
         agentId: 'agent-1',

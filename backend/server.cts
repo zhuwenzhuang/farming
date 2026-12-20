@@ -1203,7 +1203,7 @@ app.use(routePath(BASE_PATH, '/api/computers'), recordOwnerRouteFeature('compute
   workspaceRootRegistry,
   agentManager as Parameters<typeof createComputerRouter>[2],
 ));
-app.use(routePath(BASE_PATH, '/api/kanban'), recordOwnerRouteFeature('kanban'), createKanbanRouter(configManager.farmingDir, agentId => {
+app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(configManager.farmingDir, agentId => {
   const state = agentManager.getAgentState(agentId);
   if (!state) return null;
   const alive = state.status === 'running' && state.runtimeObservation.phase !== 'exited';
@@ -1227,7 +1227,7 @@ app.use(routePath(BASE_PATH, '/api/kanban'), recordOwnerRouteFeature('kanban'), 
 }, request => {
   const token = authEnabled ? tokenAuth.extractToken(request) : '';
   return authenticatedAccessScopeId(token, authEnabled ? tokenAuth.accessForToken(token) : 'owner');
-}));
+}, (action, source) => telemetryService.recordKanbanAction(action, source)));
 app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanGuidesRouter(configManager.farmingDir));
 app.use(routePath(BASE_PATH, '/api/review-sessions'), recordOwnerRouteFeature('review', { triggerAction: 'review' }), createReviewSessionRouter(reviewSessionService));
 app.use(routePath(BASE_PATH, '/api/reviews'), (req: HttpRequest, _res: HttpResponse, next?: () => void) => {
@@ -2260,6 +2260,28 @@ async function gitProjectWorkspaceForFile(filePath: string | null) {
     return '';
   }
 }
+function startObservedAgent(
+  command: string, workspace: string | null, callback: AgentStartCallback,
+  options: NonNullable<Parameters<AgentManager['startAgent']>[3]>, resume = false,
+) {
+  const launch = agentManager.resolveAgentStartDefaults(command, options);
+  const finish = telemetryService.beginAgentStart({
+    command, workspace: workspace || launch.projectWorkspace || null, resume,
+    home: optionalString(launch.providerHomeId) || 'default',
+    mode: launch.agentRuntimeMode,
+  });
+  return agentManager.startAgent(command, workspace, (agentId, error, metadata) => {
+    if (!metadata?.deduplicated && (agentId || error)) {
+      finish({
+        error, stage: metadata?.startupStage, code: metadata?.startupCode,
+        provider: agentId && agentManager.getAgentState(agentId)?.providerSessionProvider,
+        mode: agentId && agentManager.agentRuntimeKind(agentId),
+      });
+    }
+    callback(agentId, error, metadata);
+  }, launch);
+}
+
 const agentSessionResumeCoordinator = new AgentSessionResumeCoordinator({
   archiveNewAgent: agentId => agentManager.archiveAgent(agentId, {
     reason: 'project-mount-failed',
@@ -2327,30 +2349,7 @@ const agentSessionResumeCoordinator = new AgentSessionResumeCoordinator({
       operation,
     )
   ),
-  startAgent: (command, workspace, callback, options) => agentManager.startAgent(
-    command,
-    workspace,
-    (agentId, error) => {
-      const requestedMode = (options as { agentRuntimeMode?: unknown } | undefined)?.agentRuntimeMode;
-      if (agentId) {
-        const startedState = agentManager.getAgentState(agentId);
-        const mode = requestedMode || agentManager.agentRuntimeKind(agentId);
-        telemetryService.recordAgentStarted({
-          provider: startedState?.providerSessionProvider || command,
-          mode,
-          launchKind: 'resume',
-        });
-      } else if (error) {
-        telemetryService.recordAgentStartFailed({
-          provider: command,
-          mode: requestedMode || 'acp',
-          error,
-        });
-      }
-      callback?.(agentId, error);
-    },
-    options,
-  ),
+  startAgent: (command, workspace, callback, options) => startObservedAgent(command, workspace, callback, options, true),
   waitForAgentRecovery: () => agentManager.recoveryGate.wait(),
   warn: (...args) => console.warn(...args),
 });
@@ -2745,32 +2744,7 @@ function watchAcpTranscripts(client: WebSocketClient, data: { agentIds: string[]
 const websocketAgentLifecycleHandlers = createWebSocketAgentLifecycleHandlers<WebSocketClient>({
   openState: WebSocket.OPEN,
   canonicalProjectWorkspace,
-  startAgent: (command, workspace, callback, options) => (
-    agentManager.startAgent(
-      command,
-      workspace,
-      (agentId, error) => {
-        const requestedMode = options?.agentRuntimeMode;
-        if (agentId) {
-          const startedState = agentManager.getAgentState(agentId);
-          const mode = requestedMode || agentManager.agentRuntimeKind(agentId);
-          telemetryService.recordAgentStarted({
-            provider: startedState?.providerSessionProvider || command,
-            mode,
-            launchKind: options?.acpHistoryMode ? 'resume' : 'new',
-          });
-        } else if (error) {
-          telemetryService.recordAgentStartFailed({
-            provider: command,
-            mode: requestedMode || 'terminal',
-            error,
-          });
-        }
-        callback(agentId, error);
-      },
-      options,
-    )
-  ),
+  startAgent: startObservedAgent,
   mountProjectWorkspace: workspace => configManager.mountProjectWorkspace(workspace),
   archiveAgent: (agentId, options = {}) => agentManager.archiveAgent(agentId, options),
   interruptAgent: agentId => agentManager.interruptAgent(agentId),

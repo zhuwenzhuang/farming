@@ -63,7 +63,10 @@ type UnknownRecord = Record<string, unknown>;
 type PromptBlock = UnknownRecord & { type?: string; text?: string; path?: string };
 type ConfigValue = string | number | boolean | null | string[];
 
+type StartupStage = import('../shared/telemetry.js').TelemetryStartStage;
 interface ErrorLike {
+  startupStage?: StartupStage;
+  startupCode?: string | number;
   message?: string;
   code?: string | number;
   data?: { code?: string | number; details?: string };
@@ -1501,6 +1504,7 @@ class AcpRuntime extends EventEmitter {
     binding.runtime = runtime;
     runtime.bindings.set(binding.agentId, binding);
     runtime.handlers.set(binding.agentId, this.clientHandlers(binding));
+    let startupStage: StartupStage = 'spawn';
     try {
       const gatedLaunch = runtime.ownsProcessGroup
         ? {
@@ -1556,6 +1560,7 @@ class AcpRuntime extends EventEmitter {
         });
       }
 
+      startupStage = 'initialize';
       const handlers = this.sharedClientHandlers(runtime);
       const connection = this.createConnection
         ? await this.createConnection(handlers, child, binding)
@@ -1620,6 +1625,7 @@ class AcpRuntime extends EventEmitter {
           configurable: true,
         });
       }
+      if (Object.isExtensible(startupError)) Object.defineProperty(startupError, 'startupStage', { value: startupStage, configurable: true });
       throw startupError;
     }
   }
@@ -1975,6 +1981,7 @@ class AcpRuntime extends EventEmitter {
 
     this.emitRuntime(binding);
 
+    let startupStage: StartupStage = 'preflight';
     try {
       binding.projectPath = await canonicalAcpProjectPath(options, cwd);
       this.requireOpenBinding(binding);
@@ -2001,7 +2008,9 @@ class AcpRuntime extends EventEmitter {
         binding.restartOptions.providerHomePath = binding.providerHomePath;
       }
       this.requireOpenBinding(binding);
+      startupStage = 'spawn';
       const runtime = await this.acquireRuntimeProcess(binding, options);
+      startupStage = 'configure';
       this.requireOpenBinding(binding);
       binding.initializeResponse = runtime.initializeResponse;
       const connection = binding.connection;
@@ -2025,6 +2034,7 @@ class AcpRuntime extends EventEmitter {
         let sessionResponse!: SessionResponse;
         let historyMode = 'new';
         if (forkSourceSessionId) {
+          startupStage = 'session_fork';
           const capabilities = binding.initializeResponse.agentCapabilities || {};
           if (!capabilities.loadSession || !capabilities.sessionCapabilities?.fork) {
             throw new Error(`${provider} ACP Agent cannot create an owned fork`);
@@ -2115,6 +2125,7 @@ class AcpRuntime extends EventEmitter {
           };
           historyMode = 'fork';
         } else if (requestedSessionId) {
+          startupStage = options.historyMode === 'resume' ? 'session_resume' : 'session_load';
           const model = configOverrides.find(change => change.configId === 'model')?.value;
           if (providerAcpConfigPolicy(provider)?.resumeWithSavedModel && typeof model === 'string') {
             const meta = recordValue(sessionRequest._meta);
@@ -2198,6 +2209,7 @@ class AcpRuntime extends EventEmitter {
             historyMode = 'load';
             opened = true;
           } else if (!opened && capabilities.sessionCapabilities?.resume) {
+            startupStage = 'session_resume';
             binding.sessionId = requestedSessionId;
             binding.sessionState = new AcpSessionState({
               provider,
@@ -2220,6 +2232,7 @@ class AcpRuntime extends EventEmitter {
             if (!opened) throw new Error(`${provider} ACP Agent cannot load or resume session ${requestedSessionId}`);
           }
         } else {
+          startupStage = 'session_new';
           sessionResponse = await this.openUnknownRuntimeSession(runtime, binding, async () => {
             const response = await withTimeout(
               connection.newSession(binding.sessionRequestOptions),
@@ -2250,6 +2263,7 @@ class AcpRuntime extends EventEmitter {
           });
         }
         this.requireOpenBinding(binding);
+        startupStage = 'configure';
         const normalizeModes = getProviderAdapter(provider)?.acp.normalizeModes;
         binding.modes = (normalizeModes
           ? normalizeModes(sessionResponse?.modes || null, recordValue(binding.initializeResponse.agentInfo))
@@ -2420,6 +2434,10 @@ class AcpRuntime extends EventEmitter {
       }
     } catch (error) {
       const runtimeError = new Error(acpErrorMessage(error), { cause: error });
+      Object.defineProperties(runtimeError, {
+        startupStage: { value: asErrorLike(error).startupStage || startupStage },
+        startupCode: { value: asErrorLike(error).code ?? asErrorLike(error).cause?.code },
+      });
       const startupCleanupError = asErrorLike(error).adapterCleanupError;
       if (startupCleanupError) {
         Object.defineProperty(runtimeError, 'adapterCleanupError', {

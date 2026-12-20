@@ -138,7 +138,10 @@ export function kanbanHttpAdapter(path: string, { readOnly = false }: { readOnly
     try {
       response = await fetch(base + suffix, {
         method, cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
-        signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        signal: AbortSignal.timeout(15000), headers: {
+          'Content-Type': 'application/json', Accept: 'application/json',
+          ...(base === appPath('/api/kanban') && { 'X-Farming-Kanban-Client': 'web' }),
+        },
         body: JSON.stringify(body),
       })
     } catch {

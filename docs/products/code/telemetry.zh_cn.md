@@ -34,7 +34,11 @@ Farming 将用户隐私作为硬性工程边界。官方公开发行版内置可
 - **资源有界**：内存队列上限 100 条（超限丢弃最旧事件），单事件令牌桶 `10 条/分钟`，单实例每日总上限 `200 条/天`。
 - **Single Hard-Stop 约束**：绝不注册优雅停机或 drain 钩子，不阻塞 `farming stop`。定时器均 `unref()`，采用短批即时刷新（`flushAt = 5`、`flushInterval = 15s`，启动与首个 Agent 里程碑立即异步刷新），里程碑与按日去重标记原子持久化于 `<configDir>/telemetry-state.json`。
 
-## 事件契约（Schema v1）
+内置看板每次导航只在看板或卡片首次成功加载并可见时计一次。轮询、只读分享和失败写入不计入。操作在持久化成功后记录，已解决关闭或移入 Done 计为完成，其他关闭单独统计。
+
+ACP 启动失败后，在同一进程内按命令、工作区、Provider Home 和启动类型匹配 30 分钟内的新尝试。首次失败后发起且在窗口内成功的启动只消费一次记录，连续失败从第一次算起，并发启动不能认领后续失败。内存最多保留 100 个本地摘要，关闭遥测或重启即清空。标识与摘要均不上报。恢复仅代表相同上下文启动成功，无法确认用户重试意图或对话成功。
+
+## 事件契约（Schema v2）
 
 公共属性：`$geoip_disable`、`$process_person_profile`、`schema_version`、`app_version`、`install_method`、`os_platform`、`os_arch`、`node_major`、`ui_locale`。
 
@@ -44,7 +48,9 @@ Farming 将用户隐私作为硬性工程边界。官方公开发行版内置可
 | `client_connected` | 已鉴权页面可见停留 ≥10s（每日每端每范围最多 1 次） | `surface`、`access_scope`（`local` \| `remote`） |
 | `agent_started` | 新建或恢复 Agent 启动成功 | `provider`、`mode`、`launch_kind`、`is_first_agent` |
 | `agent_turn_completed` | 完成、失败或取消一轮交互 | `provider`、`mode`、`outcome`、`duration_bucket` |
-| `agent_start_failed` | Agent 启动或 ACP 建连失败 | `provider`、`mode`、`error_category`（仅固定枚举） |
+| `agent_start_failed` | Agent 启动失败 | `provider`、`mode`、`launch_kind`、`failure_stage`、`error_category`、`error_code` |
+| `agent_start_recovered` | 匹配的 ACP 启动成功 | 首次失败字段及 `duration_bucket` |
+| `kanban_action` | 内置看板浏览或工作流操作成功 | `action`、`source`（网页或 API） |
 | `daily_active` | 当日首次真实人机交互（每自然日最多 1 次；后台挂机与只读分享绝不触发） | `trigger_surface`、`access_scope`、`trigger_action`、`days_since_first_launch_bucket` |
 | `feature_used` | 所有者主动使用关键功能（每日每功能最多 1 次） | `feature` |
 

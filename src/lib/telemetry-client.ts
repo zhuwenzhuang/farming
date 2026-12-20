@@ -57,11 +57,14 @@ export async function fetchTelemetryStatus(): Promise<TelemetryStatusSnapshot | 
 
 export function reportClientTelemetry(report: TelemetryClientReport): void {
   if (typeof window === 'undefined') return
-  const dedupKey = report.kind === 'feature_used'
-    ? `feature:${report.feature}`
-    : `${report.kind}:${report.surface}`
-  if (reportedSessionKeys.has(dedupKey)) return
-  reportedSessionKeys.add(dedupKey)
+  // KanbanRead owns per-navigation deduplication, including polling.
+  if (report.kind !== 'kanban_view') {
+    const dedupKey = report.kind === 'feature_used'
+      ? `feature:${report.feature}`
+      : `${report.kind}:${report.surface}`
+    if (reportedSessionKeys.has(dedupKey)) return
+    reportedSessionKeys.add(dedupKey)
+  }
   void fetch(appPath('/api/telemetry/client-event'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

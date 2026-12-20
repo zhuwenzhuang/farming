@@ -187,11 +187,18 @@ async function runTests(): Promise<void> {
       validateTelemetryEventProps('agent_start_failed', {
         provider: 'codex',
         mode: 'acp_chat',
+        launch_kind: 'resume',
+        failure_stage: 'initialize',
         error_category: 'Error: ENOENT /Users/alice/.secret',
+        error_code: 'unknown',
       }).ok,
       false,
       'Free-form error text must be rejected',
     );
+    assert.equal(validateTelemetryEventProps('agent_start_failed', {
+      provider: 'codex', mode: 'acp_chat', launch_kind: 'resume', failure_stage: 'initialize',
+      error_category: 'timeout', error_code: 'ETIMEDOUT /private/path',
+    }).ok, false);
     assert.equal(
       validateTelemetryCommonProps({
         $geoip_disable: false,
@@ -225,6 +232,21 @@ async function runTests(): Promise<void> {
     assert.equal(classifyTelemetryErrorCategory('spawn /Users/alice/bin/codex ENOENT'), 'cli_not_found');
     assert.equal(classifyTelemetryErrorCategory('401 Unauthorized: token sk-secret-123'), 'auth_missing');
     assert.equal(classifyTelemetryErrorCategory('ACP initialize handshake rejected'), 'acp_handshake');
+    assert.equal(classifyTelemetryErrorCategory('ACP executable is not executable: /private/tool'), 'executable_invalid');
+    assert.equal(classifyTelemetryErrorCategory('ACP session/new returned an invalid session id'), 'session_failed');
+    assert.equal(classifyTelemetryErrorCategory('ACP protocol version mismatch'), 'protocol_mismatch');
+    assert.equal(classifyTelemetryErrorCategory('unclassified ACP failure'), 'unknown');
+    assert.equal(classifyTelemetryErrorCategory('timed out after 32000 ms'), 'timeout');
+    assert.equal(classifyTelemetryErrorCategory({ code: -32000 }), 'auth_missing');
+    assert.equal(classifyTelemetryErrorCategory('initialization failed', 'initialize', 'EACCES'), 'executable_invalid');
+    assert.equal(classifyTelemetryErrorCategory('host error', 'host', 'ACP_RUNTIME_HOST_PROTOCOL_MISMATCH'), 'protocol_mismatch');
+    assert.equal(classifyTelemetryErrorCategory('ACP session/load timed out', 'session_load'), 'timeout');
+    assert.equal(normalizeTelemetryProvider('codex resume demo'), 'codex');
+    assert.equal(normalizeTelemetryProvider('pi --session demo'), 'pi');
+    assert.equal(validateClientTelemetryReport({ kind: 'kanban_view', action: 'created' }).ok, false);
+    assert.equal(validateClientTelemetryReport({ kind: 'kanban_view', action: 'board_opened', id: 'secret' }).ok, false);
+    assert.equal(validateTelemetryEventProps('kanban_action', { action: 'moved', source: 'web', actor: 'secret' }).ok, false);
+    assert.equal(validateTelemetryEventProps('kanban_action', { action: 'card_viewed', source: 'api' }).ok, false);
     assert.equal(classifyTelemetryErrorCategory('request timed out after 10000ms'), 'timeout');
     assert.equal(classifyTelemetryErrorCategory('random internal failure'), 'unknown');
     assert.equal(normalizeTelemetryProvider('claude-code'), 'claude');
@@ -312,7 +334,7 @@ async function runTests(): Promise<void> {
       for (const event of allEvents) {
         assert.equal(event.properties.$geoip_disable, true);
         assert.equal(event.properties.$process_person_profile, false);
-        assert.equal(event.properties.schema_version, 1);
+        assert.equal(event.properties.schema_version, 2);
         assert.equal(event.properties.app_version, '2.2.107');
         assert.equal(event.properties.install_method, 'npm');
       }
@@ -414,7 +436,7 @@ async function runTests(): Promise<void> {
       // Token bucket caps per-event bursts at 10 per minute
       let accepted = 0;
       for (let i = 0; i < 15; i += 1) {
-        if (service.recordAgentStartFailed({ provider: 'codex', mode: 'terminal', error: 'timeout' })) {
+        if (service.beginAgentStart({ command: 'codex', workspace: null, home: 'default', mode: 'terminal', resume: false })({ error: 'timeout' })) {
           accepted += 1;
         }
       }
@@ -496,6 +518,10 @@ async function runTests(): Promise<void> {
       next();
     });
     app.use('/api/telemetry', createTelemetryRouter(service));
+    const mutations: string[] = [];
+    const { createKanbanRouter } = require('../kanban-router.cjs');
+    app.use('/api/kanban', createKanbanRouter(configDir, undefined, undefined,
+      (action: string, source: string) => mutations.push(source + '/' + action)));
     app.use('/api/settings', createSettingsMutationRouter({
       getSettings: () => configManager.getSettings(),
       invalidateAgentExtensionInventory: () => {},
@@ -572,12 +598,107 @@ async function runTests(): Promise<void> {
       });
       assert.equal(readOnlyEvent.status, 200);
       assert.equal(service.getQueuedCountForTest(), 1, 'Read-only viewer must never record telemetry');
+      const postView = (action: string) => fetch(`${baseUrl}/api/telemetry/client-event`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'kanban_view', action }),
+      });
+      await postView('board_opened');
+      assert.equal(service.getQueuedCountForTest(), 1);
+      currentAccessMode = 'owner';
+      assert.equal((await postView('claimed')).status, 400);
+      await postView('board_opened');
+      await postView('card_viewed');
+      assert.equal(service.getQueuedCountForTest(), 4, 'two views plus a single daily feature event');
+      await service.flush();
+      const write = async (route: string, body: unknown, method = 'POST') => {
+        const response = await fetch(baseUrl + '/api/kanban/' + route, {
+          method, headers: { 'Content-Type': 'application/json', ...(method === 'PUT' ? { 'X-Farming-Kanban-Client': 'web' } : {}) },
+          body: JSON.stringify(body),
+        });
+        return response.status;
+      };
+      const card = { expected_version: 0, item: { id: 'PRIVATE', title: 'Secret', column: 'backlog' } };
+      assert.equal(await write('items/PRIVATE', card, 'PUT'), 201);
+      assert.equal(await write('items/PRIVATE', card, 'PUT'), 409);
+      await fetch(baseUrl + '/api/kanban/board');
+      await fetch(baseUrl + '/api/kanban/items/PRIVATE');
+      assert.deepEqual(mutations, ['web/created']);
+      const action = (expected_version: number, op: string, extra: Record<string, string>) =>
+        write('items/PRIVATE/actions', { expected_version, action: { op, actor: 'user', reason: 'private', ...extra } });
+      assert.equal(await write('claim', { op: 'claim', actor: 'user' }), 200);
+      assert.equal(await action(1, 'move', { column: 'review' }), 409);
+      assert.equal(await action(2, 'stage', { stage: 'implement' }), 200);
+      assert.equal(await action(3, 'stage', { stage: 'verify' }), 200);
+      assert.equal(await action(4, 'move', { column: 'review' }), 200);
+      assert.equal(await action(5, 'close', { outcome: 'resolved' }), 200);
+      assert.equal(await action(6, 'reopen', { column: 'backlog' }), 200);
+      assert.equal(await action(7, 'close', { outcome: 'cancelled' }), 200);
+      assert.deepEqual(mutations, ['web/created', 'api/claimed', 'api/stage_changed', 'api/stage_changed',
+        'api/moved', 'api/completed', 'api/reopened', 'api/closed']);
     } finally {
       await new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve())));
       fs.rmSync(configDir, { recursive: true, force: true });
     }
   }
 
+  // Correlate only subsequent attempts with the same local launch context.
+  {
+    const configDir = makeTempConfigDir();
+    const stub = await startStubTelemetryServer();
+    try {
+      let time = Date.now();
+      const settings = { telemetryEnabled: true };
+      const service = new TelemetryService({
+        allowInTest: true, configDir, env: {}, appVersion: '2.2.109', now: () => time,
+        getSettings: () => settings, buildConfig: { host: stub.host, writeKey: 'phc_stub', installMethod: 'npm' },
+      });
+      const attempt = (overrides = {}) => service.beginAgentStart({
+        command: 'env X=private "/private/path/codex" resume private-session',
+        workspace: '/private/project', home: 'private-home', mode: 'chat', resume: false, ...overrides,
+      });
+      const overlap = attempt();
+      attempt()({ error: 'private error detail', stage: 'session_load', code: 'private error code' });
+      overlap({});
+      attempt({ workspace: '/different' })({});
+      attempt({ home: 'other' })({});
+      attempt({ mode: 'terminal' })({});
+      attempt({ command: 'codex' })({});
+      time += 75_000;
+      attempt()({ error: 'private error', stage: 'initialize', code: 'ETIMEDOUT' });
+      const retry = attempt();
+      const duplicate = attempt();
+      retry({});
+      retry({});
+      duplicate({});
+      attempt()({ error: 'private error', stage: 'spawn' });
+      time += 31 * 60_000;
+      attempt()({});
+      attempt()({ error: 'private error', stage: 'configure' });
+      await service.flush();
+      settings.telemetryEnabled = false;
+      service.syncConsent();
+      settings.telemetryEnabled = true;
+      attempt()({});
+      await service.flush();
+      const events = stub.requests.flatMap(request => request.body.batch);
+      assert(!JSON.stringify(events).includes('private'));
+      const recovered = events.filter(event => event.event === 'agent_start_recovered');
+      assert.equal(recovered.length, 1);
+      const props = recovered[0]!.properties;
+      assert.equal(props.provider, 'codex');
+      assert.equal(props.launch_kind, 'resume');
+      assert.equal(props.failure_stage, 'session_load');
+      assert.equal(props.error_category, 'session_failed');
+      assert.equal(props.error_code, 'unknown');
+      assert.equal(props.duration_bucket, '1m_5m');
+      assert(events.some(e => e.event === 'agent_started' && e.properties.launch_kind === 'new'));
+      assert(events.some(e => e.event === 'agent_start_failed' && e.properties.error_category === 'timeout'
+        && e.properties.error_code === 'ETIMEDOUT' && e.properties.failure_stage === 'initialize'));
+    } finally {
+      await stub.close();
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  }
   console.log('Telemetry tests passed.');
 }
 
