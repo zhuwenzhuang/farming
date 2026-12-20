@@ -22,6 +22,9 @@ includes investigation, fixes, queueing and publication.
   GitHub Release and required assets are publicly usable.
 - The npm tarball published must be byte-for-byte identical to the tarball that
   passed package smoke tests.
+- Release smoke tests must set `FARMING_TELEMETRY_DISABLED=1` before starting
+  Farming, including inside containers that do not inherit CI flags. This
+  override applies only to the test processes and leaves the shipped build unchanged.
 
 If any release exceeds its target, the complete elapsed time still counts. The
 result is a missed objective with an exact attribution to investigation, CI,

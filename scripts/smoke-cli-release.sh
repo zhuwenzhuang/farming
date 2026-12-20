@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The arm64 smoke runs inside Docker without the runner's CI environment.
+export FARMING_TELEMETRY_DISABLED=1
+
 if [ "$#" -lt 1 ]; then
   echo "Usage: $0 /path/to/farming [port]" >&2
   exit 2
@@ -72,6 +75,11 @@ URL="$(HOME="${HOME_DIR}" "${BIN}" url)"
 PORT="$(printf '%s\n' "${URL}" | sed -n 's#^http://[^:]*:\([0-9][0-9]*\).*#\1#p' | head -1)"
 if [ -z "${PORT}" ]; then
   echo "Failed to parse Farming URL: ${URL}" >&2
+  exit 1
+fi
+
+if [ -e "${HOME_DIR}/.farming/telemetry-state.json" ]; then
+  echo "Release smoke created a telemetry identity" >&2
   exit 1
 fi
 

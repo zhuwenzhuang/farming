@@ -15,6 +15,7 @@
 - 不减少现有平台、Package、Runtime、Provenance 和 Exact-SHA 验证要求。
 - npm 是最后一个公开状态变更。在对应 GitHub Release 和必需资产确认公开可用之前，不得发布 npm。
 - 最终发布的 npm Tarball 必须与 Package Smoke 实际通过的 Tarball 字节完全一致。
+- 发布冒烟测试必须在启动 Farming 前设置 `FARMING_TELEMETRY_DISABLED=1`，包括未继承 CI 环境变量的容器。该设置只作用于测试进程，不改变交付的构建产物。
 
 任何一次发布超过目标，完整耗时仍然计入。结果应记录为目标失败，并精确归因到调查、CI、
 制品准备、正式发布、排队或外部服务，不能重新解释成开发时间。

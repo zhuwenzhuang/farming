@@ -72,6 +72,7 @@ const port = portProbe.address().port;
 await new Promise(resolve => portProbe.close(resolve));
 const env = {
   ...process.env,
+  FARMING_TELEMETRY_DISABLED: '1',
   HOME: temporary,
   XDG_DATA_HOME: path.join(temporary, 'data'),
   XDG_CACHE_HOME: path.join(temporary, 'xdg-cache'),

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export FARMING_TELEMETRY_DISABLED=1
+
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP_ROOT="$(mktemp -d /tmp/farming-npm-smoke.XXXXXX)"
 PREFIX="${TMP_ROOT}/prefix"

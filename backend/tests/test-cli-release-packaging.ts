@@ -27,6 +27,7 @@ exec "$FARMING_CLI_INSTALL_DIR/farming" daemon
 `, { mode: 0o700 });
     fs.writeFileSync(path.join(cli, 'farming'), `#!/usr/bin/env bash
 set -euo pipefail
+test "$FARMING_TELEMETRY_DISABLED" = 1 || { echo "Release smoke must disable telemetry before $1" >&2; exit 8; }
 printf '%s\\t%s\\n' "$HOME" "$1" >> "$FARMING_TEST_TRACE"
 case "$1" in
   daemon)
@@ -57,6 +58,7 @@ esac
           FARMING_NPM_PREFIX: '',
           FARMING_INSTALL_DIR: '',
           FARMING_SMOKE_AGENT: '0',
+          FARMING_TELEMETRY_DISABLED: '0',
           FARMING_TEST_TRACE: trace,
           FARMING_TEST_WORKER_FAIL: failWorker ? '1' : '0',
         },
