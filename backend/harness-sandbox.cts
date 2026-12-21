@@ -7,6 +7,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import * as tar from 'tar';
+import { terminateWindowsProcessTree, wrapWindowsBatchCommand } from './windows-command.cjs';
 import type { KanbanGuide } from '../shared/kanban-guides.js';
 import type {
   SandboxEvalArmSummary,
@@ -65,11 +67,14 @@ async function runCommandCapture(
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; durationMs: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, {
+    const invocation = wrapWindowsBatchCommand(cmd, args, { env: options.env });
+    const child = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
       env: options.env,
-      detached: true,
+      detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
@@ -101,7 +106,8 @@ async function runCommandCapture(
       timedOut = true;
       if (child.pid) {
         try {
-          process.kill(-child.pid, 'SIGKILL');
+          if (process.platform === 'win32') terminateWindowsProcessTree(child.pid);
+          else process.kill(-child.pid, 'SIGKILL');
         } catch {
           try { child.kill('SIGKILL'); } catch { /* ignore */ }
         }
@@ -151,7 +157,7 @@ async function prepareZeroLeakWorkspace(evalCase: SandboxEvalCase, workspaceDir:
     await execFileAsync('git', ['-C', repoPath, 'archive', '--format=tar', `-o`, tarPath, ref], {
       maxBuffer: 16 * 1024 * 1024,
     });
-    await execFileAsync('tar', ['-xf', tarPath, '-C', workspaceDir]);
+    await tar.x({ file: tarPath, cwd: workspaceDir, preserveOwner: false });
     await fsp.rm(tarPath, { force: true }).catch(() => {});
   }
 

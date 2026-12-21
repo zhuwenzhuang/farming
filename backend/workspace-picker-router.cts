@@ -50,13 +50,21 @@ function normalizeWorkspaceCompletionInput(value: string) {
   }
 
   const home = os.homedir();
-  const expanded = raw === '~' ? home : raw.startsWith('~/') ? path.join(home, raw.slice(2)) : raw;
-  const explicitDirectory = raw.endsWith(path.sep) || raw === '~';
+  const expanded = raw === '~'
+    ? home
+    : (raw.startsWith('~/') || (process.platform === 'win32' && raw.startsWith('~\\')))
+      ? path.join(home, raw.slice(2))
+      : raw;
+  const endsWithSeparator = raw.endsWith(path.sep) || (process.platform === 'win32' && raw.endsWith('/'));
+  const explicitDirectory = endsWithSeparator || raw === '~';
   const parent = explicitDirectory ? expanded : path.dirname(expanded);
   const prefix = explicitDirectory ? '' : path.basename(expanded);
   const trimTrailingSeparator = (input: string) => {
     let next = input;
-    while (next.length > 1 && next.endsWith(path.sep)) next = next.slice(0, -1);
+    while (next.length > 1 && (next.endsWith(path.sep) || (process.platform === 'win32' && next.endsWith('/')))) {
+      if (process.platform === 'win32' && /^[A-Za-z]:[\\/]$/.test(next)) break;
+      next = next.slice(0, -1);
+    }
     return next;
   };
   const displayParent = explicitDirectory

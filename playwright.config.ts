@@ -20,7 +20,9 @@ const htmlReportDir = process.env.FARMING_PLAYWRIGHT_HTML_REPORT_DIR
 // shard, so the shards set this to skip a rebuild they would only repeat. Local
 // runs leave it unset and keep building their own bundle first.
 const skipPlaywrightBuild = process.env.FARMING_PLAYWRIGHT_SKIP_BUILD === '1'
-const startPlaywrightServer = 'exec tsx scripts/start-playwright-server.ts'
+const startPlaywrightServer = process.platform === 'win32'
+  ? 'node --import tsx scripts/start-playwright-server.ts'
+  : 'exec tsx scripts/start-playwright-server.ts'
 // Use Playwright's pinned browser by default. System Chrome may launch an
 // updater that inherits its pipes and prevents worker teardown after Chrome exits.
 const executablePath = process.env.FARMING_PLAYWRIGHT_CHROME_PATH

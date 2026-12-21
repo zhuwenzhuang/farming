@@ -103,7 +103,8 @@ function run() {
     scripts?: Record<string, string>;
   };
   assert(
-    packageJson.scripts?.start?.startsWith('FARMING_BASE_PATH=${FARMING_BASE_PATH:-/farming} npm run build'),
+    packageJson.scripts?.start?.startsWith('FARMING_BASE_PATH=${FARMING_BASE_PATH:-/farming} npm run build')
+    || packageJson.scripts?.start?.startsWith('node scripts/run-with-env.mjs FARMING_BASE_PATH?=/farming -- npm run build'),
     'npm start must build with the same default base path used by farming start',
   );
   const startNewUi = fs.readFileSync(path.join(repoRoot, 'scripts', 'start-new-ui.sh'), 'utf8');

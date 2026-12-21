@@ -1,5 +1,5 @@
-const path = require('path') as typeof import('path');
 import { listProviderDescriptors, type ProviderId } from './provider-adapters.cjs';
+import { normalizeExecutableBasename } from './windows-command.cjs';
 
 type AgentCategory = 'coding' | 'gui-launcher' | 'other';
 type PreferredEngine = 'native' | 'none';
@@ -311,6 +311,33 @@ const CLI_AGENTS: CliAgentSpec[] = [
     preferredEngine: 'native'
   },
   {
+    name: 'pwsh',
+    displayName: 'PowerShell',
+    description: 'PowerShell 7',
+    category: 'other',
+    interactive: true,
+    supported: true,
+    preferredEngine: 'native'
+  },
+  {
+    name: 'powershell',
+    displayName: 'Windows PowerShell',
+    description: 'Windows PowerShell',
+    category: 'other',
+    interactive: true,
+    supported: true,
+    preferredEngine: 'native'
+  },
+  {
+    name: 'cmd',
+    displayName: 'Command Prompt',
+    description: 'Windows Command Prompt',
+    category: 'other',
+    interactive: true,
+    supported: true,
+    preferredEngine: 'native'
+  },
+  {
     name: 'aider',
     description: 'Aider - AI pair programming',
     category: 'coding',
@@ -422,19 +449,20 @@ const CLI_AGENTS: CliAgentSpec[] = [
 
 function getAgentSpec(command: unknown): CliAgentSpec | null {
   const program = parseCommand(command)[0] || '';
-  const executableName = path.basename(program);
-  return CLI_AGENTS.find((agent) => agent.name === executableName || agent.command === executableName) || null;
+  return getAgentSpecForProgram(program);
 }
 
-function parseCommand(command: unknown): string[] {
+function parseCommand(command: unknown, platform: NodeJS.Platform | string = process.platform): string[] {
   const input = String(command || '').trim();
   const parts = [];
   let current = '';
   let quote = '';
   let escaping = false;
   let hasToken = false;
+  const chars = [...input];
 
-  for (const char of input) {
+  for (let index = 0; index < chars.length; index += 1) {
+    const char = chars[index];
     if (quote === "'") {
       // Single quotes: everything is literal except the closing quote.
       if (char === "'") quote = '';
@@ -449,6 +477,18 @@ function parseCommand(command: unknown): string[] {
     }
 
     if (char === '\\') {
+      const next = chars[index + 1];
+      if (platform === 'win32') {
+        // Preserve Windows path separators (e.g. C:\Users\name\codex.cmd)
+        // while keeping escaped quotes (\" and \') for Farming's CLI quoting.
+        if (next === '"' || next === "'") {
+          escaping = true;
+          continue;
+        }
+        current += char;
+        hasToken = true;
+        continue;
+      }
       escaping = true;
       continue;
     }
@@ -487,7 +527,7 @@ function parseCommand(command: unknown): string[] {
 }
 
 function getAgentSpecForProgram(program: string): CliAgentSpec | null {
-  const executableName = path.basename(program);
+  const executableName = normalizeExecutableBasename(program);
   return CLI_AGENTS.find((agent) => agent.name === executableName || agent.command === executableName) || null;
 }
 
@@ -591,7 +631,7 @@ function resolveLaunchCommand(
   }
   const args = parts.slice(1);
   const spec = getAgentSpecForProgram(rawProgram);
-  const rawProgramBasename = path.basename(rawProgram);
+  const rawProgramBasename = normalizeExecutableBasename(rawProgram);
   const program = spec && spec.command && rawProgramBasename === spec.name && rawProgramBasename === rawProgram
     ? spec.command
     : rawProgram;

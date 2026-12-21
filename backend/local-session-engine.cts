@@ -24,6 +24,13 @@ import {
   unregisterConfigProcessGroup,
 } from './config-process-ownership.cjs';
 import { readServerProcessIdentity, type ServerProcessIdentity } from './server-process-identity.cjs';
+import {
+  isWindowsBatchExecutable,
+  killPtyProcess,
+  normalizeExecutableBasename,
+  quoteWindowsCmdToken,
+  windowsSystemExecutable,
+} from './windows-command.cjs';
 
 interface PtyProcess {
   pid?: number;
@@ -45,7 +52,7 @@ interface PtySpawnOptions {
 }
 
 interface PtyModule {
-  spawn(command: string, args: string[], options: PtySpawnOptions): PtyProcess;
+  spawn(command: string, args: string[] | string, options: PtySpawnOptions): PtyProcess;
 }
 
 interface ShellSessionOptions {
@@ -257,6 +264,20 @@ function createPtyProcess(
   options: PtySpawnOptions,
 ): PtyProcess {
   try {
+    if (isWindowsBatchExecutable(command)) {
+      const normalizedCommand = /^(?:npm|npx)$/i.test(command.trim())
+        ? `${command.trim()}.cmd`
+        : command;
+      const commandLine = [
+        quoteWindowsCmdToken(normalizedCommand),
+        ...(args || []).map(arg => quoteWindowsCmdToken(String(arg))),
+      ].join(' ');
+      return loadPtyModule().spawn(
+        windowsSystemExecutable('cmd', options.env),
+        `/d /s /c "${commandLine}"`,
+        options,
+      );
+    }
     return loadPtyModule().spawn(command, args || [], options);
   } catch (error) {
     const wrapped = new Error(`Farming requires node-pty to start interactive agents. Native PTY is unavailable: ${errorMessage(error)}`);
@@ -294,7 +315,7 @@ function normalizeShellSessionOptions(
     return normalized;
   }
 
-  const shellName = path.basename(options.command || '');
+  const shellName = normalizeExecutableBasename(options.command || '');
   // Match VS Code's terminal contract: a normal shell starts as the user's
   // interactive shell. Farming's OSC markers observe it without owning PS1.
   // The compact prompt remains an explicit privacy / screenshot mode only.
@@ -421,7 +442,7 @@ class LocalSessionEngine extends SessionEngine {
     if (ptyProcess.pid && process.platform !== 'win32') {
       const processIdentity = readServerProcessIdentity(ptyProcess.pid);
       if (!processIdentity || processIdentity.processGroupId !== ptyProcess.pid) {
-        ptyProcess.kill('SIGKILL');
+        killPtyProcess(ptyProcess, 'SIGKILL');
         await screenWorker.dispose().catch(() => {});
         throw new Error('Terminal process could not publish its exact process-group ownership');
       }
@@ -985,8 +1006,15 @@ class LocalSessionEngine extends SessionEngine {
         session.status = 'running';
         throw new Error('Terminal process-group ownership changed; refusing to signal it');
       }
+      if (process.platform === 'win32') {
+        try {
+          killPtyProcess(session.process, 'SIGKILL');
+        } catch {
+          // ConPTY handles may already have closed after process tree termination.
+        }
+      }
     } else {
-      session.process.kill('SIGKILL');
+      killPtyProcess(session.process, 'SIGKILL');
     }
   }
 

@@ -36,10 +36,12 @@ function canonicalConfigDir(configDir: string): string {
 }
 
 function configInstanceFingerprint(configDir: string): string {
+  const canonical = canonicalConfigDir(configDir);
+  const identityKey = process.platform === 'win32' ? canonical.toLowerCase() : canonical;
   return crypto
     .createHash('sha256')
     .update('farming-config-instance-v1\0')
-    .update(canonicalConfigDir(configDir))
+    .update(identityKey)
     .digest('hex')
     .slice(0, CONFIG_INSTANCE_FINGERPRINT_LENGTH);
 }

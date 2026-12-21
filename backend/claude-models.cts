@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { resolveTerminalExecutableAsync } from './executable-discovery.cjs';
 import { readServerProcessIdentity } from './server-process-identity.cjs';
 import { registerConfigProcessGroup, unregisterConfigProcessGroup } from './config-process-ownership.cjs';
+import { getEnvValueCaseInsensitive, terminateWindowsProcessTree, wrapWindowsBatchCommand } from './windows-command.cjs';
 
 type RecordValue = Record<string, unknown>;
 function record(value: unknown): RecordValue {
@@ -39,11 +40,21 @@ export async function listClaudeModelOptions(options: {
   executable?: string;
   timeoutMs?: number;
 }) {
-  const executable = options.executable || (await resolveTerminalExecutableAsync('claude', options.env.PATH || '')).path;
+  const executable = options.executable
+    || (await resolveTerminalExecutableAsync('claude', getEnvValueCaseInsensitive(options.env, 'PATH'))).path;
   if (!executable) throw new Error('Claude executable is unavailable');
   return new Promise<{ catalog: ReturnType<typeof parseClaudeModels>; source: 'claude' }>((resolve, reject) => {
-    const child = spawn(executable, ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json', '--no-session-persistence'], {
-      env: options.env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
+    const invocation = wrapWindowsBatchCommand(
+      executable,
+      ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json', '--no-session-persistence'],
+      { env: options.env },
+    );
+    const child = spawn(invocation.command, invocation.args, {
+      env: options.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     const identity = child.pid ? readServerProcessIdentity(child.pid) : null;
     const configDir = options.env.FARMING_CONFIG_DIR;
@@ -59,6 +70,7 @@ export async function listClaudeModelOptions(options: {
       // The detached group belongs exclusively to this read-only discovery.
       try {
         if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else if (process.platform === 'win32' && child.pid) terminateWindowsProcessTree(child.pid);
         else child.kill('SIGKILL');
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure = new Error('Could not stop Claude model discovery');

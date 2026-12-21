@@ -92,7 +92,7 @@ function runCommand(
   onProgress?: (message: string) => void,
 ) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let stdout = ''
     let stderr = ''
     let terminationReason = ''
@@ -174,7 +174,7 @@ function localProfile(directUrl: string, basePath: string, configDir: string): S
   return {
     id: LOCAL_BACKEND_ID,
     kind: 'local',
-    name: 'This Mac',
+    name: process.platform === 'darwin' ? 'This Mac' : process.platform === 'win32' ? 'This PC' : 'This Computer',
     transport: 'direct',
     sshHost: '',
     remoteHost: '127.0.0.1',

@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { wrapWindowsBatchCommand } from '../../../backend/windows-command.cjs';
 import {
   createMessageConnection,
   CancellationTokenSource,
@@ -240,10 +241,14 @@ class ManagedLanguageServerClient {
     this.workspaceRoot = options.workspaceRoot;
     this.onExit = options.onExit || (() => {});
     this.onRefresh = options.onRefresh || (() => {});
-    this.process = spawn(options.command, options.args, {
+    const spawnEnv = options.env || process.env;
+    const invocation = wrapWindowsBatchCommand(options.command, options.args, { env: spawnEnv });
+    this.process = spawn(invocation.command, invocation.args, {
       cwd: options.root,
-      env: options.env || process.env,
+      env: spawnEnv,
       stdio: 'pipe',
+      windowsHide: true,
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     this.processClosed = new Promise(resolve => this.process.once('close', () => resolve()));
     this.connection = createMessageConnection(

@@ -173,7 +173,9 @@ independent authentication and runtime namespaces, browser base paths, and
 safe sharing of Projects and Provider Homes.
 
 The CLI treats an exited or zombie Server as stopped while still verifying all
-Config-owned runtime groups. Process identity requires `ps`; a missing tool or
-unreadable identity fails with an actionable error. Explicit occupied ports fail
+Config-owned runtime groups. Process identity requires `ps` on POSIX or Windows
+PowerShell (`powershell.exe`, with `taskkill.exe` for process-tree hard stop and
+`netstat.exe` for listening-port checks) on Windows; a missing tool or unreadable
+identity fails with an actionable error. Explicit occupied ports fail
 before launch, while automatic port changes are reported. Background startup
 prints access URLs only from its own launch, never earlier appended log records.

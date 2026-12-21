@@ -1,5 +1,6 @@
 import * as readline from 'readline';
 import { execFile, type ExecFileException } from 'child_process';
+import { wrapWindowsBatchCommand } from './windows-command.cjs';
 
 interface CommandRequest {
   id?: unknown;
@@ -49,19 +50,26 @@ rl.on('line', (line: string) => {
 
   const id = request.id;
   try {
-    const child = execFile(
+    const env = {
+      ...process.env,
+      ...(request.env as NodeJS.ProcessEnv | null | undefined || {}),
+    };
+    const invocation = wrapWindowsBatchCommand(
       request.command as string,
       Array.isArray(request.args) ? request.args as string[] : [],
+      { env },
+    );
+    const child = execFile(
+      invocation.command,
+      invocation.args,
       {
         cwd: request.cwd as string || process.cwd(),
-        env: {
-          ...process.env,
-          ...(request.env as NodeJS.ProcessEnv | null | undefined || {}),
-        },
+        env,
         encoding: 'utf8',
         maxBuffer: Number(request.maxBuffer) || 2 * 1024 * 1024,
         timeout: Number(request.timeout) || 0,
         windowsHide: true,
+        ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       },
       (error: ExecFileException | null, stdout: string, stderr: string) => {
         if (error) {

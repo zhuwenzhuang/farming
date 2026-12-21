@@ -10,6 +10,7 @@ import {
   readServerProcessIdentity,
   type ServerProcessIdentity,
 } from '../../../backend/server-process-identity.cjs';
+import { terminateWindowsProcessTree } from '../../../backend/windows-command.cjs';
 import {
   MAX_IMAGE_ARTIFACT_BYTES,
   writeWorkspaceImageArtifact,
@@ -612,7 +613,10 @@ class BrowserResourceManager extends EventEmitter {
     this.recoverRuntime = options.recoverRuntime || (input => AgentBrowserRuntime.recover(input));
     this.isEnabled = typeof options.isEnabled === 'function' ? options.isEnabled : () => true;
     this.readProcessIdentity = options.readProcessIdentity || readServerProcessIdentity;
-    this.killProcessGroup = options.killProcessGroup || ((processGroupId, signal) => process.kill(-processGroupId, signal));
+    this.killProcessGroup = options.killProcessGroup
+      || (process.platform === 'win32'
+        ? (processGroupId => terminateWindowsProcessTree(processGroupId))
+        : ((processGroupId, signal) => process.kill(-processGroupId, signal)));
     this.wait = options.wait || (durationMs => new Promise(resolve => setTimeout(resolve, durationMs)));
     this.scheduleTimeout = options.scheduleTimeout || setTimeout;
     this.cancelTimeout = options.cancelTimeout || clearTimeout;

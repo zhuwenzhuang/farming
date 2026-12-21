@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { resolveTerminalExecutableAsync } from './executable-discovery.cjs';
+import { getEnvValueCaseInsensitive, terminateWindowsProcessTree, wrapWindowsBatchCommand } from './windows-command.cjs';
 
 type RecordValue = Record<string, unknown>;
 export interface AccountQuota {
@@ -45,19 +46,28 @@ export async function readCodexAccountQuota(home: string, options: {
   executable?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv;
 } = {}): Promise<AccountQuota> {
   const env: NodeJS.ProcessEnv = { ...process.env, ...options.env, CODEX_HOME: home };
-  const executable = options.executable || (await resolveTerminalExecutableAsync('codex', env.PATH || '')).path || 'codex';
+  const executable = options.executable
+    || (await resolveTerminalExecutableAsync('codex', getEnvValueCaseInsensitive(env, 'PATH'))).path
+    || 'codex';
   return new Promise(resolve => {
     const unavailable = (reasonCode: AccountQuota['reasonCode'], reason: string): AccountQuota => ({ available: false, source: SOURCE, sampledAt: Date.now(), reasonCode, reason });
     let result: AccountQuota | null = null;
     let pending = ''; let bytes = 0; let expectedId = 1;
-    const child = spawn(executable, ['--no-daemon', 'app-server'], { env, windowsHide: true,
-      detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'] });
+    const invocation = wrapWindowsBatchCommand(executable, ['--no-daemon', 'app-server'], { env });
+    const child = spawn(invocation.command, invocation.args, {
+      env,
+      windowsHide: true,
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      detached: process.platform !== 'win32',
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
     const finish = (value: AccountQuota) => {
       if (result) return;
       result = value;
       clearTimeout(timer);
       try {
         if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
+        else if (child.pid && process.platform === 'win32') terminateWindowsProcessTree(child.pid);
         else child.kill('SIGKILL');
       } catch { /* The process may already have exited. */ }
     };

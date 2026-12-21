@@ -115,6 +115,11 @@ const { promisify } = require('util');
 import { SystemMonitor } from './system-monitor.cjs';
 import { SessionEngineBridge } from './session-engine-bridge.cjs';
 import { isSupportedHistoryAgent, parseCommand, resolveLaunchCommand } from './cli-agents.cjs';
+import {
+  getEnvValueCaseInsensitive,
+  normalizeExecutableBasename,
+  setEnvValueCaseInsensitive,
+} from './windows-command.cjs';
 import { agyExplicitHomeCliArgs, ensureAgyConversationDatabase, hasAgyConversationDatabase } from './agy-conversation-store.cjs';
 import {
   buildAgentSessionResumeCommand,
@@ -944,11 +949,9 @@ function resumedSessionFromSource(source: string): ExactResumeSession | null {
 }
 
 function agentProgramName(command?: string): string {
-  const executable = String(command || '')
-    .trim()
-    .split(/\s+/)
+  const executable = parseCommand(command)
     .find((token: string) => token !== 'env' && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
-  return path.basename(executable || '');
+  return normalizeExecutableBasename(executable || '');
 }
 
 function agentHomeProviderForProgram(command: string): string {
@@ -970,7 +973,7 @@ function forkTargetRuntime(
 }
 
 function isShellProgram(command: string) {
-  return ['bash', 'zsh', 'sh', 'fish'].includes(agentProgramName(command).toLowerCase());
+  return ['bash', 'zsh', 'sh', 'fish', 'pwsh', 'powershell', 'cmd'].includes(agentProgramName(command).toLowerCase());
 }
 
 function isEphemeralShellAgent(agent: TypedAgentRecord): boolean {
@@ -4598,9 +4601,16 @@ class AgentManager extends EventEmitter {
       // Never let a different shell's captured prompt leak into this process.
       for (const key of SHELL_PROMPT_ENV_KEYS) delete env[key];
     }
-    const pathEntries = [this.cliBinDir, env.PATH || ''].filter(Boolean);
+    const existingPath = process.platform === 'win32'
+      ? getEnvValueCaseInsensitive(env, 'PATH')
+      : String(env.PATH || '');
+    const pathEntries = [this.cliBinDir, existingPath].filter(Boolean);
 
-    env.PATH = pathEntries.join(path.delimiter);
+    if (process.platform === 'win32') {
+      setEnvValueCaseInsensitive(env, 'PATH', pathEntries.join(path.delimiter));
+    } else {
+      env.PATH = pathEntries.join(path.delimiter);
+    }
     normalizeInteractiveTerminalEnv(env, {
       stripRuntimeShims: process.env.FARMING_STRIP_AGENT_LD_LIBRARY_PATH !== '0',
       stripNodeOptions: process.env.FARMING_STRIP_AGENT_NODE_OPTIONS !== '0',
@@ -5373,7 +5383,9 @@ class AgentManager extends EventEmitter {
     }
 
     let args = providerSessionPlan.args;
-    let launchPathEnv = process.env.PATH || '';
+    let launchPathEnv = process.platform === 'win32'
+      ? getEnvValueCaseInsensitive(process.env, 'PATH')
+      : (process.env.PATH || '');
 
     const parentAgentId = typeof options.parentAgentId === 'string' ? options.parentAgentId : '';
     const parentAgent = parentAgentId ? this.agents.get(parentAgentId) : null;
@@ -5593,8 +5605,13 @@ class AgentManager extends EventEmitter {
       && structuredRuntimeAdapter?.acp.executablePolicy === 'managed';
     if (!usesManagedAcpExecutable && configuredAcpRuntime.mode !== 'custom') {
       const userShellEnv = await this.resolveAgentShellEnvAsync('', { maxAgeMs: AGENT_DISCOVERY_CACHE_MAX_AGE_MS });
-      launchPathEnv = typeof userShellEnv?.PATH === 'string' && userShellEnv.PATH.trim()
-        ? userShellEnv.PATH
+      const userShellPath = userShellEnv
+        ? (process.platform === 'win32'
+          ? getEnvValueCaseInsensitive(userShellEnv, 'PATH')
+          : String(userShellEnv.PATH || ''))
+        : '';
+      launchPathEnv = userShellPath.trim()
+        ? userShellPath
         : launchPathEnv;
     }
     let resolvedExecutable = '';

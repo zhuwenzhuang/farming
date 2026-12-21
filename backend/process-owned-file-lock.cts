@@ -361,10 +361,15 @@ function acquireProcessFileLock(
         // Orphan collection will gather an abandoned staging directory.
       }
       const publishErrorCode = fsErrorCode(error);
-      if (publishErrorCode !== 'ENOENT' && publishErrorCode !== 'EEXIST' && publishErrorCode !== 'ENOTEMPTY') {
+      const lockContention = publishErrorCode === 'EEXIST'
+        || publishErrorCode === 'ENOTEMPTY'
+        || (process.platform === 'win32'
+          && (publishErrorCode === 'EPERM' || publishErrorCode === 'EACCES')
+          && fs.existsSync(lockDir));
+      if (publishErrorCode !== 'ENOENT' && !lockContention) {
         throw error;
       }
-      if (publishErrorCode === 'EEXIST' || publishErrorCode === 'ENOTEMPTY') {
+      if (lockContention) {
         const holder = readLockClaim(stateFile);
         const liveness = holder ? claimLiveness(holder, readIdentity) : 'unknown';
         if (holder && liveness === 'dead') {

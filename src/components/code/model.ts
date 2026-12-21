@@ -21,8 +21,10 @@ export function workspaceTargetId(target: SearchTarget) {
 }
 
 export function basename(path: string) {
-  const normalized = path.replace(/\/+$/, '')
-  return normalized.split('/').filter(Boolean).pop() || normalized || 'Farming'
+  const normalized = path.replace(/\\/g, '/')
+  if (/^[A-Za-z]:\/?$/.test(normalized)) return path
+  const trimmed = normalized.replace(/\/+$/, '')
+  return trimmed.split('/').filter(Boolean).pop() || trimmed || 'Farming'
 }
 
 export function projectWorkspaceForAgent(agent: Agent) {
@@ -30,7 +32,7 @@ export function projectWorkspaceForAgent(agent: Agent) {
 }
 
 export function projectNameForWorkspace(workspace: string) {
-  if (workspace === '/') return '/'
+  if (workspace === '/' || /^[A-Za-z]:[\\/]?$/.test(workspace)) return workspace
   if (!workspace) return 'Farming'
   return basename(workspace)
 }

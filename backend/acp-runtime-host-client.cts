@@ -7,6 +7,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as path from 'path';
+import { pathToFileURL } from 'node:url';
 import { StringDecoder } from 'node:string_decoder';
 import { allocateAcpRuntimeHostControllerGeneration } from './acp-runtime-host-controller.cjs';
 import { configInstanceFingerprint } from './config-instance.cjs';
@@ -92,10 +93,13 @@ function acpRuntimeHostSpawnCommand(
   const sourceHostScript = hostScript.endsWith('.cjs')
     ? hostScript.slice(0, -4) + '.cts'
     : '';
+  const tsxLoader = platform === 'win32'
+    ? pathToFileURL(require.resolve('tsx')).href
+    : require.resolve('tsx');
   const args = packaged
     ? ['--acp-runtime-host']
     : (!fs.existsSync(hostScript) && sourceHostScript && fs.existsSync(sourceHostScript)
-      ? ['--import', require.resolve('tsx'), sourceHostScript]
+      ? ['--import', tsxLoader, sourceHostScript]
       : [hostScript]);
   const executable = packaged
     ? process.execPath
@@ -486,7 +490,7 @@ class AcpRuntimeHostClient extends EventEmitter {
           const bindingCount = Number(ping.bindingCount) || 0;
           const hostPid = Number(ping.pid);
           const stopCommand = process.platform === 'win32'
-            ? `taskkill /PID ${hostPid} /T`
+            ? `taskkill /PID ${hostPid} /T /F`
             : `kill -TERM ${hostPid}`;
           const sessionLabel = bindingCount === 1 ? 'session' : 'sessions';
           const error = new Error(

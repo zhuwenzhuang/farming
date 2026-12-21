@@ -1,6 +1,7 @@
 const fs = require('fs') as typeof import('fs');
 const os = require('os') as typeof import('os');
 const path = require('path') as typeof import('path');
+import { normalizeExecutableBasename } from './windows-command.cjs';
 
 type ShellEnvironment = Record<string, string | undefined>;
 
@@ -60,7 +61,7 @@ const MARKERS = {
 const SHELL_INTEGRATION_PATTERN = /\x1b\](?:(?:133;FarmingShellStatus=(start|finish)((?:;[A-Za-z][A-Za-z0-9_-]*=[^\x07\x1b;]*)*))|(?:7;file:\/\/([^\x07\x1b]*))|(?:133;FarmingShellBusy=(busy|idle)))(?:\x07|\x1b\\)/g;
 
 function shellNameForCommand(command: unknown): string {
-  return path.basename(String(command || '').trim());
+  return normalizeExecutableBasename(String(command || '').trim());
 }
 
 function shellBusyIntegrationDisabled(env: ShellEnvironment = {}): boolean {
@@ -330,6 +331,46 @@ function writeZshFiles(tempDir: string, options: ShellIntegrationFileOptions = {
   ].join('\n'));
 }
 
+function defaultPowerShellArgs(args: readonly string[]): boolean {
+  return args.length === 0 || (
+    args.length === 1 && args[0].toLowerCase() === '-nologo'
+  );
+}
+
+function writePowerShellInitScript(tempDir: string, options: ShellIntegrationFileOptions = {}): string {
+  const scriptPath = path.join(tempDir, 'farming-shell-init.ps1');
+  const controlledPrompt = options.controlledPrompt === true;
+  fs.writeFileSync(scriptPath, [
+    '# Farming temporary PowerShell busy/status integration. Safe to delete.',
+    '$env:FARMING_SHELL_INTEGRATION = "1"',
+    controlledPrompt
+      ? '$script:__farmingOriginalPrompt = $null'
+      : '$script:__farmingOriginalPrompt = $function:prompt',
+    'function global:prompt {',
+    '  $__farmingOk = $?',
+    '  $__farmingExit = if ($__farmingOk) { 0 } elseif ($null -ne $global:LASTEXITCODE -and $global:LASTEXITCODE -ne 0) { [int]$global:LASTEXITCODE } else { 1 }',
+    '  $__farmingEsc = [char]27',
+    '  $__farmingBel = [char]7',
+    '  $__farmingHost = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { "localhost" }',
+    '  $__farmingCwd = ""',
+    '  try {',
+    '    $__farmingProviderPath = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath',
+    '    if ($__farmingProviderPath) { $__farmingCwd = "/" + ($__farmingProviderPath -replace "\\\\", "/") }',
+    '  } catch {}',
+    '  [Console]::Write("${__farmingEsc}]133;FarmingShellStatus=finish;exit=${__farmingExit}${__farmingBel}")',
+    '  if ($__farmingCwd) {',
+    '    [Console]::Write("${__farmingEsc}]7;file://${__farmingHost}${__farmingCwd}${__farmingBel}")',
+    '  }',
+    '  [Console]::Write("${__farmingEsc}]133;FarmingShellBusy=idle${__farmingBel}")',
+    controlledPrompt
+      ? '  return "PS $($ExecutionContext.SessionState.Path.CurrentLocation)> "'
+      : '  if ($null -ne $script:__farmingOriginalPrompt) { return & $script:__farmingOriginalPrompt } else { return "PS $($ExecutionContext.SessionState.Path.CurrentLocation)> " }',
+    '}',
+    '',
+  ].join('\r\n'));
+  return scriptPath;
+}
+
 function applyShellBusyIntegration<T extends ShellBusyIntegrationOptions>(
   options: T,
 ): Omit<T, 'args' | 'env'> & AppliedShellBusyIntegrationOptions {
@@ -344,7 +385,8 @@ function applyShellBusyIntegration<T extends ShellBusyIntegrationOptions>(
   }
 
   const shellName = shellNameForCommand(normalized.command);
-  if (shellName !== 'bash' && shellName !== 'zsh') {
+  const isPowerShell = shellName === 'pwsh' || shellName === 'powershell';
+  if (shellName !== 'bash' && shellName !== 'zsh' && !isPowerShell) {
     return normalized;
   }
 
@@ -354,6 +396,9 @@ function applyShellBusyIntegration<T extends ShellBusyIntegrationOptions>(
     return normalized;
   }
   if (shellName === 'zsh' && !defaultZshArgs(normalized.args) && !isZshLogin) {
+    return normalized;
+  }
+  if (isPowerShell && !defaultPowerShellArgs(normalized.args)) {
     return normalized;
   }
 
@@ -367,7 +412,18 @@ function applyShellBusyIntegration<T extends ShellBusyIntegrationOptions>(
         normalized.env.FARMING_SHELL_LOGIN = '1';
       }
       const rcPath = writeBashRc(tempDir, { controlledPrompt });
-      normalized.args = ['--rcfile', rcPath, '-i'];
+      normalized.args = ['--rcfile', process.platform === 'win32' ? rcPath.replace(/\\/g, '/') : rcPath, '-i'];
+    } else if (isPowerShell) {
+      const initScriptPath = writePowerShellInitScript(tempDir, { controlledPrompt });
+      normalized.args = [
+        '-NoLogo',
+        '-NoExit',
+        '-ExecutionPolicy',
+        'Bypass',
+        ...(controlledPrompt ? ['-NoProfile'] : []),
+        '-File',
+        initScriptPath,
+      ];
     } else {
       writeZshFiles(tempDir, { controlledPrompt });
       normalized.args = isZshLogin ? ['-il'] : ['-i'];
@@ -411,11 +467,16 @@ function cwdFromOsc7(value: unknown): string {
   const slashIndex = raw.indexOf('/');
   if (slashIndex < 0) return '';
   const pathPart = raw.slice(slashIndex);
+  let decoded = pathPart;
   try {
-    return decodeURIComponent(pathPart);
+    decoded = decodeURIComponent(pathPart);
   } catch {
-    return pathPart;
+    decoded = pathPart;
   }
+  if (/^\/[A-Za-z]:\//.test(decoded)) {
+    return decoded.slice(1);
+  }
+  return decoded;
 }
 
 function parseShellStatusParams(value: unknown): Record<string, string> {

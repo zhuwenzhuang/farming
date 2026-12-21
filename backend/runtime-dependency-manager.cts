@@ -231,6 +231,7 @@ interface ProcessReport {
 
 import * as storageLayout from './storage-layout.cjs';
 import { runtimeExecutableInvocation } from './runtime-executable-invocation.cjs';
+import { wrapWindowsBatchCommand } from './windows-command.cjs';
 
 const MANIFEST = require('./data/runtime-dependency-manifest.json') as RuntimeDependencyManifest;
 const SOURCE_CONFIG = require('./data/runtime-dependency-sources.json') as RuntimeDependencySourceConfig;
@@ -464,20 +465,28 @@ async function verifyExecutable(
 ): Promise<ExecutableVerification> {
   const execute: ExecFileImplementation = options.execFile || execFile;
   const args = options.args || ['--version'];
-  const invocation = options.useConfiguredLoader
+  const platform = options.platform || process.platform;
+  const baseInvocation = options.useConfiguredLoader
     ? runtimeExecutableInvocation(
       executablePath,
       args,
       options.env || process.env,
-      options.platform || process.platform,
+      platform,
     )
     : { command: executablePath, args };
+  const invocation = execute === execFile
+    ? wrapWindowsBatchCommand(baseInvocation.command, baseInvocation.args, {
+      env: options.env || process.env,
+      platform,
+    })
+    : { ...baseInvocation, windowsVerbatimArguments: false };
   return new Promise(resolve => {
     execute(invocation.command, invocation.args, {
       encoding: 'utf8',
       timeout: options.timeoutMs || 5_000,
       maxBuffer: 1024 * 1024,
       windowsHide: true,
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       env: options.env || process.env,
     }, (error: ExecFileException | null, stdout: string, stderr: string) => {
       const output = `${stdout || ''}\n${stderr || ''}`.trim();
@@ -1151,7 +1160,9 @@ async function installExactRuntime(
       executablePath = await extractArtifact(artifact, archivePath, stagingDir);
     }
     if (!fs.existsSync(executablePath)) throw new Error(`${definition.id} archive omitted ${artifact.entry}`);
+  if (process.platform !== 'win32') {
     fs.chmodSync(executablePath, 0o700);
+  }
     notifyProgress(options.onProgress, {
       dependencyId: definition.id,
       phase: 'verify',
@@ -1254,7 +1265,17 @@ async function prepareRuntimeDependencies(options: RuntimeManagerOptions = {}): 
   try {
     // Keep the preparation lock until every task has settled, including staging
     // cleanup on failure. Promise.all would release it while peers still write.
-    const results = await Promise.allSettled(selectedDependencyDefinitions(options.dependencyIds).map(async definition => {
+    const definitions = selectedDependencyDefinitions(options.dependencyIds).filter(definition => {
+      if (options.dependencyIds?.length) return true;
+      const selectedPlatformKey = dependencyPlatformKey(definition.id, platformKey, candidateEnv);
+      if (definition.id === 'agentBrowser'
+        && selectedPlatformKey === 'win32-arm64'
+        && !MANIFEST.dependencies?.agentBrowser?.artifacts?.[selectedPlatformKey]) {
+        return false;
+      }
+      return true;
+    });
+    const results = await Promise.allSettled(definitions.map(async definition => {
       try {
         const selectedPlatformKey = dependencyPlatformKey(
           definition.id,

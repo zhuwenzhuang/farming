@@ -47,7 +47,9 @@ if (!process.pkg) {
 // Restart through that image's Node and loader before loading its application.
 if (process.env.FARMING_MANAGED_NODE_ROOT && !process.pkg
   && path.resolve(process.env.FARMING_MANAGED_NODE_ROOT) !== activePackageRoot) {
-  const launcher = path.join(activePackageRoot, 'bin', 'farming-node');
+  const launcher = process.platform === 'win32'
+    ? (process.env.FARMING_NODE_BIN || process.execPath)
+    : path.join(activePackageRoot, 'bin', 'farming-node');
   const args = [path.join(activePackageRoot, 'bin', 'farming'), ...process.argv.slice(2)];
   const relaunched = spawnSync(launcher, args, { env: process.env, stdio: 'inherit' });
   if (relaunched.error) throw relaunched.error;

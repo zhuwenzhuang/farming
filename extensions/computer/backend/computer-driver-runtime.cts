@@ -142,7 +142,7 @@ async function extractComputerDriverArchive(archive: string, directory: string, 
   const executable = path.join(directory, 'cua-driver');
   const stat = await regularFile(executable, MAX_BINARY_BYTES);
   if (stat.size !== artifact.size || await fileSha256(executable) !== artifact.sha256) throw new Error('Computer Driver executable checksum mismatch');
-  await fs.promises.chmod(executable, 0o555);
+  if (process.platform !== 'win32') await fs.promises.chmod(executable, 0o555);
 }
 
 async function downloadComputerDriverArchive(
@@ -227,7 +227,7 @@ async function installComputerDriverRuntime(
     await fs.promises.writeFile(path.join(stage, 'identity.json'), JSON.stringify({ version: runtime.version,
       platformKey: runtime.platformKey, archiveSha256: artifact.archiveSha256, sha256: artifact.sha256, size: artifact.size }) + '\n',
     { flag: 'wx', mode: 0o444 });
-    await fs.promises.chmod(stage, 0o755);
+    if (process.platform !== 'win32') await fs.promises.chmod(stage, 0o755);
     try { await fs.promises.rename(stage, runtime.directory); }
     catch (error: unknown) {
       if (!error || typeof error !== 'object' || !('code' in error) || !['EEXIST', 'ENOTEMPTY'].includes(String(error.code))) throw error;

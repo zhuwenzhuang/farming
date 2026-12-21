@@ -150,6 +150,7 @@ import { PACKAGED_CODEX_ACP_ARG, runPackagedCodexAcp } from './acp/packaged-code
 import { PACKAGED_CLAUDE_ACP_ARG, runPackagedClaudeAcp } from './acp/packaged-claude-acp.cjs';
 import { PACKAGED_PI_ACP_ARG, runPackagedPiAcp } from './acp/packaged-pi-acp.cjs';
 import { SERVER_PROCESS_IDENTITY_FORMAT, matchingProcessIdentity, readLiveServerProcessIdentity as readServerProcessIdentity } from './server-process-identity.cjs';
+import { windowsProcessOwnsListeningPort, windowsSystemExecutable } from './windows-command.cjs';
 import * as storageLayout from './storage-layout.cjs';
 
 const SERVER_MODE_ARG = '--farming-server';
@@ -612,6 +613,21 @@ function reviewUrl(env: ServerEnv, target: ReviewTarget): string {
 }
 
 function openBrowser(url: string): void {
+  if (process.platform === 'win32') {
+    const powershell = windowsSystemExecutable('powershell');
+    const child = spawn(
+      powershell,
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', 'Start-Process -FilePath $env:FARMING_OPEN_URL'],
+      {
+        detached: true,
+        env: { ...process.env, FARMING_OPEN_URL: url },
+        stdio: 'ignore',
+        windowsHide: true,
+      },
+    );
+    child.unref();
+    return;
+  }
   const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
   const child = spawn(command, [url], { detached: true, stdio: 'ignore' });
   child.unref();
@@ -939,6 +955,9 @@ async function runServerBackedControlCli(argv: string[]): Promise<number> {
 
 function childInvocation(env: NodeJS.ProcessEnv = process.env): ChildInvocation {
   if (packagedProcess.pkg) {
+    if (process.platform === 'win32') {
+      return { command: process.execPath, args: [] };
+    }
     const childEnv = { ...env };
     const compatibilityPath = String(env[DESKTOP_COMPAT_GLIBC_PATH] || '').trim();
     if (compatibilityPath) {
@@ -1039,7 +1058,11 @@ function canonicalizeServerConfigDir(env: ServerEnv): ServerEnv {
 function matchingCanonicalConfigDir(actual: unknown, expected: string): boolean {
   if (typeof actual !== 'string' || !actual) return false;
   try {
-    return canonicalConfigDir(actual) === canonicalConfigDir(expected);
+    const left = canonicalConfigDir(actual);
+    const right = canonicalConfigDir(expected);
+    return process.platform === 'win32'
+      ? left.toLowerCase() === right.toLowerCase()
+      : left === right;
   } catch {
     return false;
   }
@@ -1206,6 +1229,9 @@ function processOwnsListeningPort(pid: unknown, port: unknown): boolean {
   if (!Number.isSafeInteger(processId) || processId <= 0 || !Number.isInteger(portNumber) || portNumber <= 0) {
     return false;
   }
+  if (process.platform === 'win32') {
+    return windowsProcessOwnsListeningPort(processId, portNumber);
+  }
   if (process.platform === 'linux') {
     try {
       const socketInodes = new Set<string>(
@@ -1346,7 +1372,7 @@ function isRunning(pid: number): boolean {
     }
     return false;
   }
-  return process.platform === 'win32' || readServerProcessIdentity(pid) !== null;
+  return readServerProcessIdentity(pid) !== null;
 }
 
 function assertServerProcessClaimAvailable(
@@ -1940,6 +1966,10 @@ async function startForeground(parsed: ParsedServerOperation): Promise<void> {
   });
   child.on('exit', (code, signal) => {
     if (signal) {
+      if (process.platform === 'win32') {
+        process.exit(1);
+        return;
+      }
       process.kill(process.pid, signal);
       return;
     }
@@ -2005,6 +2035,7 @@ async function launchDaemon(parsed: ParsedServerOperation, env: ServerEnv): Prom
     detached: true,
     env,
     stdio: ['ignore', out, out],
+    windowsHide: true,
   });
   fs.closeSync(out);
   const childPid = child.pid;

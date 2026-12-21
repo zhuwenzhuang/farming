@@ -70,8 +70,27 @@ if (useRealAgy && agyAuthSource) {
   delete process.env.FARMING_E2E_AGY_AUTH_SOURCE;
 } else if (!useRealCodex) {
   process.env.FARMING_E2E_FAKE_EXECUTABLES = process.env.FARMING_E2E_FAKE_EXECUTABLES || '1';
-  process.env.FARMING_CODEX_BIN = path.join(fixtureBinDir, 'fake-codex');
-  process.env.PATH = `${fixtureBinDir}${path.delimiter}${process.env.PATH || ''}`;
+  if (process.platform === 'win32') {
+    const winBinDir = path.join(configDir, 'e2e-win-bin');
+    fs.mkdirSync(winBinDir, { recursive: true });
+    const fakeCodexJs = path.join(winBinDir, 'fake-codex.cjs');
+    fs.writeFileSync(fakeCodexJs, [
+      'const args = process.argv.slice(2);',
+      'if (args.includes("--version")) { console.log("codex-cli 0.142.3"); process.exit(0); }',
+      'if (args[0] === "login" && args[1] === "status") { console.log("Logged in using fixture"); process.exit(0); }',
+      'console.log("Fake Codex 0.142.3 ready");',
+      'process.stdin.resume();',
+      '',
+    ].join('\n'));
+    const fakeCodexCmd = path.join(winBinDir, 'codex.cmd');
+    fs.writeFileSync(fakeCodexCmd, `@echo off\r\n"${process.execPath}" "${fakeCodexJs}" %*\r\n`);
+    process.env.FARMING_CODEX_BIN = fakeCodexCmd;
+    const currentPath = process.env.PATH || process.env.Path || '';
+    process.env.PATH = `${winBinDir}${path.delimiter}${currentPath}`;
+  } else {
+    process.env.FARMING_CODEX_BIN = path.join(fixtureBinDir, 'fake-codex');
+    process.env.PATH = `${fixtureBinDir}${path.delimiter}${process.env.PATH || ''}`;
+  }
 }
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
 

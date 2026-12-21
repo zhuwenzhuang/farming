@@ -1093,6 +1093,7 @@ export class WorkspaceSearchIndex {
     activeBuild: ActiveBuild,
   ): Promise<{ files: WorkspaceSearchIndexedEntry[]; truncated: boolean }> {
     const args = [
+      ...(process.platform === 'win32' ? ['--path-separator', '/'] : []),
       '--files',
       '--hidden',
       ...this.excludeGlobArgs(),
@@ -1104,6 +1105,7 @@ export class WorkspaceSearchIndex {
         child = spawn(this.rgPath(), args, {
           cwd: root,
           stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
         });
       } catch (error) {
         reject(error);
@@ -1128,7 +1130,7 @@ export class WorkspaceSearchIndex {
       };
 
       const processLine = (line: string) => {
-        const normalized = normalizeRelativePath(line);
+        const normalized = normalizeRelativePath(line.replace(/\r$/, ''));
         if (!normalized || this.isSearchIgnored(normalized)) return;
         if (files.length >= this.maxEntriesPerRoot) {
           truncated = true;

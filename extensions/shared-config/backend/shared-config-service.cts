@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { terminateWindowsProcessTree } from '../../../backend/windows-command.cjs';
 import { atomicWriteJson } from '../../../backend/atomic-json-store.cjs';
 
 const MAX_INSTRUCTIONS_BYTES = 32 * 1024;
@@ -163,6 +164,7 @@ async function shellOverlay(
     const child = spawn(shell, ['-lc', script], {
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
       env: {
         ...baseEnv,
         FARMING_SHARED_CONFIG_SOURCE: file.canonicalPath,
@@ -176,6 +178,7 @@ async function shellOverlay(
     const kill = () => {
       try {
         if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
+        else if (child.pid && process.platform === 'win32') terminateWindowsProcessTree(child.pid);
         else child.kill('SIGKILL');
       } catch { /* This exact evaluation group may already have exited. */ }
     };

@@ -85,7 +85,9 @@ async function runWithTemporaryRoot(temporaryRoot: string): Promise<void> {
   });
   const baseUrl = `http://127.0.0.1:${serverPort(server)}/api/workspaces`;
   const originalHome = process.env.HOME;
+  const originalUserProfile = process.env.USERPROFILE;
   process.env.HOME = pickerRoot;
+  process.env.USERPROFILE = pickerRoot;
 
   try {
     const homeResponse = await fetch(`${baseUrl}/complete`);
@@ -217,6 +219,8 @@ async function runWithTemporaryRoot(temporaryRoot: string): Promise<void> {
   } finally {
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
+    if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = originalUserProfile;
     await closeServer(server);
   }
 }

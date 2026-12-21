@@ -6,6 +6,7 @@ import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import { canonicalConfigDir, configInstanceFingerprint } from './config-instance.cjs';
 import { readServerProcessIdentity } from './server-process-identity.cjs';
+import { terminateWindowsProcessTree } from './windows-command.cjs';
 import { acpRuntimeHostSocketPath } from './acp-runtime-host-path.cjs';
 import { nativePtyHostSocketPath } from './native-pty-host-path.cjs';
 
@@ -153,7 +154,6 @@ async function killOwnedProcessGroup(
   if (expected.processGroupId !== expected.pid) {
     throw new Error('Process-group kill requires the recorded process-group leader identity');
   }
-  if (process.platform === 'win32') return { killed: false, unsupported: true };
   const readIdentity = options.readProcessIdentity || readServerProcessIdentity;
   const current = readIdentity(expected.pid);
   if (current && !matchingIdentity(expected, current)) {
@@ -164,7 +164,9 @@ async function killOwnedProcessGroup(
     return { killed: false, identityUnavailable: true };
   }
   const signal = options.signalProcessGroup
-    || ((processGroupId: number, value: NodeJS.Signals) => process.kill(-processGroupId, value));
+    || (process.platform === 'win32'
+      ? ((processGroupId: number) => terminateWindowsProcessTree(processGroupId))
+      : ((processGroupId: number, value: NodeJS.Signals) => process.kill(-processGroupId, value)));
   try {
     signal(expected.processGroupId, 'SIGKILL');
     return { killed: true };
@@ -415,7 +417,6 @@ async function discoverLegacyConfigProcesses(
 }
 
 function requestHostPing(socketPath: string): Promise<Record<string, unknown> | null> {
-  if (process.platform === 'win32') return Promise.resolve(null);
   return new Promise(resolve => {
     const socket = net.createConnection(socketPath);
     let buffer = '';
@@ -511,6 +512,13 @@ function safeJsonFiles(directory: string, accept: (file: string) => boolean): st
 
 async function defaultWaitForProcessGroupExit(processGroupId: number): Promise<boolean> {
   const deadline = Date.now() + HARD_STOP_WAIT_MS;
+  if (process.platform === 'win32') {
+    while (Date.now() <= deadline) {
+      if (!processExists(processGroupId)) return true;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    return false;
+  }
   while (Date.now() <= deadline) {
     const state = inspectLinuxProcessGroup(processGroupId);
     if (state === 'missing' || state === 'exited-only') return true;
@@ -530,7 +538,10 @@ async function hardStopConfigProcesses(configDir: string, options: HardStopOptio
   const isZombie = options.isProcessZombie || processIsZombie;
   const inspectGroup = options.inspectProcessGroup || inspectLinuxProcessGroup;
   const leaderExists = options.processExists || processExists;
-  const signal = options.signalProcessGroup || ((processGroupId, value) => process.kill(-processGroupId, value));
+  const signal = options.signalProcessGroup
+    || (process.platform === 'win32'
+      ? ((processGroupId: number) => terminateWindowsProcessTree(processGroupId))
+      : ((processGroupId: number, value: NodeJS.Signals) => process.kill(-processGroupId, value)));
   const waitForExit = options.waitForProcessGroupExit || defaultWaitForProcessGroupExit;
   const registered = readOwnershipRecords(configDir).filter(item => (
     !options.roles || options.roles.includes(item.record.role)

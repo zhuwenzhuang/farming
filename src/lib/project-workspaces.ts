@@ -5,7 +5,8 @@ const workspaceByRootId = new Map<string, string>()
 
 function normalizeProjectWorkspace(workspace: string) {
   const trimmed = workspace.trim()
-  return trimmed === '/' ? trimmed : trimmed.replace(/\/+$/, '')
+  if (trimmed === '/' || /^[A-Za-z]:[\\/]$/.test(trimmed)) return trimmed
+  return trimmed.replace(/[\\/]+$/, '')
 }
 
 function rootIdForWorkspace(workspace: string) {

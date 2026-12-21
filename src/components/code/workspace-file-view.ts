@@ -17,14 +17,19 @@ export function normalizeWorkspaceRootText(workspaceRoot: string) {
 
 export function workspaceHomeRoot(workspaceRoot: string) {
   const normalizedRoot = normalizeWorkspaceRootText(workspaceRoot)
-  const match = /^\/Users\/[^/]+/.exec(normalizedRoot)
+  const match = /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\/Users\/[^/]+)/i.exec(normalizedRoot)
   return match?.[0] ?? ''
+}
+
+function isWindowsDrivePath(value: string) {
+  return /^[A-Za-z]:(?:\/|$)/.test(value)
 }
 
 export function relativePathInsideWorkspace(absolutePath: string, workspaceRoot: string) {
   const normalizedPath = normalizeTerminalPathText(absolutePath).replace(/\/+$/, '')
   const normalizedRoot = normalizeWorkspaceRootText(workspaceRoot)
   if (!normalizedPath || !normalizedRoot) return null
+  const caseInsensitive = isWindowsDrivePath(normalizedRoot)
   const rootAliases = [normalizedRoot]
   if (
     normalizedRoot === '/private/tmp' ||
@@ -42,10 +47,12 @@ export function relativePathInsideWorkspace(absolutePath: string, workspaceRoot:
     rootAliases.push(`/private${normalizedRoot}`)
   }
   for (const root of rootAliases) {
-    if (normalizedPath === root) return ''
-    const rootPrefix = `${root}/`
-    if (normalizedPath.startsWith(rootPrefix)) {
-      return normalizedPath.slice(rootPrefix.length)
+    const comparePath = caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath
+    const compareRoot = caseInsensitive ? root.toLowerCase() : root
+    if (comparePath === compareRoot) return ''
+    const rootPrefix = `${compareRoot}/`
+    if (comparePath.startsWith(rootPrefix)) {
+      return normalizedPath.slice(root.length + 1)
     }
   }
   return null
@@ -62,7 +69,7 @@ export function terminalTargetFilePath(targetPath: string, workspaceRoot: string
     if (!homeRoot) return null
     return relativePathInsideWorkspace(`${homeRoot}/${normalizedPath.slice(2)}`, workspaceRoot)
   }
-  if (normalizedPath.startsWith('/')) {
+  if (normalizedPath.startsWith('/') || isWindowsDrivePath(normalizedPath)) {
     return relativePathInsideWorkspace(normalizedPath, workspaceRoot)
   }
   return normalizedPath
@@ -70,6 +77,7 @@ export function terminalTargetFilePath(targetPath: string, workspaceRoot: string
 
 export function terminalTargetGlobalFilePath(targetPath: string) {
   const normalizedPath = normalizeTerminalPathText(targetPath)
+  if (isWindowsDrivePath(normalizedPath)) return normalizedPath
   if (!normalizedPath.startsWith('/') || normalizedPath.startsWith('//')) return null
   return normalizedPath.replace(/^\/+/, '')
 }

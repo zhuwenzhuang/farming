@@ -556,3 +556,106 @@ jobs:
             playwright-report
           if-no-files-found: ignore
           retention-days: 3
+
+  windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm install --global npm@12.0.2
+          npm ci --registry=https://registry.npmjs.org/ --no-audit --no-fund
+
+      - name: Build runtimes and frontend on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:FARMING_BASE_PATH = '/farming'
+          npm run build
+
+      - name: Typecheck on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run typecheck
+
+      - name: Run Windows platform unit and OS tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npx tsx backend/tests/test-windows-support.ts
+          npx tsx backend/tests/test-server-process-identity.ts
+          npx tsx backend/tests/test-supported-coding-agents.ts
+          npx tsx backend/tests/test-config-instance.ts
+          npx tsx backend/tests/test-shell-busy-integration.ts
+          npx tsx backend/tests/test-native-pty-host-path.ts
+          npx tsx backend/tests/test-workspace-path-containment.ts
+          npx tsx backend/tests/test-workspace-picker-router.ts
+          npx tsx backend/tests/test-frontend-runtime-paths.ts
+          npx tsx backend/tests/test-farming-cli.ts
+
+      - name: Run Windows end-to-end acceptance smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run test:windows:smoke
+
+      - name: Cache Playwright Chromium on Windows
+        id: playwright
+        shell: pwsh
+        run: |
+          $version = node -p "require('@playwright/test/package.json').version"
+          echo "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Restore Playwright cache
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
+
+      - name: Install Playwright Chromium
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npx playwright install chromium
+
+      - name: Run Windows Playwright browser smoke
+        shell: pwsh
+        env:
+          FARMING_PLAYWRIGHT_SKIP_BUILD: '1'
+          FARMING_E2E_REAL_CODEX: '0'
+          FARMING_E2E_FAKE_EXECUTABLES: '1'
+          FARMING_E2E_FAKE_ACP_AGENT: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npx playwright test tests/e2e/acp-native-integration.spec.ts --project=chromium --workers=1 --retries=0
+
+      - name: Upload Windows browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-browser-failure
+          path: |
+            test-results
+            playwright-report
+          if-no-files-found: ignore
+          retention-days: 3

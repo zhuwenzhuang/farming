@@ -4,6 +4,7 @@ const path = require('path') as typeof import('path');
 const { spawn } = require('child_process') as typeof import('child_process');
 import { nodePty } from '../packaged-node-pty.cjs';
 import * as terminalExitQuiescenceModule from '../terminal-exit-quiescence.cjs';
+import { killPtyProcess, wrapWindowsBatchCommand } from '../windows-command.cjs';
 
 const {
   acceptTerminalExitData,
@@ -294,9 +295,14 @@ class AcpClientTerminalManager {
   pendingCreates: Map<string, number>;
 
   constructor(options: TerminalManagerOptions = {}) {
-    this.spawn = options.spawn || ((command, args, spawnOptions) => (
-      spawn(command, args, spawnOptions)
-    ));
+    this.spawn = options.spawn || ((command, args, spawnOptions) => {
+      const invocation = wrapWindowsBatchCommand(command, args, { env: spawnOptions.env });
+      return spawn(invocation.command, invocation.args, {
+        ...spawnOptions,
+        windowsHide: true,
+        ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      });
+    });
     this.ptySpawn = typeof options.ptySpawn === 'function'
       ? options.ptySpawn
       : typeof options.spawn === 'function'
@@ -516,7 +522,10 @@ class AcpClientTerminalManager {
     params: AcpClientParams,
   ): Record<string, never> {
     const record = this.require(binding, params);
-    if (!record.exitStatus && !record.child.killed) record.child.kill('SIGTERM');
+    if (!record.exitStatus && !record.child.killed) {
+      if (record.interactive) killPtyProcess(record.child, 'SIGTERM');
+      else record.child.kill('SIGTERM');
+    }
     return {};
   }
 
@@ -525,7 +534,10 @@ class AcpClientTerminalManager {
     params: AcpClientParams,
   ): Record<string, never> {
     const record = this.require(binding, params);
-    if (!record.exitStatus && !record.child.killed) record.child.kill('SIGTERM');
+    if (!record.exitStatus && !record.child.killed) {
+      if (record.interactive) killPtyProcess(record.child, 'SIGTERM');
+      else record.child.kill('SIGTERM');
+    }
     record.released = true;
     return {};
   }
@@ -557,7 +569,10 @@ class AcpClientTerminalManager {
   cleanupAgent(agentId: string): void {
     for (const [terminalId, record] of this.terminals) {
       if (record.agentId !== agentId) continue;
-      if (!record.exitStatus && !record.child.killed) record.child.kill('SIGTERM');
+      if (!record.exitStatus && !record.child.killed) {
+        if (record.interactive) killPtyProcess(record.child, 'SIGTERM');
+        else record.child.kill('SIGTERM');
+      }
       this.publishExit(record, { exitCode: null, signal: 'SIGTERM' });
       this.terminals.delete(terminalId);
     }

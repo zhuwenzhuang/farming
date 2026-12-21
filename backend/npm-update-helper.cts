@@ -15,6 +15,7 @@ import {
 import type { ActivatePackageImageResult, PackageInstallationContext } from './package-installation.cjs';
 import { canonicalConfigDir } from './config-instance.cjs';
 import { runtimeExecutableInvocation } from './runtime-executable-invocation.cjs';
+import { npmGlobalNodeModulesDir, wrapWindowsBatchCommand } from './windows-command.cjs';
 import {
   acquireUpdateStateLock,
   commitUpdateOperationState,
@@ -193,10 +194,13 @@ function runCommand(command: string, args: string[], options: CommandOptions): P
   return new Promise<void>((resolve, reject) => {
     const logFd = fs.openSync(options.logPath, 'a');
     let spawnError: Error | null = null;
-    const child = spawn(command, args, {
+    const invocation = wrapWindowsBatchCommand(command, args, { env: options.env });
+    const child = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
       env: options.env,
       stdio: ['ignore', logFd, logFd],
+      windowsHide: true,
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     child.once('error', (error: Error) => {
       spawnError = error;
@@ -297,9 +301,7 @@ function validatePayload(payload: unknown): NpmUpdatePayload {
       if (!path.isAbsolute(String(candidate[key] || ''))) throw new Error(`Invalid npm update ${key}`);
     }
     const expectedStagingRoot = path.join(
-      String(candidate.stagingPrefix),
-      'lib',
-      'node_modules',
+      npmGlobalNodeModulesDir(String(candidate.stagingPrefix)),
       String(candidate.packageName),
     );
     if (path.resolve(String(candidate.stagingPackageRoot)) !== path.resolve(expectedStagingRoot)) {
@@ -497,7 +499,7 @@ async function prepareManagedNodeRuntime(payload: NpmUpdatePayload, registryUrl 
   const runtimePrefix = path.join(String(payload.stagingPrefix), 'user-runtime');
   await installPackageFromRegistry(payload, names.map(name => `${name}@${pins[name]}`), registryUrl, runtimePrefix);
   for (const name of names) {
-    const source = path.join(runtimePrefix, 'lib', 'node_modules', name);
+    const source = path.join(npmGlobalNodeModulesDir(runtimePrefix), name);
     const installed = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
     if (installed.version !== pins[name]) throw new Error(`Private runtime version mismatch: ${name}`);
     fs.renameSync(source, path.join(packageRoot, 'node_modules', name));
@@ -519,7 +521,7 @@ async function startServer(
 }
 
 function packageNodeInvocation(payload: NpmUpdatePayload, packageRoot: string, args: string[]) {
-  if (process.env.FARMING_MANAGED_NODE_ROOT) {
+  if (process.env.FARMING_MANAGED_NODE_ROOT && process.platform !== 'win32') {
     // Fail if a target lacks its runtime. Never restart a new image with the
     // prior image's Node or libraries, including during rollback.
     return { command: path.join(packageRoot, 'bin', 'farming-node'), args };

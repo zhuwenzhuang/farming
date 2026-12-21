@@ -241,6 +241,7 @@ import {
 } from './config-process-ownership.cjs';
 import { configInstanceFingerprint } from './config-instance.cjs';
 import { readServerProcessIdentity } from './server-process-identity.cjs';
+import { killPtyProcess } from './windows-command.cjs';
 const { nativePtyHostRuntimeIdentity } = nativePtyHostIdentityModule;
 import * as runtimeGenerationModule from './native-pty-controller-generation.cjs';
 const {
@@ -1010,7 +1011,7 @@ class NativePtyHost {
       const processIdentity = readServerProcessIdentity(ptyProcess.pid);
       if (!processIdentity || processIdentity.processGroupId !== ptyProcess.pid) {
         try {
-          ptyProcess.kill('SIGKILL');
+          killPtyProcess(ptyProcess, 'SIGKILL');
         } catch {
           // The process may already have exited while ownership was being verified.
         }
@@ -1020,6 +1021,8 @@ class NativePtyHost {
       }
       session.processIdentity = processIdentity;
       registerConfigProcessGroup(this.configDir, 'terminal', processIdentity);
+    } else if (process.platform === 'win32') {
+      this.captureWindowsSessionProcessIdentity(session);
     }
 
     this.sessions.set(agentId, session);
@@ -1105,8 +1108,27 @@ class NativePtyHost {
     }
   }
 
+  captureWindowsSessionProcessIdentity(session: NativePtySession): void {
+    if (process.platform !== 'win32' || session.processIdentity || session.status !== 'running') return;
+    const pid = Number(session.process?.pid || 0);
+    if (!Number.isSafeInteger(pid) || pid <= 0) return;
+    try {
+      const processIdentity = readServerProcessIdentity(pid);
+      if (!processIdentity || processIdentity.processGroupId !== pid) return;
+      session.processIdentity = processIdentity;
+      registerConfigProcessGroup(this.configDir, 'terminal', processIdentity);
+    } catch {
+      // ConPTY assigns innerPid asynchronously; a short-lived process may already have exited.
+    }
+  }
+
   bindPty(session: NativePtySession): void {
-    session.process.onData(data => this.handleSessionData(session.id, data, session));
+    session.process.onData(data => {
+      if (process.platform === 'win32' && !session.processIdentity) {
+        this.captureWindowsSessionProcessIdentity(session);
+      }
+      this.handleSessionData(session.id, data, session);
+    });
     session.process.onExit(({ code }) => {
       this.handleSessionExit(session.id, code, session).catch(error => {
         if (this.sessions.get(session.id) !== session) return;
@@ -1609,8 +1631,15 @@ class NativePtyHost {
         session.status = 'running';
         throw new Error('Terminal process-group ownership changed; refusing to signal it');
       }
+      if (process.platform === 'win32') {
+        try {
+          killPtyProcess(session.process, 'SIGKILL');
+        } catch {
+          // ConPTY pipes may already be closed after process-tree termination.
+        }
+      }
     } else {
-      session.process.kill('SIGKILL');
+      killPtyProcess(session.process, 'SIGKILL');
     }
     return { killed: true };
   }
@@ -1907,9 +1936,16 @@ class NativePtyHost {
       if (cleanup.identityMismatch || cleanup.identityUnavailable) {
         throw new Error('Terminal process-group ownership changed; refusing to signal it');
       }
+      if (process.platform === 'win32') {
+        try {
+          killPtyProcess(session.process, 'SIGKILL');
+        } catch {
+          // ignore dispose races
+        }
+      }
     } else {
       try {
-        session.process.kill('SIGKILL');
+        killPtyProcess(session.process, 'SIGKILL');
       } catch {
         // ignore dispose races
       }
@@ -1954,16 +1990,7 @@ class NativePtyHost {
 
 function startNativePtyHostProcess(): NativePtyHost {
   const host = new NativePtyHost();
-  const processIdentity = process.platform === 'win32' ? null : readServerProcessIdentity(process.pid);
-  if (process.platform === 'win32') {
-    host.start().catch(error => {
-      console.error(error && error.stack ? error.stack : error);
-      process.exit(1);
-    });
-    process.on('SIGTERM', () => { host.dispose().finally(() => process.exit(0)); });
-    process.on('SIGINT', () => { host.dispose().finally(() => process.exit(0)); });
-    return host;
-  }
+  const processIdentity = readServerProcessIdentity(process.pid);
   if (!processIdentity) {
     throw new Error('Native PTY Host could not publish its exact process ownership');
   }

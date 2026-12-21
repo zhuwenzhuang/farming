@@ -9,6 +9,7 @@ const { readServerProcessIdentity } = require('./server-process-identity.cjs') a
   typeof import('./server-process-identity.cjs'),
   'readServerProcessIdentity'
 >;
+import { npmGlobalNodeModulesDir, wrapWindowsBatchCommand } from './windows-command.cjs';
 import * as storageLayout from './storage-layout.cjs';
 import {
   ensurePackageInstallationDirectories,
@@ -399,8 +400,14 @@ function readNpmGlobalRoot(
 ): Promise<string> {
   const args = ['root', '--global'];
   if (npmPrefix) args.push('--prefix', npmPrefix);
+  const invocation = execFile === childProcess.execFile
+    ? wrapWindowsBatchCommand(npmCommand, args)
+    : { command: npmCommand, args };
   return new Promise<string>((resolve, reject) => {
-    execFile(npmCommand, args, (error, stdout) => {
+    execFile(invocation.command, invocation.args, {
+      windowsHide: true,
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    }, (error, stdout) => {
       if (error) {
         reject(error);
         return;
@@ -923,7 +930,7 @@ class FarmingUpdateService {
     fs.mkdirSync(this.updateStagingDir, { recursive: true });
     const stagingPrefix = fs.mkdtempSync(path.join(this.updateStagingDir, `npm-${status.selected.version}.`));
     const stagingPackageRoot = npmPackageRoot(
-      path.join(stagingPrefix, 'lib', 'node_modules'),
+      npmGlobalNodeModulesDir(stagingPrefix),
       this.npmPackageName,
     );
     const state = this.persistInstallState({
@@ -976,6 +983,7 @@ class FarmingUpdateService {
       cwd: this.configDir,
       detached: true,
       stdio: 'ignore',
+      windowsHide: true,
       env: {
         ...process.env,
         FARMING_NPM_UPDATE_PAYLOAD: JSON.stringify(payload),

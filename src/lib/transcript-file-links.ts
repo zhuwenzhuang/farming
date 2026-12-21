@@ -149,8 +149,9 @@ function resolveTranscriptFileTarget(text: string, workspaceRoot: string | undef
   if (!pathTarget) return null
   const relativePath = terminalTargetFilePath(pathTarget.path, workspaceRoot || '')
   const filePath = relativePath === '' && !requireKnownFileType && workspaceRoot ? '.' : relativePath
-  if (!filePath && !pathTarget.path.startsWith('/')) return null
-  const globalFilePath = !filePath && pathTarget.path.startsWith('/')
+  const isAbsoluteTarget = pathTarget.path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(pathTarget.path)
+  if (!filePath && !isAbsoluteTarget) return null
+  const globalFilePath = !filePath && isAbsoluteTarget
     ? normalizeGlobalWorkspaceFilePath(pathTarget.path)
     : ''
   if (!filePath && !globalFilePath) return null
@@ -192,10 +193,12 @@ export function hasQualifiedTranscriptFileReference(text: string) {
   const withoutLocation = pathTarget.path
   return (
     withoutLocation.startsWith('/')
+    || /^[A-Za-z]:[\\/]/.test(withoutLocation)
     || withoutLocation.startsWith('~/')
     || withoutLocation.startsWith('./')
     || withoutLocation.startsWith('../')
     || withoutLocation.includes('/')
+    || withoutLocation.includes('\\')
     || Boolean(pathTarget.lineNumber)
   )
 }

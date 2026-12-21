@@ -99,11 +99,22 @@ function preparePackagedNodePtyRuntime(nativeName = 'pty'): string {
     path.join(prebuildDir, nativeFile),
     path.join(targetDir, nativeFile)
   );
-  copyIfExists(
-    path.join(prebuildDir, 'spawn-helper'),
-    path.join(targetDir, 'spawn-helper'),
-    0o755
-  );
+  if (process.platform === 'win32') {
+    for (const file of [
+      'conpty.node',
+      'conpty_console_list.node',
+      path.join('conpty', 'conpty.dll'),
+      path.join('conpty', 'OpenConsole.exe'),
+    ]) {
+      copyIfExists(path.join(prebuildDir, file), path.join(targetDir, file));
+    }
+  } else {
+    copyIfExists(
+      path.join(prebuildDir, 'spawn-helper'),
+      path.join(targetDir, 'spawn-helper'),
+      0o755
+    );
+  }
   return nativeCopied ? targetDir : '';
 }
 

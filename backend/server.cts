@@ -252,6 +252,7 @@ import { TokenAuth, authenticatedAccessScopeId } from './auth.cjs';
 import { rejectReadOnlyClientMutation } from './read-only-access.cjs';
 import { getLocalIPs, getPrimaryLocalIP } from './network.cjs';
 import { listAvailableAgentsAsync, resolveTerminalExecutableAsync } from './executable-discovery.cjs';
+import { getEnvValueCaseInsensitive } from './windows-command.cjs';
 import { getAgentLaunchMetadata } from './cli-agents.cjs';
 import { listClaudeModelOptions } from './claude-models.cjs';
 import { listCodexModelOptions } from './codex-models.cjs';
@@ -971,9 +972,10 @@ async function getAvailableAgentsForRequest() {
   }
 
   const shellEnv = await agentManager.resolveAgentShellEnvAsync('', { maxAgeMs: INTERACTIVE_REFRESH_CACHE_MAX_AGE_MS });
-  const pathEnv = typeof shellEnv?.PATH === 'string' && shellEnv.PATH.trim()
-    ? shellEnv.PATH
-    : (process.env.PATH || '');
+  const shellPath = shellEnv ? getEnvValueCaseInsensitive(shellEnv, 'PATH') : '';
+  const pathEnv = shellPath.trim()
+    ? shellPath
+    : getEnvValueCaseInsensitive(process.env, 'PATH');
   return withLaunchCapabilities(await listAvailableAgentsAsync(pathEnv));
 }
 

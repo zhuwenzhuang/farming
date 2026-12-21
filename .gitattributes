@@ -1,5 +1,9 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
 package-lock.json export-ignore
-patches/*.patch whitespace=-trailing-space
+*.patch text eol=lf whitespace=-trailing-space
+scripts/vendor/*.mjs text eol=lf
 *.png binary
 *.jpg binary
 *.jpeg binary

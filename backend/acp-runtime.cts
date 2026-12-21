@@ -53,6 +53,7 @@ import {
   unregisterConfigProcessGroup,
 } from './config-process-ownership.cjs';
 import { readServerProcessIdentity } from './server-process-identity.cjs';
+import { terminateWindowsProcessTree, wrapWindowsBatchCommand } from './windows-command.cjs';
 import {
   consumeCodexInlineVisualizationStream,
   createCodexInlineVisualizationStreamState,
@@ -1167,6 +1168,14 @@ async function waitForProcessTreeExit(owner: AcpProcessOwner, timeoutMs: number)
 
 function signalProcessTree(owner: AcpProcessOwner, signal: NodeJS.Signals) {
   if (!owner?.child || processGroupHasExited(owner)) return;
+  if (process.platform === 'win32' && owner.child.pid) {
+    try {
+      terminateWindowsProcessTree(owner.child.pid);
+      return;
+    } catch (error) {
+      if (asErrorLike(error).code === 'ESRCH') return;
+    }
+  }
   if (owner.ownsProcessGroup && owner.child.pid && process.platform !== 'win32') {
     try {
       process.kill(-owner.child.pid, signal);
@@ -1189,7 +1198,7 @@ async function stopProcessAndWait(owner: AcpProcessOwner) {
 
 async function describeAcpProcessGroup(pid: number) {
   const processId = Number(pid);
-  if (!Number.isSafeInteger(processId) || processId <= 0 || process.platform === 'win32') {
+  if (!Number.isSafeInteger(processId) || processId <= 0) {
     return null;
   }
   const identity = readServerProcessIdentity(processId);
@@ -1263,7 +1272,7 @@ async function stopPersistedAcpProcessGroup(
   const processGroupId = Number(expected.processGroupId);
   const groupHasExited = () => {
     try {
-      process.kill(-processGroupId, 0);
+      process.kill(process.platform === 'win32' ? Number(expected.pid) : -processGroupId, 0);
       return false;
     } catch (error) {
       return asErrorLike(error).code === 'ESRCH';
@@ -1299,6 +1308,10 @@ async function stopPersistedAcpProcessGroup(
   };
   const signal = (value: NodeJS.Signals) => {
     try {
+      if (process.platform === 'win32') {
+        terminateWindowsProcessTree(Number(expected.pid));
+        return;
+      }
       process.kill(-processGroupId, value);
     } catch (error) {
       if (asErrorLike(error).code !== 'ESRCH') throw error;
@@ -1320,11 +1333,15 @@ async function deleteProviderSessionIdentity(options: PrepareAgentOptions = {}) 
   }
   const args = providerSessionIdentityRollbackArgs(provider, sessionId);
   if (!args) throw new Error(`${provider || 'Provider'} does not support identity rollback`);
-  await execFileAsync(options.executable || getProviderAdapter(provider)?.executable, args, {
+  const rollbackExecutable = options.executable || getProviderAdapter(provider)?.executable;
+  const invocation = wrapWindowsBatchCommand(String(rollbackExecutable || ''), args, { env: options.env });
+  await execFileAsync(invocation.command, invocation.args, {
     cwd: options.cwd,
     env: options.env,
     timeout: 15_000,
     maxBuffer: 1024 * 1024,
+    windowsHide: true,
+    ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
 }
 
@@ -1517,13 +1534,16 @@ class AcpRuntime extends EventEmitter {
               runtime.launch.command,
               ...runtime.launch.args,
             ],
+            windowsVerbatimArguments: false,
           }
-        : runtime.launch;
+        : wrapWindowsBatchCommand(runtime.launch.command, runtime.launch.args, { env: runtime.env });
       const child = this.spawn(gatedLaunch.command, gatedLaunch.args, {
         cwd: runtime.launch.cwd || binding.cwd,
         env: runtime.env,
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: runtime.ownsProcessGroup,
+        windowsHide: true,
+        ...(gatedLaunch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
       runtime.child = child;
       binding.child = child;
@@ -1559,6 +1579,22 @@ class AcpRuntime extends EventEmitter {
             else resolve();
           });
         });
+      } else if (process.platform === 'win32' && child.pid) {
+        const processIdentity = await this.describeProcessGroup(child.pid);
+        if (processIdentity) {
+          runtime.processIdentity = {
+            ...processIdentity,
+            ...(this.configInstanceFingerprint
+              ? { configInstanceFingerprint: this.configInstanceFingerprint }
+              : {}),
+          };
+          if (typeof options.onProcessStarted === 'function') {
+            await options.onProcessStarted(runtime.processIdentity);
+          }
+          if (this.configDir) {
+            registerConfigProcessGroup(this.configDir, 'acp-provider', runtime.processIdentity);
+          }
+        }
       }
 
       startupStage = 'initialize';

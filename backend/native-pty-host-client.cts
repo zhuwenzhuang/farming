@@ -138,8 +138,10 @@ const RECONNECT_RETRYABLE_METHODS = new Set([
   'updateSessionMetadata',
 ]);
 const PACKAGED_NATIVE_HOST_ENV_KEYS = new Set([
+  'APPDATA',
   'CLICOLOR',
   'COLORTERM',
+  'COMSPEC',
   'FARMING_CLI_BIN_DIR',
   'FARMING_CONFIG_DIR',
   'FARMING_EFFECTIVE_NODE_HEAP_MB',
@@ -153,18 +155,34 @@ const PACKAGED_NATIVE_HOST_ENV_KEYS = new Set([
   'FARMING_PACKAGED_RUNTIME',
   'FARMING_RUN_NATIVE_PTY_HOST',
   'HOME',
+  'HOMEDRIVE',
+  'HOMEPATH',
   'LANG',
   'LC_ALL',
   'LC_CTYPE',
+  'LOCALAPPDATA',
   'LOGNAME',
   'NODE_OPTIONS',
+  'NUMBER_OF_PROCESSORS',
+  'OS',
   'PATH',
+  'PATHEXT',
+  'PROCESSOR_ARCHITECTURE',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
   'SHELL',
+  'SYSTEMDRIVE',
+  'SYSTEMROOT',
   'TEMP',
   'TERM',
   'TMP',
   'TMPDIR',
   'USER',
+  'USERDOMAIN',
+  'USERNAME',
+  'USERPROFILE',
+  'WINDIR',
 ]);
 
 function errorCode(error: unknown): string {
@@ -217,7 +235,10 @@ function buildCleanEnvExecCommand(
 function packagedNativeHostEnv(env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = {};
   Object.entries(env).forEach(([key, value]) => {
-    if (!PACKAGED_NATIVE_HOST_ENV_KEYS.has(key)) return;
+    const allowed = process.platform === 'win32'
+      ? PACKAGED_NATIVE_HOST_ENV_KEYS.has(key.toUpperCase())
+      : PACKAGED_NATIVE_HOST_ENV_KEYS.has(key);
+    if (!allowed) return;
     if (value === undefined || value === null) return;
     next[key] = value;
   });
@@ -671,8 +692,29 @@ class NativePtyHostClient extends EventEmitter {
   async waitForHostRelease(privateSocketPath = ''): Promise<void> {
     const deadline = Date.now() + this.hostRotationTimeoutMs;
     if (process.platform === 'win32') {
-      await delay(Math.min(250, this.hostRotationTimeoutMs));
-      return;
+      while (Date.now() < deadline) {
+        const childReleased = !this.hostChild
+          || this.hostChild.exitCode !== null
+          || this.hostChild.signalCode !== null;
+        if (childReleased) {
+          const pipeActive = await new Promise<boolean>(resolve => {
+            const probe = net.createConnection(this.socketPath);
+            const done = (active: boolean) => {
+              probe.destroy();
+              resolve(active);
+            };
+            probe.once('connect', () => done(true));
+            probe.once('error', () => done(false));
+          });
+          if (!pipeActive) return;
+        }
+        await delay(50);
+      }
+      const error = new Error(
+        'Timed out waiting for the previous native PTY host to stop',
+      ) as NativePtyHostError;
+      error.code = 'FARMING_NATIVE_HOST_RUNTIME_MISMATCH';
+      throw error;
     }
     while (Date.now() < deadline) {
       const childReleased = !this.hostChild ||

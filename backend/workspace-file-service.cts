@@ -20,6 +20,7 @@ import { isSameOrDescendantPath as isInside } from './path-containment.cjs';
 import { discoverWorkspaceRepositories, exactChildRepository, repositoryForFile, resolveRepositoryRoot } from './workspace-repositories.cjs';
 import { assertManagedRipgrep } from './ripgrep-runtime.cjs';
 import { runtimeExecutableInvocation } from './runtime-executable-invocation.cjs';
+import { wrapWindowsBatchCommand } from './windows-command.cjs';
 import { inspectGitWorktree } from './git-worktree-info.cjs';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -703,7 +704,9 @@ function utf8ByteOffsetToUtf16Index(text: string, byteOffset: unknown): number {
 }
 
 function normalizeSearchResultPath(resultPath: unknown): string {
-  return String(resultPath || '').replace(/^\.\//, '');
+  const cleaned = String(resultPath || '').replace(/\r$/, '');
+  const normalized = process.platform === 'win32' ? cleaned.replace(/\\/g, '/') : cleaned;
+  return normalized.replace(/^\.\//, '');
 }
 
 function searchIgnoredNames(includeIgnored = false) {
@@ -913,16 +916,20 @@ function gitCommandArgs(args: string[]): string[] {
 
 function execFileAsync(command: string, args: string[], options: CommandExecutionOptions = {}): Promise<CommandResult> {
   return new Promise<CommandResult>((resolve, reject) => {
-    const child = execFile(command, args, {
+    const mergedEnv = options.env ? { ...process.env, ...options.env } : undefined;
+    const invocation = wrapWindowsBatchCommand(command, args, { env: mergedEnv || process.env });
+    const child = execFile(invocation.command, invocation.args, {
       encoding: 'utf8',
       maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
       ...options,
       signal: undefined,
       ...(options.signal ? { killSignal: 'SIGKILL' } : {}),
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       // The command helper merges request environments onto its own process
       // environment; keep the direct path identical so a packaged runtime does
       // not run commands with a stripped environment.
-      ...(options.env ? { env: { ...process.env, ...options.env } } : {}),
+      ...(mergedEnv ? { env: mergedEnv } : {}),
     }, (error: ProcessError | null, stdout: string | Buffer, stderr: string | Buffer) => {
       options.signal?.removeEventListener('abort', cancel);
       if (options.signal?.aborted) { reject(options.signal.reason); return; }
@@ -1856,7 +1863,10 @@ class WorkspaceFileService {
   }
 
   async execRipgrep(args: string[], options: CommandExecutionOptions = {}): Promise<CommandResult> {
-    return await this.execFile(this.rgPath, args, options);
+    const rgArgs = process.platform === 'win32'
+      ? ['--path-separator', '/', ...args]
+      : args;
+    return await this.execFile(this.rgPath, rgArgs, options);
   }
 
   async collectGitIgnoredPathMatchCandidates(

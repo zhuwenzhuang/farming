@@ -48,6 +48,16 @@ async function readOwner(lockDir: string): Promise<{ nonce: string; pid: number 
   }
 }
 
+async function syncDirectoryIfSupported(directory: string): Promise<void> {
+  if (process.platform === 'win32') return;
+  const handle = await fs.promises.open(directory, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 async function acquireLock(lockDir: string, options: GenerationOptions): Promise<string> {
   const deadline = Date.now() + Number(options.lockTimeoutMs || LOCK_TIMEOUT_MS);
   const staleLockMs = Number(options.staleLockMs ?? STALE_LOCK_MS);
@@ -65,17 +75,16 @@ async function acquireLock(lockDir: string, options: GenerationOptions): Promise
       } finally {
         await ownerHandle.close();
       }
-      const candidateHandle = await fs.promises.open(candidate, 'r');
-      try {
-        await candidateHandle.sync();
-      } finally {
-        await candidateHandle.close();
-      }
+      await syncDirectoryIfSupported(candidate);
       await fs.promises.rename(candidate, lockDir);
       return nonce;
     } catch (error) {
       await fs.promises.rm(candidate, { recursive: true, force: true }).catch(() => {});
-      if (!fileSystemError(error) || !['EEXIST', 'ENOTEMPTY'].includes(String(error.code))) throw error;
+      const code = fileSystemError(error) ? String(error.code) : '';
+      const lockExistsContention = code === 'EEXIST'
+        || code === 'ENOTEMPTY'
+        || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES') && fs.existsSync(lockDir));
+      if (!lockExistsContention) throw error;
       try {
         const stat = await fs.promises.stat(lockDir);
         const owner = await readOwner(lockDir);
@@ -150,12 +159,7 @@ async function allocateAcpRuntimeHostControllerGeneration(
       await handle.close();
     }
     await fs.promises.rename(temporary, generationFile);
-    const directory = await fs.promises.open(root, 'r');
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
+    await syncDirectoryIfSupported(root);
     return generation;
   } finally {
     if ((await readOwner(lockDir))?.nonce === ownerNonce) {

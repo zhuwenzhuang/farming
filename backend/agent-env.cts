@@ -1,5 +1,6 @@
 import { runDiscoveryCommand } from './discovery-command.cjs';
 import { runtimeExecutableInvocation } from './runtime-executable-invocation.cjs';
+import { getEnvKeyCaseInsensitive, getEnvValueCaseInsensitive, setEnvValueCaseInsensitive } from './windows-command.cjs';
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -84,10 +85,17 @@ function normalizeCacheMs(value: unknown): number {
 }
 
 function defaultShell(processEnv: NodeJS.ProcessEnv = process.env): string {
-  if (processEnv.SHELL) return processEnv.SHELL;
   if (process.platform === 'win32') return '';
+  if (processEnv.SHELL) return processEnv.SHELL;
   if (fsExists('/bin/bash')) return '/bin/bash';
   return '/bin/sh';
+}
+
+function isWindowsNativeShell(shell: string): boolean {
+  const name = path.basename(String(shell || '').replace(/\\/g, '/')).toLowerCase();
+  return name === 'cmd' || name === 'cmd.exe'
+    || name === 'powershell' || name === 'powershell.exe'
+    || name === 'pwsh' || name === 'pwsh.exe';
 }
 
 function fsExists(filePath: string): boolean {
@@ -155,6 +163,9 @@ function resolveUserShellEnvSync(
 
   const shell = options.shell || defaultShell(processEnv);
   if (!shell) return null;
+  if (process.platform === 'win32' && !options.args && isWindowsNativeShell(shell)) {
+    return null;
+  }
 
   const command = options.command || buildShellEnvCommand(options.nodePath || processEnv.FARMING_NODE_BIN || process.execPath, processEnv);
   const args = options.args || shellEnvArgs(shell, command);
@@ -187,6 +198,9 @@ function resolveUserShellEnv(options: ResolveUserShellEnvOptions = {}): Promise<
   if (['0', 'false'].includes(String(processEnv.FARMING_AGENT_SHELL_ENV || '').toLowerCase())) return Promise.resolve(null);
   const shell = options.shell || defaultShell(processEnv);
   if (!shell) return Promise.resolve(null);
+  if (process.platform === 'win32' && !options.args && isWindowsNativeShell(shell)) {
+    return Promise.resolve(null);
+  }
   const command = options.command || buildShellEnvCommand(options.nodePath || processEnv.FARMING_NODE_BIN || process.execPath, processEnv);
   return runDiscoveryCommand(shell, options.args || shellEnvArgs(shell, command), {
     cwd: options.cwd || processEnv.HOME || os.homedir(),
@@ -279,14 +293,28 @@ function buildInteractiveAgentBaseEnv(
   for (const [key, value] of Object.entries(processEnv)) {
     if (typeof value !== 'string') continue;
     if (!shouldOverlayProcessEnv(key)) continue;
-    if (key in env && env[key] !== '') continue;
-    env[key] = value;
+    const existingKey = process.platform === 'win32' ? getEnvKeyCaseInsensitive(env, key) : (key in env ? key : undefined);
+    if (existingKey && env[existingKey] !== '') continue;
+    env[existingKey || key] = value;
   }
 
   if (!env.HOME) env.HOME = processEnv.HOME || os.homedir();
   if (!env.USER && processEnv.USER) env.USER = processEnv.USER;
   if (!env.LOGNAME && processEnv.LOGNAME) env.LOGNAME = processEnv.LOGNAME;
-  if (!env.PATH && processEnv.PATH) env.PATH = processEnv.PATH;
+  if (process.platform === 'win32') {
+    const processPath = getEnvValueCaseInsensitive(processEnv, 'PATH');
+    if (!getEnvValueCaseInsensitive(env, 'PATH') && processPath) {
+      setEnvValueCaseInsensitive(env, 'PATH', processPath);
+    }
+    for (const winKey of ['SystemRoot', 'COMSPEC', 'PATHEXT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP']) {
+      if (!getEnvValueCaseInsensitive(env, winKey)) {
+        const value = getEnvValueCaseInsensitive(processEnv, winKey);
+        if (value) setEnvValueCaseInsensitive(env, winKey, value);
+      }
+    }
+  } else if (!env.PATH && processEnv.PATH) {
+    env.PATH = processEnv.PATH;
+  }
 
   return env;
 }

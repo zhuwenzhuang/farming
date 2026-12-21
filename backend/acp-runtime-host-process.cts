@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as crypto from 'crypto';
 import * as net from 'net';
 import * as path from 'path';
+import { pathToFileURL } from 'node:url';
 import { StringDecoder } from 'node:string_decoder';
 import { AcpRuntime } from './acp-runtime.cjs';
 import { AcpRuntimeHostService } from './acp-runtime-host-service.cjs';
@@ -273,10 +274,13 @@ class AcpRuntimeHostProcess {
         ? {
             resolveLaunch: (_provider, launchOptions = {}) => {
               const runtimeEnv = launchOptions.runtimeEnv || process.env;
+              const tsxLoader = process.platform === 'win32'
+                ? pathToFileURL(require.resolve('tsx')).href
+                : require.resolve('tsx');
               return {
                 ...runtimeExecutableInvocation(runtimeEnv.FARMING_NODE_BIN || process.execPath, [
                   '--import',
-                  require.resolve('tsx'),
+                  tsxLoader,
                   path.join(__dirname, 'tests', 'fixtures', 'fake-acp-agent.mts'),
                 ], runtimeEnv),
                 version: 'e2e',
@@ -1057,12 +1061,6 @@ class AcpRuntimeHostProcess {
 
 async function startAcpRuntimeHostProcess(): Promise<AcpRuntimeHostProcess> {
   const host = new AcpRuntimeHostProcess();
-  if (process.platform === 'win32') {
-    await host.start();
-    process.on('SIGTERM', () => void host.dispose().finally(() => process.exit(0)));
-    process.on('SIGINT', () => void host.dispose().finally(() => process.exit(0)));
-    return host;
-  }
   const processIdentity = readServerProcessIdentity(process.pid);
   if (!processIdentity || processIdentity.processGroupId !== process.pid) {
     throw new Error('ACP runtime Host could not publish its exact process-group ownership');

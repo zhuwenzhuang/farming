@@ -88,6 +88,7 @@ async function durableWrite(file: string, data: string | Buffer): Promise<void> 
 }
 
 async function syncDirectory(directory: string): Promise<void> {
+  if (process.platform === 'win32') return;
   const handle = await fs.open(directory, 'r');
   try {
     await handle.sync();

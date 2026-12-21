@@ -525,8 +525,11 @@ async function executeWorkspaceFileRequest(
       if (global) {
         assertExactExternalFileAccess({ authAccessMode: options.accessMode } as HttpRequest);
       }
-      const requestedPath = global && request.path.startsWith('~/')
-        ? path.join(os.homedir(), request.path.slice(2)).replace(/^\//, '') : request.path;
+      const isHomeRelative = request.path.startsWith('~/')
+        || (process.platform === 'win32' && request.path.startsWith('~\\'));
+      const requestedPath = global && isHomeRelative
+        ? path.join(os.homedir(), request.path.slice(2)).replace(/^\//, '')
+        : request.path;
       return fileService.resolveLinkPath(resolveRequestRoot(request).root, requestedPath, {
         ...readOptionsForAgent(agentManager, request.rootId), signal: options.signal,
       });

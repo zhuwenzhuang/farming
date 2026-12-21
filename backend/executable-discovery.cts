@@ -4,6 +4,15 @@ const { execFileSync, spawnSync } = require('child_process');
 import { runDiscoveryCommand } from './discovery-command.cjs';
 import { getUserLaunchAgents } from './cli-agents.cjs';
 import * as storageLayout from './storage-layout.cjs';
+import {
+  getEnvValueCaseInsensitive,
+  hasWindowsExecutableExtension,
+  isRegularFileSync,
+  normalizeExecutableBasename,
+  windowsPathExtensions,
+  windowsSystemExecutable,
+  wrapWindowsBatchCommand,
+} from './windows-command.cjs';
 
 interface LaunchAgent {
   command?: string;
@@ -20,6 +29,8 @@ type ExecutableRunner = (
     encoding: 'utf8';
     stdio: ['ignore', 'pipe', 'pipe'];
     timeout: number;
+    windowsHide?: boolean;
+    windowsVerbatimArguments?: boolean;
   },
 ) => string | Buffer;
 
@@ -140,19 +151,59 @@ interface ExecutableDiscoveryDefinition {
   terminalSessionCompatibility?: 'codex-version';
 }
 
+function windowsCodexNativeCandidates(): string[] {
+  const target = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+  return [
+    path.join(
+      path.resolve(__dirname, '..'),
+      'node_modules',
+      '@openai',
+      `codex-win32-${process.arch}`,
+      'vendor',
+      target,
+      'bin',
+      'codex.exe',
+    ),
+    path.join(path.resolve(__dirname, '..'), 'node_modules', '.bin', 'codex.cmd'),
+  ];
+}
+
+function windowsGitBashCandidates(env: NodeJS.ProcessEnv = process.env): string[] {
+  if (process.platform !== 'win32') return [];
+  const programFiles = getEnvValueCaseInsensitive(env, 'ProgramFiles') || 'C:\\Program Files';
+  const programFilesX86 = getEnvValueCaseInsensitive(env, 'ProgramFiles(x86)');
+  const localAppData = getEnvValueCaseInsensitive(env, 'LOCALAPPDATA');
+  return [
+    path.join(programFiles, 'Git', 'bin', 'bash.exe'),
+    path.join(programFiles, 'Git', 'usr', 'bin', 'bash.exe'),
+    ...(programFilesX86 ? [path.join(programFilesX86, 'Git', 'bin', 'bash.exe')] : []),
+    ...(localAppData ? [path.join(localAppData, 'Programs', 'Git', 'bin', 'bash.exe')] : []),
+  ];
+}
+
+function windowsPwshCandidates(env: NodeJS.ProcessEnv = process.env): string[] {
+  if (process.platform !== 'win32') return [];
+  const programFiles = getEnvValueCaseInsensitive(env, 'ProgramFiles') || 'C:\\Program Files';
+  return [
+    path.join(programFiles, 'PowerShell', '7', 'pwsh.exe'),
+    path.join(programFiles, 'PowerShell', '7-preview', 'pwsh.exe'),
+  ];
+}
+
 const EXECUTABLE_DISCOVERY_DEFINITIONS: Record<string, ExecutableDiscoveryDefinition> = {
   codex: {
     acpEnvironmentKey: 'FARMING_ACP_CODEX_BIN',
     configuredEnvironmentKey: 'FARMING_CODEX_BIN',
     managedDependencyId: 'codex',
-    packageCandidates: () => [path.join(
-      path.resolve(__dirname, '..'),
-      'node_modules',
-      '.bin',
-      process.platform === 'win32' ? 'codex.cmd' : 'codex',
-    )],
+    packageCandidates: () => (
+      process.platform === 'win32'
+        ? windowsCodexNativeCandidates()
+        : [path.join(path.resolve(__dirname, '..'), 'node_modules', '.bin', 'codex')]
+    ),
     preferredEnvironmentKeys: ['FARMING_CODEX_BIN'],
-    systemCandidates: [DEFAULT_CODEX_APP_BIN, DEFAULT_CHATGPT_APP_CODEX_BIN],
+    systemCandidates: process.platform === 'win32'
+      ? []
+      : [DEFAULT_CODEX_APP_BIN, DEFAULT_CHATGPT_APP_CODEX_BIN],
     terminalSessionCompatibility: 'codex-version',
   },
   claude: {
@@ -194,17 +245,48 @@ const EXECUTABLE_DISCOVERY_DEFINITIONS: Record<string, ExecutableDiscoveryDefini
       outputIncludes: ['DeepSeek Harness', 'dsh: boot a DeepSeek Harness profile'],
     },
   },
+  bash: {
+    systemCandidates: windowsGitBashCandidates(),
+  },
+  pwsh: {
+    systemCandidates: windowsPwshCandidates(),
+  },
+  powershell: {
+    systemCandidates: process.platform === 'win32' ? [windowsSystemExecutable('powershell')] : [],
+  },
+  cmd: {
+    systemCandidates: process.platform === 'win32' ? [windowsSystemExecutable('cmd')] : [],
+  },
 };
 
-function getPathDirectories(pathEnv = process.env.PATH || ''): string[] {
+function defaultPathEnv(env: NodeJS.ProcessEnv = process.env): string {
+  return process.platform === 'win32'
+    ? getEnvValueCaseInsensitive(env, 'PATH')
+    : String(env.PATH || '');
+}
+
+function getPathDirectories(pathEnv = defaultPathEnv()): string[] {
   return String(pathEnv)
     .split(path.delimiter)
     .map((entry) => entry.trim())
     .filter(Boolean);
 }
 
+function expandPathCandidates(dir: string, commandName: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  if (process.platform !== 'win32') return [path.join(dir, commandName)];
+  if (path.extname(commandName)) return [path.join(dir, commandName)];
+  return windowsPathExtensions(env).map(ext => path.join(dir, `${commandName}${ext.toLowerCase()}`));
+}
+
 function isExecutable(filePath: string): boolean {
   try {
+    if (process.platform === 'win32') {
+      if (!hasWindowsExecutableExtension(filePath)) return false;
+      if (!isRegularFileSync(filePath)) return false;
+      fs.accessSync(filePath, fs.constants.R_OK);
+      return true;
+    }
+    if (!isRegularFileSync(filePath)) return false;
     fs.accessSync(filePath, fs.constants.X_OK);
     return true;
   } catch {
@@ -253,10 +335,15 @@ function readExecutableCliVersion(
   runner: ExecutableRunner = execFileSync as unknown as ExecutableRunner,
 ): string {
   try {
-    return parseCliVersion(runner(filePath, ['--version'], {
+    const invocation = runner === defaultExecutableRunner
+      ? wrapWindowsBatchCommand(filePath, ['--version'])
+      : { command: filePath, args: ['--version'] };
+    return parseCliVersion(runner(invocation.command, invocation.args, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 2000,
+      windowsHide: true,
+      ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     }));
   } catch {
     return '';
@@ -315,19 +402,27 @@ function matchesExecutableIdentity(
   try {
     let output = '';
     if (probe.includeStderr && runner === defaultExecutableRunner) {
-      const result = spawnSync(filePath, probe.args, {
+      const invocation = wrapWindowsBatchCommand(filePath, probe.args);
+      const result = spawnSync(invocation.command, invocation.args, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 2000,
+        windowsHide: true,
+        ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
       if (!result.error && result.status === 0) {
         output = `${String(result.stdout || '')}${String(result.stderr || '')}`;
       }
     } else {
-      output = String(runner(filePath, probe.args, {
+      const invocation = runner === defaultExecutableRunner
+        ? wrapWindowsBatchCommand(filePath, probe.args)
+        : { command: filePath, args: probe.args };
+      output = String(runner(invocation.command, invocation.args, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 2000,
+        windowsHide: true,
+        ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       }));
     }
     matches = probeOutputMatches(output, probe.outputIncludes);
@@ -348,8 +443,9 @@ function dedupeExecutableCandidates(candidates: string[]): string[] {
     const configured = String(candidate || '').trim();
     if (!configured) return [];
     const absolute = path.resolve(configured);
-    if (seen.has(absolute)) return [];
-    seen.add(absolute);
+    const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+    if (seen.has(key)) return [];
+    seen.add(key);
     return [absolute];
   });
 }
@@ -377,21 +473,28 @@ function packageOwnedExecutableCandidates(agentName: string): string[] {
   return EXECUTABLE_DISCOVERY_DEFINITIONS[agentName]?.packageCandidates?.() || [];
 }
 
+function isPathInsideCaseAware(root: string, target: string): boolean {
+  const normalizedRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+  const normalizedTarget = process.platform === 'win32' ? target.toLowerCase() : target;
+  return normalizedTarget === normalizedRoot
+    || normalizedTarget.startsWith(`${normalizedRoot}${path.sep}`);
+}
+
 function isFarmingOwnedPath(candidate: string, env: NodeJS.ProcessEnv): boolean {
   const resolved = path.resolve(candidate);
   const packageNodeModules = path.resolve(__dirname, '..', 'node_modules');
-  if (resolved === packageNodeModules || resolved.startsWith(`${packageNodeModules}${path.sep}`)) {
+  if (isPathInsideCaseAware(packageNodeModules, resolved)) {
     return true;
   }
   const configDir = String(env.FARMING_CONFIG_DIR || '').trim();
   if (configDir) {
     const runtimeRoot = path.resolve(configDir, 'runtimes');
-    if (resolved === runtimeRoot || resolved.startsWith(`${runtimeRoot}${path.sep}`)) return true;
+    if (isPathInsideCaseAware(runtimeRoot, resolved)) return true;
   }
   const seedDir = String(env.FARMING_RUNTIME_SEED_DIR || '').trim();
   if (seedDir) {
     const seedRoot = path.resolve(seedDir);
-    if (resolved === seedRoot || resolved.startsWith(`${seedRoot}${path.sep}`)) return true;
+    if (isPathInsideCaseAware(seedRoot, resolved)) return true;
   }
   return false;
 }
@@ -475,15 +578,21 @@ function getFarmingOwnedExecutableCandidates(
 
 function getSystemExecutableCandidates(
   agentName: string,
-  pathEnv = process.env.PATH || '',
+  pathEnv = defaultPathEnv(),
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
-  const owned = new Set(getFarmingOwnedExecutableCandidates(agentName, env).map(candidate => path.resolve(candidate)));
+  const owned = new Set(getFarmingOwnedExecutableCandidates(agentName, env).map(candidate => {
+    const resolved = path.resolve(candidate);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  }));
   const defaults = EXECUTABLE_DISCOVERY_DEFINITIONS[agentName]?.systemCandidates || [];
   return dedupeExecutableCandidates([
     ...defaults,
-    ...getPathDirectories(pathEnv).map(dir => path.join(dir, agentName)),
-  ]).filter(candidate => !owned.has(path.resolve(candidate)));
+    ...getPathDirectories(pathEnv).flatMap(dir => expandPathCandidates(dir, agentName, env)),
+  ]).filter(candidate => {
+    const resolved = path.resolve(candidate);
+    return !owned.has(process.platform === 'win32' ? resolved.toLowerCase() : resolved);
+  });
 }
 
 function inspectExecutableCandidates(
@@ -517,7 +626,7 @@ function resolveFarmingOwnedExecutable(
 
 function resolveTerminalExecutable(
   agentName: string,
-  pathEnv = process.env.PATH || '',
+  pathEnv = defaultPathEnv(),
   options: ExecutableResolutionOptions = {},
 ): TerminalExecutableResolution {
   const readVersion = typeof options.readVersion === 'function'
@@ -563,7 +672,7 @@ function selectTerminalExecutable(
 /** Request/background reads must not run CLI probes on the server event loop. */
 async function resolveTerminalExecutableAsync(
   agentName: string,
-  pathEnv = process.env.PATH || '',
+  pathEnv = defaultPathEnv(),
   options: ExecutableResolutionOptions = {},
 ): Promise<TerminalExecutableResolution> {
   async function inspect(candidates: string[]) {
@@ -584,7 +693,7 @@ async function resolveTerminalExecutableAsync(
   return selectTerminalExecutable(system, farming);
 }
 
-async function listAvailableAgentsAsync(pathEnv = process.env.PATH || ''): Promise<AvailableLaunchAgent[]> {
+async function listAvailableAgentsAsync(pathEnv = defaultPathEnv()): Promise<AvailableLaunchAgent[]> {
   const agents = await Promise.all(getUserLaunchAgents().map(async agent => {
     let resolvedPath = '';
     for (const candidate of dedupeExecutableCandidates(getPreferredExecutableCandidates(agent.command || agent.name, pathEnv))) {
@@ -600,9 +709,9 @@ async function listAvailableAgentsAsync(pathEnv = process.env.PATH || ''): Promi
 
 function getPreferredExecutableCandidates(
   agentName: string,
-  pathEnv = process.env.PATH || '',
+  pathEnv = defaultPathEnv(),
 ): string[] {
-  const pathCandidates = getPathDirectories(pathEnv).map((dir) => path.join(dir, agentName));
+  const pathCandidates = getPathDirectories(pathEnv).flatMap((dir) => expandPathCandidates(dir, agentName));
   const definition = EXECUTABLE_DISCOVERY_DEFINITIONS[agentName];
   return [
     ...(definition?.preferredEnvironmentKeys || []).map(key => process.env[key] || ''),
@@ -611,18 +720,18 @@ function getPreferredExecutableCandidates(
   ].filter(Boolean);
 }
 
-function resolveAgentExecutable(agentName: string, pathEnv = process.env.PATH || ''): string {
+function resolveAgentExecutable(agentName: string, pathEnv = defaultPathEnv()): string {
   return dedupeExecutableCandidates(getPreferredExecutableCandidates(agentName, pathEnv))
     .find(candidate => isExecutable(candidate) && matchesExecutableIdentity(agentName, candidate)) || '';
 }
 
 function resolveProviderAcpExecutable(
   agentName: string,
-  pathEnv = process.env.PATH || '',
+  pathEnv = defaultPathEnv(),
   options: ExecutableResolutionOptions = {},
 ): CodexExecutableResolution {
   const configuredAgentName = String(agentName || '').trim();
-  const normalizedAgentName = path.basename(configuredAgentName);
+  const normalizedAgentName = normalizeExecutableBasename(configuredAgentName);
   const definition = EXECUTABLE_DISCOVERY_DEFINITIONS[normalizedAgentName];
   // Deterministic fake-ACP E2E spawn path: the fake ACP runtime is a fixture,
   // so its executable resolution must not require a real provider binary.
@@ -701,7 +810,7 @@ function resolveProviderAcpExecutable(
 
 function resolveCompatibleCodexExecutable(
   requiredVersion = '',
-  pathEnv = process.env.PATH || '',
+  pathEnv = defaultPathEnv(),
   options: ExecutableResolutionOptions = {},
 ): CodexExecutableResolution {
   const normalizedRequired = parseCliVersion(requiredVersion);
@@ -868,7 +977,7 @@ function resolveCompatibleCodexExecutable(
 
 function resolveTerminalCodexExecutable(
   requiredVersion = '',
-  pathEnv = process.env.PATH || '',
+  pathEnv = defaultPathEnv(),
   options: ExecutableResolutionOptions = {},
 ): CodexExecutableResolution {
   return resolveCompatibleCodexExecutable(requiredVersion, pathEnv, {
@@ -880,10 +989,10 @@ function resolveTerminalCodexExecutable(
 function resolveProviderTerminalExecutable(
   agentName: string,
   requiredVersion = '',
-  pathEnv = process.env.PATH || '',
+  pathEnv = defaultPathEnv(),
   options: ExecutableResolutionOptions = {},
 ): CodexExecutableResolution {
-  const normalizedAgentName = path.basename(String(agentName || '').trim());
+  const normalizedAgentName = normalizeExecutableBasename(String(agentName || '').trim());
   const definition = EXECUTABLE_DISCOVERY_DEFINITIONS[normalizedAgentName];
   const configuredExecutable = definition?.configuredEnvironmentKey
     ? process.env[definition.configuredEnvironmentKey] || ''
@@ -909,7 +1018,7 @@ function resolveProviderTerminalExecutable(
   };
 }
 
-function listAvailableAgents(pathEnv = process.env.PATH || ''): AvailableLaunchAgent[] {
+function listAvailableAgents(pathEnv = defaultPathEnv()): AvailableLaunchAgent[] {
   return getUserLaunchAgents()
     .map((agent) => ({
       ...agent,
