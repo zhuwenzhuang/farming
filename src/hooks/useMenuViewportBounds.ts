@@ -20,15 +20,25 @@ export function useMenuViewportBounds(enabled: boolean, menuRef: RefObject<HTMLE
       menu.style.overflowY = initialOverflowY
       if (menu.scrollHeight > viewportHeight - 16) menu.style.overflowY = 'auto'
       const rect = menu.getBoundingClientRect()
-      const left = Math.max(viewportLeft + 8, Math.min(rect.left, viewportLeft + viewportWidth - rect.width - 8))
-      const top = Math.max(viewportTop + 8, Math.min(rect.top, viewportTop + viewportHeight - rect.height - 8))
+      const minLeft = Math.ceil(viewportLeft + 8)
+      const maxLeft = Math.floor(viewportLeft + viewportWidth - rect.width - 8)
+      const minTop = Math.ceil(viewportTop + 8)
+      const maxTop = Math.floor(viewportTop + viewportHeight - rect.height - 8)
+      const left = Math.max(minLeft, Math.min(rect.left, maxLeft))
+      const top = Math.max(minTop, Math.min(rect.top, maxTop))
       // Apply the measured viewport correction in the menu's own coordinate
-      // system. Absolute submenus have a positioned parent, unlike fixed menus.
-      if (Math.abs(left - rect.left) > 0.5) {
-        menu.style.left = `${menu.offsetLeft + left - rect.left}px`
+      // system using sub-pixel computed offsets rather than integer-rounded
+      // offsetLeft/offsetTop, which can drift below the 8px viewport margin.
+      const computed = owner.getComputedStyle(menu)
+      const parsedLeft = computed.left.endsWith('px') ? Number.parseFloat(computed.left) : Number.NaN
+      const currentLeft = Number.isFinite(parsedLeft) ? parsedLeft : menu.offsetLeft
+      const parsedTop = computed.top.endsWith('px') ? Number.parseFloat(computed.top) : Number.NaN
+      const currentTop = Number.isFinite(parsedTop) ? parsedTop : menu.offsetTop
+      if (Math.abs(left - rect.left) > 0.05) {
+        menu.style.left = `${currentLeft + left - rect.left}px`
         menu.style.right = 'auto'
       }
-      if (Math.abs(top - rect.top) > 0.5) menu.style.top = `${menu.offsetTop + top - rect.top}px`
+      if (Math.abs(top - rect.top) > 0.05) menu.style.top = `${currentTop + top - rect.top}px`
     }
     constrain()
     const observer = new ResizeObserver(constrain)
