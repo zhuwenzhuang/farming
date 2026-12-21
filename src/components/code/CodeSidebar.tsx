@@ -2575,15 +2575,18 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
               const command = option.command || option.name
               const displayName = agentDisplayName(option.name)
               const supportsChat = option.capabilities?.supportsChat === true
+              const supportsTerminal = option.capabilities?.supportsTerminal !== false
               // This menu is a Chat entry point: the row always starts Chat for
-              // Chat-capable Providers and Terminal stays a separate shortcut.
+              // Chat-capable Providers and Terminal stays a separate shortcut
+              // when the Provider also supports Terminal.
               // Saved runtime defaults belong to the New Agent dialog.
               const defaultMode = supportsChat ? 'chat' : 'terminal'
               const modeLabel = defaultMode === 'chat' ? copy.transcriptView : copy.terminalView
+              const hasTerminalAlternate = supportsChat && supportsTerminal
               return (
                 <div
                   key={option.name}
-                  className={`code-project-launch-option ${supportsChat ? 'has-chat' : ''}`}
+                  className={`code-project-launch-option ${hasTerminalAlternate ? 'has-chat' : ''}`}
                   role="none"
                 >
                   <button
@@ -2598,7 +2601,7 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
                     <AgentLaunchIcon name={option.name} />
                     <span>{displayName}</span>
                   </button>
-                  {supportsChat && (
+                  {hasTerminalAlternate && (
                     <button
                       type="button"
                       role="menuitem"

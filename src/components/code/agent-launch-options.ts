@@ -12,6 +12,7 @@ export interface AgentLaunchOption {
   }
   capabilities?: {
     supportsChat?: boolean
+    supportsTerminal?: boolean
   }
 }
 
@@ -23,8 +24,9 @@ const DEFAULT_AGENT_LAUNCH_ORDER: Record<string, number> = {
   qoder: 4,
   qwen: 5,
   agy: 6,
-  bash: 7,
-  zsh: 8,
+  dsh: 7,
+  bash: 8,
+  zsh: 9,
 }
 
 export function normalizeAgentLaunchOptions(rawOptions: AgentLaunchOption[]) {

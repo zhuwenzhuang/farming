@@ -70,6 +70,7 @@ type AgentExtensionGroup = {
     runtimeMode: 'terminal' | 'chat'
   }
   supportsChat: boolean
+  supportsTerminal?: boolean
   homes: Array<{
     id: string
     path: string
@@ -590,18 +591,22 @@ function extensionRasterIconUrl(rootIdValue: unknown, pathValue: unknown) {
 
 function normalizeAgentExtensionGroups(rawGroups: AgentExtensionGroup[]): AgentExtensionGroup[] {
   let fallbackOrder = 0
-  return rawGroups.map(provider => ({
-    ...provider,
-    available: provider.available !== false,
-    acpExecutablePolicy: provider.acpExecutablePolicy === 'managed' ? 'managed' : 'system',
-    launchDefaults: {
-      homeId: String(provider.launchDefaults?.homeId || 'default'),
-      runtimeMode: provider.supportsChat === true && provider.launchDefaults?.runtimeMode === 'chat'
-        ? 'chat'
-        : 'terminal',
-    },
-    supportsChat: provider.supportsChat === true,
-    homes: (provider.homes || []).map(home => ({
+  return rawGroups.map(provider => {
+    const supportsChat = provider.supportsChat === true
+    const supportsTerminal = provider.supportsTerminal !== false
+    return {
+      ...provider,
+      available: provider.available !== false,
+      acpExecutablePolicy: provider.acpExecutablePolicy === 'managed' ? 'managed' : 'system',
+      launchDefaults: {
+        homeId: String(provider.launchDefaults?.homeId || 'default'),
+        runtimeMode: supportsChat && (!supportsTerminal || provider.launchDefaults?.runtimeMode === 'chat')
+          ? 'chat'
+          : 'terminal',
+      },
+      supportsChat,
+      supportsTerminal,
+      homes: (provider.homes || []).map(home => ({
       ...home,
       path: String(home.path || ''),
       order: Number.isFinite(Number(home.order)) ? Number(home.order) : fallbackOrder++,
@@ -637,7 +642,8 @@ function normalizeAgentExtensionGroups(rawGroups: AgentExtensionGroup[]): AgentE
         }
       }) : [],
     })),
-  }))
+    }
+  })
 }
 
 function settingsHomes(groups: AgentExtensionGroup[]) {
@@ -2237,7 +2243,7 @@ export function PluginsPanel({
                   <p><code>{home.path}</code></p>
                 </div>
                 <div className="code-plugin-agent-actions code-touch-actions">
-                  {isLaunchDefault && provider.supportsChat ? (
+                  {isLaunchDefault && provider.supportsChat && provider.supportsTerminal !== false ? (
                     <select
                       className="code-plugin-agent-runtime-default"
                       data-testid={`code-plugin-agent-runtime-default-${provider.id}`}

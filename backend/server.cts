@@ -319,10 +319,11 @@ import { createAgentSessionRouter } from './agent-session-router.cjs';
 import { sessionCuration } from '../shared/session-curation.js';
 import { exactCurationSessionExists } from './session-curation-inventory.cjs';
 import { createSessionTransferRouter } from './session-transfer-router.cjs';
+import type { OfflineTranscriptProvider } from './session-offline-transcript.cjs';
 import { SessionTransferStore } from './session-transfer-store.cjs';
 import { createSessionArchiveRouter } from './session-archive-router.cjs';
 import { SessionArchiveStore } from './session-archive-store.cjs';
-import { defaultProviderHomePath, type TransferProvider } from './session-transfer-adapters.cjs';
+import { defaultProviderHomePath } from './session-transfer-adapters.cjs';
 import { createAgentMutationRouter, type AgentMutationRecord } from './agent-mutation-router.cjs';
 import { createProjectMutationRouter } from './project-mutation-router.cjs';
 import { createSettingsMutationRouter } from './settings-mutation-router.cjs';
@@ -921,6 +922,7 @@ const FAKE_PROVIDER_DESCRIPTIONS: Readonly<Record<ProviderId, string>> = {
   qwen: 'Qwen Code - AI coding assistant',
   pi: 'Pi - AI coding assistant',
   agy: 'Antigravity CLI - Google coding assistant',
+  dsh: 'DeepSeek Harness - DeepSeek coding agent',
 };
 
 const frontendDir = path.join(__dirname, '../frontend');
@@ -979,17 +981,21 @@ function withLaunchCapabilities<T extends { name: string }>(agents: T[]) {
   return agents.map(agent => {
     const profile = configManager.getAgentLaunchProfile(agent.name);
     const capabilities = providerCapabilities(agent.name);
+    const supportsTerminal = capabilities.supportedRuntimes.includes('terminal');
     return {
       ...agent,
       ...getAgentLaunchMetadata(agent.name),
       ...(profile.homeId ? {
         launchDefaults: {
           homeId: String(profile.homeId),
-          runtimeMode: profile.runtimeMode === 'chat' ? 'chat' : 'terminal',
+          runtimeMode: (!supportsTerminal && capabilities.supportsChat === true) || profile.runtimeMode === 'chat'
+            ? 'chat'
+            : 'terminal',
         },
       } : {}),
       capabilities: {
         supportsChat: capabilities.supportsChat === true,
+        supportsTerminal,
       },
     };
   });
@@ -1372,6 +1378,7 @@ app.use(routePath(BASE_PATH, '/api'), createAgentExtensionRouter({
   getMainAgentSkillsCatalog,
   getProviderAcpExecutablePolicy: provider => getProviderAdapter(provider)?.acp.executablePolicy || 'system',
   providerSupportsChat: provider => providerCapabilities(provider).supportsChat === true,
+  providerSupportsTerminal: provider => providerCapabilities(provider).supportedRuntimes.includes('terminal'),
   requestedProviderHome,
   rootIdForPath,
   slashCommandDiscoveryCache,
@@ -2369,7 +2376,7 @@ app.post(routePath(BASE_PATH, '/api/agent-sessions/:provider/:sessionId/resume')
   res.status(reply.status).json(reply.body);
 });
 
-const resolveTransferProviderHome = (provider: TransferProvider, rawHomeId: string) => {
+const resolveTransferProviderHome = (provider: OfflineTranscriptProvider, rawHomeId: string) => {
   const homeId = String(rawHomeId || 'default').trim() || 'default';
   const resolved = requestedProviderHome(provider, homeId);
   if (resolved.home?.path) {
@@ -2383,7 +2390,9 @@ const resolveTransferProviderHome = (provider: TransferProvider, rawHomeId: stri
     return {
       ok: true,
       providerHomeId: 'default',
-      providerHomePath: defaultProviderHomePath(provider),
+      providerHomePath: provider === 'dsh'
+        ? (String(process.env.DSH_HOME || '').trim() || path.join(os.homedir(), '.dsh'))
+        : defaultProviderHomePath(provider),
     };
   }
   return {

@@ -17,6 +17,7 @@ const { promisify } = require('util');
 const packageJson = require('../package.json');
 import { AgyBackgroundTaskControl } from './agy-background-task-control.cjs';
 import type { readAgyBackgroundTaskIds } from './agy-conversation-store.cjs';
+import { readDshSessionReplayUpdates } from './dsh-session-store.cjs';
 import { AcpBackgroundCommands } from './acp-background-commands.cjs';
 import { acpSessionProviderPolicy, airBackgroundTool } from './acp-session-provider-policy.cjs';
 import { AcpCheckpointStore } from './acp-checkpoint-store.cjs';
@@ -2158,10 +2159,16 @@ class AcpRuntime extends EventEmitter {
               const sourceCheckpoint = recordValue(source?.state);
               savedInputCheckpoint = sourceCheckpoint.version === 2 ? sourceCheckpoint.sessionState : sourceCheckpoint;
             }
-            if (options.historyMode === 'checkpoint') {
+            const shouldRestoreCheckpoint = options.historyMode === 'checkpoint'
+              || (
+                options.historyMode !== 'resume'
+                && !capabilities.loadSession
+                && Boolean(capabilities.sessionCapabilities?.resume)
+              );
+            if (shouldRestoreCheckpoint && saved?.state) {
               restoredCheckpoint = this.restoreBindingCheckpoint(
                 binding,
-                recordValue(saved?.state) as AcpCheckpoint,
+                recordValue(saved.state) as AcpCheckpoint,
                 { sessionId: requestedSessionId },
               );
               restoredCheckpointState = restoredCheckpoint?.sessionState || null;
@@ -2211,13 +2218,42 @@ class AcpRuntime extends EventEmitter {
           } else if (!opened && capabilities.sessionCapabilities?.resume) {
             startupStage = 'session_resume';
             binding.sessionId = requestedSessionId;
-            binding.sessionState = new AcpSessionState({
-              provider,
-              sessionId: requestedSessionId,
-              cwd: binding.cwd,
-              maxUpdates: this.maxUpdates,
-              revisionBase,
-            });
+            const hasFullCheckpoint = Boolean(
+              restoredCheckpointState && recordValue(saved?.state).metadataOnly !== true,
+            );
+            if (hasFullCheckpoint && restoredCheckpointState) {
+              if (restoredCheckpointState.revision < revisionBase) {
+                restoredCheckpointState.revision = revisionBase;
+              }
+              binding.sessionState = restoredCheckpointState;
+              binding.subagentStates = restoredCheckpoint?.subagentStates || new Map();
+              this.resetSubagentControls(binding);
+              this.restorePatchDecisions(binding, restoredCheckpoint?.patchDecisions);
+            } else {
+              const replayRevisionBase = Math.max(revisionBase, Number(restoredCheckpointState?.revision || 0));
+              binding.sessionState = new AcpSessionState({
+                provider,
+                sessionId: requestedSessionId,
+                cwd: binding.cwd,
+                maxUpdates: this.maxUpdates,
+                revisionBase: replayRevisionBase,
+                resetBeforeRevision: replayRevisionBase,
+              });
+              if (options.historyMode !== 'resume' && provider === 'dsh') {
+                const replayUpdates = readDshSessionReplayUpdates(binding.providerHomePath, requestedSessionId);
+                if (replayUpdates.length > 0) {
+                  for (const update of replayUpdates) {
+                    binding.sessionState.apply(
+                      { sessionId: requestedSessionId, update },
+                      { receivedAt: null },
+                    );
+                  }
+                  binding.sessionState.finishHistoryReplay();
+                }
+              }
+              binding.sessionState.restoreTrustedInputMetadata(savedInputCheckpoint);
+              this.restorePatchDecisions(binding, restoredCheckpoint?.patchDecisions);
+            }
             sessionResponse = await withTimeout(
               connection.resumeSession(sessionRequest),
               this.sessionSetupTimeoutMs,
@@ -2226,7 +2262,7 @@ class AcpRuntime extends EventEmitter {
             this.requireOpenBinding(binding);
             binding.sessionState.restoreForkOrigin(savedForkOrigin);
             binding.sessionState.restoreModelChanges(savedModelChanges);
-            historyMode = 'resume';
+            historyMode = hasFullCheckpoint ? 'checkpoint' : 'resume';
             opened = true;
           } else {
             if (!opened) throw new Error(`${provider} ACP Agent cannot load or resume session ${requestedSessionId}`);

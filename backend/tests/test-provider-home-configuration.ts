@@ -94,6 +94,25 @@ try {
     ],
   });
 
+  const dshHome = path.join(root, 'dsh');
+  fs.mkdirSync(dshHome, { recursive: true });
+  fs.writeFileSync(path.join(dshHome, 'cordis.patch.yml'), [
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: deepseek-official',
+    '    model: deepseek-v4-flash',
+    '    apiKey: sk-must-never-appear',
+    '',
+  ].join('\n'));
+  assert.deepStrictEqual(readProviderHomeConfiguration('dsh', dshHome), {
+    exists: true,
+    filePath: 'cordis.patch.yml',
+    summary: [
+      { key: 'model', value: 'deepseek-v4-flash' },
+      { key: 'provider', value: 'deepseek-official' },
+    ],
+  });
+
   assert.deepStrictEqual(readProviderHomeConfiguration('codex', path.join(root, 'missing')), {
     exists: false,
     filePath: 'config.toml',

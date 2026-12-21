@@ -155,6 +155,7 @@ async function run(): Promise<void> {
           acpExecutablePolicy: 'managed',
           launchDefaults: { homeId: 'work', runtimeMode: 'chat' },
           supportsChat: true,
+          supportsTerminal: true,
           homes: [
             {
               id: 'default',
@@ -199,6 +200,7 @@ async function run(): Promise<void> {
           acpExecutablePolicy: 'system',
           launchDefaults: { homeId: 'default', runtimeMode: 'terminal' },
           supportsChat: false,
+          supportsTerminal: true,
           homes: [{
             id: 'default',
             path: '',

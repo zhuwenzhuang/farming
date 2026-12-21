@@ -13,6 +13,8 @@ import opencodeMonochrome from './monochrome/opencode.svg'
 import piMonochromeMarkup from './monochrome/pi.svg?raw'
 import agyColorMarkup from './color/agy.svg?raw'
 import agyMonochromeMarkup from './monochrome/agy.svg?raw'
+import dshColorMarkup from './color/dsh.svg?raw'
+import dshMonochromeMarkup from './monochrome/dsh.svg?raw'
 import qwenColorMarkup from './color/qwen.svg?raw'
 import qwenMonochromeMarkup from './monochrome/qwen.svg?raw'
 import qoderMonochromeMarkup from './monochrome/qoder.svg?raw'
@@ -37,6 +39,10 @@ export const inlineAgentIconMarkup = {
   agy: {
     color: svgContents(agyColorMarkup),
     monochrome: svgContents(agyMonochromeMarkup),
+  },
+  dsh: {
+    color: svgContents(dshColorMarkup),
+    monochrome: svgContents(dshMonochromeMarkup),
   },
   pi: {
     color: svgContents(piMonochromeMarkup),

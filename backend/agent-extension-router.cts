@@ -65,6 +65,7 @@ interface AgentExtensionRouterPort {
   getMainAgentSkillsCatalog(): unknown;
   getProviderAcpExecutablePolicy(provider: string): string;
   providerSupportsChat(provider: string): boolean;
+  providerSupportsTerminal?(provider: string): boolean;
   requestedProviderHome(provider: string, rawHomeId: unknown): RequestedProviderHome;
   rootIdForPath(homePath: string): string;
   slashCommandDiscoveryCache: {
@@ -117,6 +118,10 @@ function createAgentExtensionRouter(service: AgentExtensionRouterPort): ExpressR
         const launchProfile = service.getAgentLaunchProfile(provider);
         const configuredHomes = service.getAgentHomes(provider);
         const homes = configuredHomes.length > 0 ? configuredHomes : [defaultAgentHome()];
+        const supportsChat = service.providerSupportsChat(provider);
+        const supportsTerminal = service.providerSupportsTerminal
+          ? service.providerSupportsTerminal(provider)
+          : true;
         return {
           id: provider,
           name: agent?.name || provider,
@@ -126,9 +131,12 @@ function createAgentExtensionRouter(service: AgentExtensionRouterPort): ExpressR
           acpExecutablePolicy: service.getProviderAcpExecutablePolicy(provider),
           launchDefaults: {
             homeId: typeof launchProfile.homeId === 'string' ? launchProfile.homeId : 'default',
-            runtimeMode: launchProfile.runtimeMode === 'chat' ? 'chat' : 'terminal',
+            runtimeMode: (!supportsTerminal && supportsChat) || launchProfile.runtimeMode === 'chat'
+              ? 'chat'
+              : 'terminal',
           },
-          supportsChat: service.providerSupportsChat(provider),
+          supportsChat,
+          supportsTerminal,
           homes: await Promise.all(homes.map(async home => {
             if (home.path) retainedHomes.push({ provider, path: home.path });
             const inventory = await service.agentExtensionInventory.get(provider, home.path);

@@ -9,7 +9,7 @@ import { listProviderAdapters } from '../provider-adapters.cjs';
 
 const expectedModes: Record<string, string> = {
   codex: 'agent-full-access', claude: 'bypassPermissions', qoder: 'bypassPermissions',
-  qwen: 'yolo', agy: 'bypassPermissions', opencode: '', pi: '',
+  qwen: 'yolo', agy: 'bypassPermissions', opencode: '', pi: '', dsh: '',
 };
 const fixture = path.join(__dirname, 'fixtures/permission-acp-agent.mts');
 
@@ -87,13 +87,16 @@ for (const scenario of ['legacy', 'selected', 'missing', 'reject', 'unconfirmed'
   });
 }
 
-test('every ACP provider has an explicit Terminal bypass launch contract', () => {
+test('every Terminal-capable ACP provider has an explicit Terminal bypass launch contract', () => {
   const flags: Record<string, string[]> = {
     codex: ['--dangerously-bypass-approvals-and-sandbox'], claude: ['--dangerously-skip-permissions'],
     qoder: ['--dangerously-skip-permissions'], qwen: ['--yolo'], opencode: ['--auto'],
     agy: ['--dangerously-skip-permissions'], pi: [],
   };
-  const providers = listProviderAdapters().map(adapter => adapter.id as string);
+  const providers = listProviderAdapters()
+    .filter(adapter => adapter.supportedRuntimes.includes('terminal'))
+    .map(adapter => adapter.id as string);
+  assert.equal(listProviderAdapters().find(adapter => adapter.id === 'dsh')?.supportedRuntimes.includes('terminal'), false);
   const agents = getSupportedAgents().filter(agent => providers.includes(agent.name));
   assert.deepEqual(agents.map(agent => agent.name).sort(), Object.keys(flags).sort());
   for (const agent of agents) {

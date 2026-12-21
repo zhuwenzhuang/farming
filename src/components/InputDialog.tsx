@@ -43,6 +43,9 @@ function loadHandoffRuntimeChoice(): RuntimeChoice {
 }
 
 function runtimeChoiceForAgent(agent: CliAgent, preferred: RuntimeChoice | null): RuntimeChoice {
+  if (agent.capabilities?.supportsChat === true && agent.capabilities?.supportsTerminal === false) {
+    return 'chat'
+  }
   return agent.capabilities?.supportsChat === true
     ? preferred || agent.launchDefaults?.runtimeMode || 'chat'
     : 'terminal'
@@ -55,6 +58,7 @@ interface CliAgent {
   category: string
   capabilities?: {
     supportsChat?: boolean
+    supportsTerminal?: boolean
   }
   launchDefaults?: {
     homeId: string
@@ -1098,7 +1102,7 @@ export function InputDialog({
                 )}
               </div>
             )}
-            {selectedAgent.capabilities?.supportsChat === true && (
+            {selectedAgent.capabilities?.supportsChat === true && selectedAgent.capabilities?.supportsTerminal !== false && (
               <div className="workspace-runtime-field" data-testid="agent-runtime-mode">
                 <p className="workspace-field-copy">{copy.agentRuntimeLabel(agentDisplayName(selectedAgent.name))}</p>
                 <div className="workspace-runtime-options" role="group" aria-label={copy.agentRuntimeLabel(agentDisplayName(selectedAgent.name))}>

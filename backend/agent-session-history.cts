@@ -19,6 +19,11 @@ import {
   readAgyConversationWorkspace,
   unquoteAgyScalar,
 } from './agy-conversation-store.cjs';
+import {
+  findDshSessionFileSync,
+  listDshSessionFilesAsync,
+  readDshSessionMetadataAsync,
+} from './dsh-session-store.cjs';
 
 const DEFAULT_LIMIT = 60;
 const DEFAULT_SCAN_LIMIT = 500;
@@ -32,7 +37,7 @@ const PI_HISTORY_HEAD_BYTES = 64 * 1024;
 const PI_HISTORY_TAIL_BYTES = 256 * 1024;
 const PI_SETTINGS_MAX_BYTES = 1024 * 1024;
 const MAX_RECENT_FILE_SCAN_DIRECTORIES = 2000;
-type AgentProvider = 'codex' | 'claude' | 'opencode' | 'pi' | 'qoder' | 'qwen' | 'agy';
+type AgentProvider = 'codex' | 'claude' | 'opencode' | 'pi' | 'qoder' | 'qwen' | 'agy' | 'dsh';
 
 interface HistoryRecord extends Record<string, unknown> {
   automation?: HistoryRecord;
@@ -195,6 +200,7 @@ interface ProviderListOptions {
   agyHome?: string;
   claudeHome?: string;
   codexHome?: string;
+  dshHome?: string;
   limit?: number;
   opencodeBin?: string;
   opencodeHome?: string;
@@ -236,7 +242,7 @@ interface ResumeCommandOptions {
 
 type ProviderListFunction = (options?: ProviderListOptions) => Promise<AgentSession[]>;
 type SessionNormalizer = (session: AgentSession) => AgentSession;
-type ProviderHomeOptionKey = 'agyHome' | 'claudeHome' | 'codexHome' | 'piHome' | 'qoderHome' | 'qwenHome';
+type ProviderHomeOptionKey = 'agyHome' | 'claudeHome' | 'codexHome' | 'dshHome' | 'piHome' | 'qoderHome' | 'qwenHome';
 
 interface ProviderHistoryListContext {
   limit: number;
@@ -1786,6 +1792,57 @@ async function listAgySessions(
     .slice(0, limit);
 }
 
+async function listDshSessions(
+  options: ProviderListOptions = {},
+): Promise<AgentSession[]> {
+  const limit = Math.max(0, Number(options.limit || DEFAULT_LIMIT));
+  const scanLimit = Math.max(limit, Number(options.scanLimit || DEFAULT_SCAN_LIMIT));
+  const targetSessionId = typeof options.sessionId === 'string' ? options.sessionId.trim() : '';
+  const dshHome = options.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+  const directMatch = targetSessionId ? findDshSessionFileSync(dshHome, targetSessionId) : null;
+  const candidateFiles = directMatch
+    ? [directMatch]
+    : (await listDshSessionFilesAsync(dshHome)).slice(0, scanLimit);
+  const sessions: AgentSession[] = [];
+
+  for (const file of candidateFiles) {
+    const metadata = await readDshSessionMetadataAsync(file);
+    if (!metadata || metadata.origin === 'subagent') continue;
+    if (targetSessionId && metadata.id !== targetSessionId) continue;
+    const workspace = metadata.cwd;
+    const title = firstTrimmedString(
+      metadata.title,
+      metadata.firstPrompt,
+      `DeepSeek Harness ${metadata.id.slice(0, 8)}`,
+      'DeepSeek Harness session',
+    );
+    const session: AgentSession = {
+      provider: 'dsh',
+      providerName: 'DeepSeek Harness',
+      id: metadata.id,
+      title,
+      cwd: metadata.cwd,
+      workspace,
+      updatedAt: metadata.updatedAt,
+      createdAt: metadata.createdAt || metadata.updatedAt,
+      archived: false,
+      pinned: false,
+      unread: false,
+      projectless: !workspace,
+      source: 'dsh',
+      capabilities: ['resume'],
+    };
+    if (isVisibleAgentSession(session)) {
+      sessions.push(session);
+      if (targetSessionId) break;
+    }
+  }
+
+  return dedupeAgentSessions(sessions)
+    .sort((a, b) => timestampMs(b.updatedAt) - timestampMs(a.updatedAt))
+    .slice(0, limit);
+}
+
 function normalizeCodexSession(session: AgentSession): AgentSession {
   return {
     provider: 'codex',
@@ -1981,6 +2038,16 @@ const PROVIDER_HISTORY_DEFINITIONS: readonly ProviderHistoryDefinition[] = [
       list: listAgySessions,
     }),
   },
+  {
+    id: 'dsh',
+    buildResumeCommand: (sessionId, options) => options.fork === true ? '' : `dsh --resume ${sessionId}`,
+    listSessions: context => listHomeBackedProviderSessions(context, {
+      id: 'dsh',
+      fallbackHomeKey: 'dshHome',
+      homeOptionKey: 'dshHome',
+      list: listDshSessions,
+    }),
+  },
 ];
 
 const PROVIDER_HISTORY_BY_ID = new Map(
@@ -2090,6 +2157,7 @@ export {
   listAgentSessions,
   listAgySessions,
   listClaudeSessions,
+  listDshSessions,
   listOpenCodeSessions,
   listPiSessions,
   listQoderSessions,

@@ -185,6 +185,15 @@ const EXECUTABLE_DISCOVERY_DEFINITIONS: Record<string, ExecutableDiscoveryDefini
       outputIncludes: ['Antigravity CLI', 'Usage of agy:'],
     },
   },
+  dsh: {
+    configuredEnvironmentKey: 'FARMING_DSH_BIN',
+    preferredEnvironmentKeys: ['FARMING_DSH_BIN'],
+    identityProbe: {
+      args: ['--help'],
+      includeStderr: true,
+      outputIncludes: ['DeepSeek Harness', 'dsh: boot a DeepSeek Harness profile'],
+    },
+  },
 };
 
 function getPathDirectories(pathEnv = process.env.PATH || ''): string[] {

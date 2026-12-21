@@ -230,6 +230,36 @@ async function run() {
     }
     assert(!JSON.stringify(agyCommands).includes('secret'), 'Antigravity discovery should not expose file body text');
 
+    mkdirp(path.join(workspace, '.dsh', 'skills', 'dsh-workspace-skill'));
+    fs.writeFileSync(path.join(workspace, '.dsh', 'skills', 'dsh-workspace-skill', 'SKILL.md'), [
+      '---',
+      'name: dsh-workspace-skill',
+      'description: Workspace DeepSeek Harness skill',
+      '---',
+      'secret dsh workspace body',
+      '',
+    ].join('\n'));
+    mkdirp(path.join(homeDir, '.dsh', 'skills', 'dsh-home-skill'));
+    fs.writeFileSync(path.join(homeDir, '.dsh', 'skills', 'dsh-home-skill', 'SKILL.md'), [
+      '---',
+      'name: dsh-home-skill',
+      'description: Personal DeepSeek Harness skill',
+      '---',
+      'secret dsh home body',
+      '',
+    ].join('\n'));
+    const dshCommands = await withoutSyncFilesystem(() => discoverSlashCommands({
+      provider: 'dsh',
+      providerHomePath: path.join(homeDir, '.dsh'),
+      homeDir,
+      workspace,
+    }));
+    const dshNames = dshCommands.map(command => command.command);
+    for (const expected of ['/compact', '/goal', '/model', '/dsh-workspace-skill', '/dsh-home-skill']) {
+      assert(dshNames.includes(expected), `DeepSeek Harness discovery should include ${expected}`);
+    }
+    assert(!JSON.stringify(dshCommands).includes('secret'), 'DeepSeek Harness discovery should not expose file body text');
+
     mkdirp(path.join(homeDir, '.pi', 'agent', 'prompts'));
     fs.writeFileSync(path.join(homeDir, '.pi', 'agent', 'prompts', 'drilldown.md'), 'secret pi prompt\n');
     const piCommands = await withoutSyncFilesystem(() => discoverSlashCommands({

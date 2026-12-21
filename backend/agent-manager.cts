@@ -5061,19 +5061,31 @@ class AgentManager extends EventEmitter {
     options: AgentStartOptions = {},
   ): AgentStartOptions {
     const provider = agentHomeProviderForProgram(command);
-    if (!provider || !this.configManager?.getAgentLaunchProfiles) return options;
-    const profiles = this.configManager.getAgentLaunchProfiles();
-    const profile = isRecord(profiles[provider]) ? profiles[provider] : null;
-    if (!profile) return options;
-
+    if (!provider) return options;
     const explicitHomeId = typeof options.providerHomeId === 'string'
       ? options.providerHomeId.trim()
       : '';
     const explicitRuntimeMode = typeof options.agentRuntimeMode === 'string'
       ? options.agentRuntimeMode.trim()
       : '';
+    const supportsTerminal = providerSupportsRuntime(provider, 'terminal');
+    if (!this.configManager?.getAgentLaunchProfiles) {
+      return !explicitRuntimeMode && !supportsTerminal && providerSupportsRuntime(provider, 'acp')
+        ? { ...options, agentRuntimeMode: 'chat' }
+        : options;
+    }
+    const profiles = this.configManager.getAgentLaunchProfiles();
+    const profile = isRecord(profiles[provider]) ? profiles[provider] : null;
+    if (!profile) {
+      return !explicitRuntimeMode && !supportsTerminal && providerSupportsRuntime(provider, 'acp')
+        ? { ...options, agentRuntimeMode: 'chat' }
+        : options;
+    }
     const defaultHomeId = typeof profile.homeId === 'string' ? profile.homeId.trim() : '';
-    const defaultRuntimeMode = profile.runtimeMode === 'chat' ? 'chat' : 'terminal';
+    const defaultRuntimeMode = (!supportsTerminal && providerSupportsRuntime(provider, 'acp'))
+      || profile.runtimeMode === 'chat'
+      ? 'chat'
+      : 'terminal';
     return {
       ...options,
       ...(!explicitHomeId && defaultHomeId ? { providerHomeId: defaultHomeId } : {}),
@@ -5493,9 +5505,17 @@ class AgentManager extends EventEmitter {
       if (callback) callback(null, 'JSON CLI runtime is no longer supported. Use Chat (ACP) or Terminal.');
       return null;
     }
+    const supportsTerminalRuntime = !homeProvider || providerSupportsRuntime(homeProvider, 'terminal');
+    if (requestedRuntimeMode === 'terminal' && !supportsTerminalRuntime) {
+      const adapter = getProviderAdapter(homeProvider);
+      if (callback) {
+        callback(null, `${adapter?.displayName || homeProvider} does not support Terminal runtime. Use Chat (ACP).`);
+      }
+      return null;
+    }
     const requestedAgentRuntimeMode = ['acp', 'chat'].includes(requestedRuntimeMode)
       ? requestedRuntimeMode
-      : 'terminal';
+      : (!supportsTerminalRuntime && providerSupportsRuntime(homeProvider, 'acp') ? 'chat' : 'terminal');
     // A fresh structured runtime does not need a provider CLI resume id yet:
     // ACP creates the provider session and writes the resulting id back after
     // connecting. Fresh Terminal sessions are handled separately below.

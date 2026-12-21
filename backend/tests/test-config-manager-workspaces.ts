@@ -169,6 +169,13 @@ function run() {
         acpRuntime: { mode: 'managed', executable: '' },
         newAgentDefaults: { model: 'inherit', reasoning: 'inherit', fast: 'inherit' },
       }],
+      dsh: [{
+        id: 'default',
+        path: '~/.dsh',
+        order: 7,
+        acpRuntime: { mode: 'managed', executable: '' },
+        newAgentDefaults: { model: 'inherit', reasoning: 'inherit', fast: 'inherit' },
+      }],
     });
     const providerDescriptors = listProviderDescriptors();
     assert.deepStrictEqual(Object.keys(settings.agentHomes), providerDescriptors.map(provider => provider.id));
@@ -181,7 +188,10 @@ function run() {
     for (const provider of providerDescriptors) {
       assert.strictEqual(manager.normalizeAgentLaunchDefaults(provider.id, {}).runtimeMode,
         provider.supportedRuntimes.includes('acp') ? 'chat' : 'terminal');
-      assert.strictEqual(manager.normalizeAgentLaunchDefaults(provider.id, { runtimeMode: 'terminal' }).runtimeMode, 'terminal');
+      assert.strictEqual(
+        manager.normalizeAgentLaunchDefaults(provider.id, { runtimeMode: 'terminal' }).runtimeMode,
+        provider.supportedRuntimes.includes('terminal') ? 'terminal' : 'chat',
+      );
     }
     assert.strictEqual(manager.normalizeAgentLaunchDefaults('bash', { runtimeMode: 'chat' }).runtimeMode, 'terminal');
     manager.updateSettings({ agentLaunchProfiles: { codex: { runtimeMode: 'terminal' } } });

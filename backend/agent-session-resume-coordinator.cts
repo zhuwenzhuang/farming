@@ -13,7 +13,12 @@ import {
   mainPageAgentSessionsToAutoResume,
   resumedAgentSource,
 } from './main-page-session.cjs';
-import { providerCapabilities, providerConversationForkCapability, providerSessionResumeOptions } from './provider-adapters.cjs';
+import {
+  providerCapabilities,
+  providerConversationForkCapability,
+  providerSessionResumeOptions,
+  providerSupportsRuntime,
+} from './provider-adapters.cjs';
 import { activeLifecycleOperation, latestLifecycleOperation } from './agent-lifecycle-journal.cjs';
 
 interface ResumeOptions {
@@ -477,9 +482,16 @@ class AgentSessionResumeCoordinator {
 
     const sourceSession = this.ports.getSavedAgentSession(provider, sessionId, session?.providerHomeId || providerHomeId);
     const savedSession = shouldFork ? null : sourceSession;
-    const resumeRuntime = requestedRuntimeMode(options.agentRuntimeMode)
-      || requestedRuntimeMode(sourceSession?.agentRuntimeMode)
-      || (providerCapabilities(provider).supportsChat ? 'chat' : 'terminal');
+    const requestedResumeRuntime = requestedRuntimeMode(options.agentRuntimeMode);
+    const supportsTerminal = providerSupportsRuntime(provider, 'terminal');
+    if (requestedResumeRuntime === 'terminal' && !supportsTerminal) {
+      return { error: `${provider} does not support Terminal runtime. Use Chat (ACP).`, status: 400 };
+    }
+    const resumeRuntime = !supportsTerminal
+      ? 'chat'
+      : (requestedResumeRuntime
+        || requestedRuntimeMode(sourceSession?.agentRuntimeMode)
+        || (providerCapabilities(provider).supportsChat ? 'chat' : 'terminal'));
     const hasRequestedCustomTitle = Object.prototype.hasOwnProperty.call(options, 'customTitle');
     const savedAttentionSeq = Number(savedSession?.attentionSeq) || 0;
     const savedReadAttentionSeq = Number(savedSession?.readAttentionSeq) || 0;

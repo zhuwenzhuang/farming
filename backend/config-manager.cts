@@ -1111,8 +1111,9 @@ class ConfigManager {
       ? requestedHomeId
       : 'default';
     const descriptor = listProviderDescriptors().find(item => item.id === providerId);
-    const runtimeMode = next.runtimeMode !== 'terminal'
-      && descriptor?.supportedRuntimes.includes('acp')
+    const supportsTerminal = descriptor ? descriptor.supportedRuntimes.includes('terminal') : true;
+    const runtimeMode = descriptor?.supportedRuntimes.includes('acp')
+      && (!supportsTerminal || next.runtimeMode !== 'terminal')
       ? 'chat'
       : 'terminal';
     return { homeId, runtimeMode };

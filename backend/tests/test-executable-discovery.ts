@@ -239,6 +239,24 @@ function run() {
       if (!compatible) assert.match(resolution.error, /1\.5\.5 or newer/);
     }
     assert.strictEqual(resolveAgentExecutable('agy', tempDir), agy, 'the Chat minimum must not hide native Terminal');
+    const fakeNonDsh = writeExecutable(tempDir, 'dsh', '#!/usr/bin/env bash\nprintf "%s\\n" "Distributed shell (dsh) usage"\n');
+    assert.strictEqual(
+      resolveAgentExecutable('dsh', tempDir),
+      '',
+      'a non-DeepSeek Harness dsh binary on PATH must be rejected by the identity probe',
+    );
+    const dshBinDir = path.join(tempDir, 'dsh-bin');
+    fs.mkdirSync(dshBinDir, { recursive: true });
+    const realStyleDsh = writeExecutable(
+      dshBinDir,
+      'dsh',
+      '#!/usr/bin/env bash\nprintf "%s\\n" "dsh: boot a DeepSeek Harness profile"\n',
+    );
+    assert.strictEqual(resolveAgentExecutable('dsh', dshBinDir), realStyleDsh);
+    assert.strictEqual(
+      resolveProviderAcpExecutable('dsh', '', { candidates: [fakeNonDsh, realStyleDsh], cacheVersions: false }).path,
+      path.resolve(realStyleDsh),
+    );
     const oldPi = writeExecutable(
       tempDir,
       'old-pi',

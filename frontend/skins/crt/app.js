@@ -144,6 +144,9 @@ function isCrtAgentStateMessageCandidate(value) {
 const CRT_AGENT_DISPLAY_NAMES = {
     agy: 'Antigravity',
     antigravity: 'Antigravity',
+    dsh: 'DeepSeek Harness',
+    deepseek: 'DeepSeek Harness',
+    'deepseek-harness': 'DeepSeek Harness',
     qwen: 'Qwen Code',
     pi: 'Pi',
     codex: 'Codex',

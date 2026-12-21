@@ -40,6 +40,7 @@ export const TELEMETRY_PROVIDERS = [
   'qoder',
   'qwen',
   'antigravity',
+  'dsh',
   'shell',
   'other',
 ] as const;
@@ -337,6 +338,7 @@ export function normalizeTelemetryProvider(value: unknown): TelemetryProvider {
   if (normalized === 'qoder' || normalized.startsWith('qoder')) return 'qoder';
   if (normalized === 'qwen' || normalized === 'qwen-code' || normalized.startsWith('qwen')) return 'qwen';
   if (normalized === 'antigravity' || normalized === 'agy' || normalized.startsWith('antigravity')) return 'antigravity';
+  if (normalized === 'dsh' || normalized === 'deepseek' || normalized === 'deepseek-harness' || normalized.startsWith('deepseek-')) return 'dsh';
   if (
     normalized === 'shell'
     || normalized === 'bash'

@@ -17,7 +17,7 @@
   <a href="https://github.com/zhuwenzhuang/farming/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zhuwenzhuang/farming/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/zhuwenzhuang/farming/releases"><img alt="Release" src="https://img.shields.io/github/v/release/zhuwenzhuang/farming?label=release"></a>
   <a href="https://www.npmjs.com/package/farming-code"><img alt="npm" src="https://img.shields.io/npm/v/farming-code?label=npm"></a>
-  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/zhuwenzhuang/farming"></a>
+  <a href="./LICENSE"><img alt="License: MITNC-1.0" src="https://img.shields.io/badge/License-MITNC--1.0-red.svg"></a>
   <img alt="macOS and Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555">
 </p>
 
@@ -54,7 +54,7 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 ### Agent、Chat 与 Terminal
 
-启动或恢复 Codex、Claude Code、Pi、OpenCode、Qoder、Qwen Code、Antigravity 以及其他检测到的 Coding Agent。使用结构化 Chat 阅读结果和检查过程，或切换到 Terminal 在同一个后端 Session 上直接操作交互式 CLI。
+启动或恢复 Codex、Claude Code、Pi、OpenCode、Qoder、Qwen Code、Antigravity、DeepSeek Harness 以及其他检测到的 Coding Agent。使用结构化 Chat 阅读结果和检查过程，或切换到 Terminal 在同一个后端 Session 上直接操作交互式 CLI。
 
 [![Farming Code 结构化 Agent 过程](./docs/products/code/assets/11-code-agent-process.webp)](./docs/products/code/assets/11-code-agent-process.png)
 
@@ -94,6 +94,7 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 | Qoder | 是 | 是 | 是 |
 | Qwen Code | 是 | 是 | 是 |
 | Antigravity | 是 | 是 | 是 |
+| DeepSeek Harness | 是 | 否 | 是 |
 | bash / zsh | — | 是 | 否 |
 
 使用 Provider 的 Agent 仍需要有效登录；其他被发现的 CLI 必须能在 Farming Host 上正常运行。
@@ -137,4 +138,6 @@ Farming 会控制开发机上的真实终端和文件。请只运行在可信主
 
 ## License
 
-Farming 使用 [MIT License](./LICENSE)。第三方组件声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+Farming 采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](./LICENSE)。该协议允许商用，但不向 Anthropic 及第 2 条列出的其他主体授予许可。独立用户仍可为自身目的使用 Claude Code 等工具，具体条件见第 2(c) 条。
+
+早期 MIT 许可的贡献和第三方组件的许可声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。

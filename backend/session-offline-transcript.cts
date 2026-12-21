@@ -10,6 +10,10 @@ import { readAgyConversationWorkspace } from './agy-conversation-store.cjs';
 import { projectAgyTranscriptRecord } from './agy-related-sessions.cjs';
 import { buildTranscriptFromLines } from './codex-transcript.cjs';
 import {
+  findDshSessionFileAsync,
+  readDshSessionReplaySnapshotAsync,
+} from './dsh-session-store.cjs';
+import {
   assertPathContainedInRoot,
   findExactClaudeSessionFile,
   findExactCodexRolloutFile,
@@ -18,6 +22,15 @@ import {
   resolveOpenCodeDbPath,
   type TransferProvider,
 } from './session-transfer-adapters.cjs';
+
+export type OfflineTranscriptProvider = TransferProvider | 'dsh';
+
+export function normalizeOfflineTranscriptProvider(value: unknown): OfflineTranscriptProvider | null {
+  const transfer = normalizeTransferProvider(value);
+  if (transfer) return transfer;
+  const raw = String(value || '').trim().toLowerCase();
+  return raw === 'dsh' ? 'dsh' : null;
+}
 
 const PAGE_BYTES = 1024 * 1024;
 const MAX_RECORDS = 1000;
@@ -28,7 +41,7 @@ const MAX_OPENCODE_PART_CHARS = 65_536;
 const MAX_OPENCODE_PAGE_BYTES = 2 * 1024 * 1024;
 
 export interface OfflineTranscriptResult {
-  provider: TransferProvider;
+  provider: OfflineTranscriptProvider;
   providerName: string;
   sessionId: string;
   providerHomeId: string;
@@ -86,11 +99,12 @@ function loadNodeSqlite(): NodeSqliteModule | null {
   }
 }
 
-const PROVIDER_DISPLAY_NAMES: Record<TransferProvider, string> = {
+const PROVIDER_DISPLAY_NAMES: Record<OfflineTranscriptProvider, string> = {
   codex: 'Codex',
   agy: 'Antigravity',
   claude: 'Claude',
   opencode: 'OpenCode',
+  dsh: 'DeepSeek Harness',
 };
 
 interface ByteWindowCursor {
@@ -227,7 +241,7 @@ function nextBackwardCursorOffset(
 }
 
 function buildAcpEnvelopeFromUpdates(
-  provider: TransferProvider,
+  provider: OfflineTranscriptProvider,
   sessionId: string,
   cwd: string,
   updates: AcpUpdate[],
@@ -369,7 +383,7 @@ export async function readOfflineSessionTranscript(options: {
   cursor?: unknown;
   maxTurns?: unknown;
 }): Promise<OfflineTranscriptResult> {
-  const provider = normalizeTransferProvider(options.provider);
+  const provider = normalizeOfflineTranscriptProvider(options.provider);
   if (!provider) {
     throw new OfflineTranscriptError(
       501,
@@ -549,6 +563,16 @@ export async function readOfflineSessionTranscript(options: {
     };
   }
 
+  if (provider === 'dsh') {
+    return readDshOfflineTranscript({
+      sessionId: options.sessionId,
+      providerHomeId: options.providerHomeId,
+      providerHomePath: options.providerHomePath,
+      cursor: options.cursor,
+      maxTurns,
+    });
+  }
+
   // OpenCode: bounded read-only SQLite query aligned with Farming's OpenCode data roots
   return readOpenCodeOfflineTranscript({
     sessionId: options.sessionId,
@@ -557,6 +581,94 @@ export async function readOfflineSessionTranscript(options: {
     cursor: options.cursor,
     maxTurns,
   });
+}
+
+async function readDshOfflineTranscript(options: {
+  sessionId: string;
+  providerHomeId: string;
+  providerHomePath: string;
+  cursor?: unknown;
+  maxTurns: number;
+}): Promise<OfflineTranscriptResult> {
+  const entry = await findDshSessionFileAsync(options.providerHomePath, options.sessionId);
+  if (!entry) {
+    throw new OfflineTranscriptError(404, 'session_not_found', `DeepSeek Harness session ${options.sessionId} not found.`);
+  }
+  await assertPathContainedInRoot(options.providerHomePath, entry.filePath);
+  const { metadata, updates } = await readDshSessionReplaySnapshotAsync(entry);
+  if (!metadata) {
+    throw new OfflineTranscriptError(404, 'session_not_found', `DeepSeek Harness session ${options.sessionId} could not be read.`);
+  }
+
+  const turnGroups: AcpUpdate[][] = [];
+  const leadingUpdates: AcpUpdate[] = [];
+  for (const update of updates) {
+    if (update.sessionUpdate === 'session_info_update') continue;
+    if (update.sessionUpdate === 'user_message_chunk') {
+      if (turnGroups.length === 0 && leadingUpdates.length > 0) {
+        turnGroups.push([...leadingUpdates, update]);
+        leadingUpdates.length = 0;
+      } else {
+        turnGroups.push([update]);
+      }
+    } else if (turnGroups.length === 0) {
+      leadingUpdates.push(update);
+    } else {
+      turnGroups[turnGroups.length - 1].push(update);
+    }
+  }
+  if (turnGroups.length === 0 && leadingUpdates.length > 0) {
+    turnGroups.push(leadingUpdates);
+  }
+
+  let endTurn = turnGroups.length;
+  if (options.cursor !== undefined && options.cursor !== null && options.cursor !== '') {
+    if (typeof options.cursor !== 'string' || options.cursor.length > 2048) {
+      throw new OfflineTranscriptError(400, 'invalid_cursor', 'Invalid DeepSeek Harness transcript pagination cursor.');
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      const decoded = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8'));
+      if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+        throw new Error('malformed');
+      }
+      parsed = decoded as Record<string, unknown>;
+    } catch {
+      throw new OfflineTranscriptError(400, 'invalid_cursor', 'Malformed DeepSeek Harness transcript pagination cursor.');
+    }
+    if (
+      parsed.provider !== 'dsh'
+      || parsed.sessionId !== options.sessionId
+      || typeof parsed.endTurn !== 'number'
+      || !Number.isInteger(parsed.endTurn)
+      || parsed.endTurn < 0
+      || parsed.endTurn > turnGroups.length
+    ) {
+      throw new OfflineTranscriptError(400, 'invalid_cursor', 'DeepSeek Harness transcript pagination cursor does not match this session.');
+    }
+    endTurn = parsed.endTurn;
+  }
+
+  const startTurn = Math.max(0, endTurn - options.maxTurns);
+  const sliceUpdates = turnGroups.slice(startTurn, endTurn).flat();
+  const hasMore = startTurn > 0;
+  const includesLatest = endTurn === turnGroups.length;
+  const workspace = metadata.cwd || '';
+  return {
+    provider: 'dsh',
+    providerName: PROVIDER_DISPLAY_NAMES.dsh,
+    sessionId: options.sessionId,
+    providerHomeId: options.providerHomeId,
+    title: metadata.title || `DeepSeek Harness ${options.sessionId.slice(0, 8)}`,
+    workspace,
+    updatedAt: metadata.updatedAt || new Date(entry.mtimeMs).toISOString(),
+    format: 'acp',
+    session: buildAcpEnvelopeFromUpdates('dsh', options.sessionId, workspace, sliceUpdates, hasMore, includesLatest),
+    hasMore,
+    nextCursor: hasMore
+      ? Buffer.from(JSON.stringify({ provider: 'dsh', sessionId: options.sessionId, endTurn: startTurn })).toString('base64url')
+      : null,
+  };
 }
 
 function truncateTextBound(value: string, maxChars: number): string {

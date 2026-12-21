@@ -14,7 +14,7 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         interactive: true,
         launchOrder: 0,
         launchDefaults: { homeId: 'default', runtimeMode: 'terminal' },
-        capabilities: { supportsChat: true },
+        capabilities: { supportsChat: true, supportsTerminal: true },
       },
       {
         name: 'claude',
@@ -25,7 +25,7 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         interactive: true,
         launchOrder: 1,
         launchDefaults: { homeId: 'default', runtimeMode: 'terminal' },
-        capabilities: { supportsChat: true },
+        capabilities: { supportsChat: true, supportsTerminal: true },
       },
       {
         name: 'pi',
@@ -36,7 +36,7 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         interactive: true,
         launchOrder: 2,
         launchDefaults: { homeId: 'default', runtimeMode: 'terminal' },
-        capabilities: { supportsChat: true },
+        capabilities: { supportsChat: true, supportsTerminal: true },
       },
       {
         name: 'opencode',
@@ -47,7 +47,7 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         interactive: true,
         launchOrder: 3,
         launchDefaults: { homeId: 'default', runtimeMode: 'terminal' },
-        capabilities: { supportsChat: true },
+        capabilities: { supportsChat: true, supportsTerminal: true },
       },
       {
         name: 'qoder',
@@ -58,7 +58,7 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         interactive: true,
         launchOrder: 4,
         launchDefaults: { homeId: 'default', runtimeMode: 'terminal' },
-        capabilities: { supportsChat: true },
+        capabilities: { supportsChat: true, supportsTerminal: true },
       },
       {
         name: 'qwen',
@@ -69,7 +69,7 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         interactive: true,
         launchOrder: 5,
         launchDefaults: { homeId: 'default', runtimeMode: 'terminal' },
-        capabilities: { supportsChat: true },
+        capabilities: { supportsChat: true, supportsTerminal: true },
       },
       {
         name: 'agy',
@@ -80,7 +80,18 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         interactive: true,
         launchOrder: 6,
         launchDefaults: { homeId: 'default', runtimeMode: 'chat' },
-        capabilities: { supportsChat: true },
+        capabilities: { supportsChat: true, supportsTerminal: true },
+      },
+      {
+        name: 'dsh',
+        command: 'dsh',
+        description: 'DeepSeek Harness - DeepSeek coding agent',
+        category: 'coding',
+        supported: true,
+        interactive: true,
+        launchOrder: 7,
+        launchDefaults: { homeId: 'default', runtimeMode: 'chat' },
+        capabilities: { supportsChat: true, supportsTerminal: false },
       },
       {
         name: 'bash',
@@ -89,8 +100,8 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         category: 'shell',
         supported: true,
         interactive: true,
-        launchOrder: 7,
-        capabilities: { supportsChat: false },
+        launchOrder: 8,
+        capabilities: { supportsChat: false, supportsTerminal: true },
       },
       {
         name: 'zsh',
@@ -99,10 +110,10 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         category: 'shell',
         supported: true,
         interactive: true,
-        launchOrder: 8,
-        capabilities: { supportsChat: false },
+        launchOrder: 9,
+        capabilities: { supportsChat: false, supportsTerminal: true },
       },
     ],
-    total: 9,
+    total: 10,
   })
 })

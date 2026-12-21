@@ -19,6 +19,7 @@ import type {
   ProviderSessionHomeBinding,
 } from './agent-session-history.cjs';
 import { AuthoritativeInventoryCache } from './authoritative-inventory-cache.cjs';
+import { decodeDshSegment, parseDshGenerationFilename } from './dsh-session-store.cjs';
 
 interface AgentSessionInventoryMetadata {
   providerHomes: Partial<Record<AgentProvider, ProviderHome[]>>;
@@ -244,6 +245,14 @@ const INVENTORY_PROVIDER_POLICIES = {
       path.join(homePath, 'brain'),
     ],
   },
+  dsh: {
+    activityDirectoryDepth: 2,
+    appendOnlyRoots: homePath => [path.join(homePath, 'sessions')],
+    appendTolerantPaths: () => [],
+    enrichWithAppendOnlyActivity: true,
+    fingerprintDepth: 3,
+    watchPaths: homePath => [path.join(homePath, 'sessions')],
+  },
 } satisfies Record<AgentProvider, InventoryProviderPolicy>;
 
 function inventoryProviderPolicy(provider: AgentProvider): InventoryProviderPolicy {
@@ -362,6 +371,12 @@ function sessionIdFromHistoryFile(
   }
   if (provider === 'agy') {
     return candidatePath.match(AGY_BRAIN_TRANSCRIPT_ID)?.[1] || '';
+  }
+  if (provider === 'dsh') {
+    if (!parseDshGenerationFilename(fileName)) return '';
+    const sessionDirName = path.basename(path.dirname(candidatePath));
+    const decoded = decodeDshSegment(sessionDirName).trim();
+    return isSafeSessionId(decoded) ? decoded : '';
   }
   return fileName.match(SESSION_FILE_ID)?.[1] || '';
 }

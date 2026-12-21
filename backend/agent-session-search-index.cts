@@ -10,6 +10,11 @@ import {
 import type { AgentProvider, AgentSession } from './agent-session-history.cjs';
 import { stripCodexInternalContextBlocks } from './codex-transcript-sanitizer.cjs';
 import { cleanAgyUserInputText } from './agy-conversation-store.cjs';
+import {
+  extractDshTranscriptMessages,
+  listDshSessionFilesAsync,
+  readDshSessionHeaderAsync,
+} from './dsh-session-store.cjs';
 import { mainPageAgentSessionKey } from './main-page-session.cjs';
 
 interface SqliteStatementSync {
@@ -128,6 +133,7 @@ function defaultHomeForProvider(provider: AgentProvider): string {
     case 'qoder': return path.join(home, '.qoder');
     case 'qwen': return path.join(home, '.qwen');
     case 'agy': return path.join(home, '.gemini', 'antigravity');
+    case 'dsh': return process.env.DSH_HOME || path.join(home, '.dsh');
     case 'opencode': return '';
   }
 }
@@ -312,6 +318,28 @@ export async function extractMessagesFromTranscript(
   maxBytes = DEFAULT_MAX_TRANSCRIPT_BYTES,
   maxMessages = DEFAULT_MAX_MESSAGES_PER_SESSION,
 ): Promise<ExtractedMessage[]> {
+  if (provider === 'dsh') {
+    const rawMessages = await extractDshTranscriptMessages(filePath, maxBytes, maxMessages);
+    const messages: ExtractedMessage[] = [];
+    const seenText = new Set<string>();
+    let totalChars = 0;
+    let ordinal = 0;
+    for (const item of rawMessages) {
+      if (messages.length >= maxMessages || totalChars >= maxBytes) break;
+      const cleaned = normalizeSearchText(item.text);
+      if (!cleaned || (item.role === 'user' && shouldSkipSystemNoise(cleaned))) continue;
+      const text = cleaned.length > MAX_MESSAGE_TEXT_CHARS
+        ? cleaned.slice(0, MAX_MESSAGE_TEXT_CHARS)
+        : cleaned;
+      const dedupeKey = `${item.role}:${text.slice(0, 200)}:${text.length}`;
+      if (seenText.has(dedupeKey)) continue;
+      seenText.add(dedupeKey);
+      messages.push({ ordinal: ordinal++, role: item.role, text });
+      totalChars += text.length;
+    }
+    return messages;
+  }
+
   let raw = '';
   try {
     raw = await readBoundedFileText(filePath, fileSize);
@@ -481,6 +509,14 @@ async function scanProviderHomeTranscripts(
       } catch {
         // Ignore missing transcript.
       }
+    }));
+    return result;
+  } else if (provider === 'dsh') {
+    const entries = await listDshSessionFilesAsync(homePath);
+    await Promise.all(entries.map(async entry => {
+      const header = await readDshSessionHeaderAsync(entry.filePath);
+      if (!header || !header.id || header.origin === 'subagent') return;
+      result.set(header.id, { filePath: entry.filePath, mtimeMs: entry.mtimeMs, size: entry.size });
     }));
     return result;
   }

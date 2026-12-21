@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { listDshSessionFilesAsync, readDshSessionHeaderAsync } from './dsh-session-store.cjs';
 
 const DEFAULT_LIMIT = 12;
 const MAX_PROJECT_DIRS_PER_AGENT = 80;
@@ -413,6 +414,20 @@ async function scanAgySessions({ agent, homeDir, resultByPath }: CodexSessionSca
   }
 }
 
+async function scanDshSessions({ agent, homeDir, resultByPath }: CodexSessionScanOptions): Promise<void> {
+  const entries = await listDshSessionFilesAsync(path.join(homeDir, '.dsh'));
+  for (const entry of entries.slice(0, 80)) {
+    const header = await readDshSessionHeaderAsync(entry.filePath);
+    if (!header || !header.cwd || header.origin === 'subagent') continue;
+    await addWorkspace(resultByPath, header.cwd, {
+      agent,
+      source: `${agent}-session-meta`,
+      confidence: 'high',
+      lastSeen: entry.mtimeMs,
+    });
+  }
+}
+
 interface WorkspaceDiscoveryDefinition {
   configDirectory: string;
   id: string;
@@ -449,6 +464,11 @@ const WORKSPACE_DISCOVERY_DEFINITIONS: readonly WorkspaceDiscoveryDefinition[] =
     id: 'agy',
     configDirectory: 'antigravity',
     scan: (homeDir, resultByPath) => scanAgySessions({ agent: 'agy', homeDir, resultByPath }),
+  },
+  {
+    id: 'dsh',
+    configDirectory: '.dsh',
+    scan: (homeDir, resultByPath) => scanDshSessions({ agent: 'dsh', homeDir, resultByPath }),
   },
 ];
 

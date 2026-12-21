@@ -17,7 +17,7 @@
   <a href="https://github.com/zhuwenzhuang/farming/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zhuwenzhuang/farming/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/zhuwenzhuang/farming/releases"><img alt="Release" src="https://img.shields.io/github/v/release/zhuwenzhuang/farming?label=release"></a>
   <a href="https://www.npmjs.com/package/farming-code"><img alt="npm" src="https://img.shields.io/npm/v/farming-code?label=npm"></a>
-  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/zhuwenzhuang/farming"></a>
+  <a href="./LICENSE"><img alt="License: MITNC-1.0" src="https://img.shields.io/badge/License-MITNC--1.0-red.svg"></a>
   <img alt="macOS and Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555">
 </p>
 
@@ -54,7 +54,7 @@ Farming Code is the default desktop and mobile interface. It groups work by proj
 
 ### Agents, Chat, and Terminal
 
-Start or resume Codex, Claude Code, Pi, OpenCode, Qoder, Qwen Code, Antigravity, and other detected
+Start or resume Codex, Claude Code, Pi, OpenCode, Qoder, Qwen Code, Antigravity, DeepSeek Harness, and other detected
 coding Agents. Use structured Chat to read results and inspect the process, or
 switch to Terminal to work directly with the interactive CLI over the same backend session.
 
@@ -96,6 +96,7 @@ Enable optional capabilities per workspace: let people and Agents share a projec
 | Qoder | Yes | Yes | Yes |
 | Qwen Code | Yes | Yes | Yes |
 | Antigravity | Yes | Yes | Yes |
+| DeepSeek Harness | Yes | No | Yes |
 | bash / zsh | — | Yes | No |
 
 Provider-backed Agents still require a valid provider login. Other detected CLIs
@@ -141,4 +142,6 @@ See [SECURITY.md](./SECURITY.md) for deployment and reporting guidance.
 
 ## License
 
-Farming is released under the [MIT License](./LICENSE). Third-party notices are listed in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+Farming uses the [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE). It permits commercial use and excludes Anthropic and the other parties defined in Section 2. Independent users may still use tools such as Claude Code for their own purposes under Section 2(c).
+
+See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for earlier MIT-licensed contributions and third-party notices.

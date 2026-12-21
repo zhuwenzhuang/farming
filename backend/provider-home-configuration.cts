@@ -60,6 +60,45 @@ function tomlScalar(value: string): string {
   return scalarText(trimmed.split(/\s+#/, 1)[0]);
 }
 
+function yamlScalar(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.startsWith('#')) return '';
+  if (trimmed.startsWith('"')) {
+    const quoted = trimmed.match(/^("(?:\\.|[^"\\])*")/);
+    if (!quoted) return '';
+    try {
+      return scalarText(JSON.parse(quoted[1] || ''));
+    } catch {
+      return '';
+    }
+  }
+  if (trimmed.startsWith("'")) {
+    const singleQuoted = trimmed.match(/^'([^']*)'/);
+    return singleQuoted ? scalarText(singleQuoted[1] || '') : '';
+  }
+  return scalarText(trimmed.split(/\s+#/, 1)[0]);
+}
+
+function summarizeDshConfiguration(contents: string): ConfigurationSummaryEntry[] {
+  const values = new Map<string, string>();
+  for (const line of contents.split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:-\s+)?([A-Za-z0-9_.-]+)\s*:\s*(.+)$/);
+    if (!match) continue;
+    const key = match[1] || '';
+    if (!['model', 'provider', 'reasoningEffort', 'reasoning_effort', 'permissionMode', 'permission_mode'].includes(key)) {
+      continue;
+    }
+    const parsed = yamlScalar(match[2] || '');
+    if (parsed && !values.has(key)) values.set(key, parsed);
+  }
+  const summary: ConfigurationSummaryEntry[] = [];
+  pushSummary(summary, 'model', values.get('model'));
+  pushSummary(summary, 'provider', values.get('provider'));
+  pushSummary(summary, 'reasoning', values.get('reasoningEffort') || values.get('reasoning_effort'));
+  pushSummary(summary, 'permission', values.get('permissionMode') || values.get('permission_mode'));
+  return summary;
+}
+
 function summarizeCodexConfiguration(contents: string): ConfigurationSummaryEntry[] {
   const values = new Map<string, string>();
   for (const line of contents.split(/\r?\n/)) {
@@ -236,6 +275,10 @@ const PROVIDER_CONFIGURATION_DEFINITIONS: Record<string, ProviderConfigurationDe
       { key: 'reasoning', setting: 'effort' },
       { key: 'permission', setting: 'mode' },
     ]),
+  },
+  dsh: {
+    files: ['cordis.patch.yml', 'profiles/acp/cordis.patch.yml'],
+    summarize: summarizeDshConfiguration,
   },
 };
 

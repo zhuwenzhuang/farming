@@ -60,6 +60,13 @@ export function AgentLaunchIcon({ name, variant = 'color', className = '', ...pr
       </svg>
     )
   }
+  if (normalized === 'dsh') {
+    return (
+      <svg className={classes} width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false" {...props}>
+        <g dangerouslySetInnerHTML={{ __html: inlineAgentIconMarkup.dsh[variant] }} />
+      </svg>
+    )
+  }
   if (normalized === 'claude') {
     const source = agentIconAssets['claude-code'][variant]
     return (

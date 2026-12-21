@@ -4,9 +4,10 @@ import { chatCapabilitiesForProvider } from './chat-runtime.cjs';
 import { appendOpenCodeBootstrap } from './farming-agent-bootstrap.cjs';
 import { createProviderSessionId, createTemporaryProviderSessionId, isSafeProviderSessionId } from './provider-session-id.cjs';
 import { resolveAgyAcpLaunch } from './acp/packaged-agy-acp.cjs';
+import { resolveDshAcpLaunch } from './dsh-session-store.cjs';
 import type { ProviderCapabilitiesWire } from '../shared/agent-state-wire.js';
 
-type ProviderId = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy';
+type ProviderId = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh';
 type ProviderRuntime = 'terminal' | 'acp';
 type ProviderForkWorktreeMode = 'same-worktree' | 'new-worktree';
 type ProviderConversationForkStrategy = 'source-session' | 'target-process';
@@ -659,6 +660,31 @@ function agySessionPlan(rawArgs: string[], launchArgs: string[]): ProviderSessio
   };
 }
 
+function dshSessionPlan(rawArgs: string[], _launchArgs: string[]): ProviderSessionPlan | null {
+  const resumeSessionId = argValue(rawArgs, ['--resume', '--session-id']);
+  if (resumeSessionId && isSafeProviderSessionId(resumeSessionId)) {
+    return { id: resumeSessionId, temporary: false, source: 'resume' };
+  }
+  if (hasArg(rawArgs, ['--resume', '--session-id', '--help', '-h', '--version', '-v'])) {
+    return null;
+  }
+  return {
+    id: createTemporaryProviderSessionId(),
+    temporary: true,
+    source: 'dsh-temporary',
+  };
+}
+
+function dshAcpEnvironment(
+  options: ProviderEnvironmentOptions = {},
+): NodeJS.ProcessEnv {
+  const env = { ...(options.env || process.env) };
+  if (options.approvalMode === 'full' && !String(env.DSH_PERMISSION_MODE || '').trim()) {
+    env.DSH_PERMISSION_MODE = 'danger-full-access';
+  }
+  return env;
+}
+
 function codexAcpEnvironment(
   options: ProviderEnvironmentOptions = {},
 ): NodeJS.ProcessEnv {
@@ -1285,6 +1311,50 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
       conversationFork: {
         acp: { strategy: 'target-process', worktreeModes: ['same-worktree'], requiresRuntimeCapability: true },
       },
+    },
+  },
+  {
+    id: 'dsh',
+    displayName: 'DeepSeek Harness',
+    executable: 'dsh',
+    homeEnvKey: 'DSH_HOME',
+    homeDiscoveryMarkers: ['cordis.patch.yml', '.credentials.yaml', '.env', 'profiles', 'sessions'],
+    interruptInput: '\x03',
+    runtimeObservationKind: 'process',
+    freshAcpSessionSources: ['dsh-temporary'],
+    commands: ['dsh'],
+    supportedRuntimes: ['acp'],
+    continuesSession: args => hasArg(args, ['--resume', '--session-id']),
+    planSession: dshSessionPlan,
+    acp: {
+      executablePolicy: 'system',
+      version: 'native',
+      // DeepSeek Harness binds sandbox-policy.workspaceRoot to process.cwd()
+      // and inherits process.env into tool subprocesses, so each Agent gets its
+      // own ACP runtime process.
+      sharedRuntime: false,
+      launch: options => resolveDshAcpLaunch(options),
+    },
+    prepareAcpEnvironment: dshAcpEnvironment,
+    usage: {
+      collection: { kind: 'unavailable' },
+      defaultHomeDirectory: '.dsh',
+      source: 'local DeepSeek Harness sessions',
+      coverageSource: 'local DeepSeek Harness sessions',
+      authStatus: 'Local sessions',
+      quotaUnavailableReason: 'DeepSeek Harness quota telemetry is unavailable.',
+      tokenUnavailableReason: 'DeepSeek Harness session logs do not expose aggregated token totals.',
+    },
+    capabilities: {
+      runtimeSwitch: false,
+      contextWindow: true,
+      terminalProfile: false,
+      terminalReadingAnchor: false,
+      terminalComposerInput: 'plain-text',
+      slashCommandDiscovery: true,
+      goals: false,
+      goalSubmission: { terminal: { kind: 'prompt' }, acp: { kind: 'prompt' } },
+      conversationFork: {},
     },
   },
 ]);

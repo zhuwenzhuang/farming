@@ -31,7 +31,7 @@ const LABEL_ACRONYMS = new Map<string, string>([
   ['yaml', 'YAML'],
 ]);
 
-type SupportedProvider = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy';
+type SupportedProvider = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh';
 type CommandSource = 'custom' | 'plugin' | 'skill';
 
 interface DiscoveredCommand {
@@ -916,6 +916,24 @@ async function discoverAgyAgentExtensions(
   return commands.slice(0, MAX_DISCOVERED_SKILLS);
 }
 
+async function discoverDshAgentExtensions(
+  homePath: string,
+  workspace: string | undefined,
+  homeDir: string,
+): Promise<DiscoveredCommand[]> {
+  const commands: DiscoveredCommand[] = [];
+  const normalizedWorkspace = normalizeWorkspace(workspace, homeDir);
+  for (const root of await workspaceSkillRoots(workspace, homeDir)) {
+    await discoverProviderSlashSkills(commands, root, 'DeepSeek Harness', 'Workspace');
+  }
+  if (normalizedWorkspace) {
+    await discoverProviderSlashSkills(commands, path.join(normalizedWorkspace, '.dsh', 'skills'), 'DeepSeek Harness', 'Workspace');
+  }
+  await discoverProviderSlashSkills(commands, path.join(homeDir, '.agents', 'skills'), 'DeepSeek Harness', 'Personal');
+  await discoverProviderSlashSkills(commands, path.join(homePath, 'skills'), 'DeepSeek Harness', 'Personal');
+  return commands.slice(0, MAX_DISCOVERED_SKILLS);
+}
+
 interface ProviderSlashCommandSpec {
   command: string;
   description: string;
@@ -1105,6 +1123,11 @@ const PROVIDER_SLASH_COMMANDS: Record<SupportedProvider, ProviderSlashCommandSpe
     { command: '/help', label: 'Help', description: 'List available slash commands' },
     { command: '/exit', label: 'Exit', description: 'Exit the Antigravity CLI' },
   ],
+  dsh: [
+    { command: '/compact', label: 'Compact', description: 'Compact the conversation context to free token budget' },
+    { command: '/goal', label: 'Goal', description: 'Run a bounded goal loop until the objective is met or Max Turns is reached' },
+    { command: '/model', label: 'Model', description: 'Show or switch the active model' },
+  ],
 };
 
 function appendProviderSlashCommands(
@@ -1167,6 +1190,12 @@ const PROVIDER_EXTENSION_DISCOVERY = {
     discoverAtHome: discoverAgyAgentExtensions,
     discoverLegacy: ({ homeDir = os.homedir(), workspace }: DiscoveryOptions = {}) => (
       discoverAgyAgentExtensions(path.join(homeDir, '.gemini', 'antigravity'), workspace, homeDir)
+    ),
+  },
+  dsh: {
+    discoverAtHome: discoverDshAgentExtensions,
+    discoverLegacy: ({ homeDir = os.homedir(), workspace }: DiscoveryOptions = {}) => (
+      discoverDshAgentExtensions(path.join(homeDir, '.dsh'), workspace, homeDir)
     ),
   },
 } satisfies Record<SupportedProvider, ProviderExtensionDiscoveryDefinition>;

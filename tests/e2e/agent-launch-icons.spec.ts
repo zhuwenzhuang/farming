@@ -30,7 +30,7 @@ test.describe('agent launch icons', () => {
     await openFarming(page)
     await openNewAgentDialog(page)
 
-    for (const agentName of ['codex', 'claude', 'pi', 'qoder', 'qwen', 'agy', 'bash', 'zsh']) {
+    for (const agentName of ['codex', 'claude', 'pi', 'qoder', 'qwen', 'agy', 'dsh', 'bash', 'zsh']) {
       await expect(page.getByTestId(`agent-option-${agentName}`).locator(`.agent-launch-icon-${agentName}`)).toBeVisible()
     }
     const launchOrder = await page.locator('[data-testid^="agent-option-"]').evaluateAll(options => (
@@ -40,9 +40,14 @@ test.describe('agent launch icons', () => {
     expect(launchOrder.indexOf('opencode')).toBe(launchOrder.indexOf('pi') + 1)
     expect(launchOrder.indexOf('qwen')).toBe(launchOrder.indexOf('qoder') + 1)
     expect(launchOrder.indexOf('agy')).toBe(launchOrder.indexOf('qwen') + 1)
+    expect(launchOrder.indexOf('dsh')).toBe(launchOrder.indexOf('agy') + 1)
+    expect(launchOrder.indexOf('bash')).toBe(launchOrder.indexOf('dsh') + 1)
     const agyDialogIcon = page.getByTestId('agent-option-agy').locator('.agent-launch-icon-agy')
     await expect(agyDialogIcon.locator('image')).toHaveCount(0)
     await expect(agyDialogIcon.locator('path').first()).toBeAttached()
+    const dshDialogIcon = page.getByTestId('agent-option-dsh').locator('.agent-launch-icon-dsh')
+    await expect(dshDialogIcon.locator('image')).toHaveCount(0)
+    await expect(dshDialogIcon.locator('path').first()).toBeAttached()
     const qwenDialogIcon = page.getByTestId('agent-option-qwen').locator('.agent-launch-icon-qwen')
     await expect(qwenDialogIcon.locator('image')).toHaveCount(0)
     await expect(qwenDialogIcon.locator('path')).toBeAttached()
@@ -71,6 +76,9 @@ test.describe('agent launch icons', () => {
     await page.getByTestId('agent-option-agy').click()
     await expect(page.getByTestId('agent-runtime-mode')).toBeVisible()
     await page.getByRole('button', { name: 'Back' }).click()
+    await page.getByTestId('agent-option-dsh').click()
+    await expect(page.getByTestId('agent-runtime-mode')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Back' }).click()
 
     await startAgentFromOpenDialog(page, 'bash', workspaceRoot)
     const projectGroup = page.getByTestId('code-project-group').first()
@@ -78,14 +86,14 @@ test.describe('agent launch icons', () => {
     await projectGroup.getByTestId('code-project-new-agent').click({ force: true })
     const menu = page.getByTestId('code-project-new-agent-menu')
     await expect(menu).toBeVisible()
-    for (const agentName of ['codex', 'claude', 'pi', 'qoder', 'qwen', 'agy', 'bash', 'zsh']) {
+    for (const agentName of ['codex', 'claude', 'pi', 'qoder', 'qwen', 'agy', 'dsh', 'bash', 'zsh']) {
       await expect(page.getByTestId(`code-project-agent-launch-${agentName}`).locator(`.agent-launch-icon-${agentName}`)).toBeVisible()
     }
     for (const agentName of ['codex', 'claude', 'pi', 'qoder', 'qwen', 'agy']) {
       await expect(page.getByTestId(`code-project-agent-launch-terminal-${agentName}`)).toBeVisible()
       await expect(page.getByTestId(`code-project-agent-launch-chat-${agentName}`)).toHaveCount(0)
     }
-    for (const agentName of ['bash', 'zsh']) {
+    for (const agentName of ['dsh', 'bash', 'zsh']) {
       await expect(page.getByTestId(`code-project-agent-launch-terminal-${agentName}`)).toHaveCount(0)
     }
 

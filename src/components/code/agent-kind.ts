@@ -24,6 +24,9 @@ const PROVIDER_ID_BY_EXECUTABLE: Readonly<Record<string, string>> = {
   qwen: 'qwen',
   agy: 'agy',
   antigravity: 'agy',
+  dsh: 'dsh',
+  deepseek: 'dsh',
+  'deepseek-harness': 'dsh',
 }
 
 function executableBasename(command?: string): string {

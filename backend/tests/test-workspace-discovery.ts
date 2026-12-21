@@ -81,6 +81,12 @@ async function run() {
       projectB,
     );
 
+    const dshSessionDir = path.join(homeDir, '.dsh', 'sessions', '--project-b--', 'dsh-ws-1');
+    mkdirp(dshSessionDir);
+    writeJsonl(path.join(dshSessionDir, 'session.v4.jsonl'), [
+      { type: 'session', version: 4, id: 'dsh-ws-1', cwd: projectB, createdAt: Date.now() },
+    ]);
+
     const encodedName = encodeProjectPath(realProjectC);
     const encodedFallback = path.join(homeDir, '.claude', 'projects', encodedName);
     mkdirp(encodedFallback);
@@ -106,7 +112,7 @@ async function run() {
     assert.ok(byPath.has(realProjectC), 'Encoded project directory fallback should be discovered');
     assert.ok(!byPath.has(fs.realpathSync('/tmp')), 'Temporary root workspace should not be discovered');
     assert.deepStrictEqual([...byPath.get(realProjectA).agents].sort(), ['claude', 'qwen']);
-    assert.deepStrictEqual([...byPath.get(realProjectB).agents].sort(), ['agy', 'codex']);
+    assert.deepStrictEqual([...byPath.get(realProjectB).agents].sort(), ['agy', 'codex', 'dsh']);
     assert.strictEqual(byPath.get(realProjectA).confidence, 'high');
 
     const qwenWorkspaces = await discoverAgentWorkspaces({ homeDir, agent: 'qwen', limit: 10 });
@@ -117,6 +123,9 @@ async function run() {
 
     const agyWorkspaces = await discoverAgentWorkspaces({ homeDir, agent: 'agy', limit: 10 });
     assert.deepStrictEqual(agyWorkspaces.map(item => item.path), [realProjectB]);
+
+    const dshWorkspaces = await discoverAgentWorkspaces({ homeDir, agent: 'dsh', limit: 10 });
+    assert.deepStrictEqual(dshWorkspaces.map(item => item.path), [realProjectB]);
 
     const bashWorkspaces = await discoverAgentWorkspaces({ homeDir, agent: 'bash', limit: 10 });
     assert.strictEqual(bashWorkspaces.length, workspaces.length, 'Unknown agent should fall back to global workspace discovery');
@@ -142,7 +151,7 @@ async function run() {
       return readAsync.call(fs.promises, directory, ...args);
     });
     try {
-      for (const root of ['.claude/projects', '.qwen/projects', '.codex/sessions', '.gemini/antigravity/conversations']) {
+      for (const root of ['.claude/projects', '.qwen/projects', '.codex/sessions', '.gemini/antigravity/conversations', '.dsh/sessions']) {
         slowDirectory = path.join(homeDir, root);
         const cache = new AsyncCache(() => discoverAgentWorkspaces({ homeDir }));
         const results = await Promise.allSettled([

@@ -32,7 +32,7 @@ const {
 
 function run() {
   const adapters = listProviderAdapters();
-  assert.deepStrictEqual(adapters.map(adapter => adapter.id), ['codex', 'claude', 'pi', 'opencode', 'qoder', 'qwen', 'agy']);
+  assert.deepStrictEqual(adapters.map(adapter => adapter.id), ['codex', 'claude', 'pi', 'opencode', 'qoder', 'qwen', 'agy', 'dsh']);
   const descriptors = listProviderDescriptors();
   assert.deepStrictEqual(descriptors, [
     {
@@ -90,6 +90,14 @@ function run() {
       executable: 'agy',
       id: 'agy',
       supportedRuntimes: ['terminal', 'acp'],
+    },
+    {
+      commands: ['dsh'],
+      defaultHomeDirectory: '.dsh',
+      displayName: 'DeepSeek Harness',
+      executable: 'dsh',
+      id: 'dsh',
+      supportedRuntimes: ['acp'],
     },
   ]);
   assert(Object.isFrozen(descriptors), 'the Provider descriptor catalog must be immutable');
@@ -310,7 +318,14 @@ function run() {
     assert(adapter.commands.length > 0);
     assert(adapter.executable);
     assert(adapter.homeEnvKey);
-    assert(adapter.supportedRuntimes.includes('terminal'));
+    assert(adapter.supportedRuntimes.length > 0);
+    if (adapter.id === 'dsh') {
+      assert.deepStrictEqual(adapter.supportedRuntimes, ['acp']);
+      assert.strictEqual(adapter.capabilities.runtimeSwitch, false);
+      assert.strictEqual(adapter.capabilities.contextWindow, true);
+    } else {
+      assert(adapter.supportedRuntimes.includes('terminal'));
+    }
     assert.strictEqual(typeof adapter.planSession, 'function');
     assert(adapter.acp, `${adapter.id} must declare its ACP launch contract`);
     assert(adapter.acp.version);
@@ -338,6 +353,7 @@ function run() {
       qwen: { kind: 'unavailable' },
       pi: { kind: 'unavailable' },
       agy: { kind: 'unavailable' },
+      dsh: { kind: 'unavailable' },
     },
   );
   assert.deepStrictEqual(
@@ -350,6 +366,7 @@ function run() {
       qwen: null,
       pi: null,
       agy: 'agy-cli',
+      dsh: null,
     },
   );
   assert.strictEqual(getProviderAdapter('claude').usage.coverageName, 'Claude');
@@ -360,7 +377,7 @@ function run() {
     serialization: 'provider-home',
     readiness: { kind: 'output-includes', value: '\u001b' },
   });
-  for (const provider of ['claude', 'opencode', 'qoder', 'qwen', 'pi', 'agy', 'unknown']) {
+  for (const provider of ['claude', 'opencode', 'qoder', 'qwen', 'pi', 'agy', 'dsh', 'unknown']) {
     assert.strictEqual(
       providerTerminalStartupPolicy(provider),
       null,
@@ -368,6 +385,25 @@ function run() {
     );
   }
   assert.strictEqual(providerSupportsSharedAcpRuntime('agy'), false, 'AGY CLI turns must retain their own Session owner');
+  assert.strictEqual(providerSupportsSharedAcpRuntime('dsh'), false, 'DeepSeek Harness binds workspaceRoot to process.cwd()');
+  assert.strictEqual(providerSupportsRuntime('dsh', 'acp'), true);
+  assert.strictEqual(providerSupportsRuntime('dsh', 'terminal'), false);
+  assert.strictEqual(providerForProgram('dsh'), 'dsh');
+  assert.strictEqual(providerArgsContinueSession('dsh', ['--resume', 'session-1']), true);
+  assert.strictEqual(providerArgsContinueSession('dsh', []), false);
+  assert.deepStrictEqual(
+    getProviderAdapter('dsh').planSession(['--resume', 'session-abc'], ['--resume', 'session-abc']),
+    { id: 'session-abc', temporary: false, source: 'resume' },
+  );
+  assert.strictEqual(getProviderAdapter('dsh').planSession([], []).temporary, true);
+  assert.strictEqual(
+    getProviderAdapter('dsh').prepareAcpEnvironment({ approvalMode: 'full', env: {} }).DSH_PERMISSION_MODE,
+    'danger-full-access',
+  );
+  assert.strictEqual(
+    getProviderAdapter('dsh').prepareAcpEnvironment({ approvalMode: 'full', env: { DSH_PERMISSION_MODE: 'read-only' } }).DSH_PERMISSION_MODE,
+    'read-only',
+  );
   for (const provider of ['codex', 'claude', 'opencode', 'qoder', 'qwen']) {
     assert.strictEqual(providerSupportsSharedAcpRuntime(provider), true);
   }

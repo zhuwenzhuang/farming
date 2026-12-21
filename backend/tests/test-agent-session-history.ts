@@ -14,6 +14,7 @@ const {
   listAgentSessions,
   listAgySessions,
   listClaudeSessions,
+  listDshSessions,
   listOpenCodeSessions,
   listPiSessions,
   listQoderSessions,
@@ -36,6 +37,7 @@ async function run() {
   const qoderHome = path.join(root, 'qoder');
   const qwenHome = path.join(root, 'qwen');
   const agyHome = path.join(root, 'agy');
+  const dshHome = path.join(root, 'dsh');
   const codexSessionsDir = path.join(codexHome, 'sessions', '2026', '06', '28');
   const codexAltSessionsDir = path.join(codexAltHome, 'sessions', '2026', '06', '28');
   const claudeProjectDir = path.join(claudeHome, 'projects', '-repo-claude');
@@ -60,6 +62,7 @@ async function run() {
   fs.mkdirSync(qoderTempProjectDir, { recursive: true });
   fs.mkdirSync(qwenArchiveDir, { recursive: true });
   fs.mkdirSync(agyHome, { recursive: true });
+  fs.mkdirSync(dshHome, { recursive: true });
 
   const codexId = '019f0000-0000-7000-8000-000000000101';
   const tempCodexId = '019f0000-0000-7000-8000-000000000102';
@@ -77,6 +80,7 @@ async function run() {
   const promptOnlyQwenId = '33333333-4444-4555-8666-999999999999';
   const archivedQwenId = '33333333-4444-4555-8666-888888888888';
   const agyId = '44444444-5555-4666-8777-888888888888';
+  const dshId = '55555555-6666-4777-8888-999999999999';
   const openCodeId = 'ses_0b5c8bfdbffepm0O5sc1lPLtzK';
   const tempOpenCodeId = 'ses_0b86a0bb9ffe993SjI5ZfY2c0j';
   let openCodeListCalls = 0;
@@ -602,6 +606,27 @@ async function run() {
   assert.strictEqual(agySessions[0].cwd, '/repo/agy');
   assert.deepStrictEqual(agySessions[0].capabilities, ['resume']);
 
+  const dshSessionDir = path.join(dshHome, 'sessions', '--repo-dsh--', dshId);
+  fs.mkdirSync(dshSessionDir, { recursive: true });
+  fs.writeFileSync(path.join(dshSessionDir, 'session.v4.jsonl'), [
+    JSON.stringify({ type: 'session', version: 4, id: dshId, cwd: '/repo/dsh', createdAt: 1782642500000 }),
+    JSON.stringify({ type: 'user/message', id: 'u1', time: 1782642501000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Inspect DeepSeek Harness history' }] } }),
+    JSON.stringify({ type: 'session/title', id: 't1', time: 1782642502000, data: { title: 'DeepSeek Harness history' } }),
+  ].join('\n') + '\n');
+  const dshSubagentDir = path.join(dshHome, 'sessions', '--repo-dsh--', 'dsh-subagent-1');
+  fs.mkdirSync(dshSubagentDir, { recursive: true });
+  fs.writeFileSync(path.join(dshSubagentDir, 'session.v4.jsonl'), JSON.stringify({
+    type: 'session', version: 4, id: 'dsh-subagent-1', cwd: '/repo/dsh', origin: 'subagent', createdAt: 1782642503000,
+  }) + '\n');
+  const dshSessions = await listDshSessions({ dshHome, limit: 5 });
+  assert.strictEqual(dshSessions.length, 1);
+  assert.strictEqual(dshSessions[0].provider, 'dsh');
+  assert.strictEqual(dshSessions[0].providerName, 'DeepSeek Harness');
+  assert.strictEqual(dshSessions[0].id, dshId);
+  assert.strictEqual(dshSessions[0].title, 'DeepSeek Harness history');
+  assert.strictEqual(dshSessions[0].cwd, '/repo/dsh');
+  assert.deepStrictEqual(dshSessions[0].capabilities, ['resume']);
+
   const openCodeSessions = await listOpenCodeSessions({ limit: 5, runOpenCodeSessionList });
   assert.strictEqual(openCodeSessions.length, 1);
   assert.strictEqual(openCodeSessions[0].provider, 'opencode');
@@ -618,6 +643,7 @@ async function run() {
     qoderHome,
     qwenHome,
     agyHome,
+    dshHome,
     limit: 10,
     providerLimit: 10,
     runOpenCodeSessionList,
@@ -637,6 +663,7 @@ async function run() {
       qoder: [{ id: 'default', path: qoderHome }],
       qwen: [{ id: 'default', path: qwenHome }],
       agy: [{ id: 'default', path: agyHome }],
+      dsh: [{ id: 'default', path: dshHome }],
       opencode: [
         { id: 'default', path: path.join(root, 'opencode') },
         { id: 'work', path: path.join(root, 'opencode-work') },
@@ -653,7 +680,7 @@ async function run() {
   assert.strictEqual(sessions.some(session => session.id === tempQoderId), false);
   assert.strictEqual(sessions.some(session => session.id === tempOpenCodeId), false);
   assert.strictEqual(openCodeListCalls, openCodeCallsBeforeUnifiedList + 1, 'OpenCode session history is global and should not be duplicated across config homes');
-  assert.deepStrictEqual(new Set(sessions.map(session => session.provider)), new Set(['codex', 'claude', 'opencode', 'pi', 'qoder', 'qwen', 'agy']));
+  assert.deepStrictEqual(new Set(sessions.map(session => session.provider)), new Set(['codex', 'claude', 'opencode', 'pi', 'qoder', 'qwen', 'agy', 'dsh']));
   assert.strictEqual(sessions.find(session => session.id === codexId).providerHomeId, 'default');
   assert.strictEqual(sessions.find(session => session.id === altCodexId).providerHomeId, 'zwz');
   assert.strictEqual(sessions.find(session => session.id === codexId).title, 'Codex title');
@@ -662,6 +689,7 @@ async function run() {
   assert.deepStrictEqual(sessions.find(session => session.provider === 'qoder').capabilities, ['resume', 'fork']);
   assert.deepStrictEqual(sessions.find(session => session.provider === 'qwen').capabilities, ['resume']);
   assert.deepStrictEqual(sessions.find(session => session.provider === 'agy').capabilities, ['resume']);
+  assert.deepStrictEqual(sessions.find(session => session.provider === 'dsh').capabilities, ['resume']);
   assert.deepStrictEqual(sessions.find(session => session.provider === 'pi').capabilities, ['resume', 'fork']);
   assert.deepStrictEqual(sessions.find(session => session.provider === 'opencode').capabilities, ['resume', 'fork']);
   assert.strictEqual(sessions.find(session => session.provider === 'opencode').providerHomeId, 'work');
@@ -673,6 +701,7 @@ async function run() {
   const foundClaude = await findAgentSession('claude', claudeId, { claudeHome, limit: 10, providerHomes: { claude: [{ id: 'default', path: claudeHome }] } });
   const foundPi = await findAgentSession('pi', piId, { piHome, limit: 10, providerHomes: { pi: [{ id: 'default', path: piHome }] } });
   const foundAgy = await findAgentSession('agy', agyId, { agyHome, limit: 10, providerHomes: { agy: [{ id: 'default', path: agyHome }] } });
+  const foundDsh = await findAgentSession('dsh', dshId, { dshHome, limit: 10, providerHomes: { dsh: [{ id: 'default', path: dshHome }] } });
   const foundAltCodex = await findAgentSession('codex', altCodexId, { limit: 10, providerHomeId: 'zwz', providerHomes: { codex: [{ id: 'default', path: codexHome }, { id: 'zwz', path: codexAltHome }] } });
   const foundOpenCode = await findAgentSession('opencode', openCodeId, {
     limit: 10,
@@ -698,6 +727,7 @@ async function run() {
   assert.strictEqual(foundClaude.id, claudeId);
   assert.strictEqual(foundPi.id, piId);
   assert.strictEqual(foundAgy.id, agyId);
+  assert.strictEqual(foundDsh.id, dshId);
   assert.strictEqual(foundOpenCode.id, openCodeId);
   assert.strictEqual(foundOpenCode.providerHomeId, 'work');
   assert.strictEqual(buildAgentSessionResumeCommand('codex', codexId), `codex resume ${codexId}`);
@@ -722,6 +752,8 @@ async function run() {
   assert.strictEqual(buildAgentSessionResumeCommand('qwen', qwenId, { fork: true }), '');
   assert.strictEqual(buildAgentSessionResumeCommand('agy', agyId), `agy --conversation ${agyId}`);
   assert.strictEqual(buildAgentSessionResumeCommand('agy', agyId, { fork: true }), '');
+  assert.strictEqual(buildAgentSessionResumeCommand('dsh', dshId), `dsh --resume ${dshId}`);
+  assert.strictEqual(buildAgentSessionResumeCommand('dsh', dshId, { fork: true }), '');
   assert.strictEqual(buildAgentSessionResumeCommand('opencode', openCodeId), `opencode --session ${openCodeId}`);
   assert.strictEqual(buildAgentSessionResumeCommand('opencode', openCodeId, { fork: true }), `opencode --session ${openCodeId} --fork`);
   assert.strictEqual(buildAgentSessionResumeCommand('pi', piId), `pi --session ${piId}`);

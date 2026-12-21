@@ -1,14 +1,14 @@
 'use strict';
 
 import {
+  normalizeOfflineTranscriptProvider,
   OfflineTranscriptError,
   readOfflineSessionTranscript,
+  type OfflineTranscriptProvider,
 } from './session-offline-transcript.cjs';
 import {
   isSafeProviderHomeId,
-  normalizeTransferProvider,
   type TransferArtifactRole,
-  type TransferProvider,
 } from './session-transfer-adapters.cjs';
 import {
   SessionTransferStore,
@@ -59,10 +59,10 @@ interface ExpressFactory {
 const expressFactory = express as ExpressFactory;
 
 export interface SessionTransferRouterOptions {
-  getSessionCuration?: (provider: TransferProvider, sessionId: string, providerHomeId: string) => { tags: string[]; note: string };
+  getSessionCuration?: (provider: OfflineTranscriptProvider, sessionId: string, providerHomeId: string) => { tags: string[]; note: string };
   authEnabled: () => boolean;
   store: SessionTransferStore;
-  resolveProviderHome: (provider: TransferProvider, providerHomeId: string) => {
+  resolveProviderHome: (provider: OfflineTranscriptProvider, providerHomeId: string) => {
     ok: boolean;
     providerHomeId: string;
     providerHomePath: string;
@@ -105,7 +105,7 @@ export function createSessionTransferRouter(options: SessionTransferRouterOption
   // --- Offline Read-Only Transcript Preview (owner AND read-only shares allowed) ---
   router.get('/agent-sessions/:provider/:sessionId/transcript', async (req: ExpressRequest, res: ExpressResponse) => {
     res.setHeader('Cache-Control', 'no-store');
-    const provider = normalizeTransferProvider(req.params.provider);
+    const provider = normalizeOfflineTranscriptProvider(req.params.provider);
     if (!provider) {
       res.status(501).json({
         error: `Offline transcript preview is not supported for provider "${req.params.provider}".`,

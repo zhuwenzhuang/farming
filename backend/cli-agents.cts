@@ -272,6 +272,14 @@ const PROVIDER_CLI_AGENT_DETAILS: Readonly<Record<ProviderId, ProviderCliAgentDe
       dangerousSkipArgs: ['--dangerously-skip-permissions']
     }
   },
+  dsh: {
+    exposeDisplayName: true,
+    description: 'DeepSeek Harness - DeepSeek coding agent',
+    category: 'coding',
+    interactive: true,
+    supported: true,
+    preferredEngine: 'native',
+  },
 };
 
 const PROVIDER_CLI_AGENTS: CliAgentSpec[] = listProviderDescriptors().map((descriptor) => {

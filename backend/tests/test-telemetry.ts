@@ -251,6 +251,8 @@ async function runTests(): Promise<void> {
     assert.equal(classifyTelemetryErrorCategory('random internal failure'), 'unknown');
     assert.equal(normalizeTelemetryProvider('claude-code'), 'claude');
     assert.equal(normalizeTelemetryProvider('agy'), 'antigravity');
+    assert.equal(normalizeTelemetryProvider('dsh'), 'dsh');
+    assert.equal(normalizeTelemetryProvider('deepseek-harness'), 'dsh');
     assert.equal(normalizeTelemetryProvider('zsh'), 'shell');
     assert.equal(normalizeTelemetryProvider('/private/custom-cli'), 'other');
     assert.equal(validateClientTelemetryReport({ kind: 'feature_used', feature: 'review', extra: 1 }).ok, false);
