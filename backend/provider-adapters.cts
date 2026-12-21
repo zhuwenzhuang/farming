@@ -7,7 +7,7 @@ import { resolveAgyAcpLaunch } from './acp/packaged-agy-acp.cjs';
 import { resolveDshAcpLaunch } from './dsh-session-store.cjs';
 import type { ProviderCapabilitiesWire } from '../shared/agent-state-wire.js';
 
-type ProviderId = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh';
+type ProviderId = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh' | 'copilot';
 type ProviderRuntime = 'terminal' | 'acp';
 type ProviderForkWorktreeMode = 'same-worktree' | 'new-worktree';
 type ProviderConversationForkStrategy = 'source-session' | 'target-process';
@@ -142,6 +142,7 @@ type ProviderAcpExtensionEvent = ProviderAcpPromptSuggestion | ProviderAcpChildS
 
 interface ProviderAcpConfigPolicy {
   legacyConfigIds?: Readonly<Record<string, string>>;
+  approvalConfigId?: string;
   approvalModes?: Readonly<Record<string, string>>;
   // The native mode delegates approval to ACP's client. Full access is then
   // a Session-local host policy, never a process-wide skip-permissions flag.
@@ -346,6 +347,22 @@ const OPENCODE_SUBCOMMANDS = new Set([
 ]);
 const PI_SUBCOMMANDS = new Set([
   'install', 'remove', 'uninstall', 'update', 'list', 'config', 'auth',
+]);
+const COPILOT_VALUE_OPTIONS = new Set([
+  '-C', '-i', '--interactive', '-n', '--name', '-p', '--prompt', '-r', '--resume',
+  '--add-dir', '--add-github-mcp-tool', '--add-github-mcp-toolset',
+  '--additional-mcp-config', '--agent', '--attachment', '--auto-tier',
+  '--choice', '--connect', '--context', '--decision', '--disable-mcp-server',
+  '--dynamic-retrieval', '--enable-mcp-server', '--extension-preload',
+  '--extension-sdk-path', '--log-dir', '--log-level', '--max-ai-credits',
+  '--max-autopilot-continues', '--mcp-github-auth', '--mode', '--model',
+  '--output-format', '--plugin-dir', '--reasoning-effort', '--session-id',
+  '--share', '--stream', '--usage-output-file',
+]);
+const COPILOT_SUBCOMMANDS = new Set([
+  'app', 'login', 'help', 'init', 'config', 'update', 'version', 'workflow',
+  'sessions', 'memories', 'plugin', 'mcp', 'skill', 'instruction', 'lsp',
+  'sandbox', 'completion',
 ]);
 const CODEX_SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CLAUDE_SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -681,6 +698,55 @@ function dshAcpEnvironment(
   const env = { ...(options.env || process.env) };
   if (options.approvalMode === 'full' && !String(env.DSH_PERMISSION_MODE || '').trim()) {
     env.DSH_PERMISSION_MODE = 'danger-full-access';
+  }
+  return env;
+}
+
+function copilotSessionPlan(rawArgs: string[], launchArgs: string[]): ProviderSessionPlan | null {
+  const explicitSessionId = argValue(rawArgs, ['--session-id']);
+  if (explicitSessionId && isSafeProviderSessionId(explicitSessionId)) {
+    return { id: explicitSessionId, temporary: false, source: 'launch-session-id' };
+  }
+  const resumeSessionId = argValue(rawArgs, ['--resume', '-r']);
+  if (resumeSessionId && isSafeProviderSessionId(resumeSessionId)) {
+    return { id: resumeSessionId, temporary: false, source: 'resume' };
+  }
+  if (
+    hasArg(rawArgs, [
+      '--session-id', '--resume', '-r', '--continue', '--connect',
+      '-p', '--prompt', '--acp', '--help', '-h', '--version', '-v',
+    ])
+  ) {
+    return null;
+  }
+  const positional = scanPositionals(rawArgs, COPILOT_VALUE_OPTIONS, {
+    multiValueOptions: new Set([
+      '--allow-tool', '--allow-url', '--available-tools',
+      '--deny-tool', '--deny-url', '--excluded-tools', '--secret-env-vars',
+    ]),
+  });
+  if (
+    positional[0]
+    && positional[0].afterDelimiter !== true
+    && COPILOT_SUBCOMMANDS.has(positional[0].value)
+  ) {
+    return null;
+  }
+  const id = createProviderSessionId();
+  return {
+    id,
+    temporary: false,
+    source: 'copilot-session-id',
+    args: ['--session-id', id, ...launchArgs],
+  };
+}
+
+function copilotAcpEnvironment(
+  options: ProviderEnvironmentOptions = {},
+): NodeJS.ProcessEnv {
+  const env = { ...(options.env || process.env) };
+  if (!String(env.COPILOT_AUTO_UPDATE || '').trim()) {
+    env.COPILOT_AUTO_UPDATE = 'false';
   }
   return env;
 }
@@ -1051,7 +1117,8 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     acp: {
       executablePolicy: 'system',
       version: 'native',
-      sharedRuntime: true,
+      // Native OpenCode shell tools inherit process.env, not _meta.farming.env.
+      sharedRuntime: false,
       clientCapabilityMetadata: { 'opencode/child-session-updates': true },
       normalizeExtensionNotification: normalizeOpenCodeChildNotification,
       normalizeModes: (modes, agentInfo) => {
@@ -1348,6 +1415,68 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     capabilities: {
       runtimeSwitch: false,
       contextWindow: true,
+      terminalProfile: false,
+      terminalReadingAnchor: false,
+      terminalComposerInput: 'plain-text',
+      slashCommandDiscovery: true,
+      goals: false,
+      goalSubmission: { terminal: { kind: 'prompt' }, acp: { kind: 'prompt' } },
+      conversationFork: {},
+    },
+  },
+  {
+    id: 'copilot',
+    displayName: 'GitHub Copilot',
+    executable: 'copilot',
+    homeEnvKey: 'COPILOT_HOME',
+    homeDiscoveryMarkers: ['settings.json', 'config.json', 'mcp-config.json', 'session-state', 'session-store.db'],
+    interruptInput: '\x1b',
+    runtimeObservationKind: 'process',
+    freshAcpSessionSources: ['copilot-session-id'],
+    commands: ['copilot'],
+    supportedRuntimes: ['terminal', 'acp'],
+    continuesSession: args => hasArg(args, ['--resume', '-r', '--continue', '--session-id']),
+    planSession: copilotSessionPlan,
+    terminalResumeArgs: (args, sessionId) => {
+      const delimiterIndex = args.indexOf('--');
+      const insertIndex = delimiterIndex >= 0 ? delimiterIndex : args.length;
+      return [
+        ...args.slice(0, insertIndex),
+        '--resume',
+        sessionId,
+        ...args.slice(insertIndex),
+      ];
+    },
+    acp: {
+      executablePolicy: 'system',
+      version: 'native',
+      // Native Copilot shell tools and local MCP servers inherit process.env,
+      // not _meta.farming.env, so each Agent gets its own ACP runtime process.
+      sharedRuntime: false,
+      clientCapabilityMetadata: { 'github.com/copilot': { interactive: true } },
+      config: {
+        approvalConfigId: 'allow_all',
+        approvalModes: { full: 'on', approve: 'off' },
+      },
+      launch: options => ({
+        command: options.executable || 'copilot',
+        args: ['--acp', '--stdio', '--no-auto-update'],
+        cwd: path.resolve(options.cwd || options.projectWorkspace || process.cwd()),
+      }),
+    },
+    prepareAcpEnvironment: copilotAcpEnvironment,
+    usage: {
+      collection: { kind: 'unavailable' },
+      defaultHomeDirectory: '.copilot',
+      source: 'local GitHub Copilot sessions',
+      coverageSource: 'local GitHub Copilot sessions',
+      authStatus: 'Local sessions',
+      quotaUnavailableReason: 'GitHub Copilot quota telemetry is unavailable.',
+      tokenUnavailableReason: 'GitHub Copilot session files do not expose aggregated token totals.',
+    },
+    capabilities: {
+      runtimeSwitch: true,
+      contextWindow: false,
       terminalProfile: false,
       terminalReadingAnchor: false,
       terminalComposerInput: 'plain-text',

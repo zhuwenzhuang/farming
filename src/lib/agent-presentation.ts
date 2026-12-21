@@ -1,4 +1,4 @@
-export type AgentIconName = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh' | 'bash' | 'zsh'
+export type AgentIconName = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh' | 'copilot' | 'bash' | 'zsh'
 
 const AGENT_ICON_NAMES = new Set<AgentIconName>([
   'codex',
@@ -9,6 +9,7 @@ const AGENT_ICON_NAMES = new Set<AgentIconName>([
   'qwen',
   'agy',
   'dsh',
+  'copilot',
   'bash',
   'zsh',
 ])
@@ -18,6 +19,7 @@ const AGENT_ICON_ALIASES: Record<string, AgentIconName> = {
   'claude-code': 'claude',
   deepseek: 'dsh',
   'deepseek-harness': 'dsh',
+  'github-copilot': 'copilot',
   qodercli: 'qoder',
 }
 

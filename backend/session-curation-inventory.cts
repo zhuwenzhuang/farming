@@ -2,6 +2,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { normalizeProvider, readPiSessionMetadata, resolvePiSessionSource } from './agent-session-history.cjs';
 import { findDshSessionFileSync } from './dsh-session-store.cjs';
+import { findCopilotSessionFileSync } from './copilot-session-store.cjs';
 import { OfflineTranscriptError, readOfflineSessionTranscript } from './session-offline-transcript.cjs';
 
 export async function exactCurationSessionExists(provider: string, sessionId: string, homePath: string): Promise<boolean> {
@@ -25,6 +26,9 @@ export async function exactCurationSessionExists(provider: string, sessionId: st
   }
   if (provider === 'dsh') {
     return findDshSessionFileSync(homePath, sessionId) !== null;
+  }
+  if (provider === 'copilot') {
+    return findCopilotSessionFileSync(homePath, sessionId) !== null;
   }
   const piSource = provider === 'pi' ? await resolvePiSessionSource(homePath) : null;
   if (provider === 'pi' && !piSource) return false;

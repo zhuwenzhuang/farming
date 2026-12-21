@@ -54,7 +54,7 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 ### Agent、Chat 与 Terminal
 
-启动或恢复 Codex、Claude Code、Pi、OpenCode、Qoder、Qwen Code、Antigravity、DeepSeek Harness 以及其他检测到的 Coding Agent。使用结构化 Chat 阅读结果和检查过程，或切换到 Terminal 在同一个后端 Session 上直接操作交互式 CLI。
+启动或恢复 Codex、Claude Code、Pi、OpenCode、Qoder、Qwen Code、Antigravity、DeepSeek Harness、GitHub Copilot 以及其他检测到的 Coding Agent。使用结构化 Chat 阅读结果和检查过程，或切换到 Terminal 在同一个后端 Session 上直接操作交互式 CLI。
 
 [![Farming Code 结构化 Agent 过程](./docs/products/code/assets/11-code-agent-process.webp)](./docs/products/code/assets/11-code-agent-process.png)
 
@@ -95,6 +95,7 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 | Qwen Code | 是 | 是 | 是 |
 | Antigravity | 是 | 是 | 是 |
 | DeepSeek Harness | 是 | 否 | 是 |
+| GitHub Copilot | 是 | 是 | 是 |
 | bash / zsh | — | 是 | 否 |
 
 使用 Provider 的 Agent 仍需要有效登录；其他被发现的 CLI 必须能在 Farming Host 上正常运行。

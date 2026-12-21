@@ -54,7 +54,7 @@ Farming Code is the default desktop and mobile interface. It groups work by proj
 
 ### Agents, Chat, and Terminal
 
-Start or resume Codex, Claude Code, Pi, OpenCode, Qoder, Qwen Code, Antigravity, DeepSeek Harness, and other detected
+Start or resume Codex, Claude Code, Pi, OpenCode, Qoder, Qwen Code, Antigravity, DeepSeek Harness, GitHub Copilot, and other detected
 coding Agents. Use structured Chat to read results and inspect the process, or
 switch to Terminal to work directly with the interactive CLI over the same backend session.
 
@@ -97,6 +97,7 @@ Enable optional capabilities per workspace: let people and Agents share a projec
 | Qwen Code | Yes | Yes | Yes |
 | Antigravity | Yes | Yes | Yes |
 | DeepSeek Harness | Yes | No | Yes |
+| GitHub Copilot | Yes | Yes | Yes |
 | bash / zsh | — | Yes | No |
 
 Provider-backed Agents still require a valid provider login. Other detected CLIs

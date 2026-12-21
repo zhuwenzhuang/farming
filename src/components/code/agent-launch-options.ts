@@ -25,8 +25,9 @@ const DEFAULT_AGENT_LAUNCH_ORDER: Record<string, number> = {
   qwen: 5,
   agy: 6,
   dsh: 7,
-  bash: 8,
-  zsh: 9,
+  copilot: 8,
+  bash: 9,
+  zsh: 10,
 }
 
 export function normalizeAgentLaunchOptions(rawOptions: AgentLaunchOption[]) {

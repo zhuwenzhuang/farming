@@ -420,6 +420,43 @@ async function run() {
   );
   assert.strictEqual(searchAgentSessions(scaleSessions, 'Needle Codex scale tail').total, 1);
 
+  // Concurrent force-refresh requests can invalidate every per-Home attempt
+  // before the outer snapshot has a chance to re-read the current metadata.
+  let refreshLoads = 0;
+  const refreshingHistory = new AgentSessionInventory({
+    cacheFile: path.join(root, 'cache', 'refresh-history.json'),
+    listSessions: async () => {
+      refreshLoads += 1;
+      if (refreshLoads <= 3) refreshingHistory.invalidate();
+      return [{ provider: 'codex', id: sessionId, title: `revision-${refreshLoads}` }];
+    },
+  });
+  caches.push(refreshingHistory);
+  const refreshed = await Promise.all([refreshingHistory.snapshot(metadata), refreshingHistory.snapshot(metadata)]);
+  assert.strictEqual(refreshed[0], refreshed[1]);
+  assert.strictEqual(refreshed[0].sessions[0].title, 'revision-4');
+  assert.strictEqual(refreshed[0].authoritativeHomes.length, 1);
+
+  const unstableHistory = new AgentSessionInventory({
+    cacheFile: path.join(root, 'cache', 'unstable-history.json'),
+    listSessions: async () => {
+      unstableHistory.invalidate();
+      return [];
+    },
+  });
+  caches.push(unstableHistory);
+  await assert.rejects(unstableHistory.snapshot(metadata), /inventory changed repeatedly while loading/);
+
+  const brokenHistory = new AgentSessionInventory({
+    cacheFile: path.join(root, 'cache', 'broken-history.json'),
+    listSessions: async () => {
+      brokenHistory.invalidate();
+      throw Object.assign(new Error('Access denied'), { code: 'EACCES' });
+    },
+  });
+  caches.push(brokenHistory);
+  await assert.rejects(brokenHistory.snapshot(metadata), { code: 'EACCES' });
+
   const unavailableHistory = new AgentSessionInventory({
     cacheFile: path.join(root, 'cache', 'unavailable-history.json'),
     listSessions: async () => [],

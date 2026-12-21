@@ -807,6 +807,26 @@ async function run() {
       'still-alive',
     );
     await sharedRuntime.unregisterAgentAndWait('reclaimed-cross-project-session');
+
+    // Native OpenCode tools inherit process.env and cannot read Farming's Session metadata.
+    const beforeOpenCode = sharedChildren.length;
+    for (const agentId of ['open-one', 'open-two']) {
+      await sharedRuntime.prepareAgent({
+        agentId, provider: 'opencode', providerHomePath: sharedHome, cwd: process.cwd(),
+        env: {
+          ...process.env,
+          FARMING_AGENT_ID: agentId,
+          FARMING_COMMUNICATION_TOKEN: `token-${agentId}`,
+        },
+      });
+    }
+    assert.deepStrictEqual(
+      sharedChildren.slice(beforeOpenCode).map(({ options: { env } }) => [
+        env.FARMING_AGENT_ID, env.FARMING_COMMUNICATION_TOKEN,
+      ]),
+      [['open-one', 'token-open-one'], ['open-two', 'token-open-two']],
+      'two OpenCode Agents in the same Project and Home must each launch tools as their own Agent',
+    );
   } finally {
     await sharedRuntime.dispose();
     fs.rmSync(sharedHomeAlias, { force: true });

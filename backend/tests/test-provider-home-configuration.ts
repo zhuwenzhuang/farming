@@ -113,6 +113,24 @@ try {
     ],
   });
 
+  const copilotHome = path.join(root, 'copilot');
+  fs.mkdirSync(copilotHome, { recursive: true });
+  fs.writeFileSync(path.join(copilotHome, 'settings.json'), JSON.stringify({
+    model: 'claude-sonnet-4.5',
+    defaultPermissionMode: 'manual',
+    reasoningSummary: 'concise',
+    sandbox: { userPolicy: { network: { proxy: { password: 'secret-proxy-password' } } } },
+  }));
+  assert.deepStrictEqual(readProviderHomeConfiguration('copilot', copilotHome), {
+    exists: true,
+    filePath: 'settings.json',
+    summary: [
+      { key: 'model', value: 'claude-sonnet-4.5' },
+      { key: 'permission', value: 'manual' },
+      { key: 'reasoning', value: 'concise' },
+    ],
+  });
+
   assert.deepStrictEqual(readProviderHomeConfiguration('codex', path.join(root, 'missing')), {
     exists: false,
     filePath: 'config.toml',

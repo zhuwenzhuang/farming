@@ -67,6 +67,21 @@ export function AgentLaunchIcon({ name, variant = 'color', className = '', ...pr
       </svg>
     )
   }
+  if (normalized === 'copilot') {
+    const monochrome = variant === 'monochrome'
+    return (
+      <svg className={classes} width="16" height="16" viewBox="0 0 24 24" fill={monochrome ? 'currentColor' : 'none'} aria-hidden="true" focusable="false" {...props}>
+        {monochrome ? (
+          <g dangerouslySetInnerHTML={{ __html: inlineAgentIconMarkup.copilot.monochrome }} />
+        ) : (
+          <>
+            <g className="agent-launch-icon-theme-light" dangerouslySetInnerHTML={{ __html: inlineAgentIconMarkup.copilot.color }} />
+            <g className="agent-launch-icon-theme-dark" dangerouslySetInnerHTML={{ __html: inlineAgentIconMarkup.copilot.dark }} />
+          </>
+        )}
+      </svg>
+    )
+  }
   if (normalized === 'claude') {
     const source = agentIconAssets['claude-code'][variant]
     return (

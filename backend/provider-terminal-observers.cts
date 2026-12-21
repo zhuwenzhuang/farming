@@ -245,6 +245,23 @@ function inferAgyActivity({ previewText, title }: ProviderTerminalObserverInput)
   return lines.length > 0 || normalizedTitle ? 'idle' : 'unknown';
 }
 
+function inferCopilotActivity({ previewText, title }: ProviderTerminalObserverInput): ProviderTerminalActivity {
+  const normalizedTitle = stripTerminalControlSequences(title).trim();
+  if (/^[\u2800-\u28ff]/u.test(normalizedTitle)) return 'busy';
+  const lines = terminalLines(previewText);
+  const tail = lines.slice(-10);
+  if (tail.some((line, index) => {
+    const windowText = tail.slice(index, index + 3).join(' ');
+    return (
+      /\b(?:esc|escape|ctrl\+c|ctrl-c)\s+to\s+(?:interrupt|cancel)\b/i.test(windowText)
+      || (/^[\u2800-\u28ff]/u.test(line) && /\b(?:thinking|working|running|executing|generating|planning)\b/i.test(windowText))
+    );
+  })) {
+    return 'busy';
+  }
+  return lines.length > 0 || normalizedTitle ? 'idle' : 'unknown';
+}
+
 const PROVIDER_TERMINAL_OBSERVERS: readonly ProviderTerminalObserver[] = [
   {
     activityPriority: 'provider-first',
@@ -306,6 +323,13 @@ const PROVIDER_TERMINAL_OBSERVERS: readonly ProviderTerminalObserver[] = [
     kind: 'process',
     nestedTitlePattern: /^antigravity\b/i,
     inferActivity: inferAgyActivity,
+  },
+  {
+    activityPriority: 'provider-first',
+    commands: ['copilot'],
+    kind: 'process',
+    nestedTitlePattern: /^(?:github\s+)?copilot\b/i,
+    inferActivity: inferCopilotActivity,
   },
 ];
 

@@ -24,6 +24,12 @@ import {
   listDshSessionFilesAsync,
   readDshSessionMetadataAsync,
 } from './dsh-session-store.cjs';
+import {
+  defaultCopilotHome,
+  findCopilotSessionFileAsync,
+  listCopilotSessionFilesAsync,
+  readCopilotSessionMetadataAsync,
+} from './copilot-session-store.cjs';
 
 const DEFAULT_LIMIT = 60;
 const DEFAULT_SCAN_LIMIT = 500;
@@ -37,7 +43,7 @@ const PI_HISTORY_HEAD_BYTES = 64 * 1024;
 const PI_HISTORY_TAIL_BYTES = 256 * 1024;
 const PI_SETTINGS_MAX_BYTES = 1024 * 1024;
 const MAX_RECENT_FILE_SCAN_DIRECTORIES = 2000;
-type AgentProvider = 'codex' | 'claude' | 'opencode' | 'pi' | 'qoder' | 'qwen' | 'agy' | 'dsh';
+type AgentProvider = 'codex' | 'claude' | 'opencode' | 'pi' | 'qoder' | 'qwen' | 'agy' | 'dsh' | 'copilot';
 
 interface HistoryRecord extends Record<string, unknown> {
   automation?: HistoryRecord;
@@ -200,6 +206,7 @@ interface ProviderListOptions {
   agyHome?: string;
   claudeHome?: string;
   codexHome?: string;
+  copilotHome?: string;
   dshHome?: string;
   limit?: number;
   opencodeBin?: string;
@@ -242,7 +249,7 @@ interface ResumeCommandOptions {
 
 type ProviderListFunction = (options?: ProviderListOptions) => Promise<AgentSession[]>;
 type SessionNormalizer = (session: AgentSession) => AgentSession;
-type ProviderHomeOptionKey = 'agyHome' | 'claudeHome' | 'codexHome' | 'dshHome' | 'piHome' | 'qoderHome' | 'qwenHome';
+type ProviderHomeOptionKey = 'agyHome' | 'claudeHome' | 'codexHome' | 'copilotHome' | 'dshHome' | 'piHome' | 'qoderHome' | 'qwenHome';
 
 interface ProviderHistoryListContext {
   limit: number;
@@ -1843,6 +1850,60 @@ async function listDshSessions(
     .slice(0, limit);
 }
 
+async function listCopilotSessions(
+  options: ProviderListOptions = {},
+): Promise<AgentSession[]> {
+  const limit = Math.max(0, Number(options.limit || DEFAULT_LIMIT));
+  const scanLimit = Math.max(limit, Number(options.scanLimit || DEFAULT_SCAN_LIMIT));
+  const targetSessionId = typeof options.sessionId === 'string' ? options.sessionId.trim() : '';
+  const copilotHome = defaultCopilotHome(options.copilotHome);
+  const directMatch = targetSessionId ? await findCopilotSessionFileAsync(copilotHome, targetSessionId) : null;
+  const candidateFiles = directMatch
+    ? [directMatch]
+    : (await listCopilotSessionFilesAsync(copilotHome)).slice(0, scanLimit);
+  const sessions: AgentSession[] = [];
+
+  for (const file of candidateFiles) {
+    const metadata = await readCopilotSessionMetadataAsync(file);
+    if (!metadata) continue;
+    if (targetSessionId && metadata.id !== targetSessionId) continue;
+    const workspace = metadata.cwd;
+    const title = firstTrimmedString(
+      metadata.title,
+      metadata.firstPrompt,
+      `GitHub Copilot ${metadata.id.slice(0, 8)}`,
+      'GitHub Copilot session',
+    );
+    const session: AgentSession = {
+      provider: 'copilot',
+      providerName: 'GitHub Copilot',
+      id: metadata.id,
+      title,
+      cwd: metadata.cwd,
+      workspace,
+      ...(metadata.model ? { model: metadata.model } : {}),
+      ...(metadata.effort ? { effort: metadata.effort } : {}),
+      ...(metadata.cliVersion ? { cliVersion: metadata.cliVersion } : {}),
+      updatedAt: metadata.updatedAt,
+      createdAt: metadata.createdAt || metadata.updatedAt,
+      archived: false,
+      pinned: false,
+      unread: false,
+      projectless: !workspace,
+      source: 'copilot',
+      capabilities: ['resume'],
+    };
+    if (isVisibleAgentSession(session)) {
+      sessions.push(session);
+      if (targetSessionId) break;
+    }
+  }
+
+  return dedupeAgentSessions(sessions)
+    .sort((a, b) => timestampMs(b.updatedAt) - timestampMs(a.updatedAt))
+    .slice(0, limit);
+}
+
 function normalizeCodexSession(session: AgentSession): AgentSession {
   return {
     provider: 'codex',
@@ -2048,6 +2109,16 @@ const PROVIDER_HISTORY_DEFINITIONS: readonly ProviderHistoryDefinition[] = [
       list: listDshSessions,
     }),
   },
+  {
+    id: 'copilot',
+    buildResumeCommand: (sessionId, options) => options.fork === true ? '' : `copilot --resume ${sessionId}`,
+    listSessions: context => listHomeBackedProviderSessions(context, {
+      id: 'copilot',
+      fallbackHomeKey: 'copilotHome',
+      homeOptionKey: 'copilotHome',
+      list: listCopilotSessions,
+    }),
+  },
 ];
 
 const PROVIDER_HISTORY_BY_ID = new Map(
@@ -2157,6 +2228,7 @@ export {
   listAgentSessions,
   listAgySessions,
   listClaudeSessions,
+  listCopilotSessions,
   listDshSessions,
   listOpenCodeSessions,
   listPiSessions,

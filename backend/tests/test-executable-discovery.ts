@@ -257,6 +257,24 @@ function run() {
       resolveProviderAcpExecutable('dsh', '', { candidates: [fakeNonDsh, realStyleDsh], cacheVersions: false }).path,
       path.resolve(realStyleDsh),
     );
+    const fakeNonCopilot = writeExecutable(tempDir, 'copilot', '#!/usr/bin/env bash\nprintf "%s\\n" "AWS Copilot CLI v1.33.0"\n');
+    assert.strictEqual(
+      resolveAgentExecutable('copilot', tempDir),
+      '',
+      'an unrelated copilot binary on PATH must be rejected by the identity probe',
+    );
+    const copilotBinDir = path.join(tempDir, 'copilot-bin');
+    fs.mkdirSync(copilotBinDir, { recursive: true });
+    const realStyleCopilot = writeExecutable(
+      copilotBinDir,
+      'copilot',
+      '#!/usr/bin/env bash\nprintf "%s\\n" "GitHub Copilot CLI 1.0.129."\n',
+    );
+    assert.strictEqual(resolveAgentExecutable('copilot', copilotBinDir), realStyleCopilot);
+    assert.strictEqual(
+      resolveProviderAcpExecutable('copilot', '', { candidates: [fakeNonCopilot, realStyleCopilot], cacheVersions: false }).path,
+      path.resolve(realStyleCopilot),
+    );
     const oldPi = writeExecutable(
       tempDir,
       'old-pi',

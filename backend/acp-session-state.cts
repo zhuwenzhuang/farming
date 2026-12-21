@@ -323,6 +323,14 @@ interface ModelChange extends Omit<ForkOrigin, 'sourceSessionId'> {
 
 type HistoryAnchor = { status: 'ready' | 'unavailable'; afterEntryId: string };
 
+interface ReplayDetails {
+  provider: string;
+  sessionId: string;
+  cwd: string;
+  times: Map<string, { turnStartedAt: number; turnCompletedAt: number; turnDurationMs: number }>;
+  edits: Map<string, AcpContent[]>;
+}
+
 class AcpSessionState {
   private entryIds = new Set<string>();
   private trustedInputPrefixes: AcpEntry[][] = [];
@@ -1547,6 +1555,63 @@ class AcpSessionState {
       nativeSubagent: clone(this.nativeSubagent),
       truncated: this.truncated,
     };
+  }
+
+  // Hash the ordered inputs, not replay-generated entry IDs. A changed prefix
+  // invalidates later matches, including repeated prompts with identical text.
+  private visitReplayDetails(visit: (entry: AcpEntry, key: string) => void) {
+    let prefix = '';
+    for (const entry of this.entries) {
+      if (entry.type === 'message' && entry.role === 'user') {
+        const blocks = entry.content || [];
+        const input = blocks.map(block => block.type === 'text' ? block.text : block);
+        prefix = createHash('sha256').update(prefix).update(JSON.stringify(input)).digest('hex');
+        visit(entry, prefix);
+      } else if (prefix && entry.type === 'tool' && entry.id && entry.kind === 'edit'
+        && entry.status === 'completed' && entry.rawInput) {
+        visit(entry, createHash('sha256').update(prefix)
+          .update(JSON.stringify([entry.id, entry.rawInput])).digest('hex'));
+      }
+    }
+  }
+
+  captureReplayDetails(): ReplayDetails {
+    const details: ReplayDetails = {
+      provider: this.provider, sessionId: this.sessionId, cwd: this.cwd, times: new Map(), edits: new Map(),
+    };
+    // Only retain presentation data in memory. Never persist file bodies or
+    // recreate a tool call, a user turn, or a patch decision from this cache.
+    let remaining = 256 * 1024;
+    this.visitReplayDetails((entry, key) => {
+      if (entry.type === 'message') {
+        const { turnStartedAt, turnCompletedAt, turnDurationMs } = entry;
+        if (typeof turnStartedAt !== 'number' || typeof turnCompletedAt !== 'number'
+          || typeof turnDurationMs !== 'number') return;
+        details.times.set(key, { turnStartedAt, turnCompletedAt, turnDurationMs });
+        if (details.times.size > 64) details.times.delete(details.times.keys().next().value!);
+        return;
+      }
+      const diffs = entry.content?.filter(block => block.type === 'diff');
+      if (!diffs?.length) return;
+      const bytes = Buffer.byteLength(JSON.stringify(diffs));
+      if (bytes > remaining) return;
+      remaining -= bytes;
+      details.edits.set(key, clone(diffs));
+    });
+    return details;
+  }
+
+  restoreReplayDetails(details: ReplayDetails) {
+    if (!this.sessionId || this.sessionId !== details.sessionId
+      || this.provider !== details.provider || this.cwd !== details.cwd) return;
+    this.visitReplayDetails((entry, key) => {
+      const time = details.times.get(key);
+      if (time && entry.turnStartedAt == null && entry.turnCompletedAt == null) Object.assign(entry, time);
+      const diffs = details.edits.get(key);
+      if (diffs && !entry.content?.some(block => block.type === 'diff')) {
+        entry.content = [...(entry.content || []), ...clone(diffs)];
+      }
+    });
   }
 
   exportRecoveryCheckpoint(preserveMissingMedia = false) {

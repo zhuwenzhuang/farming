@@ -260,6 +260,36 @@ async function run() {
     }
     assert(!JSON.stringify(dshCommands).includes('secret'), 'DeepSeek Harness discovery should not expose file body text');
 
+    mkdirp(path.join(workspace, '.github', 'skills', 'copilot-workspace-skill'));
+    fs.writeFileSync(path.join(workspace, '.github', 'skills', 'copilot-workspace-skill', 'SKILL.md'), [
+      '---',
+      'name: copilot-workspace-skill',
+      'description: Workspace GitHub Copilot skill',
+      '---',
+      'secret copilot workspace body',
+      '',
+    ].join('\n'));
+    mkdirp(path.join(homeDir, '.copilot', 'skills', 'copilot-home-skill'));
+    fs.writeFileSync(path.join(homeDir, '.copilot', 'skills', 'copilot-home-skill', 'SKILL.md'), [
+      '---',
+      'name: copilot-home-skill',
+      'description: Personal GitHub Copilot skill',
+      '---',
+      'secret copilot home body',
+      '',
+    ].join('\n'));
+    const copilotCommands = await withoutSyncFilesystem(() => discoverSlashCommands({
+      provider: 'copilot',
+      providerHomePath: path.join(homeDir, '.copilot'),
+      homeDir,
+      workspace,
+    }));
+    const copilotNames = copilotCommands.map(command => command.command);
+    for (const expected of ['/model', '/plan', '/permissions', '/allow-all', '/copilot-workspace-skill', '/copilot-home-skill']) {
+      assert(copilotNames.includes(expected), `GitHub Copilot discovery should include ${expected}`);
+    }
+    assert(!JSON.stringify(copilotCommands).includes('secret'), 'GitHub Copilot discovery should not expose file body text');
+
     mkdirp(path.join(homeDir, '.pi', 'agent', 'prompts'));
     fs.writeFileSync(path.join(homeDir, '.pi', 'agent', 'prompts', 'drilldown.md'), 'secret pi prompt\n');
     const piCommands = await withoutSyncFilesystem(() => discoverSlashCommands({

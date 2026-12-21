@@ -14,6 +14,10 @@ import {
   readDshSessionReplaySnapshotAsync,
 } from './dsh-session-store.cjs';
 import {
+  findCopilotSessionFileAsync,
+  readCopilotSessionReplaySnapshotAsync,
+} from './copilot-session-store.cjs';
+import {
   assertPathContainedInRoot,
   findExactClaudeSessionFile,
   findExactCodexRolloutFile,
@@ -23,13 +27,15 @@ import {
   type TransferProvider,
 } from './session-transfer-adapters.cjs';
 
-export type OfflineTranscriptProvider = TransferProvider | 'dsh';
+export type OfflineTranscriptProvider = TransferProvider | 'dsh' | 'copilot';
 
 export function normalizeOfflineTranscriptProvider(value: unknown): OfflineTranscriptProvider | null {
   const transfer = normalizeTransferProvider(value);
   if (transfer) return transfer;
   const raw = String(value || '').trim().toLowerCase();
-  return raw === 'dsh' ? 'dsh' : null;
+  if (raw === 'dsh') return 'dsh';
+  if (raw === 'copilot') return 'copilot';
+  return null;
 }
 
 const PAGE_BYTES = 1024 * 1024;
@@ -105,6 +111,7 @@ const PROVIDER_DISPLAY_NAMES: Record<OfflineTranscriptProvider, string> = {
   claude: 'Claude',
   opencode: 'OpenCode',
   dsh: 'DeepSeek Harness',
+  copilot: 'GitHub Copilot',
 };
 
 interface ByteWindowCursor {
@@ -573,6 +580,16 @@ export async function readOfflineSessionTranscript(options: {
     });
   }
 
+  if (provider === 'copilot') {
+    return readCopilotOfflineTranscript({
+      sessionId: options.sessionId,
+      providerHomeId: options.providerHomeId,
+      providerHomePath: options.providerHomePath,
+      cursor: options.cursor,
+      maxTurns,
+    });
+  }
+
   // OpenCode: bounded read-only SQLite query aligned with Farming's OpenCode data roots
   return readOpenCodeOfflineTranscript({
     sessionId: options.sessionId,
@@ -667,6 +684,94 @@ async function readDshOfflineTranscript(options: {
     hasMore,
     nextCursor: hasMore
       ? Buffer.from(JSON.stringify({ provider: 'dsh', sessionId: options.sessionId, endTurn: startTurn })).toString('base64url')
+      : null,
+  };
+}
+
+async function readCopilotOfflineTranscript(options: {
+  sessionId: string;
+  providerHomeId: string;
+  providerHomePath: string;
+  cursor?: unknown;
+  maxTurns: number;
+}): Promise<OfflineTranscriptResult> {
+  const entry = await findCopilotSessionFileAsync(options.providerHomePath, options.sessionId);
+  if (!entry) {
+    throw new OfflineTranscriptError(404, 'session_not_found', `GitHub Copilot session ${options.sessionId} not found.`);
+  }
+  await assertPathContainedInRoot(options.providerHomePath, entry.eventsPath || entry.workspaceYamlPath);
+  const { metadata, updates } = await readCopilotSessionReplaySnapshotAsync(entry);
+  if (!metadata) {
+    throw new OfflineTranscriptError(404, 'session_not_found', `GitHub Copilot session ${options.sessionId} could not be read.`);
+  }
+
+  const turnGroups: AcpUpdate[][] = [];
+  const leadingUpdates: AcpUpdate[] = [];
+  for (const update of updates) {
+    if (update.sessionUpdate === 'session_info_update') continue;
+    if (update.sessionUpdate === 'user_message_chunk') {
+      if (turnGroups.length === 0 && leadingUpdates.length > 0) {
+        turnGroups.push([...leadingUpdates, update]);
+        leadingUpdates.length = 0;
+      } else {
+        turnGroups.push([update]);
+      }
+    } else if (turnGroups.length === 0) {
+      leadingUpdates.push(update);
+    } else {
+      turnGroups[turnGroups.length - 1].push(update);
+    }
+  }
+  if (turnGroups.length === 0 && leadingUpdates.length > 0) {
+    turnGroups.push(leadingUpdates);
+  }
+
+  let endTurn = turnGroups.length;
+  if (options.cursor !== undefined && options.cursor !== null && options.cursor !== '') {
+    if (typeof options.cursor !== 'string' || options.cursor.length > 2048) {
+      throw new OfflineTranscriptError(400, 'invalid_cursor', 'Invalid GitHub Copilot transcript pagination cursor.');
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      const decoded = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8'));
+      if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+        throw new Error('malformed');
+      }
+      parsed = decoded as Record<string, unknown>;
+    } catch {
+      throw new OfflineTranscriptError(400, 'invalid_cursor', 'Malformed GitHub Copilot transcript pagination cursor.');
+    }
+    if (
+      parsed.provider !== 'copilot'
+      || parsed.sessionId !== options.sessionId
+      || typeof parsed.endTurn !== 'number'
+      || !Number.isInteger(parsed.endTurn)
+      || parsed.endTurn < 0
+      || parsed.endTurn > turnGroups.length
+    ) {
+      throw new OfflineTranscriptError(400, 'invalid_cursor', 'GitHub Copilot transcript pagination cursor does not match this session.');
+    }
+    endTurn = parsed.endTurn;
+  }
+
+  const startTurn = Math.max(0, endTurn - options.maxTurns);
+  const sliceUpdates = turnGroups.slice(startTurn, endTurn).flat();
+  const hasMore = startTurn > 0;
+  const includesLatest = endTurn === turnGroups.length;
+  const workspace = metadata.cwd || '';
+  return {
+    provider: 'copilot',
+    providerName: PROVIDER_DISPLAY_NAMES.copilot,
+    sessionId: options.sessionId,
+    providerHomeId: options.providerHomeId,
+    title: metadata.title || `GitHub Copilot ${options.sessionId.slice(0, 8)}`,
+    workspace,
+    updatedAt: metadata.updatedAt || new Date(entry.mtimeMs).toISOString(),
+    format: 'acp',
+    session: buildAcpEnvelopeFromUpdates('copilot', options.sessionId, workspace, sliceUpdates, hasMore, includesLatest),
+    hasMore,
+    nextCursor: hasMore
+      ? Buffer.from(JSON.stringify({ provider: 'copilot', sessionId: options.sessionId, endTurn: startTurn })).toString('base64url')
       : null,
   };
 }

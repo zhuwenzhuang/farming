@@ -29,6 +29,7 @@ has integrated or verified that feature. Links last checked on 2026-11-13.
 | Qwen Code | [Zed/ACP integration](https://qwenlm.github.io/qwen-code-docs/en/users/integration-zed/) | [Architecture](https://qwenlm.github.io/qwen-code-docs/en/developers/architecture/); [ACP client and mid-turn input semantics](https://github.com/QwenLM/qwen-code/blob/main/packages/qwen-live/src/adaptor/acp-adaptor.ts) |
 | Antigravity | [ACP integration and behavior](https://antigravity.google/docs/ide/extensions/acp); [CLI ACP entry point](https://antigravity.google/docs/cli/acp/) | [CLI changelog](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md) |
 | DeepSeek Harness | [DeepSeek Harness (`dsh --profile acp`)](https://github.com/deepseek-ai/deepseek-harness#readme) | [Package `@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh); ACP-only runtime (`session/resume` without `session/load`, `DSH_HOME`) |
+| GitHub Copilot | [GitHub Copilot CLI (`copilot --acp --stdio`)](https://docs.github.com/copilot/concepts/agents/about-copilot-cli) | [Package `@github/copilot`](https://www.npmjs.com/package/@github/copilot); dual-mode Chat (ACP `session/load`, `_session/steering`, `allow_all` permissions) and Terminal (`--session-id` / `--resume`, `COPILOT_HOME`) |
 
 Codex and Claude links describe their ACP adapter projects; Pi's link describes
 the independently maintained adapter used by Farming. They are not interchangeable
@@ -129,6 +130,15 @@ not offer an interactive Terminal runtime. Because DeepSeek Harness advertises
 `session/resume` without `session/load`, recovery preserves the Farming ACP
 checkpoint when present and projects persisted `session[.vN].jsonl[.zstd]` logs
 when resuming an external session without a local checkpoint.
+
+GitHub Copilot (`copilot`) supports both Chat (ACP) and interactive Terminal
+runtimes with runtime switching over the same `COPILOT_HOME` session store
+(`session-state/<session-id>/{events.jsonl,workspace.yaml}`). Each Chat Agent
+runs its own `copilot --acp --stdio --no-auto-update` process so tool and local
+MCP subprocesses inherit that Agent's isolated environment, advertises
+`github.com/copilot.interactive: true`, negotiates tool approval through the
+native `allow_all` permissions config option independently of agent `mode`, and
+uses native `_session/steering` when advertised.
 
 Browser and Computer use the instance's shared capability services. Session
 identity routes requests but is not itself authorization. Operational context

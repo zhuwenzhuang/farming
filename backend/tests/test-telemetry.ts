@@ -253,6 +253,8 @@ async function runTests(): Promise<void> {
     assert.equal(normalizeTelemetryProvider('agy'), 'antigravity');
     assert.equal(normalizeTelemetryProvider('dsh'), 'dsh');
     assert.equal(normalizeTelemetryProvider('deepseek-harness'), 'dsh');
+    assert.equal(normalizeTelemetryProvider('copilot'), 'copilot');
+    assert.equal(normalizeTelemetryProvider('github-copilot'), 'copilot');
     assert.equal(normalizeTelemetryProvider('zsh'), 'shell');
     assert.equal(normalizeTelemetryProvider('/private/custom-cli'), 'other');
     assert.equal(validateClientTelemetryReport({ kind: 'feature_used', feature: 'review', extra: 1 }).ok, false);

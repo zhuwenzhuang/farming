@@ -9,19 +9,48 @@ const contracts: Record<string, string[] | null> = {
   codex: ['agent', 'agent-full-access'], claude: ['default', 'bypassPermissions'],
   qoder: ['default', 'bypassPermissions'], qwen: ['default', 'yolo'],
   agy: ['default', 'accept-edits', 'auto', 'plan'], opencode: null, pi: null,
+  dsh: null, copilot: ['off', 'on'],
 };
+const isSeparatePermissionConfig = (provider: string) => provider === 'copilot';
+const COPILOT_AGENT_MODES = [
+  'https://agentclientprotocol.com/protocol/session-modes#agent',
+  'https://agentclientprotocol.com/protocol/session-modes#plan',
+];
 const provider = process.argv[2];
 const contract = contracts[provider];
-const sessions = new Map<string, { cwd: string; mode: string }>();
+const sessions = new Map<string, { cwd: string; mode: string; agentMode: string }>();
 let client: AgentContext;
-function options(mode: string): SessionConfigOption[] {
+function options(mode: string, agentMode = COPILOT_AGENT_MODES[0]): SessionConfigOption[] {
   if (process.argv.includes('--legacy') || !contract) return [];
+  if (isSeparatePermissionConfig(provider)) {
+    return [
+      {
+        id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: agentMode,
+        options: COPILOT_AGENT_MODES.map(value => ({ value, name: value })),
+      },
+      {
+        id: 'allow_all', name: 'Permissions', category: 'permissions', type: 'select', currentValue: mode,
+        options: (process.argv.includes('--missing') ? [contract[0]] : contract).map(value => ({ value, name: value })),
+      },
+    ];
+  }
   return [{ id: 'permission', name: 'Mode', category: 'mode', type: 'select', currentValue: mode,
     options: (process.argv.includes('--missing') ? [contract[0]] : contract).map(value => ({ value, name: value })) }];
 }
 function open(sessionId: string, cwd: string) {
   const mode = (process.argv.includes('--selected') ? contract?.[1] : contract?.[0]) || '';
-  sessions.set(sessionId, { cwd, mode });
+  const agentMode = COPILOT_AGENT_MODES[0];
+  sessions.set(sessionId, { cwd, mode, agentMode });
+  if (isSeparatePermissionConfig(provider)) {
+    return {
+      sessionId,
+      configOptions: options(mode, agentMode),
+      modes: {
+        currentModeId: agentMode,
+        availableModes: COPILOT_AGENT_MODES.map(id => ({ id, name: id })),
+      },
+    };
+  }
   return { sessionId, configOptions: options(mode), ...(contract ? { modes: {
     currentModeId: contract[0], availableModes: contract.map(id => ({ id, name: id })),
   } } : {}) };
@@ -34,6 +63,11 @@ agent()
   .onRequest('session/load', ({ params }) => open(params.sessionId, params.cwd))
   .onRequest('session/set_mode', ({ params }) => {
     const session = sessions.get(params.sessionId)!;
+    if (isSeparatePermissionConfig(provider)) {
+      if (!COPILOT_AGENT_MODES.includes(params.modeId)) throw new Error('Unsupported mode');
+      session.agentMode = params.modeId;
+      return {};
+    }
     if (!contract?.includes(params.modeId)) throw new Error('Unsupported mode');
     session.mode = params.modeId;
     return {};
@@ -42,9 +76,14 @@ agent()
     const session = sessions.get(params.sessionId)!;
     fs.appendFileSync(path.join(session.cwd, 'mode-requests.jsonl'), `${JSON.stringify(params)}\n`);
     if (process.argv.includes('--reject')) throw new Error('Permission mode rejected');
+    if (isSeparatePermissionConfig(provider) && params.configId === 'mode') {
+      if (!COPILOT_AGENT_MODES.includes(String(params.value))) throw new Error('Unsupported mode');
+      session.agentMode = String(params.value);
+      return { configOptions: options(session.mode, session.agentMode) };
+    }
     if (!contract?.includes(String(params.value))) throw new Error('Unsupported permission');
     if (!process.argv.includes('--unconfirmed')) session.mode = String(params.value);
-    return { configOptions: options(session.mode) };
+    return { configOptions: options(session.mode, session.agentMode) };
   })
   .onRequest('session/prompt', async ({ params }) => {
     const session = sessions.get(params.sessionId)!;

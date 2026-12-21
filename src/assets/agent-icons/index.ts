@@ -15,6 +15,9 @@ import agyColorMarkup from './color/agy.svg?raw'
 import agyMonochromeMarkup from './monochrome/agy.svg?raw'
 import dshColorMarkup from './color/dsh.svg?raw'
 import dshMonochromeMarkup from './monochrome/dsh.svg?raw'
+import copilotColorMarkup from './color/copilot.svg?raw'
+import copilotDarkMarkup from './dark/copilot.svg?raw'
+import copilotMonochromeMarkup from './monochrome/copilot.svg?raw'
 import qwenColorMarkup from './color/qwen.svg?raw'
 import qwenMonochromeMarkup from './monochrome/qwen.svg?raw'
 import qoderMonochromeMarkup from './monochrome/qoder.svg?raw'
@@ -43,6 +46,11 @@ export const inlineAgentIconMarkup = {
   dsh: {
     color: svgContents(dshColorMarkup),
     monochrome: svgContents(dshMonochromeMarkup),
+  },
+  copilot: {
+    color: svgContents(copilotColorMarkup),
+    dark: svgContents(copilotDarkMarkup),
+    monochrome: svgContents(copilotMonochromeMarkup),
   },
   pi: {
     color: svgContents(piMonochromeMarkup),

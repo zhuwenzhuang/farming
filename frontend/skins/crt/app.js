@@ -147,6 +147,8 @@ const CRT_AGENT_DISPLAY_NAMES = {
     dsh: 'DeepSeek Harness',
     deepseek: 'DeepSeek Harness',
     'deepseek-harness': 'DeepSeek Harness',
+    copilot: 'GitHub Copilot',
+    'github-copilot': 'GitHub Copilot',
     qwen: 'Qwen Code',
     pi: 'Pi',
     codex: 'Codex',

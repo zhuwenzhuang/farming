@@ -15,6 +15,11 @@ import {
   listDshSessionFilesAsync,
   readDshSessionHeaderAsync,
 } from './dsh-session-store.cjs';
+import {
+  defaultCopilotHome,
+  extractCopilotTranscriptMessages,
+  listCopilotSessionFilesAsync,
+} from './copilot-session-store.cjs';
 import { mainPageAgentSessionKey } from './main-page-session.cjs';
 
 interface SqliteStatementSync {
@@ -134,6 +139,7 @@ function defaultHomeForProvider(provider: AgentProvider): string {
     case 'qwen': return path.join(home, '.qwen');
     case 'agy': return path.join(home, '.gemini', 'antigravity');
     case 'dsh': return process.env.DSH_HOME || path.join(home, '.dsh');
+    case 'copilot': return defaultCopilotHome();
     case 'opencode': return '';
   }
 }
@@ -318,8 +324,10 @@ export async function extractMessagesFromTranscript(
   maxBytes = DEFAULT_MAX_TRANSCRIPT_BYTES,
   maxMessages = DEFAULT_MAX_MESSAGES_PER_SESSION,
 ): Promise<ExtractedMessage[]> {
-  if (provider === 'dsh') {
-    const rawMessages = await extractDshTranscriptMessages(filePath, maxBytes, maxMessages);
+  if (provider === 'dsh' || provider === 'copilot') {
+    const rawMessages = provider === 'dsh'
+      ? await extractDshTranscriptMessages(filePath, maxBytes, maxMessages)
+      : await extractCopilotTranscriptMessages(filePath, maxBytes, maxMessages);
     const messages: ExtractedMessage[] = [];
     const seenText = new Set<string>();
     let totalChars = 0;
@@ -518,6 +526,13 @@ async function scanProviderHomeTranscripts(
       if (!header || !header.id || header.origin === 'subagent') return;
       result.set(header.id, { filePath: entry.filePath, mtimeMs: entry.mtimeMs, size: entry.size });
     }));
+    return result;
+  } else if (provider === 'copilot') {
+    const entries = await listCopilotSessionFilesAsync(homePath);
+    for (const entry of entries) {
+      if (!entry.eventsPath) continue;
+      result.set(entry.sessionId, { filePath: entry.eventsPath, mtimeMs: entry.mtimeMs, size: entry.size });
+    }
     return result;
   }
 

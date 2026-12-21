@@ -85,10 +85,14 @@ for await (const line of input) {
       assert.deepEqual(params.clientCapabilities.elicitation.form, {});
       answer(id, { protocolVersion: 1, agentInfo: { name: 'OpenCode', version: 'fixture' }, agentCapabilities: {}, authMethods: [] });
       break;
-    case 'session/new':
-      assert.equal(params.cwd, path.join(process.env.FARMING_TEST_PROJECT_CWD || '', sessionCount === 0 ? 'worktree' : 'other-worktree'));
-      answer(id, { sessionId: `${path.basename(process.cwd())}-root-${++sessionCount}` });
+    case 'session/new': {
+      const projectRoot = process.env.FARMING_TEST_PROJECT_CWD || '';
+      const allowedCwds = [path.join(projectRoot, 'worktree'), path.join(projectRoot, 'other-worktree')];
+      assert(allowedCwds.includes(params.cwd), `Unexpected session/new cwd: ${params.cwd}`);
+      const slot = path.basename(params.cwd) === 'worktree' ? 'root' : path.basename(params.cwd);
+      answer(id, { sessionId: `${path.basename(process.cwd())}-${slot}-${++sessionCount}` });
       break;
+    }
     case 'session/prompt':
       if (params.prompt[0].text === 'Start nested background work') {
         runChildren(params.sessionId, id);

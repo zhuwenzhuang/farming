@@ -82,7 +82,12 @@ async function run() {
   const authorization = { Authorization: 'Bearer farming-static-asset-test-token' };
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-static-assets-'));
   const port = await freePort();
-  const child = spawn(process.execPath, ['backend/farming-app-cli.cjs'], {
+  // Version managers commonly install the package under a hidden directory.
+  const installation = path.join(configDir, '.local');
+  fs.symlinkSync(projectRoot, installation, process.platform === 'win32' ? 'junction' : 'dir');
+  const child = spawn(process.execPath, [
+    '--preserve-symlinks', '--preserve-symlinks-main', path.join(installation, 'backend/farming-app-cli.cjs'),
+  ], {
     cwd: projectRoot,
     stdio: 'ignore',
     env: {
@@ -102,6 +107,14 @@ async function run() {
 
   try {
     await waitForServer(port, child);
+    for (const assetPath of ['xterm.js', 'addon-fit.js', 'addon-webgl.js', 'xterm.css']) {
+      const url = `/farming/vendor/xterm/${assetPath}`;
+      assert.notStrictEqual((await request(port, url)).statusCode, 200);
+      const response = await request(port, url, authorization);
+      assert.strictEqual(response.statusCode, 200, url);
+      assert.match(String(response.headers['content-type']), assetPath.endsWith('.css') ? /text\/css/ : /javascript/);
+    }
+    assert.notStrictEqual((await request(port, '/farming/vendor/xterm/.env', authorization)).statusCode, 200);
     const assetResponse = await request(port, `/farming/assets/${encodeURIComponent(asset)}`, {
       ...authorization,
       'accept-encoding': 'gzip',

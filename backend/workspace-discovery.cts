@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { listDshSessionFilesAsync, readDshSessionHeaderAsync } from './dsh-session-store.cjs';
+import { listCopilotSessionFilesAsync, readCopilotSessionWorkspaceAsync } from './copilot-session-store.cjs';
 
 const DEFAULT_LIMIT = 12;
 const MAX_PROJECT_DIRS_PER_AGENT = 80;
@@ -428,6 +429,20 @@ async function scanDshSessions({ agent, homeDir, resultByPath }: CodexSessionSca
   }
 }
 
+async function scanCopilotSessions({ agent, homeDir, resultByPath }: CodexSessionScanOptions): Promise<void> {
+  const entries = await listCopilotSessionFilesAsync(path.join(homeDir, '.copilot'));
+  for (const entry of entries.slice(0, 80)) {
+    const cwd = await readCopilotSessionWorkspaceAsync(entry);
+    if (!cwd) continue;
+    await addWorkspace(resultByPath, cwd, {
+      agent,
+      source: `${agent}-session-meta`,
+      confidence: 'high',
+      lastSeen: entry.mtimeMs,
+    });
+  }
+}
+
 interface WorkspaceDiscoveryDefinition {
   configDirectory: string;
   id: string;
@@ -469,6 +484,11 @@ const WORKSPACE_DISCOVERY_DEFINITIONS: readonly WorkspaceDiscoveryDefinition[] =
     id: 'dsh',
     configDirectory: '.dsh',
     scan: (homeDir, resultByPath) => scanDshSessions({ agent: 'dsh', homeDir, resultByPath }),
+  },
+  {
+    id: 'copilot',
+    configDirectory: '.copilot',
+    scan: (homeDir, resultByPath) => scanCopilotSessions({ agent: 'copilot', homeDir, resultByPath }),
   },
 ];
 

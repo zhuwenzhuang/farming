@@ -280,6 +280,13 @@ const PROVIDER_CONFIGURATION_DEFINITIONS: Record<string, ProviderConfigurationDe
     files: ['cordis.patch.yml', 'profiles/acp/cordis.patch.yml'],
     summarize: summarizeDshConfiguration,
   },
+  copilot: {
+    files: ['settings.json'],
+    summarize: contents => summarizeJsonConfiguration(contents, [
+      { key: 'permission', setting: 'defaultPermissionMode' },
+      { key: 'reasoning', setting: 'reasoningSummary' },
+    ]),
+  },
 };
 
 const PROVIDER_CONFIGURATION_FILES: Record<string, string[]> = Object.fromEntries(

@@ -245,6 +245,15 @@ const EXECUTABLE_DISCOVERY_DEFINITIONS: Record<string, ExecutableDiscoveryDefini
       outputIncludes: ['DeepSeek Harness', 'dsh: boot a DeepSeek Harness profile'],
     },
   },
+  copilot: {
+    configuredEnvironmentKey: 'FARMING_COPILOT_BIN',
+    preferredEnvironmentKeys: ['FARMING_COPILOT_BIN'],
+    identityProbe: {
+      args: ['--version'],
+      includeStderr: true,
+      outputIncludes: ['GitHub Copilot CLI', 'copilot update'],
+    },
+  },
   bash: {
     systemCandidates: windowsGitBashCandidates(),
   },

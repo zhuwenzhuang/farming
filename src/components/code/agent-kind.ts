@@ -30,6 +30,8 @@ const PROVIDER_ID_BY_EXECUTABLE: Readonly<Record<string, string>> = {
   dsh: 'dsh',
   deepseek: 'dsh',
   'deepseek-harness': 'dsh',
+  copilot: 'copilot',
+  'github-copilot': 'copilot',
 }
 
 function executableBasename(command?: string): string {

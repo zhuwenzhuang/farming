@@ -94,13 +94,24 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         capabilities: { supportsChat: true, supportsTerminal: false },
       },
       {
+        name: 'copilot',
+        command: 'copilot',
+        description: 'GitHub Copilot CLI - GitHub coding assistant',
+        category: 'coding',
+        supported: true,
+        interactive: true,
+        launchOrder: 8,
+        launchDefaults: { homeId: 'default', runtimeMode: 'chat' },
+        capabilities: { supportsChat: true, supportsTerminal: true },
+      },
+      {
         name: 'bash',
         command: 'bash',
         description: 'Shell session',
         category: 'shell',
         supported: true,
         interactive: true,
-        launchOrder: 8,
+        launchOrder: 9,
         capabilities: { supportsChat: false, supportsTerminal: true },
       },
       {
@@ -110,10 +121,10 @@ test('fake executable inventory preserves Provider and shell API rows', async ({
         category: 'shell',
         supported: true,
         interactive: true,
-        launchOrder: 9,
+        launchOrder: 10,
         capabilities: { supportsChat: false, supportsTerminal: true },
       },
     ],
-    total: 10,
+    total: 11,
   })
 })

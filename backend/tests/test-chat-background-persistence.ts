@@ -91,6 +91,35 @@ for (const kind of ['acp', 'terminal'] as const) {
   });
 }
 
+test('native replay restores only matching settled turn times and edit diffs in the same live host', () => {
+  const session = { provider: 'pi', sessionId: 'same', cwd: '/workspace' };
+  const live = new AcpSessionState(session);
+  const prompt = live.beginPrompt('edit one file');
+  const edit = { toolCallId: 'write-one', kind: 'edit', status: 'completed', rawInput: { path: 'one', content: 'ok' } };
+  const diff = { type: 'diff', path: 'one', oldText: '', newText: 'ok' };
+  live.applyToolCall(edit, false, null);
+  live.toolEntries.get(edit.toolCallId)!.content = [diff];
+  live.completePrompt('end_turn');
+  const details = live.captureReplayDetails();
+  assert.equal(JSON.stringify(live.exportRecoveryCheckpoint()).includes('write-one'), false);
+  function replay(text: string, input = edit.rawInput, nativeDiff = false, sessionId = 'same') {
+    const state = new AcpSessionState({ ...session, sessionId });
+    state.applyMessageChunk({ content: { type: 'text', text } }, 'user_message_chunk');
+    state.applyToolCall({ ...edit, rawInput: input }, false, null);
+    state.toolEntries.get(edit.toolCallId)!.content = nativeDiff ? [{ ...diff, newText: 'native' }] : [];
+    state.restoreReplayDetails(details);
+    return state.entries;
+  }
+  const restored = replay('edit one file');
+  assert.equal(restored[0].turnStartedAt, prompt.turnStartedAt);
+  assert.equal(restored[0].turnDurationMs, prompt.turnDurationMs);
+  assert.deepEqual(restored[1].content, [diff]);
+  assert.deepEqual(replay('different prompt')[1].content, []);
+  assert.deepEqual(replay('edit one file', { path: 'two', content: 'ok' })[1].content, []);
+  assert.deepEqual(replay('edit one file', edit.rawInput, false, 'fork')[1].content, []);
+  assert.deepEqual(replay('edit one file', edit.rawInput, true)[1].content, [{ ...diff, newText: 'native' }]);
+});
+
 test('routine checkpoints exclude production-sized native conversation content', () => {
   for (const provider of ['codex', 'claude', 'pi', 'opencode', 'qoder', 'qwen', 'agy']) {
     const state = new AcpSessionState({ provider, sessionId: 'native-history', cwd: '/workspace' });

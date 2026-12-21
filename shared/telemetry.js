@@ -48,6 +48,7 @@ exports.TELEMETRY_PROVIDERS = [
     'qwen',
     'antigravity',
     'dsh',
+    'copilot',
     'shell',
     'other',
 ];
@@ -211,6 +212,8 @@ function normalizeTelemetryProvider(value) {
         return 'antigravity';
     if (normalized === 'dsh' || normalized === 'deepseek' || normalized === 'deepseek-harness' || normalized.startsWith('deepseek-'))
         return 'dsh';
+    if (normalized === 'copilot' || normalized === 'github-copilot' || normalized === 'github-copilot-cli')
+        return 'copilot';
     if (normalized === 'shell'
         || normalized === 'bash'
         || normalized === 'zsh'

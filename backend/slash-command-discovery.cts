@@ -31,7 +31,7 @@ const LABEL_ACRONYMS = new Map<string, string>([
   ['yaml', 'YAML'],
 ]);
 
-type SupportedProvider = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh';
+type SupportedProvider = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh' | 'copilot';
 type CommandSource = 'custom' | 'plugin' | 'skill';
 
 interface DiscoveredCommand {
@@ -934,6 +934,31 @@ async function discoverDshAgentExtensions(
   return commands.slice(0, MAX_DISCOVERED_SKILLS);
 }
 
+async function discoverCopilotAgentExtensions(
+  homePath: string,
+  workspace: string | undefined,
+  homeDir: string,
+): Promise<DiscoveredCommand[]> {
+  const commands: DiscoveredCommand[] = [];
+  const normalizedWorkspace = normalizeWorkspace(workspace, homeDir);
+  if (normalizedWorkspace) {
+    await discoverProviderSlashSkills(commands, path.join(normalizedWorkspace, '.github', 'skills'), 'GitHub Copilot', 'Workspace');
+  }
+  for (const root of await workspaceSkillRoots(workspace, homeDir)) {
+    await discoverProviderSlashSkills(commands, root, 'GitHub Copilot', 'Workspace');
+  }
+  if (normalizedWorkspace) {
+    await discoverProviderSlashSkills(commands, path.join(normalizedWorkspace, '.claude', 'skills'), 'GitHub Copilot', 'Workspace');
+    await discoverProviderMarkdownCommands(commands, path.join(normalizedWorkspace, '.claude', 'commands'), 'GitHub Copilot', 'Workspace');
+  }
+  await discoverProviderSlashSkills(commands, path.join(homePath, 'skills'), 'GitHub Copilot', 'Personal');
+  const defaultHome = path.resolve(homeDir, '.copilot');
+  if (path.resolve(homePath) === defaultHome) {
+    await discoverProviderSlashSkills(commands, path.join(homeDir, '.agents', 'skills'), 'GitHub Copilot', 'Personal');
+  }
+  return commands.slice(0, MAX_DISCOVERED_SKILLS);
+}
+
 interface ProviderSlashCommandSpec {
   command: string;
   description: string;
@@ -1128,6 +1153,35 @@ const PROVIDER_SLASH_COMMANDS: Record<SupportedProvider, ProviderSlashCommandSpe
     { command: '/goal', label: 'Goal', description: 'Run a bounded goal loop until the objective is met or Max Turns is reached' },
     { command: '/model', label: 'Model', description: 'Show or switch the active model' },
   ],
+  copilot: [
+    { command: '/model', label: 'Model', description: 'Select the AI model for this session' },
+    { command: '/plan', label: 'Plan', description: 'Create an implementation plan before coding' },
+    { command: '/autopilot', label: 'Autopilot', description: 'Toggle autopilot mode or set an autopilot objective' },
+    { command: '/permissions', label: 'Permissions', description: 'Switch between permission modes' },
+    { command: '/allow-all', label: 'Allow All', description: 'Enable all permissions for tools, paths, and URLs' },
+    { command: '/compact', label: 'Compact', description: 'Summarize conversation history to reduce context window usage' },
+    { command: '/context', label: 'Context', description: 'Show context window token usage for the current model' },
+    { command: '/review', label: 'Review', description: 'Run code review agent to analyze changes' },
+    { command: '/diff', label: 'Diff', description: 'Review the changes made in the current directory' },
+    { command: '/pr', label: 'PR', description: 'Operate on pull requests for the current branch' },
+    { command: '/fleet', label: 'Fleet', description: 'Enable fleet mode for parallel subagent execution' },
+    { command: '/tasks', label: 'Tasks', description: 'View subagents, background shells, and workflow runs' },
+    { command: '/resume', label: 'Resume', description: 'Switch sessions by local or cloud history ID or name' },
+    { command: '/rename', label: 'Rename', description: 'Rename the current session' },
+    { command: '/fork', label: 'Fork', description: 'Fork the current session into a new session' },
+    { command: '/rewind', label: 'Rewind', description: 'Pick an earlier turn to rewind to' },
+    { command: '/skills', label: 'Skills', description: 'Manage skills for enhanced capabilities' },
+    { command: '/mcp', label: 'MCP', description: 'Manage MCP server configuration' },
+    { command: '/plugin', label: 'Plugin', description: 'Manage plugins and plugin marketplaces' },
+    { command: '/agent', label: 'Agent', description: 'Browse and select custom agents' },
+    { command: '/init', label: 'Init', description: 'Initialize Copilot instructions for this repository' },
+    { command: '/cwd', label: 'CWD', description: 'Change working directory or show current directory' },
+    { command: '/add-dir', label: 'Add Dir', description: 'Allow file access to an additional directory' },
+    { command: '/usage', label: 'Usage', description: 'Display session usage metrics and statistics' },
+    { command: '/clear', label: 'Clear', description: 'Abandon this session and start fresh' },
+    { command: '/login', label: 'Login', description: 'Log in to GitHub Copilot' },
+    { command: '/help', label: 'Help', description: 'Show help for interactive commands' },
+  ],
 };
 
 function appendProviderSlashCommands(
@@ -1196,6 +1250,12 @@ const PROVIDER_EXTENSION_DISCOVERY = {
     discoverAtHome: discoverDshAgentExtensions,
     discoverLegacy: ({ homeDir = os.homedir(), workspace }: DiscoveryOptions = {}) => (
       discoverDshAgentExtensions(path.join(homeDir, '.dsh'), workspace, homeDir)
+    ),
+  },
+  copilot: {
+    discoverAtHome: discoverCopilotAgentExtensions,
+    discoverLegacy: ({ homeDir = os.homedir(), workspace }: DiscoveryOptions = {}) => (
+      discoverCopilotAgentExtensions(path.join(homeDir, '.copilot'), workspace, homeDir)
     ),
   },
 } satisfies Record<SupportedProvider, ProviderExtensionDiscoveryDefinition>;

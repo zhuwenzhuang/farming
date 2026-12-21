@@ -10,6 +10,7 @@ import { listProviderAdapters } from '../provider-adapters.cjs';
 const expectedModes: Record<string, string> = {
   codex: 'agent-full-access', claude: 'bypassPermissions', qoder: 'bypassPermissions',
   qwen: 'yolo', agy: 'bypassPermissions', opencode: '', pi: '', dsh: '',
+  copilot: 'on',
 };
 const fixture = path.join(__dirname, 'fixtures/permission-acp-agent.mts');
 
@@ -21,12 +22,23 @@ for (const adapter of listProviderAdapters()) {
     const launch = resolveLaunchCommand(adapter.id, { dangerouslySkipPermissions: true });
     const prepare = (agentId: string, extra = {}) => runtime.prepareAgent({ agentId, provider: adapter.id,
       cwd: root, providerHomePath: root, env: process.env, approvalMode: launch.permissionMode || 'approve', ...extra });
+    const approvalConfigId = adapter.acp.config?.approvalConfigId || '';
+    const permissionValue = (agentId: string) => (
+      approvalConfigId
+        ? runtime.bindings.get(agentId)!.configOptions.find(option => option.id === approvalConfigId)?.currentValue
+        : runtime.bindings.get(agentId)!.configOptions.find(option => option.category === 'mode')?.currentValue
+    );
     try {
       const first = await prepare('first');
       const snapshot = runtime.getSession('first');
-      assert.equal(snapshot.currentModeId, expectedModes[adapter.id]);
-      if (expectedModes[adapter.id]) {
-        assert.equal(runtime.bindings.get('first')!.configOptions.find(option => option.category === 'mode')?.currentValue, expectedModes[adapter.id]);
+      if (approvalConfigId) {
+        assert.equal(permissionValue('first'), expectedModes[adapter.id]);
+        assert.equal(snapshot.currentModeId, 'https://agentclientprotocol.com/protocol/session-modes#agent');
+      } else {
+        assert.equal(snapshot.currentModeId, expectedModes[adapter.id]);
+        if (expectedModes[adapter.id]) {
+          assert.equal(permissionValue('first'), expectedModes[adapter.id]);
+        }
       }
       await runtime.prompt('first', [{ type: 'text', text: 'Write permission proof' }]);
       assert.equal(fs.readFileSync(path.join(root, `${first.sessionId}.proof`), 'utf8'), adapter.id);
@@ -34,11 +46,15 @@ for (const adapter of listProviderAdapters()) {
       const peer = await prepare('peer', { approvalMode: 'approve' });
       assert.notEqual(peer.sessionId, first.sessionId);
       if (expectedModes[adapter.id]) {
-        assert.notEqual(runtime.getSession('peer').currentModeId, expectedModes[adapter.id]);
-        assert.equal(runtime.getSession('first').currentModeId, expectedModes[adapter.id]);
-        const restricted = String(runtime.getSession('peer').currentModeId);
-        await runtime.setSessionMode('first', restricted);
-        assert.equal(bindingMode('first'), restricted);
+        assert.notEqual(permissionValue('peer'), expectedModes[adapter.id]);
+        assert.equal(permissionValue('first'), expectedModes[adapter.id]);
+        const restricted = String(permissionValue('peer'));
+        if (approvalConfigId) {
+          await runtime.setSessionConfigOption('first', approvalConfigId, restricted);
+        } else {
+          await runtime.setSessionMode('first', restricted);
+        }
+        assert.equal(permissionValue('first'), restricted);
         const controller = new AbortController();
         const binding = runtime.bindings.get('first')!;
         const response = runtime.requestPermission(binding, { sessionId: first.sessionId,
@@ -46,19 +62,20 @@ for (const adapter of listProviderAdapters()) {
         assert.equal(binding.pendingPermissions.size, 1, 'a later restricted mode must stop automatic approval');
         controller.abort();
         await response;
-        await runtime.setSessionConfigOption('first', 'permission', expectedModes[adapter.id]);
+        await runtime.setSessionConfigOption('first', approvalConfigId || 'permission', expectedModes[adapter.id]);
       }
       await runtime.unregisterAgentAndWait('peer');
       await runtime.unregisterAgentAndWait('first');
       await prepare('recovered', { sessionId: first.sessionId, historyMode: 'load', configOverrides: first.configOverrides });
-      assert.equal(runtime.getSession('recovered').currentModeId, expectedModes[adapter.id]);
+      if (approvalConfigId) {
+        assert.equal(permissionValue('recovered'), expectedModes[adapter.id]);
+      } else {
+        assert.equal(runtime.getSession('recovered').currentModeId, expectedModes[adapter.id]);
+      }
       await runtime.prompt('recovered', [{ type: 'text', text: 'Write after restart' }]);
     } finally {
       await runtime.dispose();
       fs.rmSync(root, { recursive: true, force: true });
-    }
-    function bindingMode(agentId: string) {
-      return runtime.bindings.get(agentId)!.configOptions.find(option => option.category === 'mode')?.currentValue;
     }
   });
 }
@@ -91,7 +108,7 @@ test('every Terminal-capable ACP provider has an explicit Terminal bypass launch
   const flags: Record<string, string[]> = {
     codex: ['--dangerously-bypass-approvals-and-sandbox'], claude: ['--dangerously-skip-permissions'],
     qoder: ['--dangerously-skip-permissions'], qwen: ['--yolo'], opencode: ['--auto'],
-    agy: ['--dangerously-skip-permissions'], pi: [],
+    agy: ['--dangerously-skip-permissions'], pi: [], copilot: ['--allow-all'],
   };
   const providers = listProviderAdapters()
     .filter(adapter => adapter.supportedRuntimes.includes('terminal'))

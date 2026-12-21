@@ -11,7 +11,7 @@ function run() {
   const supported = getSupportedAgents();
   const supportedNames = supported.map((agent) => agent.name);
 
-  assert.deepStrictEqual(CLI_AGENTS.slice(0, 8), [
+  assert.deepStrictEqual(CLI_AGENTS.slice(0, 9), [
     {
       name: 'codex',
       description: 'Codex CLI - OpenAI coding assistant',
@@ -108,12 +108,25 @@ function run() {
       supported: true,
       preferredEngine: 'native',
     },
+    {
+      name: 'copilot',
+      displayName: 'GitHub Copilot',
+      description: 'GitHub Copilot CLI - GitHub coding assistant',
+      category: 'coding',
+      interactive: true,
+      supported: true,
+      preferredEngine: 'native',
+      permissions: {
+        supportsDangerousSkip: true,
+        dangerousSkipArgs: ['--allow-all'],
+      },
+    },
   ], 'Provider CLI specs must preserve their complete public shape and order');
 
   assert(supported.length > 0, 'there should be supported coding agents');
   assert.deepStrictEqual(
-    supportedNames.slice(0, 10),
-    ['codex', 'claude', 'pi', 'opencode', 'qoder', 'qwen', 'agy', 'dsh', 'bash', 'zsh'],
+    supportedNames.slice(0, 11),
+    ['codex', 'claude', 'pi', 'opencode', 'qoder', 'qwen', 'agy', 'dsh', 'copilot', 'bash', 'zsh'],
     'primary launch agents should keep the expected product order'
   );
   assert(!supportedNames.includes('cursor'), 'cursor should not be exposed as a supported agent');
@@ -125,6 +138,7 @@ function run() {
   assert(supportedNames.includes('pi'), 'Pi should be available as a supported coding agent');
   assert(supportedNames.includes('agy'), 'Antigravity should be available as a supported coding agent');
   assert(supportedNames.includes('dsh'), 'DeepSeek Harness should be available as a supported coding agent');
+  assert(supportedNames.includes('copilot'), 'GitHub Copilot should be available as a supported coding agent');
   assert(supportedNames.includes('bash'), 'bash should be available as a supported shell agent');
   assert(supportedNames.includes('zsh'), 'zsh should be available as a supported shell agent');
 
@@ -167,11 +181,16 @@ function run() {
   assert(dshSpec, 'lookup should resolve DeepSeek Harness by its executable name');
   assert.strictEqual(dshSpec.name, 'dsh');
   assert.strictEqual(dshSpec.displayName, 'DeepSeek Harness');
+  const copilotSpec = getAgentSpec('copilot --help');
+  assert(copilotSpec, 'lookup should resolve GitHub Copilot by its executable name');
+  assert.strictEqual(copilotSpec.name, 'copilot');
+  assert.strictEqual(copilotSpec.displayName, 'GitHub Copilot');
   assert.strictEqual(isSupportedHistoryAgent('codex resume session-1'), true);
   assert.strictEqual(isSupportedHistoryAgent('env TERM=xterm-256color /usr/local/bin/qodercli'), true);
   assert.strictEqual(isSupportedHistoryAgent('env PI_CODING_AGENT_DIR=/tmp/pi /usr/local/bin/pi'), true);
   assert.strictEqual(isSupportedHistoryAgent('/Users/test/.local/bin/agy --conversation 11111111-1111-4111-8111-111111111111'), true);
   assert.strictEqual(isSupportedHistoryAgent('/usr/local/bin/dsh --resume dsh-session-1'), true);
+  assert.strictEqual(isSupportedHistoryAgent('/usr/local/bin/copilot --resume 11111111-1111-4111-8111-111111111111'), true);
   assert.strictEqual(isSupportedHistoryAgent('/bin/bash'), false);
   assert.strictEqual(isSupportedHistoryAgent('unknown-agent'), false);
 

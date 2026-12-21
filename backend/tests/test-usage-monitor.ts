@@ -453,7 +453,7 @@ async function run() {
     },
   });
   const summary = await monitor.getUsageSummary({ now });
-  assert.strictEqual(summary.providers.length, 8);
+  assert.strictEqual(summary.providers.length, 9);
   assert.strictEqual(summary.timeline.points.length, 24);
   assert.strictEqual(summary.timeline.windowMs, 24 * 60 * 60 * 1000);
   assert.strictEqual(summary.timeline.bucketMs, 60 * 60 * 1000);
@@ -482,6 +482,7 @@ async function run() {
   assert.strictEqual(summary.providers.find(entry => entry.provider === 'pi').tokenUsage.available, false);
   assert.strictEqual(summary.providers.find(entry => entry.provider === 'agy').tokenUsage.available, false);
   assert.strictEqual(summary.providers.find(entry => entry.provider === 'dsh').tokenUsage.available, false);
+  assert.strictEqual(summary.providers.find(entry => entry.provider === 'copilot').tokenUsage.available, false);
   const account = summary.providers.find(entry => entry.provider === 'agy').quota.accounts[0];
   assert.strictEqual(account.homeId, 'isolated');
   assert.deepStrictEqual(account.limits.map(limit => [limit.label, limit.usedPercent]), [

@@ -27,6 +27,7 @@ agy 的「终止」按钮会通过所属会话请求执行原生 `manage_task`�
 | Qwen Code | [Zed/ACP 接入](https://qwenlm.github.io/qwen-code-docs/en/users/integration-zed/) | [架构](https://qwenlm.github.io/qwen-code-docs/en/developers/architecture/)；[ACP 客户端与轮内输入语义](https://github.com/QwenLM/qwen-code/blob/main/packages/qwen-live/src/adaptor/acp-adaptor.ts) |
 | Antigravity | [ACP 接入与行为](https://antigravity.google/docs/ide/extensions/acp)；[CLI ACP 入口](https://antigravity.google/docs/cli/acp/) | [CLI 变更记录](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md) |
 | DeepSeek Harness | [DeepSeek Harness (`dsh --profile acp`)](https://github.com/deepseek-ai/deepseek-harness#readme) | [`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh)；仅 ACP 运行时（提供 `session/resume` 但无 `session/load`，使用 `DSH_HOME`） |
+| GitHub Copilot | [GitHub Copilot CLI (`copilot --acp --stdio`)](https://docs.github.com/copilot/concepts/agents/about-copilot-cli) | [`@github/copilot`](https://www.npmjs.com/package/@github/copilot)；Chat（ACP `session/load`、`_session/steering`、`allow_all` 权限选项）与 Terminal（`--session-id` / `--resume`、`COPILOT_HOME`）双模式 |
 
 Codex 和 Claude 链接描述各自的 ACP Adapter 项目；Pi 链接描述 Farming 使用的独立维护
 Adapter。它们不能与原生 CLI 文档或同一 Agent 的其他 Adapter 混为一谈。
@@ -104,6 +105,13 @@ DeepSeek Harness（`dsh`）是仅支持 ACP 的 Provider：每个 Agent 启动�
 运行时。由于 DeepSeek Harness 只声明 `session/resume` 而未提供 `session/load`，
 恢复时优先保留 Farming 本地 ACP checkpoint；恢复外部创建且尚无本地 checkpoint
 的会话时，则从持久化的 `session[.vN].jsonl[.zstd]` 日志回放对话内容。
+
+GitHub Copilot（`copilot`）同时支持结构化 Chat（ACP）与交互式 Terminal 双模式，
+并共享同一个 `COPILOT_HOME` 会话存储（`session-state/<session-id>/{events.jsonl,workspace.yaml}`）
+与运行时切换。每个 Chat Agent 启动独立的 `copilot --acp --stdio --no-auto-update`
+进程，确保其 Shell 工具与本地 MCP 子进程继承隔离的 Agent 环境；握手时声明
+`github.com/copilot.interactive: true`，通过原生 `allow_all` 权限配置选项独立于
+`mode` 协商审批策略，并支持原生 `_session/steering`。
 
 Browser 与 Computer 使用实例内共享能力服务。Session 身份用于路由，本身不是授权。
 操作上下文与 bootstrap 指令不能决定用户的回答语言。

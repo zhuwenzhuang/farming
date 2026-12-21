@@ -32,7 +32,7 @@ const {
 
 function run() {
   const adapters = listProviderAdapters();
-  assert.deepStrictEqual(adapters.map(adapter => adapter.id), ['codex', 'claude', 'pi', 'opencode', 'qoder', 'qwen', 'agy', 'dsh']);
+  assert.deepStrictEqual(adapters.map(adapter => adapter.id), ['codex', 'claude', 'pi', 'opencode', 'qoder', 'qwen', 'agy', 'dsh', 'copilot']);
   const descriptors = listProviderDescriptors();
   assert.deepStrictEqual(descriptors, [
     {
@@ -98,6 +98,14 @@ function run() {
       executable: 'dsh',
       id: 'dsh',
       supportedRuntimes: ['acp'],
+    },
+    {
+      commands: ['copilot'],
+      defaultHomeDirectory: '.copilot',
+      displayName: 'GitHub Copilot',
+      executable: 'copilot',
+      id: 'copilot',
+      supportedRuntimes: ['terminal', 'acp'],
     },
   ]);
   assert(Object.isFrozen(descriptors), 'the Provider descriptor catalog must be immutable');
@@ -354,6 +362,7 @@ function run() {
       pi: { kind: 'unavailable' },
       agy: { kind: 'unavailable' },
       dsh: { kind: 'unavailable' },
+      copilot: { kind: 'unavailable' },
     },
   );
   assert.deepStrictEqual(
@@ -367,6 +376,7 @@ function run() {
       pi: null,
       agy: 'agy-cli',
       dsh: null,
+      copilot: null,
     },
   );
   assert.strictEqual(getProviderAdapter('claude').usage.coverageName, 'Claude');
@@ -377,7 +387,7 @@ function run() {
     serialization: 'provider-home',
     readiness: { kind: 'output-includes', value: '\u001b' },
   });
-  for (const provider of ['claude', 'opencode', 'qoder', 'qwen', 'pi', 'agy', 'dsh', 'unknown']) {
+  for (const provider of ['claude', 'opencode', 'qoder', 'qwen', 'pi', 'agy', 'dsh', 'copilot', 'unknown']) {
     assert.strictEqual(
       providerTerminalStartupPolicy(provider),
       null,
@@ -404,7 +414,29 @@ function run() {
     getProviderAdapter('dsh').prepareAcpEnvironment({ approvalMode: 'full', env: { DSH_PERMISSION_MODE: 'read-only' } }).DSH_PERMISSION_MODE,
     'read-only',
   );
-  for (const provider of ['codex', 'claude', 'opencode', 'qoder', 'qwen']) {
+  assert.strictEqual(providerSupportsSharedAcpRuntime('copilot'), false, 'Copilot shell tools inherit their Agent process environment');
+  assert.strictEqual(providerSupportsRuntime('copilot', 'acp'), true);
+  assert.strictEqual(providerSupportsRuntime('copilot', 'terminal'), true);
+  assert.strictEqual(providerForProgram('copilot'), 'copilot');
+  assert.strictEqual(providerArgsContinueSession('copilot', ['--resume', '11111111-1111-4111-8111-111111111111']), true);
+  assert.strictEqual(providerArgsContinueSession('copilot', ['--continue']), true);
+  assert.strictEqual(providerArgsContinueSession('copilot', []), false);
+  assert.deepStrictEqual(
+    getProviderAdapter('copilot').planSession(['--resume', '11111111-1111-4111-8111-111111111111'], ['--resume', '11111111-1111-4111-8111-111111111111']),
+    { id: '11111111-1111-4111-8111-111111111111', temporary: false, source: 'resume' },
+  );
+  assert.strictEqual(getProviderAdapter('copilot').planSession(['login'], ['login']), null);
+  assert.strictEqual(getProviderAdapter('copilot').planSession([], []).source, 'copilot-session-id');
+  assert.strictEqual(
+    getProviderAdapter('copilot').prepareAcpEnvironment({ env: {} }).COPILOT_AUTO_UPDATE,
+    'false',
+  );
+  assert.strictEqual(
+    getProviderAdapter('copilot').prepareAcpEnvironment({ env: { COPILOT_AUTO_UPDATE: 'true' } }).COPILOT_AUTO_UPDATE,
+    'true',
+  );
+  assert.strictEqual(providerSupportsSharedAcpRuntime('opencode'), false, 'OpenCode tools inherit their Agent process environment');
+  for (const provider of ['codex', 'claude', 'qoder', 'qwen']) {
     assert.strictEqual(providerSupportsSharedAcpRuntime(provider), true);
   }
   assert.strictEqual(

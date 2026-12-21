@@ -1367,6 +1367,7 @@ function attachProviderSessionIdentity(
 }
 
 class AcpRuntime extends EventEmitter {
+  private readonly replayDetails = new Map<string, ReturnType<AcpSessionState['captureReplayDetails']>>();
   private readonly readAgyBackgroundTaskIds?: typeof readAgyBackgroundTaskIds;
   private readonly backgroundStops = new WeakMap<TranscriptEntry, Promise<{ stopped: boolean }>>();
   declare bindings: Map<string, AcpBinding>;
@@ -2242,6 +2243,8 @@ class AcpRuntime extends EventEmitter {
             }
             binding.sessionState.finishHistoryReplay();
             binding.sessionState.restoreTrustedInputMetadata(savedInputCheckpoint);
+            const details = this.replayDetails.get(this.sessionOwnershipKey(binding, requestedSessionId));
+            if (details) binding.sessionState.restoreReplayDetails(details);
             binding.codexInlineVisualizationStreams.clear();
             if (providerAcpHistoryReplayPolicy(provider)?.restoreMissingCheckpointMedia && restoredCheckpointState) {
               restoreMissingHistoryMedia(binding.sessionState, restoredCheckpointState);
@@ -2404,19 +2407,19 @@ class AcpRuntime extends EventEmitter {
         }
         if (configPolicy?.approvalModes) {
           const modeId = configPolicy.approvalModes[binding.approvalMode];
-          const modeOption = binding.configOptions.find(option => option.type === 'select' && option.category === 'mode');
+          const approvalOption = this.findApprovalConfigOption(binding.configOptions, configPolicy);
           const availableModes = Array.isArray(binding.modes?.availableModes)
             ? binding.modes.availableModes
             : [];
-          if (modeId && modeOption) {
-            if (!sessionConfigSelectValues(modeOption).includes(modeId)) {
+          if (modeId && approvalOption) {
+            if (!sessionConfigSelectValues(approvalOption).includes(modeId)) {
               throw new Error(`${provider} ACP Agent did not advertise permission mode ${modeId}`);
             }
             // The config response is authoritative for the Composer as well as
             // execution. set_mode alone may leave that option at its old value.
-            await this.applySessionConfigOption(binding, modeOption.id, modeId, { maxAttempts: 1 });
-            launchConfigIds.add(modeOption.id);
-          } else if (modeId && binding.modes) {
+            await this.applySessionConfigOption(binding, approvalOption.id, modeId, { maxAttempts: 1 });
+            launchConfigIds.add(approvalOption.id);
+          } else if (modeId && !configPolicy.approvalConfigId && binding.modes) {
             if (!availableModes.some(mode => String(recordValue(mode).id || '') === modeId)) {
               throw new Error(`${provider} ACP Agent did not advertise permission mode ${modeId}`);
             }
@@ -3696,14 +3699,20 @@ class AcpRuntime extends EventEmitter {
               toolId ? targetState.toolEntries.get(toolId) : undefined, previousStatus);
           }
           if (update) this.updateSubagentControlFromParent(binding, update);
-          const previousPermissionMode = binding.configOptions.find(option => option.category === 'mode')?.currentValue;
+          const configPolicy = providerAcpConfigPolicy(binding.provider);
+          const previousPermissionMode = this.findApprovalConfigOption(binding.configOptions, configPolicy)?.currentValue;
           if (isPrimarySession && update?.sessionUpdate === 'current_mode_update') {
             if (binding.modes) binding.modes = { ...binding.modes, currentModeId: String(update.currentModeId || '') };
-            if (providerAcpConfigPolicy(binding.provider)?.approvalModes) {
+            if (configPolicy?.approvalModes && !configPolicy.approvalConfigId) {
               binding.configOptions = this.normalizeClientPermissionOptions(binding, binding.configOptions.map(option => (
                 option.category === 'mode' ? { ...option, currentValue: String(update.currentModeId || '') } : option
               )), String(update.currentModeId || ''));
               this.syncSessionPermissionMode(binding);
+            } else {
+              binding.configOptions = binding.configOptions.map(option => (
+                option.category === 'mode' ? { ...option, currentValue: String(update.currentModeId || '') } : option
+              ));
+              binding.sessionState.configOptions = JSON.parse(JSON.stringify(binding.configOptions));
             }
           }
           if (isPrimarySession && update?.sessionUpdate === 'config_option_update') {
@@ -3712,16 +3721,16 @@ class AcpRuntime extends EventEmitter {
           }
           if (isPrimarySession && !binding.historyReplayActive
             && (update?.sessionUpdate === 'current_mode_update' || update?.sessionUpdate === 'config_option_update')) {
-            const mode = binding.configOptions.find(option => option.category === 'mode' && option.type === 'select');
-            const saved = binding.restartOptions.configOverrides?.find(change => change.configId === mode?.id);
-            if (providerAcpConfigPolicy(binding.provider)?.approvalModes && mode
-              && typeof mode.currentValue === 'string'
-              && (saved ? mode.currentValue !== saved.value
-                : previousPermissionMode !== undefined && mode.currentValue !== previousPermissionMode)
-              && sessionConfigSelectValues(mode).includes(mode.currentValue)) {
+            const approvalOption = this.findApprovalConfigOption(binding.configOptions, configPolicy);
+            const saved = binding.restartOptions.configOverrides?.find(change => change.configId === approvalOption?.id);
+            if (configPolicy?.approvalModes && approvalOption
+              && typeof approvalOption.currentValue === 'string'
+              && (saved ? approvalOption.currentValue !== saved.value
+                : previousPermissionMode !== undefined && approvalOption.currentValue !== previousPermissionMode)
+              && sessionConfigSelectValues(approvalOption).includes(approvalOption.currentValue)) {
               // Native permission changes supersede the saved policy too. A
               // successful client mutation records its final policy afterward.
-              this.rememberSessionConfigOverrides(binding, [{ configId: mode.id, value: mode.currentValue }]);
+              this.rememberSessionConfigOverrides(binding, [{ configId: approvalOption.id, value: approvalOption.currentValue }]);
             }
           }
           if (!isPrimarySession && binding.sessionState) {
@@ -3885,12 +3894,13 @@ class AcpRuntime extends EventEmitter {
     ) {
       return { outcome: { outcome: 'cancelled' } };
     }
-    const approvalModes = providerAcpConfigPolicy(binding.provider)?.approvalModes;
-    const currentMode = binding.configOptions.find(option => option.category === 'mode')?.currentValue
-      || (providerAcpConfigPolicy(binding.provider)?.clientFullAccess ? '' : binding.sessionState?.currentModeId);
+    const configPolicy = providerAcpConfigPolicy(binding.provider);
+    const approvalModes = configPolicy?.approvalModes;
+    const currentMode = this.findApprovalConfigOption(binding.configOptions, configPolicy)?.currentValue
+      || ((configPolicy?.clientFullAccess || configPolicy?.approvalConfigId) ? '' : binding.sessionState?.currentModeId);
     // A later explicit Session choice supersedes the launch default. Providers
     // without permission modes (e.g. OpenCode) delegate approvals to the client.
-    const approvalMode = approvalModes && (currentMode || providerAcpConfigPolicy(binding.provider)?.clientFullAccess)
+    const approvalMode = approvalModes && (currentMode || configPolicy?.clientFullAccess)
       ? Object.entries(approvalModes).find(([, mode]) => mode === currentMode)?.[0] || 'approve'
       : binding.approvalMode;
     // Host Full access must not create persistent allow rules that survive a
@@ -5498,8 +5508,9 @@ class AcpRuntime extends EventEmitter {
 
   async setSessionModeNow(binding: AcpBinding, modeId: string) {
     this.requireOpenBinding(binding);
+    const configPolicy = providerAcpConfigPolicy(binding.provider);
     const modeOption = binding.configOptions.find(option => option.type === 'select' && option.category === 'mode');
-    if (modeOption && providerAcpConfigPolicy(binding.provider)?.approvalModes) {
+    if (modeOption && configPolicy?.approvalModes && !configPolicy.approvalConfigId) {
       await this.applySessionConfigOption(binding, modeOption.id, modeId, { maxAttempts: 1 });
       this.rememberSessionConfigOverrides(binding, [{ configId: modeOption.id, value: modeId }]);
       return { sessionId: binding.sessionId, modeId: String(modeId) };
@@ -6066,14 +6077,28 @@ class AcpRuntime extends EventEmitter {
     });
   }
 
+  private findApprovalConfigOption(
+    configOptions: readonly SessionConfigOption[],
+    configPolicy: ReturnType<typeof providerAcpConfigPolicy>,
+  ): SessionConfigOption | undefined {
+    if (!configPolicy?.approvalModes) return undefined;
+    if (configPolicy.approvalConfigId) {
+      return configOptions.find(option => option.type === 'select' && option.id === configPolicy.approvalConfigId);
+    }
+    return configOptions.find(option => option.type === 'select' && option.category === 'mode');
+  }
+
   private syncSessionPermissionMode(binding: AcpBinding) {
-    if (!providerAcpConfigPolicy(binding.provider)?.approvalModes) return;
+    const configPolicy = providerAcpConfigPolicy(binding.provider);
+    if (!configPolicy?.approvalModes) return;
     const modeId = binding.configOptions.find(option => option.type === 'select' && option.category === 'mode')?.currentValue;
     if (typeof modeId !== 'string') {
-      if (providerAcpConfigPolicy(binding.provider)?.clientFullAccess) {
+      if (configPolicy.clientFullAccess) {
         this.requireSessionState(binding).currentModeId = '';
         this.requireSessionState(binding).configOptions = JSON.parse(JSON.stringify(binding.configOptions));
         if (binding.modes) binding.modes = null;
+      } else {
+        this.requireSessionState(binding).configOptions = JSON.parse(JSON.stringify(binding.configOptions));
       }
       return;
     }
@@ -6096,9 +6121,13 @@ class AcpRuntime extends EventEmitter {
     this.requireOpenBinding(binding);
     const normalizedConfigId = String(configId || '');
     const currentOption = this.requireSessionConfigOption(binding, normalizedConfigId, value);
-    const permissionMode = currentOption.category === 'mode' && currentOption.type === 'select';
-    const clientPolicy = providerAcpConfigPolicy(binding.provider)?.clientFullAccess;
-    const nativeValue = permissionMode && value === 'bypassPermissions' && clientPolicy && this.hasClientFullAccess(binding)
+    const configPolicy = providerAcpConfigPolicy(binding.provider);
+    const permissionMode = currentOption.type === 'select' && (
+      currentOption.category === 'mode'
+      || (Boolean(configPolicy?.approvalConfigId) && currentOption.id === configPolicy?.approvalConfigId)
+    );
+    const clientPolicy = configPolicy?.clientFullAccess;
+    const nativeValue = currentOption.category === 'mode' && value === 'bypassPermissions' && clientPolicy && this.hasClientFullAccess(binding)
       ? clientPolicy.nativeMode : value;
     if (options.force !== true && currentOption?.currentValue === value) {
       this.syncSessionPermissionMode(binding);
@@ -6775,6 +6804,14 @@ class AcpRuntime extends EventEmitter {
   detachAgentBinding(binding: AcpBinding, options: PrepareAgentOptions = {}) {
     if (!binding || this.bindings.get(binding.agentId) !== binding) return false;
     const runtime = binding.runtime;
+    if (!this.disposing && !binding.activeTurn && binding.sessionId && binding.sessionState
+      && this.activeSessionOwners.get(this.sessionOwnershipKey(binding, binding.sessionId)) === binding) {
+      const key = this.sessionOwnershipKey(binding, binding.sessionId);
+      const details = binding.sessionState.captureReplayDetails();
+      this.replayDetails.delete(key);
+      if (details.times.size || details.edits.size) this.replayDetails.set(key, details);
+      if (this.replayDetails.size > 32) this.replayDetails.delete(this.replayDetails.keys().next().value!);
+    }
     if (binding.sessionState && !binding.activeTurn) this.scheduleCheckpoint(binding, { exact: true });
     if (options.retainForCleanup !== true) this.bindings.delete(binding.agentId);
     binding.detachedCommands.clear();
@@ -6928,6 +6965,7 @@ class AcpRuntime extends EventEmitter {
     if (this.disposePromise) return this.disposePromise;
 
     this.disposing = true;
+    this.replayDetails.clear();
     const disposePromise = this.performDispose();
     this.disposePromise = disposePromise;
     void disposePromise.finally(() => {

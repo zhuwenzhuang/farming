@@ -924,6 +924,7 @@ const FAKE_PROVIDER_DESCRIPTIONS: Readonly<Record<ProviderId, string>> = {
   pi: 'Pi - AI coding assistant',
   agy: 'Antigravity CLI - Google coding assistant',
   dsh: 'DeepSeek Harness - DeepSeek coding agent',
+  copilot: 'GitHub Copilot CLI - GitHub coding assistant',
 };
 
 const frontendDir = path.join(__dirname, '../frontend');
@@ -940,6 +941,12 @@ const xtermFitEntryPath = path.join(__dirname, '..', 'node_modules', '@xterm', '
 const xtermWebglEntryPath = path.join(__dirname, '..', 'node_modules', '@xterm', 'addon-webgl', 'lib', 'addon-webgl.js');
 const xtermCssPath = path.join(__dirname, '..', 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css');
 const materialIconDir = path.join(__dirname, '..', 'node_modules', 'material-icon-theme', 'icons');
+
+// Only for server-selected package assets. Express checks every path component
+// for dotfiles unless the installation directory is supplied as the root.
+function sendInstalledAsset(res: HttpResponse, assetPath: string) {
+  res.sendFile(path.basename(assetPath), { root: path.dirname(assetPath) });
+}
 
 async function getAvailableAgentsForRequest() {
   if (process.env.FARMING_E2E_FAKE_EXECUTABLES === '1') {
@@ -1012,7 +1019,7 @@ app.get(routePath(BASE_PATH, '/farming-2/site.webmanifest'), (req, res) => {
   const requestUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const requestToken = requestUrl.searchParams.get('token');
   if (!authEnabled || !requestToken || tokenAuth.accessForToken(requestToken) === 'none') {
-    res.sendFile(publicProductManifestPath);
+    sendInstalledAsset(res, publicProductManifestPath);
     return;
   }
   fs.readFile(publicProductManifestPath, 'utf8', (error: unknown, source: string) => {
@@ -1032,7 +1039,7 @@ app.get(routePath(BASE_PATH, '/farming-2/site.webmanifest'), (req, res) => {
 app.use(routePath(BASE_PATH, '/farming-2'), express.static(publicProductAssetsDir, { index: false }));
 
 const sendPublicProductAsset = (filename: string) => (_req: HttpRequest, res: HttpResponse) => {
-  res.sendFile(path.join(publicProductAssetsDir, filename));
+  sendInstalledAsset(res, path.join(publicProductAssetsDir, filename));
 };
 
 app.get(['/favicon.ico', routePath(BASE_PATH, '/favicon.ico')], sendPublicProductAsset('favicon-v3.ico'));
@@ -1130,21 +1137,21 @@ app.use(routePath(BASE_PATH, '/api/share/qr-ticket'), createQrShareRouter({
 // Terminal assets remain available to the standalone CRT skin when React is served from dist.
 app.use(routePath(BASE_PATH, '/vendor'), express.static(path.join(frontendDir, 'vendor')));
 app.get(routePath(BASE_PATH, '/vendor/xterm/xterm.js'), (_req, res) => {
-  res.sendFile(xtermBrowserEntryPath);
+  sendInstalledAsset(res, xtermBrowserEntryPath);
 });
 app.get(routePath(BASE_PATH, '/vendor/xterm/addon-fit.js'), (_req, res) => {
-  res.sendFile(xtermFitEntryPath);
+  sendInstalledAsset(res, xtermFitEntryPath);
 });
 app.get(routePath(BASE_PATH, '/vendor/xterm/addon-webgl.js'), (_req, res) => {
-  res.sendFile(xtermWebglEntryPath);
+  sendInstalledAsset(res, xtermWebglEntryPath);
 });
 app.get(routePath(BASE_PATH, '/vendor/xterm/xterm.css'), (_req, res) => {
-  res.sendFile(xtermCssPath);
+  sendInstalledAsset(res, xtermCssPath);
 });
 app.use(routePath(BASE_PATH, '/vendor/material-icons'), express.static(materialIconDir));
 app.get(routePath(BASE_PATH, '/vendor/material-icons/:iconId.svg'), (req, res) => {
   const fallbackIcon = String(req.params.iconId || '').startsWith('folder-') ? 'folder.svg' : 'file.svg';
-  res.sendFile(path.join(materialIconDir, fallbackIcon));
+  sendInstalledAsset(res, path.join(materialIconDir, fallbackIcon));
 });
 app.use(
   routePath(BASE_PATH, '/assets'),
@@ -1181,14 +1188,14 @@ app.get(crtEntryPath, (req, res) => {
 });
 app.use(`${crtEntryPath}/shared`, express.static(frontendDir, { index: false }));
 app.get(`${crtEntryPath}/crt-markdown-renderer.js`, (_req, res) => {
-  res.sendFile(path.join(distDir, 'crt-markdown-renderer.js'));
+  sendInstalledAsset(res, path.join(distDir, 'crt-markdown-renderer.js'));
 });
 app.get(`${crtEntryPath}/crt-markdown-renderer.css`, (_req, res) => {
-  res.sendFile(path.join(distDir, 'crt-markdown-renderer.css'));
+  sendInstalledAsset(res, path.join(distDir, 'crt-markdown-renderer.css'));
 });
 app.use(`${crtEntryPath}/crt-markdown-assets`, express.static(path.join(distDir, 'crt-markdown-assets'), { index: false }));
 app.get(`${crtEntryPath}/crt-mermaid-renderer.js`, (_req, res) => {
-  res.sendFile(path.join(distDir, 'crt-mermaid-renderer.js'));
+  sendInstalledAsset(res, path.join(distDir, 'crt-mermaid-renderer.js'));
 });
 app.use(`${crtEntryPath}/`, express.static(crtFrontendDir, { index: false }));
 app.use(BASE_PATH || '/', express.static(staticAppDir, { index: false }));
@@ -2394,7 +2401,9 @@ const resolveTransferProviderHome = (provider: OfflineTranscriptProvider, rawHom
       providerHomeId: 'default',
       providerHomePath: provider === 'dsh'
         ? (String(process.env.DSH_HOME || '').trim() || path.join(os.homedir(), '.dsh'))
-        : defaultProviderHomePath(provider),
+        : (provider === 'copilot'
+          ? (String(process.env.COPILOT_HOME || '').trim() || path.join(os.homedir(), '.copilot'))
+          : defaultProviderHomePath(provider)),
     };
   }
   return {

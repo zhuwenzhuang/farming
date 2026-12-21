@@ -253,6 +253,14 @@ const INVENTORY_PROVIDER_POLICIES = {
     fingerprintDepth: 3,
     watchPaths: homePath => [path.join(homePath, 'sessions')],
   },
+  copilot: {
+    activityDirectoryDepth: 2,
+    appendOnlyRoots: homePath => [path.join(homePath, 'session-state')],
+    appendTolerantPaths: () => [],
+    enrichWithAppendOnlyActivity: true,
+    fingerprintDepth: 2,
+    watchPaths: homePath => [path.join(homePath, 'session-state')],
+  },
 } satisfies Record<AgentProvider, InventoryProviderPolicy>;
 
 function inventoryProviderPolicy(provider: AgentProvider): InventoryProviderPolicy {
@@ -377,6 +385,11 @@ function sessionIdFromHistoryFile(
     const sessionDirName = path.basename(path.dirname(candidatePath));
     const decoded = decodeDshSegment(sessionDirName).trim();
     return isSafeSessionId(decoded) ? decoded : '';
+  }
+  if (provider === 'copilot') {
+    if (fileName !== 'events.jsonl' && fileName !== 'workspace.yaml') return '';
+    const sessionDirName = path.basename(path.dirname(candidatePath)).trim();
+    return isSafeSessionId(sessionDirName) ? sessionDirName : '';
   }
   return fileName.match(SESSION_FILE_ID)?.[1] || '';
 }
@@ -680,7 +693,16 @@ class AgentSessionInventory {
             provider,
             sessions: result,
           };
-        })();
+        })().catch((caught: unknown) => {
+          // A force refresh invalidates both the Home cache and this snapshot.
+          // Drain sibling reads, then discard this entire revision below. Never
+          // publish a partial list or retry unrelated filesystem errors.
+          if (revision !== this.revision
+            && (caught as NodeJS.ErrnoException)?.code === 'INVENTORY_CHANGED_DURING_READ') {
+            return { authoritative: false, home, provider, sessions: [] };
+          }
+          throw caught;
+        });
       }));
       if (sourceIdentityChanged) continue;
       if (revision !== this.revision) continue;

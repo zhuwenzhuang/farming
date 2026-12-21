@@ -280,6 +280,18 @@ const PROVIDER_CLI_AGENT_DETAILS: Readonly<Record<ProviderId, ProviderCliAgentDe
     supported: true,
     preferredEngine: 'native',
   },
+  copilot: {
+    exposeDisplayName: true,
+    description: 'GitHub Copilot CLI - GitHub coding assistant',
+    category: 'coding',
+    interactive: true,
+    supported: true,
+    preferredEngine: 'native',
+    permissions: {
+      supportsDangerousSkip: true,
+      dangerousSkipArgs: ['--allow-all'],
+    },
+  },
 };
 
 const PROVIDER_CLI_AGENTS: CliAgentSpec[] = listProviderDescriptors().map((descriptor) => {

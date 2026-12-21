@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [ "$arg" = "--version" ] || [ "$arg" = "-v" ]; then
+    printf 'GitHub Copilot CLI 1.0.129.\nRun '\''copilot update'\'' to check for updates.\n'
+    exit 0
+  fi
+  if [ "$arg" = "--help" ] || [ "$arg" = "-h" ]; then
+    printf 'Usage: copilot [OPTIONS] [COMMAND]\n\nGitHub Copilot CLI - An AI-powered coding assistant.\n'
+    exit 0
+  fi
+done
+
+printf 'Fake GitHub Copilot ready\n'
+
+while IFS= read -r line; do
+  printf 'received: %s\n' "$line"
+  printf 'GitHub Copilot message handled\n'
+done
