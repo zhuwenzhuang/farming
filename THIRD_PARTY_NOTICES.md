@@ -1,8 +1,36 @@
 # Third Party Notices
 
-Farming is licensed under the MIT License. This file summarizes third-party
-software and external tools that Farming bundles, depends on, or interoperates
-with.
+Farming is distributed under [MITNC-1.0](./LICENSE). Third-party software
+and external tools retain their own licenses.
+
+## Earlier Farming Contributions
+
+The following notice applies to contributions previously distributed under
+the MIT License. It does not grant MIT rights to new MITNC-1.0 contributions.
+
+```text
+MIT License
+
+Copyright (c) 2026 Farming Code contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Bundled Production Dependencies
 
@@ -194,12 +222,39 @@ launch behavior adapt the OpenCode LSP implementation from commit
 MIT License, Copyright (c) 2025 opencode. The retained license is stored at
 `extensions/language-server/backend/LICENSE.opencode`.
 
+### Visual Studio Code
+
+Farming's terminal link parser adapts Visual Studio Code's `terminalLinkParsing.ts`.
 Farming's Git history swimlane transform and graph-row renderer adapt the
 Visual Studio Code SCM history graph from Microsoft Visual Studio Code commit
 `0217c2f1a0defc7fdbfb4feba74e71e366de6822`. The adapted files retain the
 Microsoft copyright and MIT license header. Visual Studio Code is licensed
 under the MIT License:
 https://github.com/microsoft/vscode/blob/0217c2f1a0defc7fdbfb4feba74e71e366de6822/LICENSE.txt
+
+```text
+MIT License
+
+Copyright (c) 2015 - present Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Bundled Data
 

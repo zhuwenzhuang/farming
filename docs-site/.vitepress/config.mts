@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitepress'
 
 const configuredBase = process.env.FARMING_DOCS_BASE || '/farming/'
+const licenseUrl = 'https://github.com/zhuwenzhuang/farming/blob/main/LICENSE'
 const base = configuredBase === '/'
   ? '/'
   : `/${configuredBase.replace(/^\/+|\/+$/g, '')}/`
@@ -194,8 +195,8 @@ const zhTheme = {
     text: '在 GitHub 上编辑此页',
   },
   footer: {
-    message: 'Farming 是一个开源、自托管的 AI Coding Agent 工作区。',
-    copyright: '基于 MIT License 发布。',
+    message: 'Farming 是一个自托管的 AI Coding Agent 工作区。',
+    copyright: `采用 <a href="${licenseUrl}">MITNC-1.0</a> 许可证。`,
   },
 }
 
@@ -221,8 +222,8 @@ const enTheme = {
     text: 'Edit this page on GitHub',
   },
   footer: {
-    message: 'Farming is an open-source, self-hosted workspace for AI coding agents.',
-    copyright: 'Released under the MIT License.',
+    message: 'Farming is a self-hosted workspace for AI coding agents.',
+    copyright: `Released under <a href="${licenseUrl}">MITNC-1.0</a>.`,
   },
 }
 
@@ -280,7 +281,7 @@ export default defineConfig({
     const canonical = isRootHome ? chineseUrl : absoluteDocsUrl(relativePath)
     const defaultTitle = english
       ? 'Farming Code — Self-hosted Web UI for AI Coding Agents'
-      : 'Farming Code — 开源自部署的多 AI 编程智能体工作台'
+      : 'Farming Code — 自部署的多 AI 编程智能体工作台'
     const defaultDescription = english
       ? 'Run Codex, Claude Code, Antigravity, and OpenCode in your browser. Manage parallel AI coding agents with Kanban workflows, Review with Notes, mobile access, and a retro CRT interface.'
       : '在浏览器中使用 Codex、Claude Code、Antigravity 和 OpenCode，支持多 Agent 并行开发、看板自动化、增量 Review、手机远程访问和复古 CRT 界面。'
@@ -302,7 +303,7 @@ export default defineConfig({
       ['meta', { property: 'og:image', content: image }],
       ['meta', { property: 'og:image:width', content: '1254' }],
       ['meta', { property: 'og:image:height', content: '1254' }],
-      ['meta', { property: 'og:image:alt', content: english ? 'Farming Code browser workspace for AI coding agents' : 'Farming Code 开源自部署的多 AI 编程智能体工作台' }],
+      ['meta', { property: 'og:image:alt', content: english ? 'Farming Code browser workspace for AI coding agents' : 'Farming Code 自部署的多 AI 编程智能体工作台' }],
       ['meta', { name: 'twitter:card', content: 'summary' }],
       ['meta', { name: 'twitter:title', content: title }],
       ['meta', { name: 'twitter:description', content: description }],
@@ -321,7 +322,7 @@ export default defineConfig({
           operatingSystem: 'macOS, Linux',
           url: english ? englishUrl : chineseUrl,
           codeRepository: 'https://github.com/zhuwenzhuang/farming',
-          license: 'https://opensource.org/licenses/MIT',
+          license: licenseUrl,
           isAccessibleForFree: true,
           offers: {
             '@type': 'Offer',

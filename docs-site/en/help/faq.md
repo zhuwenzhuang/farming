@@ -6,7 +6,7 @@ description: "Frequently asked questions about Farming Code: self-hosted archite
 
 ## Is Farming a cloud service?
 
-No. Farming is open source and self-hosted. Agent processes, Terminals, and Project files run on your Farming Host.
+No. Farming is self-hosted. Agent processes, Terminals, and Project files run on your Farming Host.
 
 ## Do I still need Provider accounts?
 

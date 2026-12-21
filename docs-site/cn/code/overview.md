@@ -1,5 +1,5 @@
 ---
-description: Farming Code 概览：开源自托管的浏览器多 Agent 工作区，在一个界面统一管理 Codex、Claude Code、Files、Chat、Terminal 与看板。
+description: Farming Code 概览：自托管的浏览器多 Agent 工作区，在一个界面统一管理 Codex、Claude Code、Files、Chat、Terminal 与看板。
 ---
 
 # Farming Code

@@ -6,7 +6,7 @@ description: Farming Code 常见问题解答：自托管架构、支持的 Codin
 
 ## Farming 是云服务吗？
 
-不是。Farming 是开源、自托管的工作区。Agent 进程、Terminal 和 Project 文件运行在你的 Farming Host 上。
+不是。Farming 是自托管的工作区。Agent 进程、Terminal 和 Project 文件运行在你的 Farming Host 上。
 
 ## 使用 Farming 还需要 Provider 账号吗？
 

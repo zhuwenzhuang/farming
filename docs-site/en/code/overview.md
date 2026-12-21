@@ -1,5 +1,5 @@
 ---
-description: "Farming Code overview: an open-source, self-hosted browser workspace for Codex, Claude Code, OpenCode, Files, Chat, Terminal, and Kanban."
+description: "Farming Code overview: a self-hosted browser workspace for Codex, Claude Code, OpenCode, Files, Chat, Terminal, and Kanban."
 ---
 
 # Farming Code

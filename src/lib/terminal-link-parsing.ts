@@ -1,6 +1,6 @@
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
- *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *  Licensed under the MIT License. See THIRD_PARTY_NOTICES.md for the Visual Studio Code license.
  *--------------------------------------------------------------------------------------------*/
 
 // Adapted from VS Code's terminalLinkParsing.ts. This module is deliberately
