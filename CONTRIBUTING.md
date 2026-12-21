@@ -18,7 +18,10 @@ access. To reuse verified native build outputs, set
 `FARMING_AGENT_BROWSER_ARTIFACTS` to their artifact root. Subsequent starts reuse
 the verified cache under `node_modules/.cache/farming/agent-browser`.
 
-To stop every current-user Farming process and start a fresh local Server:
+After pulling changes, run the following command to sync missing or outdated
+dependencies, stop all Farming processes owned by the current user, and build
+and start a fresh local Server. If dependency sync fails, the command exits
+before stopping any processes.
 
 ```bash
 npm restart

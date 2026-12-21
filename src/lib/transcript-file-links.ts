@@ -98,7 +98,9 @@ export function normalizeTranscriptHref(href: string) {
 }
 
 export function stripCandidateLocationSuffix(text: string) {
-  return exactTranscriptPathTarget(text)?.path ?? text.replace(/:(\d+)(?::(\d+)(?:-(\d+))?)?$/, '')
+  // The display name is already a filesystem path. Preserve literal percent escapes.
+  const literal = text.replace(/%/g, '%25')
+  return exactTranscriptPathTarget(literal)?.path ?? text.replace(/:(\d+)(?::(\d+)(?:-(\d+))?)?$/, '')
 }
 
 function transcriptFileBasenameLooksValid(pathText: string) {
@@ -134,7 +136,8 @@ function exactTranscriptPathTarget(text: string, requireKnownFileType = true) {
     ? { path: encoded, lineNumber: undefined, column: undefined, endColumn: undefined }
     : null)
   if (!pathTarget) return null
-  const decodedPath = decodeFileUrlPath(pathTarget.path)
+  // Terminal parsing has already decoded file: URLs, but leaves plain paths encoded.
+  const decodedPath = encoded.startsWith('file://') ? pathTarget.path : decodeFileUrlPath(pathTarget.path)
   if (/[\0\r\n]/.test(decodedPath)) return null
   if (/^[a-z][a-z\d+.-]*:/i.test(decodedPath) && !/^[a-z]:[\\/]/i.test(decodedPath)) return null
   if (requireKnownFileType && !transcriptFileBasenameLooksValid(decodedPath)) return null
@@ -179,6 +182,16 @@ export function transcriptFileTargetFromHref(href: string, workspaceRoot?: strin
 /** Resolve one bounded inline-code literal while avoiding speculative file links. */
 export function transcriptFileTargetFromText(text: string, workspaceRoot?: string) {
   return resolveTranscriptFileTarget(text, workspaceRoot, true)
+}
+
+export function inferredTranscriptFileTarget(text: string, workspaceRoot?: string) {
+  const target = transcriptFileTargetFromText(text, workspaceRoot)
+  if (!target || !text.includes('%') || text.trimStart().startsWith('file://')) return target
+  // Inline code may be a literal filesystem path. Keep the encoded-path
+  // interpretation for older replies when only that file is readable.
+  const literal = transcriptFileTargetFromText(text.replace(/%/g, '%25'), workspaceRoot)
+  if (!literal || literal.filePath === target.filePath || literal.target.globalRoot !== target.target.globalRoot) return target
+  return { ...target, literalFilePath: literal.filePath }
 }
 
 export function transcriptImageFilePath(filePath: string) {

@@ -172,6 +172,23 @@ const caption = (page: Page) => page.getByTestId('brand-about-star-caption')
 const bee = (page: Page) => page.locator('[data-testid="brand-about-flower"] .code-flower-bee-orbit')
 const visiblePollen = (page: Page) => page.locator('[data-testid="brand-about-flower"] .code-flower-pollen circle:not([opacity="0"])')
 
+test('a live eligibility notification opens the invitation without a protocol error', async ({ page }) => {
+  const api = await mockStarPromptApi(page, { initial: { eligible: false } })
+  let notify!: () => void
+  await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
+    socket.connectToServer()
+    notify = () => socket.send(JSON.stringify({ type: 'star-prompt-eligible' }))
+  })
+  await openFarming(page)
+  await expect.poll(() => api.calls.get).toBeGreaterThan(0)
+  await expect(page.getByTestId('pet-star-invitation')).toHaveCount(0)
+  api.getCurrent().eligible = true
+  notify()
+  await expect(page.getByTestId('pet-star-invitation')).toBeVisible()
+  await expect(page.getByText('unsupported server message: star-prompt-eligible')).toHaveCount(0)
+  expect(api.calls.star).toBe(0)
+})
+
 test('the Pet invitation is a plain "About Farming" that opens About and ends invitations', async ({ page }) => {
   const api = await mockStarPromptApi(page, { initial: { eligible: true, mode: 'gh' } })
   await openFarming(page)

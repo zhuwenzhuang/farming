@@ -161,6 +161,9 @@ membership operation, then reveals the canonical target. Missing, unreadable
 and filesystem-root targets never create membership; read-only shares cannot mount.
 External URLs retain normal safe Markdown handling.
 
+Decode explicit file links once, including file URLs. For inline code, prefer
+a confirmed literal path such as `a%20b.txt` over the decoded `a b.txt` within
+the same root. The displayed name and the editor target use the same path.
 Inferred inline-code paths remain authored code until a bounded backend check
 confirms the exact file is readable. The transcript owner deduplicates by root
 and path, batches checks on the Workspace metadata lane, and retains bounded

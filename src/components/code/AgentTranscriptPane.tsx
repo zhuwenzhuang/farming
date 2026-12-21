@@ -121,7 +121,7 @@ import {
   isExternalTranscriptHref,
   normalizeTranscriptHref,
   transcriptFileTargetFromHref,
-  transcriptFileTargetFromText,
+  inferredTranscriptFileTarget,
   transcriptImageFilePath,
 } from '@/lib/transcript-file-links'
 import {
@@ -232,10 +232,11 @@ interface TranscriptFileOpenContextValue {
 const TranscriptFileOpenContext = createContext<TranscriptFileOpenContextValue>({})
 const TranscriptFileLinkLabelContext = createContext(false)
 
-function TranscriptFileLink({ filePath, target, children, fallback, inferred = false }: {
+function TranscriptFileLink({ filePath, literalFilePath, target, children, fallback, inferred = false }: {
   filePath: string
+  literalFilePath?: string
   target?: WorkspaceFileOpenTarget
-  children: ReactNode
+  children?: ReactNode
   fallback: ReactNode
   inferred?: boolean
 }) {
@@ -244,19 +245,31 @@ function TranscriptFileLink({ filePath, target, children, fallback, inferred = f
   const rootId = target?.globalRoot ? GLOBAL_WORKSPACE_FILES_AGENT_ID : workspaceRootId
   const subscribe = useCallback((listener: () => void) => {
     if (!inferred || !active || insideLinkLabel || !fileLinkAccess || !rootId || !onOpenFile) return () => {}
-    return fileLinkAccess.subscribe(rootId, filePath, listener)
-  }, [inferred, active, insideLinkLabel, fileLinkAccess, rootId, filePath, onOpenFile])
-  const getSnapshot = useCallback(() => Boolean(rootId && fileLinkAccess?.isConfirmed(rootId, filePath)), [fileLinkAccess, rootId, filePath])
+    const unsubscribeLiteral = literalFilePath && fileLinkAccess.subscribe(rootId, literalFilePath, listener)
+    const unsubscribe = fileLinkAccess.subscribe(rootId, filePath, listener)
+    return () => {
+      if (unsubscribeLiteral) unsubscribeLiteral()
+      unsubscribe()
+    }
+  }, [inferred, active, insideLinkLabel, fileLinkAccess, rootId, filePath, literalFilePath, onOpenFile])
+  const getSnapshot = useCallback(() => {
+    if (!rootId || !fileLinkAccess) return null
+    if (literalFilePath && fileLinkAccess.isConfirmed(rootId, literalFilePath)) return literalFilePath
+    return fileLinkAccess.isConfirmed(rootId, filePath) ? filePath : null
+  }, [fileLinkAccess, rootId, filePath, literalFilePath])
   const confirmed = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   if (insideLinkLabel || !rootId || !onOpenFile || (inferred && !confirmed)) {
     return <TranscriptFileLinkLabelContext.Provider value>{fallback}</TranscriptFileLinkLabelContext.Provider>
   }
+  const path = confirmed ?? filePath
   return <a className="code-agent-transcript-markdown-file-link" href="#"
     onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
     onClick={event => {
       event.preventDefault()
-      void onOpenFile(filePath, { ...target, ...(target?.globalRoot ? { exactExternal: true } : {}) })
-    }}><TranscriptFileLinkLabelContext.Provider value>{children}</TranscriptFileLinkLabelContext.Provider></a>
+      void onOpenFile(path, { ...target, ...(target?.globalRoot ? { exactExternal: true } : {}) })
+    }}><TranscriptFileLinkLabelContext.Provider value>
+      {inferred ? <TranscriptFileLinkLabel filePath={path} lineNumber={target?.lineNumber} /> : children}
+    </TranscriptFileLinkLabelContext.Provider></a>
 }
 
 interface TranscriptImagePreview {
@@ -2936,17 +2949,13 @@ function AgentTranscriptTurnView({
       const source = markdownTextContent(children)
       const looksLikeBlock = Boolean(className) || source.includes('\n')
       const target = !looksLikeBlock && hasQualifiedTranscriptFileReference(source)
-        ? transcriptFileTargetFromText(source, workspaceRoot)
+        ? inferredTranscriptFileTarget(source, workspaceRoot)
         : null
       if (!target || !onOpenFile) {
         return <code className={className} {...props}>{children}</code>
       }
       return (
-        <TranscriptFileLink {...target} inferred fallback={<code className={className} {...props}>{children}</code>}>
-          <TranscriptFileLinkLabel filePath={target.filePath} lineNumber={target.target?.lineNumber}>
-            {children}
-          </TranscriptFileLinkLabel>
-        </TranscriptFileLink>
+        <TranscriptFileLink {...target} inferred fallback={<code className={className} {...props}>{children}</code>} />
       )
     },
     pre: ({ children, ...props }) => {

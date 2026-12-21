@@ -12,6 +12,9 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     fs.mkdirSync(path.join(workspace, 'src'), { recursive: true })
     fs.writeFileSync(path.join(workspace, 'missing.cpp'), '// A same-named file must never substitute for src/missing.cpp\n')
     fs.writeFileSync(path.join(workspace, 'src', 'store.cpp'), '// Store implementation\nint value = 1;\n')
+    fs.writeFileSync(path.join(workspace, 'src', 'a b.txt'), 'space\n')
+    fs.writeFileSync(path.join(workspace, 'src', 'a%20b.txt'), 'literal\n')
+    fs.writeFileSync(path.join(workspace, 'src', 'only space.txt'), 'encoded fallback\n')
     const created = await page.request.post('/farming/api/control/agents', {
       data: { command: 'codex', workspace, agentRuntimeMode: 'chat' },
     })
@@ -31,6 +34,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       '| `src/Store.java` | Keep the executor interface |',
       '',
       'Inspect `src/store.cpp:2` or [the implementation](src/store.cpp).',
+      `[Literal](file://${workspace}/src/a%2520b.txt) · [Space](src/a%20b.txt) · \`src/a%20b.txt\` · \`src/only%20space.txt\``,
       '',
       `[File URL](file://${workspace}/src/store.cpp) · [Line](file://${workspace}/src/store.cpp#L2) · [Range](file://${workspace}/src/store.cpp#L2-L3)`,
       '',
@@ -89,6 +93,9 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await expect(answer.getByRole('link', { name: 'also-missing.cpp', exact: true })).toHaveCount(1)
     await expect(answer.getByRole('link', { name: 'store.cpp', exact: true })).toHaveCount(2)
     await expect(answer.getByRole('link', { name: 'store.cpp:2', exact: true })).toHaveCount(3)
+    await expect(answer.getByRole('link', { name: 'a%20b.txt', exact: true })).toHaveCount(2)
+    await expect(answer.getByRole('link', { name: 'a b.txt', exact: true })).toHaveCount(1)
+    await expect(answer.getByRole('link', { name: 'only space.txt', exact: true })).toHaveCount(1)
     const sourceLink = answer.getByRole('link', { name: 'store.cpp:2', exact: true }).first()
     const fileUrlLinks = [
       answer.getByRole('link', { name: 'store.cpp', exact: true }).last(),
@@ -192,6 +199,11 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       if (index > 0) {
         await expect.poll(() => page.evaluate(() => window.__farmingFileEditorTest?.getPosition()?.lineNumber)).toBe(2)
       }
+    }
+    for (const index of [0, 1]) {
+      await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+      await answer.getByRole('link', { name: 'a%20b.txt', exact: true }).nth(index).click()
+      await expect(page.getByRole('tab', { name: /^a%20b\.txt(?:,|$)/ })).toHaveAttribute('aria-selected', 'true')
     }
   })
 }

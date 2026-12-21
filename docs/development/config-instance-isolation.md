@@ -109,8 +109,15 @@ releasing the durable ownership record.
 
 ### Explicit all-instance development stop
 
-The source checkout's `npm restart` invokes an explicit current-user Farming
-stop before building and starting again. This broader development command
+The source checkout's `npm restart` first checks local npm dependencies against
+the checkout's lockfile. If they are missing or stale, npm reconciles the
+installation in place, preserving the native build cache. A failed or cancelled
+check or install exits before the stop. A retry checks the installation again.
+Run one restart at a time per checkout, since installation and build outputs
+are shared.
+
+After this check, `npm restart` invokes an explicit current-user Farming stop
+before building and starting again. This broader development command
 captures the selected Farming roots and descendants, revalidates each process
 identity, and sends `SIGKILL` directly, with Server roots before workers. It
 waits only for exit confirmation; it never requests graceful shutdown. A target

@@ -16,7 +16,8 @@ npm start
 若已有经过验证的原生构建输出，可将 `FARMING_AGENT_BROWSER_ARTIFACTS` 设置为制品根目录。
 后续启动复用 `node_modules/.cache/farming/agent-browser` 中的已验证缓存。
 
-如需结束当前用户的所有 Farming 进程后重新启动本地 Server：
+拉取新代码后，运行以下命令即可自动补齐缺失的依赖、同步版本，再停止当前用户的
+所有 Farming 进程，重新构建并启动本地 Server。若依赖同步失败，命令会在停服前退出。
 
 ```bash
 npm restart

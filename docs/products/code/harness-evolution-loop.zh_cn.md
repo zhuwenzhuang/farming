@@ -27,6 +27,19 @@ Farming 提供与具体业务仓库解耦、跨 Provider 通用的自迭代闭�
    - 从看板打开 **Harness** 工作台。**轨迹**支持搜索、筛选和整理。**提炼与反馈**展示提案及其证据和差异。**沙箱验证**对比通过率、耗时、Token 和逐项检查结果。**研发规范**展示当前的看板与通用章节及其来源。
    - 应用提案时在规范 `change_note` 中自动写入提案 ID、来源 Trace ID 与验证 Run ID 并递增版本号；可随时恢复来源版本而不改动 Git 源文件。
 
+### 试用性能优化样例
+
+全新配置会加载五篇内置规范，轨迹、提案、评测用例和运行记录均为空。如果 `<configDir>/kanban/harness/` 已存在，规范服务会改用该目录，即使目录为空也不会加载内置章节。
+
+在仓库根目录运行以下命令，用独立的临时配置目录启动 Harness API，加载[样例场景](../../../backend/data/harness-examples/scenarios.json)。
+
+```sh
+node backend/harness-server.cjs --config-dir "$(mktemp -d)" \
+  --scenarios-file backend/data/harness-examples/scenarios.json
+```
+
+打开[样例规范](http://127.0.0.1:18195/api/harness/guides?scenario=performance)，对照[设计时估算的收益上界](../../../backend/data/harness-examples/performance/common/design.md)和[验收示例](../../../backend/data/harness-examples/performance/profiles/default/verify.md)。默认场景仍为 General。样例只提供研发指导，不会新增自动门禁或写入评测历史。
+
 ## 2. 验收标准
 
 - 单条、重复（0 字节跳过）、JSONL 追加增量与 `--since` 批量归档均保留字节一致的原始文件，且不修改活跃 Provider Home。

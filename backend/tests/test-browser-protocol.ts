@@ -12,6 +12,11 @@ const {
   validateServerMessage,
 } = importTsModule('shared/browser-protocol.ts');
 
+assert.deepStrictEqual(validateServerMessage({ type: 'star-prompt-eligible' }), {
+  ok: true, value: { type: 'star-prompt-eligible' },
+});
+assert.strictEqual(validateClientMessage({ type: 'star-prompt-eligible' }).ok, false);
+
 for (const field of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) {
   const patch = JSON.parse(`{"${field}":123,"adaptiveTitle":"Valid sibling"}`);
   assert.strictEqual(sanitizeAgentUpdatePatch(patch), null, `Reject inherited validator ${field}`);

@@ -74,7 +74,7 @@
     "prepack": "node scripts/run-with-env.mjs FARMING_BASE_PATH=/farming -- npm run build:package && npm run prepare:packaged-runtimes",
     "pretest": "npm run generate:appearance-css && npm run build:backend-runtime && npm run build:classic-runtime && npm run prepare:acp-vendor && npm run prepare:runtime-manifest && npm run build:usage-history && npm run prepare:ripgrep-runtime",
     "start": "node scripts/run-with-env.mjs FARMING_BASE_PATH?=/farming -- npm run build && npm run prepare:source-browser-runtime && node bin/farming start --port 3000",
-    "restart": "npm run stop:all && node scripts/run-with-env.mjs FARMING_FORCE_ACP_HOST_RESTART=1 -- npm start",
+    "restart": "node scripts/ensure-source-dependencies.mjs && npm run stop:all && node scripts/run-with-env.mjs FARMING_FORCE_ACP_HOST_RESTART=1 -- npm start",
     "start:net": "node backend/farming-net-server.cjs",
     "start:no-auth": "node scripts/run-with-env.mjs FARMING_DISABLE_AUTH=1 -- npm start",
     "predev:backend": "npm run build:backend-runtime && npm run build:classic-runtime && npm run prepare:acp-vendor && npm run build:usage-history && npm run build:crt-markdown && npm run prepare:ripgrep-runtime && npm run prepare:source-browser-runtime",

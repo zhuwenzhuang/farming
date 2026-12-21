@@ -448,6 +448,10 @@ export interface AcpSessionRevisionMessage extends ExtensibleMessage {
   }
 }
 
+export interface StarPromptEligibleMessage extends ExtensibleMessage {
+  type: 'star-prompt-eligible'
+}
+
 export interface AgentReadMessage extends ExtensibleMessage {
   type: 'agent-read'
   read: ObjectMessage & {
@@ -556,6 +560,7 @@ export type ServerMessage =
   | AgentUpdateMessage
   | AcpSessionRevisionMessage
   | AgentReadMessage
+  | StarPromptEligibleMessage
   | WorkspaceFileWatchMessage
   | WorkspaceFileEventMessage
   | WorkspaceResultMessage
@@ -594,6 +599,7 @@ const SERVER_MESSAGE_TYPES: ReadonlySet<ServerMessage['type']> = new Set([
   'agent-update',
   'acp-session-revision',
   'agent-read',
+  'star-prompt-eligible',
   'workspace-file-watch',
   'workspace-file-event',
   'workspace-result',
@@ -1182,6 +1188,7 @@ export function validateServerMessage(value: unknown): ValidationResult<ServerMe
         && String(value.session.updatedAt).length > 0
       break
     case 'agent-read': valid = agentReadState(value.read); break
+    case 'star-prompt-eligible': break
     case 'workspace-file-watch':
       valid = stringField(value, 'rootId')
         && Array.isArray(value.paths)

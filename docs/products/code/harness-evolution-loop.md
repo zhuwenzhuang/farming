@@ -27,6 +27,19 @@ Farming provides a provider-neutral, project-agnostic closed loop for improving 
    - The **Harness** workbench opens from Kanban. **Traces** supports search, filtering, and curation. **Distillation** shows evidence with each proposal and its diff. **Sandbox evals** compares pass rates, duration, tokens, and individual checks. **Guides** shows active Kanban and general chapters with provenance.
    - Applying a proposal records the proposal ID, source trace IDs, and eval run ID in the guide's `change_note` and increments its revision; resetting the overlay restores the source Harness without mutating Git files.
 
+### Try the performance engineering example
+
+A fresh configuration loads five built-in chapters and starts with no traces, proposals, evaluation cases or runs. If `<configDir>/kanban/harness/` exists, the guide service uses that directory in place of the built-in chapters, even when it is empty.
+
+To try the [sample scenarios](../../../backend/data/harness-examples/scenarios.json) from the repository root, start a standalone Harness API with a separate configuration directory.
+
+```sh
+node backend/harness-server.cjs --config-dir "$(mktemp -d)" \
+  --scenarios-file backend/data/harness-examples/scenarios.json
+```
+
+Open [the example guides](http://127.0.0.1:18195/api/harness/guides?scenario=performance) to see how the [design estimate](../../../backend/data/harness-examples/performance/common/design.md) compares with the [illustrative result](../../../backend/data/harness-examples/performance/profiles/default/verify.md). General stays the default. The example supplies guidance only. It adds no automated gates or evaluation history.
+
 ## 2. Verification Criteria
 
 - Single, identical (0-byte skip), incremental append, and batch `--since` archive uploads preserve byte-identical raw artifacts without touching live Provider Homes.

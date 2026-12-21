@@ -36,6 +36,7 @@ const SERVER_MESSAGE_TYPES = new Set([
     'agent-update',
     'acp-session-revision',
     'agent-read',
+    'star-prompt-eligible',
     'workspace-file-watch',
     'workspace-file-event',
     'workspace-result',
@@ -631,6 +632,7 @@ function validateServerMessage(value) {
         case 'agent-read':
             valid = agentReadState(value.read);
             break;
+        case 'star-prompt-eligible': break;
         case 'workspace-file-watch':
             valid = stringField(value, 'rootId')
                 && Array.isArray(value.paths)

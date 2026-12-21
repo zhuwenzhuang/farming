@@ -1,0 +1,17 @@
+{
+  "defaultScenario": "general",
+  "scenarios": [
+    {
+      "id": "general",
+      "label": "General",
+      "description": "General development, review, and agent execution Harness."
+    },
+    {
+      "id": "performance",
+      "label": "Performance engineering (example)",
+      "description": "Trace a bottleneck from the original workload through a controlled comparison and independent review. All example measurements are illustrative.",
+      "guideRoot": "./performance",
+      "guideLayout": "kanban"
+    }
+  ]
+}

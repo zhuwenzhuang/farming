@@ -28,6 +28,17 @@ test('explicit directory hrefs preserve bare names, roots and encoded spaces wit
   }
 })
 
+test('file URLs and relative hrefs decode percent escapes exactly once', () => {
+  for (const prefix of ['file:///repo/', '']) {
+    for (const [encoded, name] of [['a%20b', 'a b'], ['a%2520b', 'a%20b'], ['%E4%B8%AD%2525', '中%25']]) {
+      assert.deepEqual(transcriptFileTargetFromHref(`${prefix}src/${encoded}.txt#L2`, WORKSPACE_ROOT), {
+        filePath: `src/${name}.txt`,
+        target: { lineNumber: 2, column: undefined, endColumn: undefined },
+      })
+    }
+  }
+})
+
 test('Markdown file URLs preserve source anchors before URL normalization', () => {
   for (const prefix of ['file:///repo/', '/repo/', '']) {
     for (const suffix of ['#L371', '#L371-L372', '#L371-372']) {
@@ -218,6 +229,8 @@ test('stripCandidateLocationSuffix removes only recognized location suffixes', (
 })
 
 test('fileReferenceDisplayText shows the basename with a location only after line 1', () => {
+  assert.equal(fileReferenceDisplayText('src/a%20b.txt', 2), 'a%20b.txt:2')
+  assert.equal(fileReferenceDisplayText('src/a%20b.datafile'), 'a%20b.datafile')
   assert.equal(fileReferenceDisplayText('src/lib/foo.ts', 12), 'foo.ts:12')
   assert.equal(fileReferenceDisplayText('src/lib/foo.ts', 1), 'foo.ts')
   assert.equal(fileReferenceDisplayText('src/lib/foo.ts'), 'foo.ts')
