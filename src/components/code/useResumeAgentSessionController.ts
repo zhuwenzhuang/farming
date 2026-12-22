@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { isSessionIssue, type SessionIssue } from '../../../shared/session-resume'
 import { appPath } from '@/lib/base-path'
 import { agentSessionId } from './model'
 import { resumedAgentSource } from './session-display'
@@ -53,9 +54,16 @@ export interface ResumeAgentSessionPorts {
   timeoutMs?: number
 }
 
+export type ResumeFailureInfo = { sessionIssue: SessionIssue; canPreview: boolean }
+
+function failureInfo(data: Record<string, unknown> | null): ResumeFailureInfo | undefined {
+  if (!isSessionIssue(data?.sessionIssue)) return
+  return { sessionIssue: data.sessionIssue, canPreview: data.canPreview === true }
+}
+
 export type ResumeAgentSessionOutcome =
   | { status: 'succeeded'; agentId: string; reused: boolean }
-  | { status: 'failed'; uncertain: boolean; message: string }
+  | { status: 'failed'; uncertain: boolean; message: string; info?: ResumeFailureInfo }
   | { status: 'stale' }
 
 type ResumeOperation = {
@@ -222,10 +230,13 @@ export class ResumeAgentSessionController {
       if (!active()) return { status: 'stale' } as const
       const data = parseResumeResponse(raw)
       if (!response.ok || !data) {
-        const error = record(raw)?.error
+        const failure = record(raw)
+        const error = failure?.error
+        const uncertain = response.ok || response.status >= 500 || response.status === 409
         return {
           status: 'failed',
-          uncertain: response.ok || response.status >= 500 || response.status === 409,
+          uncertain,
+          info: uncertain ? undefined : failureInfo(failure),
           message: typeof error === 'string' && error ? error : `Failed to resume agent session (${response.status})`,
         } as const
       }
@@ -269,7 +280,7 @@ export class ResumeAgentSessionController {
           this.ports.applyProjectMembership(data)
           finish(this.finish(identityParts(identity), data.agentId, true))
         } else if (response.ok && raw?.state === 'failed' && typeof raw.error === 'string' && raw.error.trim()) {
-          finish({ status: 'failed', uncertain: false, message: raw.error })
+          finish({ status: 'failed', uncertain: false, message: raw.error, info: failureInfo(raw) })
         } else {
           finish({ status: 'failed', uncertain: true, message: raw?.state === 'blocked' && typeof raw.error === 'string' && raw.error
             ? raw.error

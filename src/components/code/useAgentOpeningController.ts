@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isViewableAgent } from './agent-selection'
-import type { ResumeAgentCandidate, ResumeAgentSessionIdentity, ResumeAgentSessionOutcome } from './useResumeAgentSessionController'
+import type { ResumeAgentCandidate, ResumeAgentSessionIdentity, ResumeAgentSessionOutcome, ResumeFailureInfo } from './useResumeAgentSessionController'
 
 export type AgentOpeningTarget = {
   agentId?: string
@@ -17,6 +17,7 @@ export type AgentOpeningState = {
   phase: 'resuming' | 'checking' | 'waiting' | 'failed'
   agentId?: string
   uncertain?: boolean
+  info?: ResumeFailureInfo
   message?: string
 }
 
@@ -85,7 +86,7 @@ export class AgentOpeningController {
     void (check ? this.ports.reconcile(target.identity) : this.ports.resume(target.identity)).then(outcome => {
       if (this.intent !== intent) return
       if (outcome.status === 'succeeded') this.waitForAgent(state, outcome.agentId)
-      else if (outcome.status === 'failed') this.publish({ ...state, phase: 'failed', uncertain: outcome.uncertain, message: outcome.message })
+      else if (outcome.status === 'failed') this.publish({ ...state, phase: 'failed', uncertain: outcome.uncertain, message: outcome.message, info: outcome.info })
       else this.leave()
     }).catch(error => {
       if (this.intent !== intent) return

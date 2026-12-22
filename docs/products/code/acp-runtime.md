@@ -12,6 +12,20 @@ Antigravity can return `end_turn` while it still awaits a command or processes t
 
 Antigravity's **Stop** button sends the native `manage_task` request through the owning conversation. Farming resolves the ACP tool call to a live native task ID and verifies the association again on click. Identical command lines can therefore be stopped separately. Success requires both a completed kill for the selected ID and the original command's terminal update. If confirmation times out, the outcome remains unknown and Farming does not resend the request.
 
+## Opening a stored session
+
+Resume first reuses an active Agent with the exact provider, Home and session.
+Concurrent matching requests share admission. Only the Host can report a
+conflicting local owner. Only the provider adapter can identify an external
+writer from a rejection for that exact session. Missing history and internal
+errors have separate outcomes. A generic rejection proves no ownership.
+
+After a confirmed failure, Code can read supported history through the bounded
+offline transcript endpoint. Preview never resumes a session or releases a
+writer. Back, a new target or an explicit retry cancels the preview. A retry
+rechecks ownership. An uncertain start requires a status check before retry.
+The failure reason travels with the failed create result for reconciliation.
+
 ## Upstream Integration References
 
 Use these primary sources when adding or reviewing a provider integration. Check

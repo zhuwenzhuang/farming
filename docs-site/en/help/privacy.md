@@ -68,10 +68,11 @@ Farming. Free-form text is rejected. Farming **never** collects:
    `failure_stage` (`preflight`, `host`, `spawn`, `initialize`, `session_new`,
    `session_load`, `session_resume`, `session_fork`, `configure`, `unknown`) and
    `error_category` (`cli_not_found`, `auth_missing`, `acp_handshake`,
-   `executable_invalid`, `session_failed`, `protocol_mismatch`, `process_exited`,
+   `executable_invalid`, `session_failed`, `session_external_writer`, `session_local_owner`,
+   `session_missing`, `session_internal`, `protocol_mismatch`, `process_exited`,
    `config_invalid`, `spawn_failed`, `timeout`, `unknown`).
    `error_code` accepts only `ENOENT`, `EACCES`, `ETIMEDOUT`, `ECONNRESET`,
-   `EPIPE`, `-32000`, `-32601`, `-32602`, `-32603`,
+   `EPIPE`, `-32000`, `-32002`, `-32600`, `-32601`, `-32602`, `-32603`,
    `ACP_RUNTIME_HOST_PROTOCOL_MISMATCH`, `ACP_RUNTIME_HOST_REQUEST_TIMEOUT`,
    or `unknown` for all other values.
 6. **`daily_active`** (at most once per local calendar day on real human

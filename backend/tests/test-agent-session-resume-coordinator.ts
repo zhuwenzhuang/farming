@@ -1589,6 +1589,30 @@ async function testAutoResume() {
 }
 
 async function testReadOnlyResumeStatus() {
+  const retained = new AgentSessionResumeCoordinator(basePorts({
+    startAgent: async (_command, _workspace, callback) => {
+      callback('retained', 'Cleanup uncertain', { sessionIssue: 'session_external_writer' });
+      return null;
+    },
+  }));
+  assert.deepStrictEqual(await retained.resumeHttp('codex', 'session-alpha', {}), {
+    status: 409, body: { error: 'Cleanup uncertain' },
+  }, 'an unverified rollback must not offer another attempt');
+  for (const issue of ['session_external_writer', 'session_local_owner', 'session_missing', 'session_internal', 'unexpected']) {
+    const subject = new AgentSessionResumeCoordinator(basePorts({
+      startAgent: async (_command, _workspace, callback) => {
+        callback(null, 'Rejected', { sessionIssue: issue });
+        return null;
+      },
+      getSavedAgentSession: () => ({ lifecycleJournal: { sequence: 1, entries: [{
+        id: 'aop_1', type: 'create', state: 'failed', error: 'Rejected', result: { sessionIssue: issue },
+      }] } }),
+    }));
+    const expected = issue === 'unexpected' ? { error: 'Rejected' }
+      : { error: 'Rejected', sessionIssue: issue, canPreview: issue !== 'session_missing' };
+    assert.deepStrictEqual(await subject.resumeHttp('codex', 'session-alpha', {}), { status: 400, body: expected });
+    assert.deepStrictEqual(subject.resumeStatus('codex', 'session-alpha', 'default').body, { state: 'failed', ...expected });
+  }
   let publishes = 0;
   const claims: ReturnType<AgentSessionResumeCoordinatorPorts['getActiveAgents']> = [];
   const ports = basePorts({
@@ -1613,6 +1637,15 @@ async function testReadOnlyResumeStatus() {
   claims[1].status = 'stopped';
   assert.deepStrictEqual(coordinator.resumeStatus('codex', 'session-alpha', 'work').body, { state: 'absent' });
   assert.equal(publishes, 4);
+
+  claims[1].status = 'error';
+  ports.getSavedAgentSession = () => ({ lifecycleJournal: { sequence: 1, entries: [{
+    id: 'aop_1', type: 'create', state: 'blocked', error: 'Cleanup uncertain',
+  }] } });
+  assert.deepStrictEqual(coordinator.resumeStatus('codex', 'session-alpha', 'work').body, {
+    state: 'blocked', error: 'Cleanup uncertain',
+  }, 'a retained Agent awaiting cleanup is not ready');
+  claims[1].status = 'stopped';
 
   ports.getSavedAgentSession = () => ({ lifecycleJournal: { sequence: 1, entries: [{
     id: 'aop_1', type: 'archive', state: 'blocked', requestKey: 'archive',

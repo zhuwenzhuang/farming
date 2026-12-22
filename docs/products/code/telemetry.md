@@ -80,6 +80,12 @@ uses at most 100 local in-memory digests, cleared on opt-out or restart. Neither
 identifiers nor digests leave the process. Recovery measures a matching launch
 and cannot establish user intent or successful conversation.
 
+For confirmed resume failures, `error_category` distinguishes an external
+writer, another Farming owner, missing history and an internal RPC error.
+An invalid request alone does not establish a writer conflict. The first
+failure category also applies to its recovery event. Provider diagnostics
+and session identifiers stay local.
+
 ## Event Contract (Schema v2)
 
 Common properties attached to every event: `$geoip_disable`,

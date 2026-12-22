@@ -66,6 +66,8 @@ type PromptBlock = UnknownRecord & { type?: string; text?: string; path?: string
 type ConfigValue = string | number | boolean | null | string[];
 
 type StartupStage = import('../shared/telemetry.js').TelemetryStartStage;
+type SessionIssue = import('../shared/session-resume.js').SessionIssue;
+class ActiveSessionError extends Error {}
 interface ErrorLike {
   startupStage?: StartupStage;
   startupCode?: string | number;
@@ -1719,11 +1721,11 @@ class AcpRuntime extends EventEmitter {
     const ownershipKey = this.sessionOwnershipKey(binding, id);
     const activeOwner = this.activeSessionOwners.get(ownershipKey);
     if (activeOwner && activeOwner !== binding && this.isOpenBinding(activeOwner)) {
-      throw new Error(`ACP session ${id} is already active in another Agent`);
+      throw new ActiveSessionError(`ACP session ${id} is already active in another Agent`);
     }
     const owner = runtime.sessionOwners.get(id);
     if (owner && owner !== binding && this.isOpenBinding(owner)) {
-      throw new Error(`ACP session ${id} is already active in another Agent`);
+      throw new ActiveSessionError(`ACP session ${id} is already active in another Agent`);
     }
     this.activeSessionOwners.set(ownershipKey, binding);
     binding.ownedSessionKeys.set(id, ownershipKey);
@@ -2020,6 +2022,7 @@ class AcpRuntime extends EventEmitter {
     this.emitRuntime(binding);
 
     let startupStage: StartupStage = 'preflight';
+    let sessionIssue: SessionIssue | undefined;
     try {
       binding.projectPath = await canonicalAcpProjectPath(options, cwd);
       this.requireOpenBinding(binding);
@@ -2170,7 +2173,26 @@ class AcpRuntime extends EventEmitter {
             sessionRequest._meta = { ...meta, farming: { ...recordValue(meta.farming), resumeModel: model } };
           }
           const capabilities = binding.initializeResponse.agentCapabilities || {};
-          this.claimRuntimeSession(binding, requestedSessionId);
+          try {
+            this.claimRuntimeSession(binding, requestedSessionId);
+          } catch (error) {
+            if (error instanceof ActiveSessionError) sessionIssue = 'session_local_owner';
+            throw error;
+          }
+          // Restrict provider diagnostics to the RPC for this exact session. Replay,
+          // checkpoint and configuration errors cannot establish a writer conflict.
+          const openStoredSession = async (open: () => Promise<SessionResponse>, label: string) => {
+            try {
+              return await withTimeout(open(), this.sessionSetupTimeoutMs, label);
+            } catch (error) {
+              const { code, data } = asErrorLike(error);
+              const detail = recordValue(data);
+              sessionIssue = getProviderAdapter(provider)?.acp.resumeIssue?.(requestedSessionId, code, detail)
+                ?? (code === -32002 && detail.sessionId === requestedSessionId ? 'session_missing' : undefined)
+                ?? (code === -32603 ? 'session_internal' : undefined);
+              throw error;
+            }
+          };
           let opened = false;
           let restoredCheckpointState = null;
           let restoredCheckpoint = null;
@@ -2228,11 +2250,7 @@ class AcpRuntime extends EventEmitter {
             });
             binding.historyReplayActive = true;
             try {
-              sessionResponse = await withTimeout(
-                connection.loadSession(sessionRequest),
-                this.sessionSetupTimeoutMs,
-                'ACP session/load'
-              );
+              sessionResponse = await openStoredSession(() => connection.loadSession(sessionRequest), 'ACP session/load');
               this.requireOpenBinding(binding);
               if (providerAcpHistoryReplayPolicy(provider)?.waitForNotifications) {
                 await this.waitForHistoryReplay(binding);
@@ -2293,11 +2311,7 @@ class AcpRuntime extends EventEmitter {
               binding.sessionState.restoreTrustedInputMetadata(savedInputCheckpoint);
               this.restorePatchDecisions(binding, restoredCheckpoint?.patchDecisions);
             }
-            sessionResponse = await withTimeout(
-              connection.resumeSession(sessionRequest),
-              this.sessionSetupTimeoutMs,
-              'ACP session/resume'
-            );
+            sessionResponse = await openStoredSession(() => connection.resumeSession(sessionRequest), 'ACP session/resume');
             this.requireOpenBinding(binding);
             binding.sessionState.restoreForkOrigin(savedForkOrigin);
             binding.sessionState.restoreModelChanges(savedModelChanges);
@@ -2512,6 +2526,7 @@ class AcpRuntime extends EventEmitter {
       Object.defineProperties(runtimeError, {
         startupStage: { value: asErrorLike(error).startupStage || startupStage },
         startupCode: { value: asErrorLike(error).code ?? asErrorLike(error).cause?.code },
+        sessionIssue: { value: sessionIssue },
       });
       const startupCleanupError = asErrorLike(error).adapterCleanupError;
       if (startupCleanupError) {

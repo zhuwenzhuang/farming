@@ -1,4 +1,6 @@
 import { isChatTurnState, type ChatTurnState } from '../shared/chat-turn-state.js';
+import { isSessionIssue, type SessionIssue } from '../shared/session-resume.js';
+import { normalizeOfflineTranscriptProvider } from './session-offline-transcript.cjs';
 import type { AgentSession } from './agent-session-history.cjs';
 import {
   buildAgentSessionResumeCommand,
@@ -34,6 +36,7 @@ interface ResumeOptions {
 }
 
 interface ResumeAgentResult {
+  sessionIssue?: SessionIssue;
   agentId?: string;
   archived?: boolean;
   claimed?: boolean;
@@ -192,11 +195,19 @@ interface AgentSessionResumeCoordinatorPorts {
   startAgent(
     command: string,
     workspace: string | null,
-    callback: (agentId: string | null, error?: string | null) => void,
+    callback: (agentId: string | null, error?: string | null, metadata?: Record<string, unknown>) => void,
     options: ResumeStartOptions,
   ): Promise<string | null>;
   waitForAgentRecovery(): Promise<unknown>;
   warn(...args: unknown[]): void;
+}
+
+function resumeFailureFields(provider: string, issue: unknown) {
+  if (!isSessionIssue(issue)) return {};
+  return {
+    sessionIssue: issue,
+    canPreview: issue !== 'session_missing' && Boolean(normalizeOfflineTranscriptProvider(provider)),
+  };
 }
 
 function caughtMessage(error: unknown): string {
@@ -318,7 +329,10 @@ function followerResumeHttpReply(reply: ResumeHttpReply): ResumeHttpReply {
 
 function followerResumeResult(reply: ResumeHttpReply): ResumeAgentResult {
   if (reply.status >= 400) {
-    return { error: stringValue(reply.body.error) || 'failed to resume agent session', status: reply.status };
+    return {
+      error: stringValue(reply.body.error) || 'failed to resume agent session', status: reply.status,
+      ...(isSessionIssue(reply.body.sessionIssue) ? { sessionIssue: reply.body.sessionIssue } : {}),
+    };
   }
   const agentId = stringValue(reply.body.agentId);
   if (!agentId) return { error: 'Agent session resume returned no Agent identity', status: 500 };
@@ -556,9 +570,12 @@ class AgentSessionResumeCoordinator {
       };
       let started: Promise<string | null>;
       try {
-        started = this.ports.startAgent(command, workingDirectory, (agentId, error) => {
+        started = this.ports.startAgent(command, workingDirectory, (agentId, error, metadata) => {
           if (error) {
-            settle({ error, status: 400 });
+            // A retained Agent means rollback or persistence could not be verified.
+            if (agentId) return settle({ error, status: 409 });
+            const issue = metadata?.sessionIssue;
+            settle({ error, status: 400, ...(isSessionIssue(issue) ? { sessionIssue: issue } : {}) });
             return;
           }
           if (!agentId) {
@@ -723,7 +740,9 @@ class AgentSessionResumeCoordinator {
       && this.ports.getMainPageSessionKeys().includes(sessionKey);
     const admission = await this.#resumeCore(identity.provider, identity.sessionId, options);
     const result = admission.result;
-    if (result.error) return { status: result.status || 400, body: { error: result.error } };
+    if (result.error) return { status: result.status || 400, body: {
+      error: result.error, ...resumeFailureFields(identity.provider, result.sessionIssue),
+    } };
     if (!result.agentId) return { status: 500, body: { error: 'Agent session resume returned no Agent identity' } };
     const reused = result.reused === true || admission.joined;
 
@@ -799,7 +818,7 @@ class AgentSessionResumeCoordinator {
     // A fresh authoritative publication also repairs a missed state delivery.
     // This read never invokes a resume, mount, or membership mutation.
     this.ports.publishAgentState();
-    if (!claim?.id) {
+    if (!claim?.id || claim.status === 'error') {
       const saved = this.ports.getSavedAgentSession(identity.provider, identity.sessionId, identity.providerHomeId);
       const operation = activeLifecycleOperation({ lifecycleJournal: saved?.lifecycleJournal });
       if (operation) return { status: 200, body: {
@@ -807,10 +826,11 @@ class AgentSessionResumeCoordinator {
         error: operation.error || `The previous ${operation.type} operation has not completed.`,
       } };
       const latest = latestLifecycleOperation({ lifecycleJournal: saved?.lifecycleJournal });
-      if (latest?.type === 'create' && latest.state === 'failed') {
+      if (!claim?.id && latest?.type === 'create' && latest.state === 'failed') {
         return { status: 200, body: {
           state: 'failed',
           error: latest.error || 'The previous Agent session start failed.',
+          ...resumeFailureFields(identity.provider, latest.result?.sessionIssue),
         } };
       }
     }

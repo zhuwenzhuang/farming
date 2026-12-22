@@ -1,3 +1,5 @@
+import { SESSION_ISSUES } from './session-resume.js';
+
 export const TELEMETRY_SCHEMA_VERSION = 2 as const;
 export const DEFAULT_TELEMETRY_HOST = 'https://eu.i.posthog.com';
 export const TELEMETRY_DOCS_URL_EN = 'https://zhuwenzhuang.github.io/farming/en/help/privacy';
@@ -70,6 +72,7 @@ export const TELEMETRY_ERROR_CATEGORIES = [
   'acp_handshake',
   'executable_invalid',
   'session_failed',
+  ...SESSION_ISSUES,
   'protocol_mismatch',
   'process_exited',
   'config_invalid',
@@ -80,7 +83,7 @@ export const TELEMETRY_ERROR_CATEGORIES = [
 export type TelemetryErrorCategory = (typeof TELEMETRY_ERROR_CATEGORIES)[number];
 
 const START_ERROR_CODES = [
-  'ENOENT', 'EACCES', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', '-32000', '-32601', '-32602', '-32603',
+  'ENOENT', 'EACCES', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', '-32000', '-32002', '-32600', '-32601', '-32602', '-32603',
   'ACP_RUNTIME_HOST_PROTOCOL_MISMATCH', 'ACP_RUNTIME_HOST_REQUEST_TIMEOUT', 'unknown',
 ] as const;
 type TelemetryStartCode = (typeof START_ERROR_CODES)[number];

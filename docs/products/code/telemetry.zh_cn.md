@@ -38,6 +38,9 @@ Farming 将用户隐私作为硬性工程边界。官方公开发行版内置可
 
 ACP 启动失败后，在同一进程内按命令、工作区、Provider Home 和启动类型匹配 30 分钟内的新尝试。首次失败后发起且在窗口内成功的启动只消费一次记录，连续失败从第一次算起，并发启动不能认领后续失败。内存最多保留 100 个本地摘要，关闭遥测或重启即清空。标识与摘要均不上报。恢复仅代表相同上下文启动成功，无法确认用户重试意图或对话成功。
 
+已确认的恢复失败通过 `error_category` 区分外部客户端占用、Farming 内部占用、历史缺失和 RPC 内部错误。
+仅凭无效请求错误码无法判定占用。恢复事件沿用首次失败的分类。Provider 诊断详情和会话标识只在本地处理。
+
 ## 事件契约（Schema v2）
 
 公共属性：`$geoip_disable`、`$process_person_profile`、`schema_version`、`app_version`、`install_method`、`os_platform`、`os_arch`、`node_major`、`ui_locale`。

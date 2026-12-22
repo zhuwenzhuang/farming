@@ -29,6 +29,12 @@ class FakeRuntime extends EventEmitter {
   }
 
   async prepareAgent(options) {
+    if (options.agentId === 'agent-occupied') {
+      throw Object.defineProperties(new Error('Invalid request'), {
+        startupStage: { value: 'session_load' }, startupCode: { value: -32600 },
+        sessionIssue: { value: 'session_external_writer' },
+      });
+    }
     if (options.agentId === 'agent-failure') {
       throw Object.defineProperties(new Error('initialization failed'), {
         startupStage: { value: 'initialize' }, startupCode: { value: 'ETIMEDOUT' },
@@ -191,6 +197,9 @@ async function main() {
     await assert.rejects(first.request('prepareAgent', {
       options: { agentId: 'agent-failure', capabilityRuntimeEpoch: 'binding-failure' },
     }), { message: 'initialization failed', startupStage: 'initialize', startupCode: 'ETIMEDOUT' });
+    await assert.rejects(first.request('prepareAgent', {
+      options: { agentId: 'agent-occupied', capabilityRuntimeEpoch: 'binding-conflict' },
+    }), { sessionIssue: 'session_external_writer', startupStage: 'session_load', startupCode: '-32600' });
     await first.request('prepareAgent', {
       options: {
         agentId: 'agent-1',

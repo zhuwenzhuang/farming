@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isSessionIssue } from '../shared/session-resume.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -844,7 +845,7 @@ export class TelemetryService {
       ])).digest('hex') : '';
     const prior = this.startFailures.get(key);
     let settled = false;
-    return (result: { error?: string | null; stage?: unknown; code?: unknown; provider?: unknown; mode?: unknown }) => {
+    return (result: { error?: string | null; stage?: unknown; code?: unknown; sessionIssue?: unknown; provider?: unknown; mode?: unknown }) => {
       if (settled) return false;
       settled = true;
       const now = this.now();
@@ -856,7 +857,8 @@ export class TelemetryService {
         const code = normalizeTelemetryStartCode(result.code);
         const props: StartFailure = {
           provider, mode, launch_kind: launchKind, failure_stage: stage,
-          error_category: classifyTelemetryErrorCategory(result.error, stage, code),
+          error_category: isSessionIssue(result.sessionIssue) ? result.sessionIssue
+            : classifyTelemetryErrorCategory(result.error, stage, code),
           error_code: code,
         };
         const sent = this.capture('agent_start_failed', props);

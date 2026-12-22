@@ -18,6 +18,7 @@ exports.bucketDaysSinceFirstLaunch = bucketDaysSinceFirstLaunch;
 exports.validateTelemetryCommonProps = validateTelemetryCommonProps;
 exports.validateTelemetryEventProps = validateTelemetryEventProps;
 exports.validateClientTelemetryReport = validateClientTelemetryReport;
+const session_resume_js_1 = require("./session-resume.js");
 exports.TELEMETRY_SCHEMA_VERSION = 2;
 exports.DEFAULT_TELEMETRY_HOST = 'https://eu.i.posthog.com';
 exports.TELEMETRY_DOCS_URL_EN = 'https://zhuwenzhuang.github.io/farming/en/help/privacy';
@@ -67,6 +68,7 @@ exports.TELEMETRY_ERROR_CATEGORIES = [
     'acp_handshake',
     'executable_invalid',
     'session_failed',
+    ...session_resume_js_1.SESSION_ISSUES,
     'protocol_mismatch',
     'process_exited',
     'config_invalid',
@@ -75,7 +77,7 @@ exports.TELEMETRY_ERROR_CATEGORIES = [
     'unknown',
 ];
 const START_ERROR_CODES = [
-    'ENOENT', 'EACCES', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', '-32000', '-32601', '-32602', '-32603',
+    'ENOENT', 'EACCES', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', '-32000', '-32002', '-32600', '-32601', '-32602', '-32603',
     'ACP_RUNTIME_HOST_PROTOCOL_MISMATCH', 'ACP_RUNTIME_HOST_REQUEST_TIMEOUT', 'unknown',
 ];
 const START_CODE_SET = new Set(START_ERROR_CODES);

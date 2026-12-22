@@ -1,4 +1,5 @@
 import type { CommunicationResult } from './agent-communication-service.cjs';
+import { isSessionIssue } from '../shared/session-resume.js';
 import { promptContentHash } from './acp-runtime-host-service.cjs';
 import type { ComposerExecutionOutcome } from './agent-composer-admission.cjs';
 import type { AcpPeerMessage } from '../shared/acp-peer-message.js';
@@ -6113,6 +6114,7 @@ class AgentManager extends EventEmitter {
     console.log('Starting agent:', program, logArgs, 'workspace:', workspace, spawnProgram !== program ? `resolved: ${spawnProgram}` : '');
 
     let structuredRuntimeRegistered = false;
+    let startupPhase = useAcp ? 'preflight' : 'unknown';
 
     try {
       this.registerAgentRecord(agentId, agentRecord);
@@ -6181,6 +6183,7 @@ class AgentManager extends EventEmitter {
           acpEnv,
         );
         const mcpServers = capabilityProjection.mcpServers;
+        startupPhase = 'host';
         const prepared = await this.acpRuntime.prepareAgent({
           agentId,
           capabilityRuntimeEpoch: capabilityProjection.capabilityRuntimeEpoch,
@@ -6263,6 +6266,7 @@ class AgentManager extends EventEmitter {
             this.sessionPersistence.persist(agentRecord);
           },
         });
+        startupPhase = 'configure';
         if (typeof options.onAcpSessionPrepared === 'function') {
           await options.onAcpSessionPrepared(prepared);
         }
@@ -6400,8 +6404,9 @@ class AgentManager extends EventEmitter {
       const error = caughtError as ErrorRecord;
       console.error('Failed to start agent:', error);
       const failure = {
-        startupStage: error?.startupStage ?? (String(error?.code || '').startsWith('ACP_RUNTIME_HOST_') ? 'host' : 'unknown'),
+        startupStage: error?.startupStage ?? startupPhase,
         startupCode: error?.startupCode ?? error?.code,
+        sessionIssue: useAcp && isSessionIssue(error?.sessionIssue) ? error.sessionIssue : undefined,
       };
       let runtimeCleanupError = null;
       if (
@@ -6491,7 +6496,7 @@ class AgentManager extends EventEmitter {
           agentRecord,
           createOperationId,
           'failed',
-          startupError,
+          failure.sessionIssue ? { message: startupError, sessionIssue: failure.sessionIssue } : startupError,
           rollbackCreatePatch(),
         );
         restoreCreateSessionOptions();

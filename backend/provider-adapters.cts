@@ -6,6 +6,7 @@ import { createProviderSessionId, createTemporaryProviderSessionId, isSafeProvid
 import { resolveAgyAcpLaunch } from './acp/packaged-agy-acp.cjs';
 import { resolveDshAcpLaunch } from './dsh-session-store.cjs';
 import type { ProviderCapabilitiesWire } from '../shared/agent-state-wire.js';
+import type { SessionIssue } from '../shared/session-resume.js';
 
 type ProviderId = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh' | 'copilot';
 type ProviderRuntime = 'terminal' | 'acp';
@@ -169,6 +170,7 @@ interface ProviderAcpSessionMetadataOptions {
 }
 
 interface ProviderAcpContract {
+  resumeIssue?: (sessionId: string, code: number | string | undefined, data: Record<string, unknown>) => SessionIssue | undefined;
   // Native transports that do not advertise the common steering extension.
   // Pull support is enabled only after a request from the owning live session.
   steering?: { kind: 'pull'; method: string } | { kind: 'concurrent-prompt'; agentName: string };
@@ -884,6 +886,15 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
       executablePolicy: 'managed',
       packageName: '@agentclientprotocol/codex-acp',
       version: '2.16.1',
+      resumeIssue(sessionId, code, data) {
+        if (code === -32600 && data.reason === 'thread_active_writer' && data.threadId === sessionId) {
+          return 'session_external_writer';
+        }
+        // The pinned adapter tries a live read before returning this exact missing-rollout error.
+        if (code === -32603 && data.details === `no rollout found for thread id ${sessionId}`) {
+          return 'session_missing';
+        }
+      },
       sharedRuntime: true,
       normalizeHostMessageChunks: true,
       config: {

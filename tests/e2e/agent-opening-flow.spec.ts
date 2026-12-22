@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { Page, Route } from '@playwright/test'
 import { encodeResumedProviderSessionSource } from '../../shared/provider-session-identity'
@@ -63,7 +64,119 @@ async function assertSource(page: Page, entry: Entry) {
   else await expect(page.getByTestId('code-history-page-status')).toContainText('2 / 3')
 }
 
+test('Codex writer rejection reaches Chinese History, offline preview and reconnect through the server', async ({ page, workspaceRoot }, testInfo) => {
+  test.skip(process.env.FARMING_E2E_REAL_CODEX === '1' || process.env.FARMING_E2E_REAL_AGY === '1', 'Requires the test ACP adapter')
+  const sessionId = randomUUID()
+  const home = path.join(workspaceRoot, 'writer-home')
+  const cwd = testInfo.outputPath('example-project')
+  const marker = path.join(cwd, '.fake-acp-active-writer')
+  const homeId = 'writer-test'
+  const url = `/farming/api/agent-sessions/codex/${sessionId}`
+  const { settings } = await (await page.request.get('/farming/api/settings')).json()
+  const { language, agentHomes } = settings
+  let agentId = ''
+  try {
+    fs.mkdirSync(cwd, { recursive: true })
+    fs.writeFileSync(marker, '')
+    fs.mkdirSync(path.join(home, 'sessions'), { recursive: true })
+    const timestamp = new Date().toISOString()
+    fs.writeFileSync(path.join(home, 'sessions', `rollout-${sessionId}.jsonl`), [
+      { type: 'session_meta', payload: { id: sessionId, cwd, timestamp } },
+      { type: 'event_msg', payload: { type: 'user_message', message: '检查历史会话' } },
+      { type: 'event_msg', payload: { type: 'agent_message', message: '上次保存的回答' } },
+    ].map(row => JSON.stringify({ timestamp, ...row })).join('\n') + '\n')
+    const configured = await page.request.post('/farming/api/settings', { data: {
+      language: 'zh', agentHomes: { ...agentHomes, codex: [...agentHomes.codex, { id: homeId, path: home }] },
+    } })
+    expect(configured.ok(), await configured.text()).toBeTruthy()
+    await openFarming(page)
+    await page.getByTestId('code-nav-history').click()
+    const card = page.locator(`[data-testid="code-session-history-card"][data-session-handle*="${sessionId}"]`)
+    await card.getByTestId('code-session-history-primary').click({ timeout: 10000 })
+    const opening = page.getByTestId('code-agent-opening')
+    await expect(opening.getByRole('alert')).toContainText('其他客户端正在使用此会话')
+    const status = await page.request.get(`${url}/resume-status?providerHomeId=${homeId}`)
+    expect(await status.json()).toMatchObject({ state: 'failed', sessionIssue: 'session_external_writer', canPreview: true })
+    await opening.getByRole('button', { name: '只读查看历史' }).click()
+    const preview = page.getByTestId('code-history-session-preview')
+    await expect(preview).toContainText('上次保存的回答')
+    fs.unlinkSync(marker)
+    const [resumed] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith(url + '/resume')),
+      preview.getByRole('button', { name: '重新连接' }).click(),
+    ])
+    expect(resumed.ok(), await resumed.text()).toBeTruthy()
+    agentId = (await resumed.json()).agentId
+    expect(agentId).toBeTruthy()
+    await expect(page.getByTestId('code-acp-composer-input')).toBeVisible()
+  } finally {
+    if (agentId) await page.request.delete(`/farming/api/control/agents/${encodeURIComponent(agentId)}`)
+    await page.request.post('/farming/api/settings', { data: { language, agentHomes } })
+  }
+})
+
 for (const appearance of ['light', 'dark', 'paper'] as const) {
+  test(`writer conflict offers read-only history and explicit reconnect in ${appearance}`, async ({ page, workspaceRoot }) => {
+    await page.setViewportSize(appearance === 'paper' ? { width: 390, height: 844 } : { width: 1360, height: 800 })
+    const f = await setup(page, workspaceRoot)
+    const agentId = await f.createAgent()
+    let posts = 0
+    let reads = 0
+    let target = ''
+    const late = deferred<void>()
+    await page.route(/\/api\/agent-sessions\/codex\/[^/]+\/resume$/, async route => {
+      const url = route.request().url()
+      expect(route.request().method()).toBe('POST')
+      if (!target) target = url.slice(0, -'/resume'.length)
+      expect(url).toBe(target + '/resume')
+      posts++
+      if (posts === 1) await route.fulfill({ status: 400, json: {
+        sessionIssue: 'session_external_writer', canPreview: true, error: 'Technical writer diagnostic',
+      } })
+      else await route.fulfill({ json: { agentId, projectWorkspaces: [f.root] } })
+    })
+    await page.route(/\/api\/agent-sessions\/codex\/[^/]+\/transcript\?/, async route => {
+      expect(route.request().method()).toBe('GET')
+      expect(route.request().url().split('?')[0]).toBe(target + '/transcript')
+      const attempt = ++reads
+      if (attempt === 1) await late.promise
+      await route.fulfill({ json: {
+        provider: 'codex', providerHomeId: 'default', sessionId: target.split('/').at(-1),
+        format: 'turns', transcript: { turns: [{ id: '1', userMessage: attempt === 1 ? 'Late read' : 'Saved question', finalMessage: 'Saved answer' }] },
+      } })
+    })
+    try {
+      await page.emulateMedia({ colorScheme: appearance === 'dark' ? 'dark' : 'light', reducedMotion: 'reduce' })
+      await page.evaluate(value => { document.documentElement.dataset.appearance = value; document.body.dataset.appearance = value }, appearance)
+      await openSource(page, 'search')
+      await row(page, 'search', 0).click()
+      const opening = page.getByTestId('code-agent-opening')
+      await expect(opening.getByRole('alert')).toContainText('Another client is using this session')
+      await expect(opening.getByText('Technical writer diagnostic')).not.toBeVisible()
+      const view = opening.getByRole('button', { name: 'View read-only history' })
+      await expect(view).toBeInViewport()
+      await expect(opening.getByRole('button', { name: 'Reconnect' })).toBeInViewport()
+      await test.info().attach(`writer-conflict-${appearance}`, {
+        body: await opening.screenshot({ mask: [opening.locator('.code-agent-opening-identity').first()] }), contentType: 'image/png',
+      })
+      await view.click()
+      await expect.poll(() => reads).toBe(1)
+      await page.keyboard.press('Escape')
+      await expect(view).toBeVisible()
+      await view.click()
+      const preview = page.getByTestId('code-history-session-preview')
+      await expect(preview).toContainText('Saved question')
+      late.resolve()
+      await expect(preview).not.toContainText('Late read')
+      await expect(preview.getByTestId('code-history-preview-readonly-badge')).toBeVisible()
+      await expect(preview.getByTestId('code-history-preview-resume')).toHaveCount(0)
+      expect(posts).toBe(1)
+      await preview.getByRole('button', { name: 'Reconnect' }).click()
+      await expect(page.locator(`[data-testid="code-terminal-pane"][data-agent-id="${agentId}"]`)).toBeVisible()
+      expect(posts).toBe(2)
+    } finally { late.resolve(); await f.cleanup() }
+  })
+
   for (const entry of ['search', 'history'] as const) {
     test(`${entry} opens from a file, deduplicates return/reopen and restores context in ${appearance}`, async ({ page, workspaceRoot }) => {
       await page.setViewportSize({ width: 1360, height: 800 })

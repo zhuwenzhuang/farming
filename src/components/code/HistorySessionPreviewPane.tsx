@@ -92,6 +92,7 @@ interface HistorySessionPreviewPaneProps {
   readOnly: boolean
   language: string
   onBack: () => void
+  onReconnect?: () => void
   onResumeSession?: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
   onCopyReadOnlyShareLink?: (target: WorkspaceShareTarget | null, anchor: ShareNoticeAnchor) => Promise<void> | void
   copy: CodeCopy
@@ -102,6 +103,7 @@ export function HistorySessionPreviewPane({
   readOnly,
   language,
   onBack,
+  onReconnect,
   onResumeSession,
   onCopyReadOnlyShareLink,
   copy,
@@ -147,10 +149,14 @@ export function HistorySessionPreviewPane({
       const url = appPath(
         `/api/agent-sessions/${encodeURIComponent(target.provider)}/${encodeURIComponent(target.sessionId)}/transcript?${params.toString()}`,
       )
-      const response = await fetch(url, { signal: controller.signal })
-      const payload = await response.json().catch(() => ({})) as OfflineTranscriptApiResponse
-      if (!response.ok) {
-        throw new Error(payload.error || (zh ? '无法读取历史会话记录' : 'Failed to load session transcript'))
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
+      const response = await fetch(url, { signal })
+      const payload = await response.json().catch(() => null) as OfflineTranscriptApiResponse | null
+      signal.throwIfAborted()
+      if (!response.ok || !payload || payload.provider !== target.provider || payload.sessionId !== target.sessionId
+        || (payload.providerHomeId || 'default') !== (target.providerHomeId || 'default')
+        || !(payload.format === 'acp' && payload.session || payload.format === 'turns' && Array.isArray(payload.transcript?.turns))) {
+        throw new Error((!response.ok && payload?.error) || (zh ? '无法读取历史会话记录' : 'Failed to load session transcript'))
       }
       const projected = projectOfflinePage(payload)
       if (!prepend) setCuration({ tags: payload.tags || target.session?.tags || [], note: payload.note ?? target.session?.note ?? '' })
@@ -228,6 +234,10 @@ export function HistorySessionPreviewPane({
           </div>
         </div>
         <div className="code-history-preview-actions">
+          {onReconnect && <button type="button" className="code-history-preview-btn primary" onClick={onReconnect}>
+            <ArrowRightGlyph />
+            <span>{copy.reconnect}</span>
+          </button>}
           {onCopyReadOnlyShareLink ? (
             <button
               type="button"

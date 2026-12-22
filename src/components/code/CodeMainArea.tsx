@@ -1217,7 +1217,8 @@ export function CodeMainArea({
       onPointerDownCapture={dismissComposerKeyboardOnMainPress}
       onTouchStartCapture={dismissComposerKeyboardOnMainPress}
     >
-      {agentOpening && <AgentOpeningPane state={agentOpening} copy={copy} onBack={onBackFromAgentOpening} onRetry={onRetryAgentOpening} onCheck={onCheckAgentOpening} />}
+      {agentOpening && <AgentOpeningPane key={agentOpening.intent} state={agentOpening} copy={copy} language={language} readOnly={readOnly}
+        onBack={onBackFromAgentOpening} onRetry={onRetryAgentOpening} onCheck={onCheckAgentOpening} />}
       {sideView ? (
         <section
           hidden={activeView === 'projects'}

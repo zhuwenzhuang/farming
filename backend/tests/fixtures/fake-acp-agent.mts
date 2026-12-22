@@ -375,6 +375,9 @@ class FakeAgent {
 
   async loadSession(params) {
     validateRequestedSessionScope(params);
+    if (fs.existsSync(path.join(params.cwd, '.fake-acp-active-writer'))) {
+      throw RequestError.invalidRequest({ reason: 'thread_active_writer', threadId: params.sessionId });
+    }
     sessionId = params.sessionId;
     bindSessionEnvironment(sessionId, params);
     if (process.env.FARMING_TEST_ACP_LOAD_NOTICE === '1') {

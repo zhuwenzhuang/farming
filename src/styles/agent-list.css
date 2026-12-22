@@ -20,6 +20,12 @@
 .code-agent-opening-status { margin: 32px 0 20px; }
 .code-agent-opening-status p { font-size: 14px; }
 .code-agent-opening-status[role="alert"] > strong { color: var(--code-danger); }
+.code-agent-opening-status[data-issue] > strong { color: var(--code-text); font-size: 16px; }
+.code-agent-opening-status[data-issue] p { margin-top: 6px; line-height: 1.5; }
+.code-agent-opening-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.code-agent-opening-status details { margin-top: 20px; color: var(--code-text-muted); font-size: 13px; }
+.code-agent-opening-status summary { cursor: pointer; }
+.code-agent-opening.code-history-view { display: flex; }
 
 .code-agent-row {
   border: 0;

@@ -661,7 +661,8 @@ async function runTests(): Promise<void> {
         workspace: '/private/project', home: 'private-home', mode: 'chat', resume: false, ...overrides,
       });
       const overlap = attempt();
-      attempt()({ error: 'private error detail', stage: 'session_load', code: 'private error code' });
+      attempt()({ error: 'private error detail', stage: 'session_load', code: '-32600', sessionIssue: 'session_external_writer' });
+      attempt()({ error: 'private error detail', stage: 'session_load', code: 'private error code', sessionIssue: 'private issue' });
       overlap({});
       attempt({ workspace: '/different' })({});
       attempt({ home: 'other' })({});
@@ -692,8 +693,10 @@ async function runTests(): Promise<void> {
       assert.equal(props.provider, 'codex');
       assert.equal(props.launch_kind, 'resume');
       assert.equal(props.failure_stage, 'session_load');
-      assert.equal(props.error_category, 'session_failed');
-      assert.equal(props.error_code, 'unknown');
+      assert.equal(props.error_category, 'session_external_writer');
+      assert.equal(props.error_code, '-32600');
+      assert(events.some(e => e.event === 'agent_start_failed' && e.properties.error_category === 'session_failed'
+        && e.properties.error_code === 'unknown'));
       assert.equal(props.duration_bucket, '1m_5m');
       assert(events.some(e => e.event === 'agent_started' && e.properties.launch_kind === 'new'));
       assert(events.some(e => e.event === 'agent_start_failed' && e.properties.error_category === 'timeout'

@@ -2289,7 +2289,7 @@ function startObservedAgent(
   return agentManager.startAgent(command, workspace, (agentId, error, metadata) => {
     if (!metadata?.deduplicated && (agentId || error)) {
       finish({
-        error, stage: metadata?.startupStage, code: metadata?.startupCode,
+        error, stage: metadata?.startupStage, code: metadata?.startupCode, sessionIssue: metadata?.sessionIssue,
         provider: agentId && agentManager.getAgentState(agentId)?.providerSessionProvider,
         mode: agentId && agentManager.agentRuntimeKind(agentId),
       });

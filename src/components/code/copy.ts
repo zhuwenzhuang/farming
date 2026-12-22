@@ -1,5 +1,6 @@
 import type { ComposerSubmissionPhase } from '../../../shared/composer-submission'
 import type { UiLanguage } from '@/lib/ui-preferences'
+import type { SessionIssue } from '../../../shared/session-resume'
 
 export type TranscriptActionKind = 'edit' | 'read' | 'search' | 'execute' | 'fetch' | 'tool'
 
@@ -88,6 +89,9 @@ export interface CodeCopy {
   agentOpeningUncertain: string
   agentOpeningLeaveNote: string
   agentOpeningCheck: string
+  agentOpeningIssues: Record<SessionIssue, { title: string; help: string }>
+  agentOpeningPreview: string
+  agentOpeningDetails: string
   agentChatStarting: string
   agentTranscriptSyncing: string
   agentTranscriptPeerReceipts: (count: number) => string
@@ -926,6 +930,14 @@ const EN_COPY: CodeCopy = {
   agentOpeningUncertain: 'The resume outcome is uncertain. Check its status before continuing.',
   agentOpeningLeaveNote: 'You can go back or open something else. This does not stop the Agent.',
   agentOpeningCheck: 'Check status',
+  agentOpeningIssues: {
+    session_external_writer: { title: 'Another client is using this session', help: 'Close the session in the other app, CLI or IDE, then reconnect.' },
+    session_local_owner: { title: 'Another Farming Agent has this session open', help: 'Return to the active Agent or reconnect after it releases the session.' },
+    session_missing: { title: 'Session history was not found', help: 'Check the selected Agent Home and whether the original history is still available there.' },
+    session_internal: { title: 'The provider could not restore this session', help: 'Check the error details before retrying. The provider reported an internal error.' },
+  },
+  agentOpeningPreview: 'View read-only history',
+  agentOpeningDetails: 'Error details',
   agentChatStarting: 'Starting Chat — you can type while it connects.',
   agentTranscriptSyncing: 'Syncing chat history...',
   agentTranscriptPeerReceipts: (count: number) => `${count} encrypted message${count === 1 ? '' : 's'} from Codex`,
@@ -1813,6 +1825,14 @@ const ZH_COPY: CodeCopy = {
   agentOpeningUncertain: '尚不能确认恢复结果，请先查询状态。',
   agentOpeningLeaveNote: '你可以返回或打开其他内容，这不会停止 Agent。',
   agentOpeningCheck: '查询状态',
+  agentOpeningIssues: {
+    session_external_writer: { title: '其他客户端正在使用此会话', help: '请在另一个应用、命令行或 IDE 中关闭该会话，然后重新连接。' },
+    session_local_owner: { title: '另一个 Farming Agent 已打开此会话', help: '请返回正在使用该会话的 Agent，或等它释放会话后重新连接。' },
+    session_missing: { title: '未找到会话历史', help: '请检查所选的 Agent Home 是否正确，以及原始会话记录是否仍在该目录中。' },
+    session_internal: { title: '未能恢复会话', help: 'Agent 返回了内部错误。请查看错误详情后再重试。' },
+  },
+  agentOpeningPreview: '只读查看历史',
+  agentOpeningDetails: '错误详情',
   agentChatStarting: '正在启动 Chat，可以先输入。',
   agentTranscriptSyncing: '正在同步聊天历史...',
   agentTranscriptPeerReceipts: (count: number) => `${count} 条 Codex 加密消息`,

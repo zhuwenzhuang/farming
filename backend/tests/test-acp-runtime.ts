@@ -510,6 +510,15 @@ async function run() {
           };
         },
         async loadSession(params) {
+          if (params.sessionId === 'externally-owned' || params.sessionId === 'unrelated-writer') {
+            throw Object.assign(new Error('Invalid request'), {
+              code: -32600, data: { reason: 'thread_active_writer', threadId: 'externally-owned' },
+            });
+          }
+          if (params.sessionId === 'missing-history') {
+            throw Object.assign(new Error('Session not found'), { code: -32002, data: { sessionId: params.sessionId } });
+          }
+          if (params.sessionId === 'internal-error') throw Object.assign(new Error('Internal error'), { code: -32603 });
           sharedLoadRequests.push(params);
           return { sessionId: params.sessionId };
         },
@@ -722,7 +731,7 @@ async function run() {
           FARMING_PROJECT_WORKSPACE: differentProject,
         },
       }),
-      /already active in another Agent/,
+      { message: /already active in another Agent/, sessionIssue: 'session_local_owner' },
     );
     assert.deepStrictEqual(sharedLoadRequests, [], 'an already-owned Session must be rejected before provider load');
     await sharedRuntime.prepareAgent({
@@ -808,6 +817,17 @@ async function run() {
     );
     await sharedRuntime.unregisterAgentAndWait('reclaimed-cross-project-session');
 
+    for (const [sessionId, startupCode, sessionIssue] of [
+      ['externally-owned', -32600, 'session_external_writer'],
+      ['unrelated-writer', -32600, undefined],
+      ['missing-history', -32002, 'session_missing'],
+      ['internal-error', -32603, 'session_internal'],
+    ] as const) {
+      await assert.rejects(sharedRuntime.prepareAgent({
+        agentId: sessionId, provider: 'codex', providerHomeId: 'shared', providerHomePath: sharedHome,
+        sessionId, cwd: process.cwd(), env: { ...process.env, CODEX_HOME: sharedHome },
+      }), { sessionIssue, startupCode, startupStage: 'session_load' });
+    }
     // Native OpenCode tools inherit process.env and cannot read Farming's Session metadata.
     const beforeOpenCode = sharedChildren.length;
     for (const agentId of ['open-one', 'open-two']) {

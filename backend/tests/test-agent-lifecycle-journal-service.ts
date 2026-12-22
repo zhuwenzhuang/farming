@@ -64,6 +64,13 @@ async function main() {
   assert.strictEqual(deduplicated.deduplicated, true);
 
   const createAgent: AgentRecord = { id: 'agent-create', status: 'running' };
+  const failedAgent: AgentRecord = { id: 'agent-conflict', status: 'running' };
+  const failed = service.begin(failedAgent, 'create', 'create:conflict');
+  assert.ok(failed.operation);
+  service.transition(failedAgent, failed.operation.id, 'failed', { message: 'Rejected', sessionIssue: 'session_external_writer' });
+  assert.deepStrictEqual(writes.at(-1)?.agent.lifecycleJournal?.entries[0]?.result, { sessionIssue: 'session_external_writer' });
+  const repeated = service.transition(failedAgent, failed.operation.id, 'failed', { message: 'Late', sessionIssue: 'session_internal' });
+  assert.deepStrictEqual(repeated.result, { sessionIssue: 'session_external_writer' });
   agents.set(createAgent.id, createAgent);
   const create = service.begin(
     createAgent,

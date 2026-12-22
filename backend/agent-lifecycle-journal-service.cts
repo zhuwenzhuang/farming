@@ -1,5 +1,6 @@
 'use strict';
 
+import type { SessionIssue } from '../shared/session-resume.js';
 import type {
   AgentRecord,
   PersistedAgentPrivateMetadata,
@@ -107,13 +108,17 @@ class AgentLifecycleJournalService {
     agent: AgentRecord,
     operationId: string,
     state: LifecycleOperationState,
-    error = '',
+    error: string | { message: string; sessionIssue: SessionIssue } = '',
     patch: Partial<PersistedAgentPrivateMetadata> = {},
     requestPatch: LifecycleOperationRequest = {},
   ): LifecycleOperation {
     const previousJournal = clonedJournal(agent);
-    const operation = transitionLifecycleOperation(agent, operationId, state, error);
+    const operation = transitionLifecycleOperation(agent, operationId, state, typeof error === 'string' ? error : error.message);
     if (!operation) throw new Error(`Agent operation ${operationId} was not found`);
+    if (typeof error !== 'string' && operation.type === 'create' && operation.state === 'failed'
+      && !previousJournal?.entries.some(entry => entry.id === operationId && TERMINAL_OPERATION_STATES.has(entry.state))) {
+      operation.result = { ...operation.result, sessionIssue: error.sessionIssue };
+    }
     operation.request = { ...(operation.request || {}), ...requestPatch };
     try {
       this.persist(agent, patch);

@@ -31,6 +31,14 @@ const {
 } = require('../provider-adapters.cjs');
 
 function run() {
+  const resumeIssue = getProviderAdapter('codex').acp.resumeIssue;
+  const writer = { reason: 'thread_active_writer', threadId: 'alpha' };
+  assert.equal(resumeIssue('alpha', -32600, writer), 'session_external_writer');
+  assert.equal(resumeIssue('beta', -32600, writer), undefined);
+  assert.equal(resumeIssue('alpha', -32603, writer), undefined);
+  assert.equal(resumeIssue('alpha', -32600, { details: 'already has an active writer' }), undefined);
+  assert.equal(resumeIssue('alpha', -32603, { details: 'no rollout found for thread id alpha' }), 'session_missing');
+  assert.equal(resumeIssue('beta', -32603, { details: 'no rollout found for thread id alpha' }), undefined);
   const adapters = listProviderAdapters();
   assert.deepStrictEqual(adapters.map(adapter => adapter.id), ['codex', 'claude', 'pi', 'opencode', 'qoder', 'qwen', 'agy', 'dsh', 'copilot']);
   const descriptors = listProviderDescriptors();

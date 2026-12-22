@@ -35,6 +35,28 @@ function failed(outcome: ResumeAgentSessionOutcome, uncertain: boolean, message?
   if (message) assert.match(outcome.message, message)
 }
 
+test('only confirmed session failures expose a preview and explicit reconnect', async () => {
+  const info = { sessionIssue: 'session_external_writer', canPreview: true }
+  const error = { error: 'Rejected', ...info }
+  const subject = fixture({
+    request: async () => response(error, false, 409),
+    readStatus: async () => response({ state: 'failed', ...error }, true, 200),
+  })
+  const pending = await subject.controller.resume(identity)
+  assert.equal(pending.status, 'failed')
+  if (pending.status === 'failed') {
+    assert.equal(pending.uncertain, true)
+    assert.equal(pending.info, undefined)
+  }
+  const confirmed = await subject.controller.reconcile(identity)
+  assert.deepEqual(confirmed, { status: 'failed', uncertain: false, message: 'Rejected', info })
+  assert.deepEqual(subject.events, [])
+  const unsupported = fixture({ request: async () => response({ ...error, sessionIssue: 'bogus' }, false, 400) })
+  const rejected = await unsupported.controller.resume(identity)
+  assert.equal(rejected.status, 'failed')
+  if (rejected.status === 'failed') assert.equal(rejected.info, undefined)
+})
+
 test('one exact tuple joins, title conflicts reject, and completion only reconciles membership', async () => {
   const gate = deferred<ReturnType<typeof response>>()
   let requests = 0

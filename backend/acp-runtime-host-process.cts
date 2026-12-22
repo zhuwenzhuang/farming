@@ -7,6 +7,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'node:url';
 import { StringDecoder } from 'node:string_decoder';
 import { AcpRuntime } from './acp-runtime.cjs';
+import { isSessionIssue } from '../shared/session-resume.js';
 import { AcpRuntimeHostService } from './acp-runtime-host-service.cjs';
 import {
   ACP_TRANSCRIPT_PROJECTION_VERSION,
@@ -551,6 +552,7 @@ class AcpRuntimeHostProcess {
           message: errorMessage(error),
           ...(typeof detail.startupStage === 'string' ? { startupStage: detail.startupStage } : {}),
           ...(detail.startupCode != null ? { startupCode: String(detail.startupCode) } : {}),
+          ...(isSessionIssue(detail.sessionIssue) ? { sessionIssue: detail.sessionIssue } : {}),
           ...(detail.code ? { code: String(detail.code) } : {}),
           ...(detail.uncertain === true ? { uncertain: true } : {}),
           ...(detail.retryable === true ? { retryable: true } : {}),
