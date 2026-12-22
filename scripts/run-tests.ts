@@ -54,6 +54,9 @@ const exclusiveTestFiles = new Set([
   // The release suite runs many bounded CLI probes under one process deadline.
   // Keep that deadline independent of contention from the parallel worker pool.
   'tests/npm-release-evidence.test.ts',
+  // The background scanner must finish multiple worker batches over 1,100
+  // files in five seconds. Keep that assertion independent of other suites' I/O.
+  'test-usage-history-client.ts',
   // These tests intentionally restart or kill an ACP Runtime Host while a
   // complete Server and adapter tree are active. Run them independently so
   // unrelated process-heavy tests cannot turn bounded recovery into a timing
