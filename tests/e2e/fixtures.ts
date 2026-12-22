@@ -500,7 +500,7 @@ export async function openNewAgentDialog(page: Page) {
   await expect(page.getByTestId('input-dialog')).toBeVisible()
 }
 
-export async function getFirstAgentRow(page: Page) {
+async function getFirstAgentRow(page: Page) {
   const row = page.getByTestId('code-agent-row').first()
   await expect(row).toBeVisible({ timeout: 30_000 })
   return row
@@ -510,16 +510,6 @@ export async function getAgentRowIds(page: Page) {
   return page.getByTestId('code-agent-row').evaluateAll(rows => rows
     .map(row => row.getAttribute('data-agent-id'))
     .filter((id): id is string => Boolean(id)))
-}
-
-export async function getFirstAgentId(page: Page) {
-  const row = page.getByTestId('code-agent-row').first()
-  await expect(row).toHaveCount(1, { timeout: 30_000 })
-  const agentId = await row.getAttribute('data-agent-id')
-  if (!agentId) {
-    throw new Error('Agent row is missing data-agent-id')
-  }
-  return agentId
 }
 
 export async function getAgentIdFromRow(page: Page) {

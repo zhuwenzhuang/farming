@@ -831,10 +831,6 @@ export function reviewPatchsetSummary(state: ReviewState, catalog: ReviewCatalog
   })
 }
 
-export function isReviewStatusPending(state: ReviewState, path: string, patchset = state.patchRange.patchset) {
-  return reviewFileState(state, path, patchset).pending
-}
-
 export function commentsForFile(state: ReviewState, path: string, patchset = state.patchRange.patchset) {
   return state.comments.filter(comment => comment.patchset === patchset && comment.path === path)
 }

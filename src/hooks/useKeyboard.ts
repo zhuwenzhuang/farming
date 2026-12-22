@@ -25,12 +25,12 @@ export function isTextEditingShortcutTarget(target: EventTarget | null) {
     || Boolean(target.closest('.code-file-editor, .monaco-editor'))
 }
 
-export function isDialogShortcutTarget(target: EventTarget | null) {
+function isDialogShortcutTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   return Boolean(target.closest('[role="dialog"]'))
 }
 
-export function isMenuShortcutTarget(target: EventTarget | null) {
+function isMenuShortcutTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   return Boolean(target.closest('[role="menu"]'))
 }
@@ -39,19 +39,8 @@ export function isOverlayShortcutTarget(target: EventTarget | null) {
   return isDialogShortcutTarget(target) || isMenuShortcutTarget(target)
 }
 
-export function hasOpenOverlayShortcutTarget() {
+function hasOpenOverlayShortcutTarget() {
   return Boolean(document.querySelector('[role="dialog"], [role="menu"], .code-context-menu, .code-file-context-menu'))
-}
-
-export function useEscapeKey(onEscape: () => void, enabled = true) {
-  useEffect(() => {
-    if (!enabled) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !interactionLayerOwnsEscape(event)) onEscape()
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [enabled, onEscape])
 }
 
 /**

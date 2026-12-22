@@ -179,15 +179,6 @@ export function composerPromptAttachments(attachments: ComposerAttachment[]): Co
     : [])
 }
 
-export function readFileText(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(reader.error ?? new Error('File read failed'))
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
-    reader.readAsText(file)
-  })
-}
-
 export async function uploadImageAttachment(file: File, signal?: AbortSignal, resource = false): Promise<UploadedImageAttachment> {
   const route = resource ? '/api/attachments/resource' : isAudioFile(file) ? '/api/attachments/audio' : '/api/attachments/image'
   const response = await fetch(appPath(route), {
@@ -205,21 +196,6 @@ export async function uploadImageAttachment(file: File, signal?: AbortSignal, re
   }
 
   return response.json()
-}
-
-export async function formatAttachmentFile(file: File) {
-  if (isImageFile(file)) {
-    return formatAttachedImage(await uploadImageAttachment(file))
-  }
-  if (isAudioFile(file)) {
-    return formatAttachedAudio(await uploadImageAttachment(file))
-  }
-
-  try {
-    return formatAttachedFile(file, await readFileText(file))
-  } catch {
-    return `Attached file: ${fileDisplayName(file)}\n\n[Unable to read this file as text]`
-  }
 }
 
 export function formatAttachmentError(file: File) {
