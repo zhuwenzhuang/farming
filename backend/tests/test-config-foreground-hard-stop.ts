@@ -6,7 +6,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { stopDaemon } = require('../farming-app-cli.cjs');
 const { hardStopConfigProcesses } = require('../config-process-ownership.cjs');
-const { readServerProcessIdentity } = require('../server-process-identity.cjs');
+const { readLiveServerProcessIdentity } = require('../server-process-identity.cjs');
 const { nativePtyHostSocketPath, nativePtyHostPrivateSocketNamePattern } = require('../native-pty-host-path.cjs');
 
 async function waitFor(predicate, label, timeoutMs = 20_000) {
@@ -48,7 +48,7 @@ async function run() {
   }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-foreground-stop-'));
   const lanes = [];
-  const caller = readServerProcessIdentity(process.pid);
+  const caller = readLiveServerProcessIdentity(process.pid);
   assert(caller);
   try {
     for (const name of ['target', 'peer']) {
@@ -79,7 +79,7 @@ async function run() {
         return fetch(`${baseUrl}/api/control/agents`, { signal: AbortSignal.timeout(1000) })
           .then(response => response.ok).catch(() => false);
       }, 'foreground Server readiness');
-      lane.serverIdentity = readServerProcessIdentity(lane.child.pid);
+      lane.serverIdentity = readLiveServerProcessIdentity(lane.child.pid);
       assert.equal(lane.serverIdentity.processGroupId, caller.processGroupId, 'foreground Servers share the caller group');
       const response = await fetch(`${baseUrl}/api/control/agents`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -93,7 +93,7 @@ async function run() {
       const descendantFile = path.join(lane.workspace, 'descendant.pid');
       const descendantPid = await waitFor(() => fs.existsSync(descendantFile)
         ? Number(fs.readFileSync(descendantFile, 'utf8').trim()) : 0, 'terminal descendant');
-      lane.descendant = readServerProcessIdentity(descendantPid);
+      lane.descendant = readLiveServerProcessIdentity(descendantPid);
       assert(lane.descendant);
       assert.equal(lane.host.pid, lane.host.processGroupId, 'native Host must lead an isolated group');
       assert.notEqual(lane.host.processGroupId, caller.processGroupId, 'Host must not own the shared foreground group');
@@ -104,11 +104,11 @@ async function run() {
     assert.equal(await stopDaemon({ env: lanes[0].env }), 0);
     await waitFor(() => lanes[0].child.signalCode === 'SIGKILL', 'selected Server SIGKILL', 5000);
     for (const identity of [lanes[0].host, lanes[0].terminal, lanes[0].descendant]) {
-      await waitFor(() => !readServerProcessIdentity(identity.pid), 'selected Config group exit', 5000);
+      await waitFor(() => !readLiveServerProcessIdentity(identity.pid), 'selected Config group exit', 5000);
     }
-    assert.deepStrictEqual(readServerProcessIdentity(process.pid), caller, 'fixture caller must survive');
+    assert.deepStrictEqual(readLiveServerProcessIdentity(process.pid), caller, 'fixture caller must survive');
     for (const identity of [lanes[1].serverIdentity, lanes[1].host, lanes[1].terminal, lanes[1].descendant]) {
-      const live = readServerProcessIdentity(identity.pid);
+      const live = readLiveServerProcessIdentity(identity.pid);
       assert(live && live.startedAt === identity.startedAt, 'peer Config process must remain live');
     }
     const peerResponse = await fetch(`http://127.0.0.1:${lanes[1].port}/farming/api/control/agents`,
@@ -118,7 +118,7 @@ async function run() {
   } finally {
     for (const lane of lanes) {
       if (lane.child.exitCode === null && lane.child.signalCode === null) {
-        const current = readServerProcessIdentity(lane.child.pid);
+        const current = readLiveServerProcessIdentity(lane.child.pid);
         if (current && (!lane.serverIdentity || current.startedAt === lane.serverIdentity.startedAt)) {
           lane.child.kill('SIGKILL');
           await waitFor(() => lane.child.exitCode !== null || lane.child.signalCode !== null,

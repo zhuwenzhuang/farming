@@ -17,6 +17,13 @@ const {
   getPoeticTokenEntropyBits,
 } = require('../auth.cjs');
 
+function writeWorldReadableFixture(file: string, content: string) {
+  fs.writeFileSync(file, content);
+  // Creation modes are filtered by the caller's umask.
+  fs.chmodSync(file, 0o644);
+  assert.strictEqual(fs.statSync(file).mode & 0o777, 0o644);
+}
+
 function run() {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-auth-'));
   const previousConfigDir = process.env.FARMING_CONFIG_DIR;
@@ -564,7 +571,7 @@ function run() {
     const insecureDir = path.join(configDir, 'insecure-mode-config');
     fs.mkdirSync(insecureDir, { recursive: true });
     const insecureTokenFile = path.join(insecureDir, '.session-token');
-    fs.writeFileSync(insecureTokenFile, 'world-readable-persisted-token', { mode: 0o644 });
+    writeWorldReadableFixture(insecureTokenFile, 'world-readable-persisted-token');
     const insecureAuth = new TokenAuth({ basePath: '/farming', farmingDir: insecureDir });
     assert.strictEqual(insecureAuth.getToken(), 'world-readable-persisted-token');
     assert.strictEqual(
@@ -622,7 +629,7 @@ function run() {
     const unownedDir = path.join(configDir, 'unowned-config');
     fs.mkdirSync(unownedDir, { recursive: true });
     const unownedTokenFile = path.join(unownedDir, '.session-token');
-    fs.writeFileSync(unownedTokenFile, 'unowned-token', { mode: 0o644 });
+    writeWorldReadableFixture(unownedTokenFile, 'unowned-token');
     const originalFstatSync = fs.fstatSync;
     fs.fstatSync = (...fstatArgs: Parameters<typeof originalFstatSync>) => {
       const status = originalFstatSync(...fstatArgs);
@@ -657,7 +664,7 @@ function run() {
     const swapTargetDir = path.join(configDir, 'swap-target');
     fs.mkdirSync(swapTargetDir, { recursive: true });
     const swapTargetFile = path.join(swapTargetDir, 'victim');
-    fs.writeFileSync(swapTargetFile, 'victim-content', { mode: 0o644 });
+    writeWorldReadableFixture(swapTargetFile, 'victim-content');
     const originalChmodSync = fs.chmodSync;
     fs.chmodSync = (target: FsPathLike, mode: FsMode) => {
       if (String(target).startsWith('/proc/self/fd/')) {
@@ -692,7 +699,7 @@ function run() {
     const victimSwapTokenFile = path.join(victimSwapDir, '.session-token');
     fs.writeFileSync(victimSwapTokenFile, 'original-token', { mode: 0o600 });
     const victimFile = path.join(victimSwapDir, 'victim-file');
-    fs.writeFileSync(victimFile, 'victim-data', { mode: 0o644 });
+    writeWorldReadableFixture(victimFile, 'victim-data');
     const originalOpenSync = fs.openSync;
     fs.openSync = ((...openArgs: unknown[]) => {
       const [target, flags] = openArgs as [FsPathLike, number | string];
@@ -729,7 +736,7 @@ function run() {
         && typeof flags === 'number'
         && (flags & fs.constants.O_EXCL) === fs.constants.O_EXCL
       ) {
-        fs.writeFileSync(raceVictimFile, 'race-victim-data', { mode: 0o644 });
+        writeWorldReadableFixture(raceVictimFile, 'race-victim-data');
         fs.linkSync(raceVictimFile, raceCreateTokenFile);
       }
       return (originalOpenSync as (...args: unknown[]) => number)(...openArgs);
@@ -766,7 +773,7 @@ function run() {
     const symlinkTargetDir = path.join(configDir, 'symlink-target');
     fs.mkdirSync(symlinkTargetDir, { recursive: true });
     const symlinkTargetFile = path.join(symlinkTargetDir, 'real-token-target');
-    fs.writeFileSync(symlinkTargetFile, 'target-secret', { mode: 0o644 });
+    writeWorldReadableFixture(symlinkTargetFile, 'target-secret');
     for (const [linkName, target] of [
       ['symlink-config', symlinkTargetFile],
       ['dangling-symlink-config', path.join(symlinkTargetDir, 'missing-target')],

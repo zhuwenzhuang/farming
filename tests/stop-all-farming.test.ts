@@ -208,7 +208,9 @@ test('stop-all directly kills a creator and its detached worker without TERM hoo
     if (process.argv[2] !== 'worker') {
       const worker = spawn(process.execPath, [__filename, 'worker'], { detached: true, stdio: 'ignore' });
       worker.unref();
-      fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ worker: worker.pid }));
+      const ready = ${JSON.stringify(ready)};
+      fs.writeFileSync(ready + '.tmp', JSON.stringify({ worker: worker.pid }));
+      fs.renameSync(ready + '.tmp', ready);
     }
     setInterval(() => {}, 1000);
   `)

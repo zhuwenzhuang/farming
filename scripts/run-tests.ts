@@ -51,6 +51,9 @@ const exclusiveTestFiles = new Set([
   // timing. Parallel process suites can exhaust its outer 45-second budget
   // even though every bounded subtest completes normally in isolation.
   'tests/desktop-backend.test.ts',
+  // The release suite runs many bounded CLI probes under one process deadline.
+  // Keep that deadline independent of contention from the parallel worker pool.
+  'tests/npm-release-evidence.test.ts',
   // These tests intentionally restart or kill an ACP Runtime Host while a
   // complete Server and adapter tree are active. Run them independently so
   // unrelated process-heavy tests cannot turn bounded recovery into a timing
@@ -197,7 +200,13 @@ function runTest({ args, label, timeoutMs }: TestRun): Promise<TestResult> {
     const deadline = Number(process.env.FARMING_TEST_TIMEOUT_MS) || timeoutMs || DEFAULT_TEST_TIMEOUT_MS;
     execFile(process.execPath, args, {
       timeout: deadline,
-      env: { ...process.env, NODE_ENV: 'test', NODE_OPTIONS: testNodeOptions }
+      env: {
+        ...process.env, NODE_ENV: 'test', NODE_OPTIONS: testNodeOptions,
+        // Node-only desktop tests import Electron types and controllers but never launch Electron.
+        ...(label === 'tests/desktop-backend.test.ts'
+          ? { ELECTRON_OVERRIDE_DIST_PATH: path.join(projectRoot, 'node_modules', 'electron', 'dist') }
+          : {}),
+      }
     }, (error, stdout, stderr) => {
       const timeout = error?.killed && error.signal === 'SIGTERM' && error.code === null
         ? `Test process exceeded its ${deadline} ms deadline.`

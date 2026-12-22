@@ -73,7 +73,13 @@ async function run() {
       validEntries.push({ name: 'runtime/current', contents: 'tools/program', mode: 0o120777 });
     }
     fs.writeFileSync(archive, makeZip(validEntries));
-    await extractZipArchive(archive, { dir: destination });
+    // Keep all three archived execute bits observable during extraction.
+    const previousUmask = process.umask(0o022);
+    try {
+      await extractZipArchive(archive, { dir: destination });
+    } finally {
+      process.umask(previousUmask);
+    }
     assert.strictEqual(fs.readFileSync(path.join(destination, 'runtime', 'tools', 'program'), 'utf8'), 'executable\n');
     if (process.platform !== 'win32') {
       assert.strictEqual(fs.statSync(path.join(destination, 'runtime', 'tools', 'program')).mode & 0o111, 0o111);

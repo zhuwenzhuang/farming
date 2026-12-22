@@ -106,6 +106,13 @@ function writeProcFixture(procRoot, pid, options) {
   );
 }
 
+// Synthetic identities must never consult the host's PID table.
+const syntheticProcesses = {
+  isProcessZombie: () => false,
+  processExists: () => false,
+  inspectProcessGroup: () => 'missing' as const,
+};
+
 async function run() {
   if (process.platform !== 'win32') verifyComputerContainerHardStop();
 
@@ -243,6 +250,7 @@ async function run() {
         configInstanceFingerprint: configInstanceFingerprint(inheritedConfig) }));
       for (const identityAvailable of [true, false]) {
         assert.deepStrictEqual(await hardStopConfigProcesses(inheritedConfig, {
+          ...syntheticProcesses,
           readProcessIdentity: () => identityAvailable ? inherited : null,
           processExists: () => true,
           inspectProcessGroup: () => 'live',
@@ -362,6 +370,7 @@ async function run() {
       identities.set(31001, { pid: 31001, processGroupId: 31001, startedAt: 'reused-pid' });
       const signals = [];
       const stop = await hardStopConfigProcesses(configDir, {
+        ...syntheticProcesses,
         discoverLegacyProcesses: async () => discovered,
         readProcessIdentity: pid => identities.get(pid) || null,
         signalProcessGroup(processGroupId, signal) {
@@ -387,6 +396,7 @@ async function run() {
     registerConfigProcessGroup(selectedConfig, 'browser-peer', peer);
     const signals = [];
     const stopped = await hardStopConfigProcesses(selectedConfig, {
+      ...syntheticProcesses,
       roles: ['browser-selected'],
       readProcessIdentity: pid => pid === browser.pid ? browser : peer,
       discoverLegacyProcesses: async () => { throw new Error('Scoped recovery must not discover unrelated processes'); },
@@ -430,6 +440,7 @@ async function run() {
     ]);
     const signals = [];
     const result = await hardStopConfigProcesses(configDir, {
+      ...syntheticProcesses,
       readProcessIdentity(pid) {
         return live.get(pid) || null;
       },
@@ -456,6 +467,7 @@ async function run() {
     });
     const mismatchedSignals = [];
     const mismatch = await hardStopConfigProcesses(configDir, {
+      ...syntheticProcesses,
       readProcessIdentity() {
         return { pid: 43001, processGroupId: 43001, startedAt: 'reused pid identity' };
       },
@@ -475,6 +487,7 @@ async function run() {
     });
     const staleSignals = [];
     const stale = await hardStopConfigProcesses(configDir, {
+      ...syntheticProcesses,
       readProcessIdentity() {
         return null;
       },
@@ -495,6 +508,7 @@ async function run() {
     let exitingIdentityReads = 0;
     const exitingSignals = [];
     const exitedDuringReconciliation = await hardStopConfigProcesses(configDir, {
+      ...syntheticProcesses,
       readProcessIdentity(pid) {
         if (pid !== 43501) return null;
         exitingIdentityReads += 1;
@@ -514,6 +528,7 @@ async function run() {
       'an identity that finishes exiting must be reconciled as stopped instead of blocking hard-stop',
     );
     const cleanedExitedIdentity = await hardStopConfigProcesses(configDir, {
+      ...syntheticProcesses,
       readProcessIdentity(pid) {
         return pid === 43501
           ? { pid: 43501, processGroupId: 43501, startedAt: 'later unrelated reuse' }
@@ -531,9 +546,11 @@ async function run() {
     });
     const zombieSignals = [];
     const zombie = await hardStopConfigProcesses(configDir, {
+      ...syntheticProcesses,
       readProcessIdentity() {
         return { pid: 45001, processGroupId: 45001, startedAt: 'zombie identity' };
       },
+      inspectProcessGroup: () => 'exited-only',
       isProcessZombie(pid) {
         return pid === 45001;
       },
@@ -545,6 +562,7 @@ async function run() {
     assert.deepStrictEqual(zombieSignals, [], 'a zombie process group must not be signalled');
     assert.deepStrictEqual(zombie, { stopped: 0, refused: 0 }, 'a zombie is already stopped, not an ownership refusal');
     const cleanedZombie = await hardStopConfigProcesses(configDir, {
+      ...syntheticProcesses,
       readProcessIdentity() {
         return { pid: 45001, processGroupId: 45001, startedAt: 'reused after zombie' };
       },

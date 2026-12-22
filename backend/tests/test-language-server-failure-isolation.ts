@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { StreamMessageWriter } from 'vscode-jsonrpc/node';
+import { ErrorCodes, ResponseError, StreamMessageWriter } from 'vscode-jsonrpc/node';
 import type { ManagedLanguageServerClient as Client } from '../../extensions/language-server/backend/managed-language-server-client.cjs';
 
 const { ManagedLanguageServerClient } = require('../../extensions/language-server/backend/managed-language-server-client.cjs') as {
@@ -39,7 +39,19 @@ async function scenario(method: string): Promise<void> {
         await assert.rejects(async () => {
           client = await ManagedLanguageServerClient.create(failingOptions);
           await client.execute({ method: 'hover', filePath });
-        }, /EPIPE|not running|disposed|closed/i);
+        }, (error: unknown) => {
+          // Closing stdin can race the initialize reply or the next write.
+          if (error instanceof ResponseError) {
+            assert.equal(error.code, ErrorCodes.PendingResponseRejected);
+            assert.match(error.message, /disposed/i);
+          } else {
+            assert(error instanceof Error);
+            assert.equal(Reflect.get(error, 'code'), 'LANGUAGE_SERVER_PROCESS_EXITED');
+            assert.equal(Reflect.get(error, 'status'), 503);
+            assert.match(error.message, /EPIPE|not running|disposed|closed|Cannot call write after a stream was destroyed/i);
+          }
+          return true;
+        });
       } else {
         client = await ManagedLanguageServerClient.create(failingOptions);
         await assert.rejects(client.execute({ method: 'hover', filePath }), /not running/);

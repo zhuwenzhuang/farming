@@ -1,3 +1,4 @@
+import { readLiveServerProcessIdentity } from '../server-process-identity.cjs';
 import { FarmingSessionStore } from '../farming-session-store.cjs';
 const assert = require('assert');
 const fs = require('fs');
@@ -51,14 +52,8 @@ function freePort(): Promise<number> {
   });
 }
 
-function processAlive(pid: number) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return isRecord(error) && String(error.code || '') !== 'ESRCH';
-  }
+function processAlive(pid: number): boolean {
+  return readLiveServerProcessIdentity(pid) !== null;
 }
 
 async function waitForProcessExit(pid: number, timeoutMs: number): Promise<boolean> {

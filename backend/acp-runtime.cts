@@ -1275,7 +1275,9 @@ async function stopPersistedAcpProcessGroup(
   const groupHasExited = () => {
     try {
       process.kill(process.platform === 'win32' ? Number(expected.pid) : -processGroupId, 0);
-      return false;
+      // After Host loss an unreaped adapter still answers signal 0.
+      // A live descendant must continue to block recovery.
+      return inspectLinuxProcessGroup(processGroupId) === 'exited-only';
     } catch (error) {
       return asErrorLike(error).code === 'ESRCH';
     }

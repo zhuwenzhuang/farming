@@ -5,7 +5,7 @@ const path = require('path');
 
 const { hardStopConfigProcesses } = require('../config-process-ownership.cjs');
 const { NativePtyHost } = require('../native-pty-host.cjs');
-const { readServerProcessIdentity } = require('../server-process-identity.cjs');
+const { readLiveServerProcessIdentity, readServerProcessIdentity } = require('../server-process-identity.cjs');
 
 async function waitFor(predicate, message, timeoutMs = 4_000) {
   const deadline = Date.now() + timeoutMs;
@@ -47,7 +47,7 @@ async function run() {
       processGroupId = session.processIdentity.processGroupId;
       await waitFor(() => fs.existsSync(pidFile), 'Terminal descendant pid was not published');
       const descendantPid = Number(fs.readFileSync(pidFile, 'utf8'));
-      const descendantIdentity = readServerProcessIdentity(descendantPid);
+      const descendantIdentity = readLiveServerProcessIdentity(descendantPid);
       assert.strictEqual(
         descendantIdentity?.processGroupId,
         processGroupId,
@@ -56,11 +56,11 @@ async function run() {
 
       await host.killSession('descendant-terminal');
       await waitFor(
-        () => readServerProcessIdentity(session.processIdentity.pid) === null,
+        () => readLiveServerProcessIdentity(session.processIdentity.pid) === null,
         'Terminal leader did not exit after killSession',
       );
       assert.strictEqual(
-        readServerProcessIdentity(descendantPid),
+        readLiveServerProcessIdentity(descendantPid),
         null,
         'killing a Terminal must stop every descendant in its owned process group',
       );
@@ -100,7 +100,7 @@ async function run() {
     assert.strictEqual(stopped.refused, 0);
     assert.strictEqual(stopped.stopped, 1, 'hard stop must kill the Config-owned Terminal process group');
     assert.strictEqual(
-      readServerProcessIdentity(terminalPid),
+      readLiveServerProcessIdentity(terminalPid),
       null,
       'hard stop must return only after the Terminal process is gone',
     );

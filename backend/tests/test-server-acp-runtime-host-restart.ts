@@ -1,3 +1,4 @@
+import { readLiveServerProcessIdentity } from '../server-process-identity.cjs';
 import { FarmingSessionStore } from '../farming-session-store.cjs';
 import { runCommunicationCommand } from '../agent-communication-cli.cts';
 const assert = require('assert');
@@ -194,13 +195,7 @@ function persistedAgentRecord(configDir: string, agentId: string): UnknownRecord
 }
 
 function processAlive(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return errorCode(error) !== 'ESRCH';
-  }
+  return readLiveServerProcessIdentity(pid) !== null;
 }
 
 async function waitForProcessExit(pid: number, timeoutMs: number): Promise<boolean> {

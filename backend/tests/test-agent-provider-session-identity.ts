@@ -132,6 +132,7 @@ async function run() {
     },
   }, {
     acpRuntime,
+    agentShellEnvProvider: () => ({ ...process.env }),
     createProviderSessionIdentity: async options => {
       identityRequests.push(options);
       return {

@@ -9,7 +9,7 @@ const {
   stopPersistedAcpProcessGroup,
 } = require('../acp-runtime.cjs');
 const { configInstanceFingerprint } = require('../config-instance.cjs');
-const { readServerProcessIdentity } = require('../server-process-identity.cjs');
+const { readLiveServerProcessIdentity, readServerProcessIdentity } = require('../server-process-identity.cjs');
 
 async function waitForProcessIdentity(pid) {
   const deadline = Date.now() + 5_000;
@@ -22,12 +22,7 @@ async function waitForProcessIdentity(pid) {
 }
 
 function processIsAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code !== 'ESRCH';
-  }
+  return readLiveServerProcessIdentity(pid) !== null;
 }
 
 async function killOwnedProcess(child) {
