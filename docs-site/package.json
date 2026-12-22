@@ -22,10 +22,15 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "diff": "^9.0.0",
-    "esbuild": "^0.21.5",
+    "esbuild": "^0.25.12",
     "highlight.js": "^11.12.0",
     "preact": "^10.29.8",
     "sharp": "^0.35.4",
     "vitepress": "^1.6.4"
+  },
+  "overrides": {
+    "vitepress": {
+      "vite": "6.4.6"
+    }
   }
 }
