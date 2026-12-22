@@ -385,7 +385,7 @@ async function startAgentFromDialog(page: Page, command: string, workspace: stri
     item.click();
   }, command);
   await page.waitForSelector('.workspace-input input', { timeout: 10000 });
-  await page.click('.workspace-input input', { clickCount: 3 });
+  await page.click('.workspace-input input', { count: 3 });
   await page.keyboard.type(workspace, { delay: 1 });
   await page.click('.workspace-actions button');
   await page.waitForFunction(() => !document.querySelector('.input-dialog'), { timeout: 10000 });
@@ -409,7 +409,7 @@ async function assertInvalidWorkspaceRejected(baseUrl: string, page: Page, comma
     item.click();
   }, command);
   await page.waitForSelector('.workspace-input input', { timeout: 10000 });
-  await page.click('.workspace-input input', { clickCount: 3 });
+  await page.click('.workspace-input input', { count: 3 });
   await page.keyboard.type(invalidWorkspace, { delay: 1 });
   await page.click('.workspace-actions button');
   await page.waitForFunction(() => (
@@ -548,7 +548,7 @@ async function assertLiveTerminalCopyAndDoubleClick(page: Page, agent: AgentInfo
     return testApi.getCellCenter(agentId, 8, 0);
   }, agent.id);
   assert.ok(firstCell, 'live terminal copy fixture should expose a selectable cell');
-  await page.mouse.click((firstCell as Record<string, number>).x, (firstCell as Record<string, number>).y, { clickCount: 2 });
+  await page.mouse.click((firstCell as Record<string, number>).x, (firstCell as Record<string, number>).y, { count: 2 });
 
   const selection = await page.evaluate(agentId => {
     const testApi = (window as unknown as Record<string, Record<string, (...args: unknown[]) => unknown>>).__farmingTerminalTest;

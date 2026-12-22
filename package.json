@@ -288,17 +288,17 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@types/ws": "^8.18.1",
-    "@typescript-eslint/eslint-plugin": "8.65.0",
-    "@typescript-eslint/parser": "8.65.0",
+    "@typescript-eslint/eslint-plugin": "8.77.0",
+    "@typescript-eslint/parser": "8.77.0",
     "@visactor/vtable": "1.26.8",
     "@vitejs/plugin-react": "^6.0.1",
     "@xterm/addon-clipboard": "^0.2.0",
     "@xterm/addon-search": "^0.16.0",
-    "@yao-pkg/pkg": "6.20.0",
+    "@yao-pkg/pkg": "6.27.0",
     "@zumer/snapdom": "2.23.1",
     "agent-browser": "0.32.3",
-    "electron": "^42.3.3",
-    "esbuild": "^0.27.7",
+    "electron": "^42.11.18",
+    "esbuild": "^0.28.2",
     "eslint": "^10.2.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "heic-to": "1.5.2",
@@ -311,7 +311,7 @@
     "monaco-editor": "^0.55.1",
     "patch-package": "8.0.1",
     "pi-acp": "0.0.36",
-    "puppeteer": "^24.40.0",
+    "puppeteer": "^26.3.0",
     "qrcode-generator": "^2.0.4",
     "react": "^19.2.4",
     "react-arborist": "^3.10.5",
@@ -326,15 +326,18 @@
     "tsx": "^4.21.0",
     "typescript": "^6.0.2",
     "unified": "^11.0.5",
-    "vite": "^8.0.3"
+    "vite": "^8.4.5"
   },
   "overrides": {
-    "@hono/node-server": "2.0.11",
-    "dompurify": "3.4.13",
+    "@hono/node-server": "2.1.13",
+    "dompurify": "3.5.2",
     "@openai/codex": "0.179.0",
     "lodash": "4.18.1",
     "minimist": "1.2.8",
-    "katex": "$katex"
+    "katex": "$katex",
+    "pi-acp": {
+      "zod": "$zod"
+    }
   },
   "optionalDependencies": {
     "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.347",

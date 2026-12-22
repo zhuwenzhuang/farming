@@ -295,7 +295,7 @@ const [packageRoot, codexVendorEntry, claudeVendorEntry, piVendorEntry] = proces
 const sha256 = filePath => crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 const expectedCodexVendor = 'e7c38ec14aca054b1c9cdfbc99074dfd3dca15784c13447e354b249112491d81';
 const expectedClaudeVendor = '766b668ef8db48609eb5c3bc712ed4cfb7bcb567ee34a9a98781c0acf6eed206';
-const expectedPiVendor = '75ea0692503b80acd78bbfeb459aa867035affc2d498107fa313a72a3d59c96b';
+const expectedPiVendor = '7b730b05d2004fdf766dc79418cee745d81c437902a6d950aa1b69c7cf07a153';
 if (sha256(codexVendorEntry) !== expectedCodexVendor) {
   throw new Error('Packed Codex ACP runtime failed its SHA-256 verification');
 }

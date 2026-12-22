@@ -404,7 +404,7 @@ function run() {
     npmPackageScript.includes('npm ci --omit=dev --omit=optional --ignore-scripts')
       && npmPackageScript.includes('delete rootManifest.overrides')
       && npmPackageScript.includes('rootManifest.gitHead = gitSha')
-      && packageJson.overrides?.['@hono/node-server'] === '2.0.11'
+      && packageJson.overrides?.['@hono/node-server'] === '2.1.13'
       && !npmPackageScript.includes("['@hono/node-server', rootManifest.overrides?.['@hono/node-server']]")
       && npmPackageScript.includes("'monaco-editor', 'dompurify', 'npm'")
       && npmPackageScript.includes('package/dist/frontend-licenses.txt')

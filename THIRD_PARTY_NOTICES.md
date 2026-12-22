@@ -61,19 +61,19 @@ are preserved in `dist/frontend-licenses.txt` during the frontend build.
 | `diff` | 9.0.0 | BSD-3-Clause | Character-level diff ranges for code review |
 | `express` | 5.2.1 | MIT | HTTP API server |
 | `heic-to` | 1.5.2 | LGPL-3.0 | HEIC/HEIF image decoding in an isolated browser worker |
-| `highlight.js` | 11.11.1 | BSD-3-Clause | Syntax highlighting |
+| `highlight.js` | 11.11.2 | BSD-3-Clause | Syntax highlighting |
 | `katex` | 0.18.2 | MIT | Mathematical notation rendering |
 | `lucide` | 1.47.0 | ISC | Bundled visualization fragment icons |
-| `material-icon-theme` | 5.36.1 | MIT | File and folder icons |
-| `mermaid` | 11.16.1 | MIT | Diagram rendering |
+| `material-icon-theme` | 5.41.0 | MIT | File and folder icons |
+| `mermaid` | 11.17.2 | MIT | Diagram rendering |
 | `micromark-core-commonmark` | 2.0.3 | MIT | CommonMark emphasis parsing with Chinese punctuation support |
 | `micromark-util-types` | 2.0.2 | MIT | CommonMark tokenizer and parser types |
 | `monaco-editor` | 0.55.1 | MIT | Lightweight code editor |
 | `node-pty` | 1.2.0-beta.12 | MIT | Native pseudo-terminal integration |
 | `qrcode-generator` | 2.0.4 | MIT | Browser share QR generation |
-| `react` | 19.2.4 | MIT | Frontend UI framework |
-| `react-arborist` | 3.10.5 | MIT | Tree view UI |
-| `react-dom` | 19.2.4 | MIT | React DOM renderer |
+| `react` | 19.3.1 | MIT | Frontend UI framework |
+| `react-arborist` | 3.16.0 | MIT | Tree view UI |
+| `react-dom` | 19.3.1 | MIT | React DOM renderer |
 | `react-markdown` | 10.1.0 | MIT | Markdown rendering |
 | `react-zoom-pan-pinch` | 4.2.0 | MIT | Diagram zoom and pan gestures |
 | `rehype-highlight` | 7.0.2 | MIT | Markdown syntax-highlighting integration |
@@ -89,7 +89,7 @@ are preserved in `dist/frontend-licenses.txt` during the frontend build.
 | `vscode-languageserver-protocol` | 3.18.2 | MIT | Language Server Protocol types and contracts |
 | `ws` | 8.23.1 | MIT | WebSocket server/client support |
 | `xlsx` | 0.20.3 | Apache-2.0 | XLSX and delimited-text workbook parsing |
-| `yaml` | 2.9.0 | ISC | YAML parsing |
+| `yaml` | 2.9.1 | ISC | YAML parsing |
 | `yauzl` | 3.4.0 | MIT | Validated managed ZIP archive parsing |
 | `zod` | 4.6.7 | MIT | MCP tool input schema validation |
 
@@ -119,7 +119,7 @@ files under `dist/acp/`:
 | `@agentclientprotocol/sdk` | 2.15.0 | Apache-2.0 | Protocol runtime bundled inside the Codex and Claude ACP adapters |
 | `diff` | 9.0.0 | BSD-3-Clause | Exact patch generation bundled inside the Claude ACP adapter |
 | `@anthropic-ai/claude-agent-sdk` | 0.3.347 | Anthropic commercial terms | Claude Agent SDK bridge; platform CLI binaries are excluded |
-| `pi-acp` | 0.0.35 | MIT | Pi ACP adapter, with Farming Agent Home isolation and bootstrap patches |
+| `pi-acp` | 0.0.36 | MIT | Pi ACP adapter, with Farming Agent Home isolation and bootstrap patches |
 | `@agentclientprotocol/sdk` | 0.26.0 | Apache-2.0 | Protocol runtime bundled inside the Pi ACP adapter |
 | `zod` | 4.6.7 | MIT | Schema validation bundled inside the Pi ACP adapter |
 
@@ -127,8 +127,8 @@ Farming also embeds the pinned native ripgrep 15.2.0 executable for Project
 Files search. ripgrep is dual-licensed under MIT or the Unlicense; Farming uses
 it under the Unlicense.
 
-The npm distribution declares the exact Codex CLI 0.174.0 and Claude Agent SDK
-CLI package 0.3.333 platform carriers as optional dependencies and embeds the
+The npm distribution declares the exact Codex CLI 0.179.0 and Claude Agent SDK
+CLI package 0.3.347 platform carriers as optional dependencies and embeds the
 reviewed `agent-browser` 0.32.3-farming.1 platform artifacts, built from upstream
 0.32.3 with the Chrome stderr-drain fix from upstream PR #1527 and a launch-path
 regression test. This is a Farming-built revision, not an upstream release.
