@@ -2,20 +2,10 @@ import { spawn } from 'node:child_process';
 import { resolveTerminalExecutableAsync } from './executable-discovery.cjs';
 import { getEnvValueCaseInsensitive, terminateWindowsProcessTree, wrapWindowsBatchCommand } from './windows-command.cjs';
 
+import type { AccountQuota } from './account-quota.cjs';
+export type { AccountQuota } from './account-quota.cjs';
+
 type RecordValue = Record<string, unknown>;
-export interface AccountQuota {
-  available: boolean;
-  source: string;
-  sampledAt: number;
-  reason?: string;
-  reasonCode?: 'authentication' | 'unsupported' | 'timeout' | 'transport' | 'invalid-response' | 'process' | 'rejected';
-  accountId?: string;
-  planType?: string;
-  limitId?: string;
-  limits?: { label: string; usedPercent: number; windowMinutes: number | null; resetsAt: number | null }[];
-  primary?: { usedPercent: number; windowMinutes: number; resetsAt: number | null } | null;
-  secondary?: { usedPercent: number; windowMinutes: number; resetsAt: number | null } | null;
-}
 const SOURCE = 'Codex account/rateLimits/read';
 function record(value: unknown): RecordValue | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : null;
@@ -43,12 +33,15 @@ export function normalizeAccountQuota(value: unknown, sampledAt: number, account
 
 // A bounded read-only app-server session. Never create a thread or request a turn.
 export async function readCodexAccountQuota(home: string, options: {
-  executable?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv;
+  executable?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal;
 } = {}): Promise<AccountQuota> {
   const env: NodeJS.ProcessEnv = { ...process.env, ...options.env, CODEX_HOME: home };
   const executable = options.executable
     || (await resolveTerminalExecutableAsync('codex', getEnvValueCaseInsensitive(env, 'PATH'))).path
     || 'codex';
+  const timeout = (): AccountQuota => ({ available: false, sampledAt: Date.now(), source: SOURCE,
+    reasonCode: 'timeout', reason: 'Account quota read timed out. Check this server’s network access to the ChatGPT account API and its proxy settings.' });
+  if (options.signal?.aborted) return timeout();
   return new Promise(resolve => {
     const unavailable = (reasonCode: AccountQuota['reasonCode'], reason: string): AccountQuota => ({ available: false, source: SOURCE, sampledAt: Date.now(), reasonCode, reason });
     let result: AccountQuota | null = null;
@@ -65,13 +58,16 @@ export async function readCodexAccountQuota(home: string, options: {
       if (result) return;
       result = value;
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', abort);
       try {
         if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
         else if (child.pid && process.platform === 'win32') terminateWindowsProcessTree(child.pid);
         else child.kill('SIGKILL');
       } catch { /* The process may already have exited. */ }
     };
-    const timer = setTimeout(() => finish(unavailable('timeout', 'Account quota read timed out. Check this server’s network access to the ChatGPT account API and its proxy settings.')), options.timeoutMs ?? 8_000);
+    const abort = () => finish(timeout());
+    const timer = setTimeout(abort, options.timeoutMs ?? 8_000);
+    options.signal?.addEventListener('abort', abort, { once: true });
     const send = (message: RecordValue) => { if (!result) child.stdin.write(`${JSON.stringify(message)}\n`); };
     child.stdin.on('error', () => finish(unavailable('transport', 'Account quota transport failed.')));
     child.on('error', () => finish(unavailable('process', 'Codex account reader could not start.')));

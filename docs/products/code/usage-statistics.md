@@ -22,11 +22,30 @@ signed-in account's authoritative quota; custom inference routes and session
 rate-limit events cannot substitute for it. Each Home retains its own result,
 source and observation time; percentages are never added across accounts.
 Unsupported, unauthenticated, malformed and timed-out reads show unavailable.
-Antigravity 1.5.22+ reports each model group's quota windows through
-`agy usage --json`. Code and CRT display each bucket under its own Home.
+Each available account includes a headline window alongside the detailed limits.
+It reports the highest used percentage among general windows, preferring Gemini
+for Antigravity and AI Credits for Copilot. Zero is a measured value.
+Antigravity uses `agy usage --json` from 1.5.22 and print-mode `/usage` from
+1.1.11 up to (excluding) 1.5.22. Unknown and older versions
+never receive a prompt. Disabled buckets do not count.
 Codex uses account/rateLimits/read, which authenticates the saved account itself,
 preferring the codex bucket in rateLimitsByLimitId. Inference-provider account
 visibility cannot gate this read. It never starts a turn or consumes a reset.
+If RPC fails without an explicit authentication denial, a saved ChatGPT account
+and its account ID can supply the same Home's quota through the ChatGPT usage API.
+Claude uses file-backed subscription OAuth. OpenCode Go uses its own API key
+in the Home's auth file. Only the default OpenCode Home can use the standard
+XDG data directory. Neither reader searches a system keychain.
+Copilot requires a github.com login in the Home. GitHub CLI must return the same
+login. If that read fails or mismatches, a matching CLI snapshot sampled within
+15 minutes and before its reset can supply the quota with its original timestamp.
+
+Each provider has two concurrent Home readers and a 15-second summary budget.
+Completed accounts survive a sibling timeout. Remote reads share in-flight
+requests per Home and login. Successful reads are
+reused for up to two minutes or until reset, failures for 30 seconds. Explicit
+refresh bypasses reuse while honoring HTTP rate-limit backoff. Authentication
+material and raw HTTP responses stay out of usage snapshots.
 Code and CRT show distinct failure reasons: unsupported quota, missing account
 authentication, timeout, invalid response, process failure or transport rejection.
 A successful inference login does not prove subscription quota support. API-key

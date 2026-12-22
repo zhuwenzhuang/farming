@@ -33,13 +33,19 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  process.stdout.write(JSON.stringify({id:request.id,result})+'\\n');
 });
 `, { mode: 0o755 })
-    for (const mode of ['success', 'api', 'hang', 'oversize']) {
+    for (const mode of ['success', 'api', 'hang', 'oversize', 'cancel']) {
       const pidFile = path.join(dir, `${mode}.pid`)
+      const abort = new AbortController()
+      const cancel = mode === 'cancel' ? setInterval(async () => {
+        if (await readFile(pidFile, 'utf8').catch(() => '')) abort.abort()
+      }, 10) : undefined
       const result = await readCodexAccountQuota(path.join(dir, 'selected-home'), { executable, timeoutMs: mode === 'hang' ? 250 : 3000,
-        env: { TEST_QUOTA_LOG: log, TEST_QUOTA_PID: pidFile, TEST_QUOTA_MODE: mode } })
+        signal: abort.signal, env: { TEST_QUOTA_LOG: log, TEST_QUOTA_PID: pidFile,
+          TEST_QUOTA_MODE: mode === 'cancel' ? 'hang' : mode } }).finally(() => clearInterval(cancel))
+      if (mode === 'cancel') assert.ok(abort.signal.aborted)
       assert.equal(result.available, mode === 'success')
       if (mode === 'api') assert.equal(result.reasonCode, 'authentication')
-      if (mode === 'hang') assert.equal(result.reasonCode, 'timeout')
+      if (mode === 'hang' || mode === 'cancel') assert.equal(result.reasonCode, 'timeout')
       if (mode === 'oversize') assert.equal(result.reasonCode, 'invalid-response')
       if (mode === 'success') assert.equal(result.primary?.usedPercent, 49)
       const pid = Number(await readFile(pidFile, 'utf8'))

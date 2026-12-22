@@ -226,7 +226,7 @@ type ProviderUsageCollection =
       kind: 'unavailable';
     };
 
-type ProviderUsageLiveCollector = 'codex-cli' | 'claude-cli' | 'agy-cli';
+type ProviderUsageLiveCollector = 'codex-cli' | 'claude-cli' | 'agy-cli' | 'copilot-cli' | 'opencode-go';
 
 interface ProviderUsageContract {
   collection: ProviderUsageCollection;
@@ -1003,7 +1003,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
       defaultHomeDirectory: '.claude',
       liveCollector: 'claude-cli',
       source: 'Farming local history',
-      quotaUnavailableReason: 'Claude Code auth/status output does not expose usage remaining.',
+      quotaUnavailableReason: 'Claude quota requires a subscription login.',
     },
     capabilities: {
       runtimeSwitch: true,
@@ -1171,9 +1171,10 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
         kind: 'session-export',
       },
       defaultHomeDirectory: '.opencode',
+      liveCollector: 'opencode-go',
       source: 'opencode session export',
       authStatus: 'Local session export',
-      quotaUnavailableReason: 'OpenCode session exports do not expose quota remaining.',
+      quotaUnavailableReason: 'OpenCode quota requires an OpenCode Go account.',
       tokenUnavailableReason: 'OpenCode token usage is unavailable.',
     },
     capabilities: {
@@ -1479,10 +1480,11 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     usage: {
       collection: { kind: 'unavailable' },
       defaultHomeDirectory: '.copilot',
+      liveCollector: 'copilot-cli',
       source: 'local GitHub Copilot sessions',
       coverageSource: 'local GitHub Copilot sessions',
       authStatus: 'Local sessions',
-      quotaUnavailableReason: 'GitHub Copilot quota telemetry is unavailable.',
+      quotaUnavailableReason: 'Copilot quota requires a matching GitHub login.',
       tokenUnavailableReason: 'GitHub Copilot session files do not expose aggregated token totals.',
     },
     capabilities: {

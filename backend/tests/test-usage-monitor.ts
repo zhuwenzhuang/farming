@@ -611,6 +611,9 @@ async function run() {
   assert.strictEqual(convergedHistory.daily.syncing, false,
     'the next summary refresh must expose a completed background history scan');
   const syncingHistoryMonitor = new UsageMonitor({
+    commandRunner,
+    openCodeHome,
+    getProviderHomes: () => ({ agy: [path.join(root, 'agy-home')], copilot: [path.join(root, 'copilot')] }),
     codexQuotaReader: async () => ({ available: false, source: 'test', sampledAt: now, reason: 'No account quota' }),
     configDir: root,
     codexHome,

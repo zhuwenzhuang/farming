@@ -378,13 +378,13 @@ function run() {
     {
       codex: 'codex-cli',
       claude: 'claude-cli',
-      opencode: null,
+      opencode: 'opencode-go',
       qoder: null,
       qwen: null,
       pi: null,
       agy: 'agy-cli',
       dsh: null,
-      copilot: null,
+      copilot: 'copilot-cli',
     },
   );
   assert.strictEqual(getProviderAdapter('claude').usage.coverageName, 'Claude');

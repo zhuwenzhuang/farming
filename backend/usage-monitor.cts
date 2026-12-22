@@ -8,7 +8,8 @@ import {
   type UsageHistoryProvider,
   type UsageHistoryResult,
 } from './usage-history-client.cjs';
-import { readCodexAccountQuota, type AccountQuota } from './codex-account-quota.cjs';
+import { mostUsed, QuotaRequests, unavailable, type AccountQuota } from './account-quota.cjs';
+import { claudeQuota, codexQuota, copilotQuota, openCodeQuota } from './subscription-quota.cjs';
 import { agyExplicitHomeCliArgs } from './agy-conversation-store.cjs';
 import { parseCliVersion, compareCliVersions } from './executable-discovery.cjs';
 import {
@@ -67,6 +68,7 @@ interface CommandResult {
 }
 
 interface CommandOptions {
+  signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
 }
@@ -197,6 +199,7 @@ interface SystemMonitorLike {
 }
 
 interface UsageMonitorOptions extends CollectionOptions {
+  quotaBudgetMs?: number;
   agentManager?: AgentManagerLike;
   systemMonitor?: SystemMonitorLike;
   commandRunner?: CommandRunner;
@@ -557,11 +560,15 @@ async function defaultCommandRunner(
   args: string[],
   options: CommandOptions = {},
 ): Promise<CommandResult> {
-  const result = await execFileAsync(command, args, {
+  const pending = execFileAsync(command, args, {
+    signal: options.signal,
     timeout: options.timeoutMs ?? COMMAND_TIMEOUT_MS,
     windowsHide: true,
     env: options.env,
   });
+  // Probes have no input. Print-mode CLIs can wait for piped stdin to reach EOF.
+  pending.child?.stdin?.end();
+  const result = await pending;
 
   return {
     stdout: String(result.stdout || ''),
@@ -1144,20 +1151,24 @@ async function collectClaudeUsage(options: CollectionOptions = {}) {
 }
 
 async function readAgyAccountQuota(home: string, runner: CommandRunner): Promise<AccountQuota> {
-  const source = 'agy usage --json';
+  let source = 'agy usage --json';
   const sampledAt = Date.now();
   const unavailable = (reasonCode: AccountQuota['reasonCode'], reason: string): AccountQuota => ({
     available: false, source, sampledAt, reasonCode, reason,
   });
   let stdout: string;
   try {
-    const options = { timeoutMs: COMMAND_TIMEOUT_MS, env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } };
+    const options = { timeoutMs: COMMAND_TIMEOUT_MS, env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } };
     const reported = await runner('agy', ['--version'], options);
     const version = parseCliVersion(reported.stdout || reported.stderr);
-    if (!version || compareCliVersions(version, '1.5.22') < 0) {
-      return unavailable('unsupported', 'Antigravity 1.5.22 or newer is required for quota.');
+    // Older print-mode CLIs can bill /usage as a prompt. Never send it to an unknown version.
+    if (!version || compareCliVersions(version, '1.1.11') < 0) {
+      return unavailable('unsupported', 'Antigravity 1.1.11 or newer is required for quota.');
     }
-    const result = await runner('agy', [...agyExplicitHomeCliArgs(home), 'usage', '--json'], {
+    const legacy = compareCliVersions(version, '1.5.22') < 0;
+    if (legacy) source = 'agy /usage';
+    const args = legacy ? ['-p', '/usage', '--output-format', 'json', '--print-timeout', '7s'] : ['usage', '--json'];
+    const result = await runner('agy', [...agyExplicitHomeCliArgs(home), ...args], {
       ...options, timeoutMs: 8_000,
     });
     stdout = result.stdout || '';
@@ -1165,7 +1176,7 @@ async function readAgyAccountQuota(home: string, runner: CommandRunner): Promise
     const message = commandUnavailable(error);
     if (asRecord(error)?.code === 'ENOENT') return unavailable('unsupported', 'Antigravity CLI is unavailable.');
     if (/sign in|not logged in|authentication required/i.test(message)) return unavailable('authentication', 'Sign in to this Antigravity Home to read quota.');
-    if (/unknown (?:command|subcommand)|not defined/.test(message)) return unavailable('unsupported', 'Antigravity 1.5.22 or newer is required for quota.');
+    if (/unknown (?:command|subcommand|flag)|not defined/i.test(message)) return unavailable('unsupported', 'This Antigravity CLI does not support quota reads.');
     if (asRecord(error)?.killed) return unavailable('timeout', 'Antigravity quota read timed out.');
     return unavailable('process', 'Antigravity could not read quota for this Home.');
   }
@@ -1174,27 +1185,31 @@ async function readAgyAccountQuota(home: string, runner: CommandRunner): Promise
   const command = asRecord(payload?.command);
   const groups = asRecord(command?.data)?.groups;
   const limits: NonNullable<AccountQuota['limits']> = [];
+  const gemini: typeof limits = [];
   if (payload?.status === 'SUCCESS' && command?.name === 'usage' && Array.isArray(groups)) {
     for (const group of groups) {
       if (typeof group?.name !== 'string' || !Array.isArray(group.buckets)) continue;
       for (const bucket of group.buckets) {
+        if (bucket?.disabled === true) continue;
         const remaining = bucket?.remaining_fraction;
         if (typeof remaining !== 'number' || !Number.isFinite(remaining) || remaining < 0 || remaining > 1) continue;
         if (typeof bucket.window !== 'string') continue;
         const reset = Date.parse(bucket.reset_time);
-        limits.push({ label: [group.name, bucket.window].join(' · '), usedPercent: (1 - remaining) * 100,
+        const limit = { label: [group.name, bucket.window].join(' · '), usedPercent: (1 - remaining) * 100,
           windowMinutes: bucket.window === 'weekly' ? 10080 : /^(five.hour|5h)$/i.test(bucket.window) ? 300 : null,
-          resetsAt: Number.isFinite(reset) ? reset : null });
+          resetsAt: Number.isFinite(reset) && reset > 0 ? reset : null };
+        limits.push(limit);
+        if (bucket.id ? /^gemini(?:-|$)/i.test(bucket.id) : /^gemini\b/i.test(group.name)) gemini.push(limit);
       }
     }
   }
-  return limits.length ? { available: true, source, sampledAt, limits }
+  return limits.length ? { available: true, source, sampledAt, limits, headline: mostUsed(gemini) ?? mostUsed(limits) }
     : unavailable('invalid-response', 'Antigravity did not return usable quota buckets for this Home.');
 }
 
 interface LiveProviderUsageCollector {
   readAuth?(commandRunner: CommandRunner): Promise<unknown>;
-  readQuota?: (home: string, runner: CommandRunner) => Promise<AccountQuota>;
+  readQuota: (home: string, requests: QuotaRequests, runner: CommandRunner, signal: AbortSignal) => Promise<AccountQuota>;
 }
 
 const LIVE_PROVIDER_USAGE_COLLECTORS: Readonly<
@@ -1202,12 +1217,16 @@ const LIVE_PROVIDER_USAGE_COLLECTORS: Readonly<
 > = Object.freeze({
   'codex-cli': Object.freeze({
     readAuth: readCodexAuthStatus,
-    readQuota: (home: string) => readCodexAccountQuota(home),
+    readQuota: (home: string, requests: QuotaRequests, _: CommandRunner, signal: AbortSignal) =>
+      codexQuota(home, requests, undefined, signal),
   }),
   'claude-cli': Object.freeze({
     readAuth: readClaudeAuthStatus,
+    readQuota: claudeQuota,
   }),
-  'agy-cli': Object.freeze({ readQuota: readAgyAccountQuota }),
+  'agy-cli': Object.freeze({ readQuota: (home: string, _: QuotaRequests, run: CommandRunner) => readAgyAccountQuota(home, run) }),
+  'opencode-go': Object.freeze({ readQuota: openCodeQuota }),
+  'copilot-cli': Object.freeze({ readQuota: copilotQuota }),
 });
 
 function liveProviderUsageCollector(
@@ -1227,8 +1246,7 @@ interface DailyUsageCache {
 
 interface ProviderUsageObservation {
   auth: unknown;
-  quota: unknown;
-  tokenUsage: unknown;
+  quota: { available: boolean; source: string; accounts: AccountQuota[] };
 }
 
 function providerUsageSummary(
@@ -1242,69 +1260,33 @@ function providerUsageSummary(
     windowMs: number;
   },
 ): DataRecord {
-  if (context.observation) {
-    return {
-      provider: adapter.id,
-      providerName: adapter.displayName,
-      ...context.observation,
-    };
-  }
-
   const policy = adapter.usage;
-  const reason = context.coverage?.reason
-    || policy.tokenUnavailableReason
-    || `${adapter.displayName} usage telemetry is unavailable.`;
-  if (policy.collection.kind === 'session-export') {
-    const usage = providerUsageFromEvents(context.events, {
-      now: context.now,
-      windowMs: context.windowMs,
-      historyWindowMs: context.historyWindowMs,
-      source: policy.source,
-    });
-    return {
-      provider: adapter.id,
-      providerName: adapter.displayName,
-      auth: {
-        available: context.coverage?.available === true,
-        status: context.coverage?.available === true
-          ? policy.authStatus || 'Local session export'
-          : reason,
-        source: policy.source,
-      },
-      quota: {
-        available: false,
-        source: policy.source,
-        reason: policy.quotaUnavailableReason || reason,
-      },
-      tokenUsage: context.coverage?.available === true
-        ? usage.tokenUsage
-        : { ...usage.tokenUsage, available: false, reason },
-    };
-  }
-
+  const { observation, coverage } = context;
+  const complete = coverage?.available === true && coverage.partial !== true;
+  const reason = coverage?.reason || (coverage?.partial
+    ? 'Local usage history is still syncing.'
+    : policy.tokenUnavailableReason || 'Local usage history is unavailable.');
+  // Session exports establish local history coverage independently of subscription status.
+  const useExportStatus = policy.collection.kind === 'session-export' && !observation?.quota.available;
+  const usage = providerUsageFromEvents(context.events, {
+    now: context.now, windowMs: context.windowMs, historyWindowMs: context.historyWindowMs,
+    source: policy.collection.kind === 'local-history' ? undefined : policy.source,
+  });
   return {
     provider: adapter.id,
     providerName: adapter.displayName,
-    auth: {
-      available: false,
-      status: policy.authStatus || 'Local sessions',
+    auth: useExportStatus || !observation ? {
+      available: useExportStatus && complete,
+      status: useExportStatus && !complete ? reason : policy.authStatus || 'Local sessions',
       source: policy.source,
+    } : observation.auth,
+    quota: observation?.quota ?? {
+      available: false, source: policy.source, reason: policy.quotaUnavailableReason || reason,
     },
-    quota: {
-      available: false,
-      source: policy.source,
-      reason,
-    },
-    tokenUsage: {
-      available: false,
-      windowMs: context.windowMs,
-      source: policy.source,
-      totalTokens: null,
-      tokensPerMinute: null,
-      eventCount: 0,
-      sampledAt: context.now,
-      reason,
-    },
+    tokenUsage: complete
+      ? { ...usage.tokenUsage, available: true, partial: false }
+      : { ...usage.tokenUsage, available: false, partial: coverage?.partial === true,
+          totalTokens: null, tokensPerMinute: null, reason },
   };
 }
 
@@ -1327,11 +1309,14 @@ class UsageMonitor {
   liveDayCacheMs: number;
   foregroundScanBudgetMs: number;
   codexQuotaReader: CollectionOptions['codexQuotaReader'];
+  private readonly quotaRequests = new QuotaRequests();
+  private readonly quotaBudgetMs: number;
   dailyCacheKey = '';
   dailyGeneration = 0;
   dailyPendingGeneration = 0;
 
   constructor(options: UsageMonitorOptions = {}) {
+    this.quotaBudgetMs = options.quotaBudgetMs ?? 15_000;
     this.codexQuotaReader = options.codexQuotaReader;
     this.agentManager = options.agentManager || null;
     this.systemMonitor = options.systemMonitor || this.agentManager?.systemMonitor || null;
@@ -1355,6 +1340,7 @@ class UsageMonitor {
   }
 
   invalidateDailyCache(): void {
+    this.quotaRequests.invalidate();
     this.dailyGeneration += 1;
     this.dailyCache.fetchedAt = 0;
     this.dailyCache.value = null;
@@ -1448,6 +1434,7 @@ class UsageMonitor {
   }
 
   async getUsageSummary(options: UsageReadOptions = {}) {
+    if (options.fresh || options.force) this.quotaRequests.invalidate();
     const now = options.now ?? Date.now();
     const windowMs = options.windowMs ?? this.windowMs;
     const historyWindowMs = options.historyWindowMs ?? USAGE_TIMELINE_WINDOW_MS;
@@ -1461,36 +1448,50 @@ class UsageMonitor {
           providerHomeOverride(this, adapter.id) || path.join(os.homedir(), adapter.usage.defaultHomeDirectory));
         const accounts: Array<AccountQuota & { homeId: string; homeLabel: string }> = [];
         const authResults: DataRecord[] = [];
-        // Bound process concurrency while retaining every configured Home's own result.
-        for (let offset = 0; offset < homes.length; offset += 2) {
-          await Promise.all(homes.slice(offset, offset + 2).map(async home => {
+        // Two independent slots per provider. A blocked Home must not hold the next fast Home
+        // behind a whole batch, or consume the client's 20-second summary deadline.
+        const controller = new AbortController();
+        const { signal } = controller;
+        let timer: NodeJS.Timeout | undefined;
+        const deadline = new Promise<AccountQuota>(resolve => {
+          timer = setTimeout(() => {
+            resolve(unavailable('Account quota', 'timeout', 'Account quota refresh deadline reached.'));
+            controller.abort();
+          }, this.quotaBudgetMs);
+        });
+        const authDeadline = deadline.then(() => undefined);
+        const queue = homes.values();
+        const worker = async () => {
+          for (const home of queue) {
             const configured = providerHomes?.[adapter.id]?.find(item => typeof item !== 'string' && item.path === home);
             const homeId = typeof configured === 'object' ? configured.id || path.basename(home) : path.basename(home);
             const scopedRunner: CommandRunner = (command, args, opts) => this.commandRunner(command, args, {
-              ...opts, env: { ...process.env, ...opts?.env, [adapter.homeEnvKey]: home },
+              ...opts, signal, env: { ...process.env, ...opts?.env, [adapter.homeEnvKey]: home },
             });
             const reader = adapter.usage.liveCollector === 'codex-cli' && this.codexQuotaReader
               ? this.codexQuotaReader : collector.readQuota;
             const [auth, quota] = await Promise.all([
-              collector.readAuth?.(scopedRunner),
-              reader ? reader(home, scopedRunner).catch(() => ({ available: false, source: 'Account quota', sampledAt: now,
-                reasonCode: 'transport' as const, reason: 'Account quota could not be read.' })) : Promise.resolve({ available: false,
-                source: adapter.usage.source, sampledAt: now,
-                reasonCode: 'unsupported' as const,
-                reason: adapter.usage.quotaUnavailableReason || 'This provider does not expose account quota.' }),
+              signal.aborted ? undefined : Promise.race([authDeadline, collector.readAuth?.(scopedRunner)]),
+              signal.aborted ? deadline : Promise.race([deadline,
+                reader(home, this.quotaRequests, scopedRunner, signal).catch(() =>
+                  unavailable('Account quota', 'transport', 'Account quota could not be read.')),
+              ]),
             ]);
             authResults.push(asRecord(auth) || {
               available: quota.available || quota.reasonCode === 'authentication', loggedIn: quota.available,
               status: quota.available ? 'Logged in' : quota.reasonCode === 'authentication' ? 'Login required' : 'Account status unavailable',
               source: quota.source,
             });
-            accounts.push({ ...quota, homeId, homeLabel: homeId });
-          }));
-        }
+            const headline = quota.headline ?? mostUsed([quota.primary, quota.secondary]);
+            accounts.push({ ...quota, headline, homeId, homeLabel: homeId });
+          }
+        };
+        try { await Promise.all([worker(), worker()]); }
+        finally { clearTimeout(timer); }
         accounts.sort((a, b) => a.homeId.localeCompare(b.homeId));
         return [adapter.id, {
           auth: authResults.length === 1 ? authResults[0] : { available: authResults.some(auth => auth.available),
-            status: `${authResults.filter(auth => auth.loggedIn === true || /logged in/i.test(String(auth.status))).length}/${homes.length} Homes logged in`, source: 'Agent Home authentication' },
+            status: `${authResults.filter(auth => auth.loggedIn === true || (auth.loggedIn == null && /^logged in\b/i.test(String(auth.status)))).length}/${homes.length} Homes logged in`, source: 'Agent Home authentication' },
           quota: { available: accounts.some(account => account.available), source: 'Agent Home account quota', accounts },
         }] as const;
       })),
@@ -1509,26 +1510,7 @@ class UsageMonitor {
       bucketCount: USAGE_LIVE_TIMELINE_BUCKET_COUNT,
       alignToBucket: true,
     });
-    const observations = new Map<string, ProviderUsageObservation>(observationEntries.map(([id, observation]) => {
-      const usage = providerUsageFromEvents(history.providerEvents[id], { now, windowMs, historyWindowMs });
-      const coverage = history.coverage.find(entry => entry.provider === id);
-      const tokenAvailable = coverage?.available === true && coverage?.partial !== true;
-      return [id, {
-        ...observation,
-        tokenUsage: tokenAvailable
-          ? { ...usage.tokenUsage, available: true, partial: false }
-          : {
-              ...usage.tokenUsage,
-              available: false,
-              partial: coverage?.partial === true,
-              totalTokens: null,
-              tokensPerMinute: null,
-              reason: coverage?.reason || (coverage?.partial === true
-                ? 'Local usage history is still syncing.'
-                : 'Local usage history is unavailable.'),
-            },
-      }];
-    }));
+    const observations = new Map<string, ProviderUsageObservation>(observationEntries);
     const coverageByProvider = new Map(
       history.coverage.map(entry => [entry.provider, entry]),
     );
