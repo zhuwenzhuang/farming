@@ -10,7 +10,7 @@ Farming Code's Usage panel summarizes Provider Token activity available on the l
 
 ## Current activity
 
-**Left** at the bottom of the sidebar shows each Agent’s remaining quota. Hover over or select an icon to see the windows and automatic reset times for each Home. Select `+N` to see all providers or expand the arrow to see local token rates and history.
+**Usage** at the bottom of the sidebar shows each available Agent’s remaining quota on the right. Hover over or select an icon to see the windows and automatic reset times for each Home. Select `+N` to see all providers or expand **Usage** to see local token rates, history, and any unavailable Homes.
 
 When Codex reports manual reset credits, the details show the number left and the next known expiry. Owners can select **Reset**, check the Home and limits, then confirm. A successful reset spends one credit and cannot be undone. If the outcome is unclear, check the refreshed count before trying again.
 
