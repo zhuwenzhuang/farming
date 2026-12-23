@@ -104,16 +104,91 @@
   gap: 4px;
 }
 
-.code-history-project {
+.code-history-project-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
-  padding-block: 6px;
 }
 
-.code-history-project + .code-history-project {
-  border-top: 1px solid var(--code-border);
+.code-history-project-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
-.code-history-project-heading,
+.code-history-project-chip,
+.code-history-project-expand,
+.code-history-other-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  max-width: min(240px, 60vw);
+  border: 0;
+  border-radius: 6px;
+  padding: 0 9px;
+  background: transparent;
+  color: var(--code-text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.code-history-project-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-history-project-chip[aria-pressed='true'] {
+  color: var(--code-text);
+  font-weight: 600;
+}
+
+.code-history-project-expand,
+.code-history-other-toggle {
+  color: var(--code-text-subtle);
+  flex: none;
+}
+
+.code-history-project-expand svg,
+.code-history-other-toggle svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.code-history-other-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--code-border-subtle);
+}
+
+.code-history-other-projects > .code-history-project-list {
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.code-history-other-toggle {
+  align-self: flex-start;
+}
+
+.code-history-syncing {
+  color: var(--code-text-subtle);
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 2px 8px;
+}
+
 .code-history-more {
   display: flex;
   align-items: center;
@@ -128,38 +203,6 @@
   cursor: pointer;
 }
 
-.code-history-project-heading { width: 100%; }
-.code-history-project-heading svg { width: 16px; height: 16px; flex: none; }
-.code-history-project-heading strong,
-.code-history-project-path {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.code-history-project-heading strong {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--code-text);
-  max-width: 60%;
-  flex-shrink: 0;
-}
-
-.code-history-project-count,
-.code-history-project-path {
-  font-size: 12px;
-  color: var(--code-text-subtle);
-}
-
-.code-history-project-count {
-  background: var(--code-bg-hover);
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-variant-numeric: tabular-nums;
-}
-
-.code-history-project-path { margin-left: auto; }
-.code-history-project-items { padding-left: 24px; }
 .code-history-more:disabled { color: var(--code-text-disabled); cursor: default; }
 
 .code-history-card {
@@ -355,10 +398,17 @@ body.code-mode .code-history-agent-icon .agent-launch-icon,
 
 @media (max-width: 767px), (max-width: 980px) and (pointer: coarse) {
   .code-history-view {
-      padding: 12px;
-    }
+    padding: 12px;
+  }
 
-  .code-history-project-items { padding-left: 8px; }
+  .code-history-panel-header .code-side-view-heading {
+    display: none;
+  }
+
+  .code-history-search {
+    flex: 1 1 auto;
+  }
+
   .code-history-actions { gap: 0; padding: 0; }
   .code-history-actions button { min-width: 34px; min-height: 40px; }
   .code-history-actions span { white-space: nowrap; }
@@ -381,7 +431,7 @@ body.code-mode .code-history-agent-icon .agent-launch-icon,
   background: var(--code-bg-surface);
 }
 
-.code-session-chat {
+.code-history-chat .code-session-chat {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -390,7 +440,67 @@ body.code-mode .code-history-agent-icon .agent-launch-icon,
   width: 100%;
 }
 
-.code-session-details {
+.code-history-chat .code-session-chat .code-agent-work-pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.code-history-chat .code-session-chat .code-agent-work-pane > .code-agent-work-view {
+  position: relative;
+  inset: auto;
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.code-history-preview-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 54px;
+  padding: 12px 132px 10px 20px;
+  border-bottom: 1px solid var(--code-border-subtle);
+  color: var(--code-text-subtle);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.code-history-preview-context-tag {
+  flex: none;
+  border-radius: 999px;
+  background: var(--code-bg-hover);
+  color: var(--code-text-muted);
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.code-history-preview-context-title {
+  color: var(--code-text-muted);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.code-history-preview-context-workspace {
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+@media (max-width: 767px), (max-width: 980px) and (pointer: coarse) {
+  .code-history-preview-context {
+    min-height: 0;
+    padding: 8px 14px;
+  }
+}
+
+.code-history-chat .code-session-details {
   position: absolute;
   top: 52px;
   right: 12px;
@@ -406,7 +516,41 @@ body.code-mode .code-history-agent-icon .agent-launch-icon,
   font-size: 13px;
 }
 
-.code-session-details > span,
+.code-history-details-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--code-bg-hover);
+  color: var(--code-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.code-history-details-action svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .code-history-details-action:hover {
+    background: var(--code-active-item-surface);
+  }
+}
+
+.code-history-details-action:focus-visible {
+  outline: 2px solid var(--code-focus-ring);
+  outline-offset: -2px;
+}
+
+.code-history-chat .code-session-details > span,
 .code-history-preview-footer {
   font-size: 12px;
   color: var(--code-text-muted);

@@ -49,23 +49,100 @@ interface ResolvedProviderHome {
 
 const INVENTORY_LIMIT = 5000;
 
+const NESTED_WORKTREE_RE = /^(.+?)[\\/](?:\.(?:qoder|claude|codex|farming|git)[\\/]worktrees|\.worktrees)[\\/][^\\/]+(?:[\\/].*)?$/;
+const SIBLING_WORKTREE_RE = /^(.+?)[\\/]([^\\/]+)-worktrees[\\/][^\\/]+(?:[\\/].*)?$/;
+
+async function resolveExistingRepoRoot(candidate: string): Promise<string | null> {
+  try {
+    await fsp.lstat(path.join(candidate, '.git'));
+    return await fsp.realpath(candidate).catch(() => candidate);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveGitWorktreeMainRepo(dirPath: string): Promise<string | null> {
+  let current = dirPath;
+  for (let depth = 0; depth < 4; depth += 1) {
+    const dotGit = path.join(current, '.git');
+    try {
+      const stat = await fsp.lstat(dotGit);
+      if (stat.isDirectory()) return null;
+      if (stat.isFile() && stat.size > 0 && stat.size <= 4096) {
+        const text = await fsp.readFile(dotGit, 'utf8');
+        const match = text.match(/^\s*gitdir:\s*(.+?)\s*$/m);
+        if (match?.[1]) {
+          const gitDir = path.resolve(current, match[1]);
+          try {
+            const commonRaw = (await fsp.readFile(path.join(gitDir, 'commondir'), 'utf8')).trim();
+            if (commonRaw) {
+              const commonGitDir = path.resolve(gitDir, commonRaw);
+              if (path.basename(commonGitDir) === '.git') {
+                const repoRoot = path.dirname(commonGitDir);
+                return await fsp.realpath(repoRoot).catch(() => repoRoot);
+              }
+            }
+          } catch {
+            // Fall through to standard <repo>/.git/worktrees/<name> structure.
+          }
+          const normalizedGitDir = gitDir.replace(/\\/g, '/');
+          const wtIndex = normalizedGitDir.lastIndexOf('/.git/worktrees/');
+          if (wtIndex > 0) {
+            const repoRoot = gitDir.slice(0, wtIndex);
+            return await fsp.realpath(repoRoot).catch(() => repoRoot);
+          }
+        }
+        return null;
+      }
+    } catch {
+      // Directory missing or no .git here; try parent.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  const nested = dirPath.match(NESTED_WORKTREE_RE);
+  if (nested?.[1]) {
+    const repoRoot = await resolveExistingRepoRoot(nested[1]);
+    if (repoRoot) return repoRoot;
+  }
+  const sibling = dirPath.match(SIBLING_WORKTREE_RE);
+  if (sibling?.[1] && sibling?.[2]) {
+    const repoRoot = await resolveExistingRepoRoot(path.join(sibling[1], sibling[2]));
+    if (repoRoot) return repoRoot;
+  }
+  return null;
+}
+
 async function canonicalSessionWorkspaces(sessions: AgentSession[]): Promise<AgentSession[]> {
   // Resolve after the provider cache: moving a directory behind a symlink does
   // not change the provider's history files or their cache fingerprint.
   const paths = [...new Set(sessions.filter(session => !session.projectless)
     .map(session => session.workspace || session.cwd || '').filter(Boolean))];
   const canonical = new Map<string, string>();
+  const projectRoots = new Map<string, string>();
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(16, paths.length) }, async () => {
     while (next < paths.length) {
       const candidate = paths[next++];
-      try { canonical.set(candidate, await fsp.realpath(candidate)); }
-      catch { canonical.set(candidate, candidate); }
+      let resolved = candidate;
+      try { resolved = await fsp.realpath(candidate); }
+      catch { resolved = candidate; }
+      canonical.set(candidate, resolved);
+      const repoRoot = await resolveGitWorktreeMainRepo(resolved);
+      if (repoRoot && repoRoot !== resolved) projectRoots.set(resolved, repoRoot);
     }
   }));
-  return sessions.map(session => session.projectless ? session : {
-    ...session,
-    workspace: canonical.get(session.workspace || session.cwd || '') || session.workspace || session.cwd || '',
+  return sessions.map(session => {
+    if (session.projectless) return session;
+    const raw = session.workspace || session.cwd || '';
+    const workspace = canonical.get(raw) || raw;
+    const historyProjectId = projectRoots.get(workspace);
+    return {
+      ...session,
+      workspace,
+      ...(historyProjectId ? { historyProjectId } : {}),
+    };
   });
 }
 
@@ -572,6 +649,22 @@ class AgentSessionInventory {
   private readonly listSessions: typeof listAgentSessions;
   private pendingSnapshot: Promise<AgentSessionInventorySnapshot> | null = null;
   private revision = 0;
+  private requestedRevision = 0;
+  // Read-only History pages can share one scan. These rows never establish
+  // authoritative Home membership or drive recovery and deletion.
+  private lastList: { sessions: AgentSession[]; at: number } | null = null;
+  private completedGroups: AgentSession[][] = [];
+
+  historyPage(waitForRefresh = false): AgentSession[] | null {
+    if (waitForRefresh && this.pendingSnapshot) return null;
+    return this.lastList && Date.now() - this.lastList.at < 60_000 ? this.lastList.sessions : null;
+  }
+
+  async recentHistory(): Promise<AgentSession[]> {
+    const revision = this.revision;
+    const rows = this.historyPage() ?? await canonicalSessionWorkspaces(mergeSessions(this.completedGroups));
+    return revision === this.revision ? rows : [];
+  }
 
   constructor(options: AgentSessionInventoryOptions) {
     this.listSessions = options.listSessions || listAgentSessions;
@@ -584,6 +677,8 @@ class AgentSessionInventory {
 
   invalidate(): void {
     this.revision += 1;
+    this.lastList = null;
+    this.completedGroups = [];
     this.cache.invalidate();
   }
 
@@ -600,11 +695,15 @@ class AgentSessionInventory {
   snapshot(
     metadata: () => AgentSessionInventoryMetadata,
   ): Promise<AgentSessionInventorySnapshot> {
+    this.requestedRevision = this.revision;
     if (this.pendingSnapshot) return this.pendingSnapshot;
     const pending = this.load(metadata);
     this.pendingSnapshot = pending;
     const clearPending = () => {
-      if (this.pendingSnapshot === pending) this.pendingSnapshot = null;
+      if (this.pendingSnapshot === pending) {
+        this.pendingSnapshot = null;
+        this.completedGroups = [];
+      }
     };
     void pending.then(clearPending, clearPending);
     return pending;
@@ -613,8 +712,13 @@ class AgentSessionInventory {
   private async load(
     metadata: () => AgentSessionInventoryMetadata,
   ): Promise<AgentSessionInventorySnapshot> {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    // A reader joining after invalidation must get a chance to scan its
+    // revision, even when the previous request was on its last attempt.
+    let scannedRevision = this.revision;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (attempt === 3 && this.requestedRevision <= scannedRevision) break;
       const revision = this.revision;
+      scannedRevision = revision;
       const current = metadata();
       const bindings = current.providerSessionBindings || [];
       const requests = agentSessionHistoryProviders().flatMap(provider => (
@@ -622,6 +726,8 @@ class AgentSessionInventory {
       ));
       const activeKeys = new Set<string>();
       let sourceIdentityChanged = false;
+      const completed: AgentSession[][] = [];
+      this.completedGroups = completed;
       const groups = await Promise.all(requests.map(({ provider, home }) => {
         const policy = inventoryProviderPolicy(provider);
         const key = sourceKey(provider, home, bindings);
@@ -693,7 +799,10 @@ class AgentSessionInventory {
             provider,
             sessions: result,
           };
-        })().catch((caught: unknown) => {
+        })().then(group => {
+          if (!sourceIdentityChanged && revision === this.revision) completed.push(group.sessions);
+          return group;
+        }).catch((caught: unknown) => {
           // A force refresh invalidates both the Home cache and this snapshot.
           // Drain sibling reads, then discard this entire revision below. Never
           // publish a partial list or retry unrelated filesystem errors.
@@ -712,6 +821,7 @@ class AgentSessionInventory {
       }
       const sessions = await canonicalSessionWorkspaces(mergeSessions(groups.map(group => group.sessions)));
       if (revision !== this.revision) continue;
+      this.lastList = { sessions, at: Date.now() };
       return {
         authoritativeHomes: sessions.length < INVENTORY_LIMIT
           ? groups.flatMap(group => group.authoritative ? [{

@@ -506,6 +506,11 @@ export interface CodeCopy {
   showMoreAgents: (count: number) => string
   showMoreAgentSessions: (count: number) => string
   showLess: string
+  historyExpandProjects: string
+  historyCollapseProjects: string
+  historyOtherDirectories: (count: number) => string
+  historySyncingSessions: string
+  historySessionLabel: string
   showAgents: string
   hideAgents: string
   latest: string
@@ -1417,6 +1422,11 @@ const EN_COPY: CodeCopy = {
   showMoreAgents: count => `Show ${count} more Agent${count === 1 ? '' : 's'}`,
   showMoreAgentSessions: count => `Show ${count} more Agent session${count === 1 ? '' : 's'}`,
   showLess: 'Show less',
+  historyExpandProjects: 'More',
+  historyCollapseProjects: 'Less',
+  historyOtherDirectories: count => `Other directories (${count})`,
+  historySyncingSessions: 'Syncing sessions…',
+  historySessionLabel: 'History',
   showAgents: 'Show agents',
   hideAgents: 'Hide agents',
   latest: 'Latest',
@@ -2361,6 +2371,11 @@ const ZH_COPY: CodeCopy = {
   showMoreAgents: count => `再显示 ${count} 个 Agent`,
   showMoreAgentSessions: count => `再显示 ${count} 个 Agent 会话`,
   showLess: '收起',
+  historyExpandProjects: '展开',
+  historyCollapseProjects: '收起',
+  historyOtherDirectories: count => `其他目录 (${count})`,
+  historySyncingSessions: '正在同步会话…',
+  historySessionLabel: '历史会话',
   showAgents: '展开 Agent',
   hideAgents: '隐藏 Agent',
   latest: '最新',

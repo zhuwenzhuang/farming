@@ -85,12 +85,9 @@ test('transferred session tags and note persist, filter History, and render in o
     await page.getByTestId('code-nav-history').click()
     const card = page.locator(`[data-testid="code-session-history-card"][data-session-handle*="${sessionId}"]`)
     const revealProject = async () => {
-      const project = page.locator('.code-history-project-heading').filter({ hasText: demoWorkspace })
-      await expect(project).toBeVisible()
-      if (await project.getAttribute('aria-expanded') === 'false') await project.click()
+      await expect(card).toBeVisible({ timeout: 15_000 })
     }
     await revealProject()
-    await expect(card).toBeVisible({ timeout: 15_000 })
     await card.getByTestId('code-session-history-primary').click()
 
     const preview = page.getByTestId('code-history-session-preview')

@@ -25,9 +25,9 @@ an explicit incomplete or failed state with Retry instead of loading forever.
 
 ## History
 
-History groups entries by project, most recently active first. The first two projects show their three most recent entries. Select **Show more** to see older entries. A + after a count means more history is available to load.
+History lists conversations in one continuous timeline, most recently active first. The project filter at the top defaults to **All** alongside your recent repositories; select **More** to expand all projects or inspect temporary, worktree-free, and tool directories under **Other directories**. Git worktrees are grouped under their main repository in the filter while preserving each Session’s original workspace when resumed.
 
-Select a Session title to open Chat and draft a reply. The Composer shows the model, reasoning and permission choices available for that Agent. Changes take effect when you send. Use **…** in the upper right to view Session details, edit tags and notes, or share the conversation. Read-only share links only allow viewing.
+Select a Session title to open Chat and draft a reply—or jump straight back to an already-open Agent on the main page. The Composer shows the model, reasoning and permission choices available for that Agent. Changes take effect when you send. Use **…** in the upper right to view Session details, edit tags and notes, or share the conversation. Read-only share links only allow viewing.
 
 Farming tries to resume the original Session when you send your first message. If another client holds the Session, a notice appears above the Composer and your draft stays editable. Send again when the other client releases the Session.
 

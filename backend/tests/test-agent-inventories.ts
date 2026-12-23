@@ -436,6 +436,54 @@ async function run() {
   assert.strictEqual(refreshed[0], refreshed[1]);
   assert.strictEqual(refreshed[0].sessions[0].title, 'revision-4');
   assert.strictEqual(refreshed[0].authoritativeHomes.length, 1);
+  assert.strictEqual(refreshingHistory.historyPage(), refreshed[0].sessions);
+  refreshingHistory.invalidate();
+  assert.strictEqual(refreshingHistory.historyPage(), null);
+  assert.deepStrictEqual(await refreshingHistory.recentHistory(), []);
+
+  // Each attempt begins with a different Home. A request arriving during
+  // the final obsolete read joins the scan and receives the current Home.
+  let attempt = 0;
+  let joinCurrent: Promise<unknown> | undefined;
+  const changingHomes = () => {
+    const id = 'home-' + attempt++;
+    if (attempt <= 3) queueMicrotask(() => {
+      changingHistory.invalidate();
+      if (attempt === 3) joinCurrent = changingHistory.snapshot(changingHomes);
+    });
+    return { providerHomes: { codex: [{ id, path: codexHome }] } };
+  };
+  const changingHistory = new AgentSessionInventory({
+    cacheFile: path.join(root, 'cache', 'changing-homes.json'),
+    listSessions: async () => [{ provider: 'codex', id: sessionId, title: 'scan-' + attempt }],
+  });
+  caches.push(changingHistory);
+  const latest = await changingHistory.snapshot(changingHomes);
+  assert.strictEqual(await joinCurrent, latest);
+  assert.strictEqual(latest.authoritativeHomes[0].homeId, 'home-3');
+
+  // Git worktree sessions resolve their History project group to the main repo
+  // while keeping their original worktree workspace intact for resuming.
+  const mainRepo = path.join(root, 'repo-main');
+  const worktreeDir = path.join(root, 'wt-feature-a');
+  const deletedSiblingWorktree = path.join(root, 'repo-main-worktrees', 'old-branch');
+  fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'wt-feature-a'), { recursive: true });
+  fs.mkdirSync(worktreeDir, { recursive: true });
+  fs.writeFileSync(path.join(mainRepo, '.git', 'worktrees', 'wt-feature-a', 'commondir'), '../..\n');
+  fs.writeFileSync(path.join(worktreeDir, '.git'), `gitdir: ${path.join(mainRepo, '.git', 'worktrees', 'wt-feature-a')}\n`);
+  const worktreeHistory = new AgentSessionInventory({
+    cacheFile: path.join(root, 'cache', 'worktree-history.json'),
+    listSessions: async () => [
+      { provider: 'codex', id: sessionId, cwd: worktreeDir, workspace: worktreeDir, title: 'wt-session' },
+      { provider: 'codex', id: '019f0000-0000-7000-8000-000000000099', cwd: deletedSiblingWorktree, workspace: deletedSiblingWorktree, title: 'deleted-wt-session' },
+    ],
+  });
+  caches.push(worktreeHistory);
+  const wtSnapshot = await worktreeHistory.snapshot(metadata);
+  assert.strictEqual(wtSnapshot.sessions[0].workspace, fs.realpathSync(worktreeDir));
+  assert.strictEqual(wtSnapshot.sessions[0].historyProjectId, fs.realpathSync(mainRepo));
+  assert.strictEqual(wtSnapshot.sessions[1].workspace, deletedSiblingWorktree);
+  assert.strictEqual(wtSnapshot.sessions[1].historyProjectId, fs.realpathSync(mainRepo));
 
   const unstableHistory = new AgentSessionInventory({
     cacheFile: path.join(root, 'cache', 'unstable-history.json'),

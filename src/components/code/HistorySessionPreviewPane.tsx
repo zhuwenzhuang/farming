@@ -230,6 +230,15 @@ export function HistorySessionPreviewPane({
       <div className="code-terminal-grid panes-1">
         <section className="code-agent-work-pane active runtime-switchable has-chat-width-toggle" data-testid="code-agent-work-pane"
           aria-label={meta.title}>
+          <div className="code-history-preview-context" data-testid="code-history-preview-context">
+            <span className="code-history-preview-context-tag">{copy.historySessionLabel}</span>
+            <span className="code-history-preview-context-title" title={meta.title}>{meta.title}</span>
+            {meta.workspace ? (
+              <span className="code-history-preview-context-workspace" title={meta.workspace}>
+                {formatWorkspaceForDisplay(meta.workspace)}
+              </span>
+            ) : null}
+          </div>
           <div className="code-terminal-mode-toggle" data-testid="code-terminal-mode-toggle">
             <button type="button" data-testid="code-history-preview-back" onClick={onBack} aria-label={copy.back} title={copy.back}>
               <ArrowLeftGlyph />
@@ -248,9 +257,9 @@ export function HistorySessionPreviewPane({
               provider={target.provider} sessionId={target.sessionId} providerHomeId={target.providerHomeId}
               initial={curation} availableTags={availableTags} readOnly={readOnly} zh={zh} onChange={onCurationChange}
             />}
-            {onCopyReadOnlyShareLink && <button type="button" className="code-content-toolbar-text"
+            {onCopyReadOnlyShareLink && <button type="button" className="code-history-details-action"
               data-testid="code-history-preview-share" onClick={event => void onCopyReadOnlyShareLink(shareTarget, shareNoticeAnchor(event))}>
-              <ShareGlyph />{zh ? '分享' : 'Share'}
+              <ShareGlyph /><span>{zh ? '分享' : 'Share'}</span>
             </button>}
           </div>}
           <div className="code-agent-work-view transcript active" data-testid="code-agent-chat-view">

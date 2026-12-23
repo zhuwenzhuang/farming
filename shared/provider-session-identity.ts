@@ -1,5 +1,44 @@
 export const PROVIDER_SESSION_IDENTITY_VERSION = 2
 export const DEFAULT_PROVIDER_HOME_ID = 'default'
+export const CHATS_PROJECT_ID = '__agent_chats__'
+export const UNASSIGNED_PROJECT_ID = '__agent_sessions__'
+
+export function sessionProjectId(session: { projectless?: boolean; workspace?: string; cwd?: string }): string {
+  return session.projectless ? CHATS_PROJECT_ID : session.workspace || session.cwd || UNASSIGNED_PROJECT_ID
+}
+
+export function historySessionProjectId(
+  session: { projectless?: boolean; historyProjectId?: string; workspace?: string; cwd?: string },
+): string {
+  return session.projectless
+    ? CHATS_PROJECT_ID
+    : session.historyProjectId || session.workspace || session.cwd || UNASSIGNED_PROJECT_ID
+}
+
+const OTHER_DIR_TEMP_RE = /^(?:\/(?:private\/)?(?:tmp|var\/tmp|var\/folders)(?:\/|$)|[a-z]:\/(?:windows\/temp|users\/[^/]+\/appdata\/local\/temp)(?:\/|$))/i
+const OTHER_DIR_SEGMENT_RE = /(?:^|\/)(?:tmp|temp|scratch)(?:\/|$)/i
+const OTHER_DIR_FIXTURE_NAME_RE = /^(?:farming-(?:e2e|live|agy|attachment|test|smoke|verify|tmp|check)(?:[-_.].*)?|wt-[a-z0-9._-]*[0-9a-f]{6,})$|(?:^|[-_.])(?:e2e|playwright|fixture|verify|smoke)(?:$|[-_.0-9])/i
+
+/** Classify non-project directories (unassigned, bare home, temp/scratch, hidden
+ *  tool dirs, automated E2E/verify fixtures) into the secondary "Other directories"
+ *  group so active repositories stay clean without hiding any history. */
+export function isOtherHistoryDirectory(projectId: string, homeDir = ''): boolean {
+  if (!projectId || projectId === UNASSIGNED_PROJECT_ID) return true
+  if (projectId === CHATS_PROJECT_ID) return false
+  const normalized = projectId.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!normalized) return true
+  if (homeDir) {
+    const normalizedHome = homeDir.replace(/\\/g, '/').replace(/\/+$/, '')
+    if (normalizedHome && normalized === normalizedHome) return true
+  }
+  if (OTHER_DIR_TEMP_RE.test(normalized)) return true
+  if (OTHER_DIR_SEGMENT_RE.test(normalized)) return true
+  const segments = normalized.split('/').filter(Boolean)
+  if (segments.some(segment => segment.startsWith('.'))) return true
+  const basename = segments[segments.length - 1] || ''
+  if (OTHER_DIR_FIXTURE_NAME_RE.test(basename)) return true
+  return false
+}
 
 const AGENT_SESSION_KEY_PREFIX = 'agent-session:'
 const RESUMED_SOURCE_INFIX = '-history'

@@ -93,6 +93,8 @@ async function run(): Promise<void> {
   const removedKeys: string[][] = [];
   const publishedMetadata: unknown[] = [];
   let mainPageSessionKeys: string[] = [encodeProviderSessionKey('codex', 'session-alpha', 'work')];
+  let slowList: Promise<SessionRecord[]> | undefined;
+  let useCachedHistoryPage = false;
   let listFailure: Error | null = null;
   let listPending = false;
   let searchTimeoutMs = 50;
@@ -144,8 +146,11 @@ async function run(): Promise<void> {
       events.push('display');
       return displayRecords;
     },
+    historyPage: () => (useCachedHistoryPage ? sessions : null),
+    recentHistory: async () => sessions.slice(1),
     async listSessions(): Promise<SessionRecord[]> {
       events.push('list');
+      if (slowList) return slowList;
       if (listFailure) throw listFailure;
       if (listPending) return new Promise<SessionRecord[]>(() => {});
       return sessions;
@@ -231,6 +236,33 @@ async function run(): Promise<void> {
       availableTags: [],
     });
     assert.deepStrictEqual(events, ['list', 'display']);
+
+    events.length = 0;
+    useCachedHistoryPage = false;
+    let finishScan!: (rows: SessionRecord[]) => void;
+    slowList = new Promise(resolve => { finishScan = resolve; });
+    const early = await (await fetch(`${baseUrl}?limit=1&history=recent`)).json() as ListResponse & { partial: boolean };
+    assert.strictEqual(early.partial, true);
+    assert.strictEqual(early.sessions[0].id, 'session-beta');
+    const complete = fetch(`${baseUrl}?limit=1&history=complete`);
+    finishScan(sessions);
+    slowList = undefined;
+    const final = await (await complete).json() as ListResponse & { projects: Array<{ id: string; count: number; other?: boolean }> };
+    assert.strictEqual(final.sessions[0].id, 'session-alpha');
+    assert.deepStrictEqual(final.projects.map(project => project.id), ['/repo/alpha', '/repo/beta', '/repo/gamma']);
+    assert.deepStrictEqual(final.projects.map(project => project.count), [1, 1, 1]);
+    const listCallsBeforePaging = events.filter(event => event === 'list').length;
+    useCachedHistoryPage = true;
+    const scoped = await (await fetch(`${baseUrl}?history=page&project=%2Frepo%2Fgamma`)).json() as ListResponse;
+    assert.strictEqual(scoped.total, 1);
+    assert.strictEqual(scoped.sessions[0].id, 'session-gamma');
+    const more = await (await fetch(`${baseUrl}?history=page&limit=1&cursor=${encodeURIComponent(final.nextCursor)}`)).json() as ListResponse;
+    assert.strictEqual(more.sessions[0].id, 'session-beta');
+    const cachedSearch = await (await fetch(`${baseUrl}/search?q=gamma`)).json() as { sessions: SessionRecord[] };
+    assert.strictEqual(cachedSearch.sessions.length, 1);
+    // Cached historyPage is reused for both paging and unforced search without triggering listSessions again.
+    assert.strictEqual(events.filter(event => event === 'list').length, listCallsBeforePaging);
+    useCachedHistoryPage = false;
 
     events.length = 0;
     const firstPage = await fetch(`${baseUrl}?limit=1&force=1`);

@@ -40,9 +40,15 @@ Rename/delete affect all stored records, including orphaned ones.
 
 ## Interaction And Verification
 
-History opens the regular Chat transcript and Composer. Session details in the
-overflow menu hold tags, notes and sharing. History and Session details share
-one compact metadata-pill recipe. Filters use the content-toolbar action family.
+History shows one continuous timeline sorted by most recent activity, with an
+expandable project filter at the top (merging Git worktrees into their main
+repository and grouping temporary/internal directories under Other directories).
+Early results appear while slower Homes finish scanning and are replaced by the
+authoritative inventory once complete. Opening a Session uses the regular Chat
+transcript and Composer, or jumps directly to the live Agent if already open.
+Session details in the overflow menu hold tags, notes and sharing. History and
+Session details share one compact metadata-pill recipe. Filters use the
+content-toolbar action family.
 Inline inputs use shared form fields. No unused filter bar appears.
 Notes wrap in Session details and truncate only in History, whose
 full note remains accessible. Light, Dark and Paper share geometry and behavior.

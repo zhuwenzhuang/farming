@@ -133,6 +133,7 @@ export interface AgentSessionHistoryItem {
   title: string
   cwd: string
   workspace?: string
+  historyProjectId?: string
   updatedAt: string
   createdAt?: string
   archived?: boolean

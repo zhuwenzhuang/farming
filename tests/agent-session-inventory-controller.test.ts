@@ -30,6 +30,7 @@ function createHarness() {
   const timers = new Map<number, { callback: () => void; delay: number }>()
   let nextTimer = 1
   let paging = { hasMore: true, nextCursor: 'next' }
+  const recent: Array<AgentSessionPage | null> = []
   const replaced: AgentSessionPage[] = []
   const visibleReplaced: AgentSessionPage[] = []
   const appended: AgentSessionPage[] = []
@@ -39,6 +40,7 @@ function createHarness() {
       requests.push({ options: options ?? {}, deferred: pending })
       return pending.promise
     },
+    showRecent: result => recent.push(result),
     replaceFirstPage: result => replaced.push(result),
     replaceVisiblePage: result => visibleReplaced.push(result),
     appendPage: result => appended.push(result),
@@ -58,6 +60,7 @@ function createHarness() {
     lifecycle: new AgentSessionInventoryRequestLifecycle(ports),
     requests,
     timers,
+    recent,
     replaced,
     visibleReplaced,
     appended,
@@ -144,4 +147,20 @@ test('only the newest visible-page refresh may replace the inventory', async () 
   harness.requests[1]!.deferred.resolve(page('newer'))
   assert.equal(await newer, true)
   assert.deepEqual(harness.visibleReplaced.map(result => result.sessions[0]!.id), ['newer'])
+})
+
+test('History shows early results without replacing authoritative rows and ignores a superseded scan', async () => {
+  const harness = createHarness()
+  harness.lifecycle.load('history')
+  harness.requests[0]!.deferred.resolve({ ...page('early'), partial: true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(harness.recent[0]?.sessions[0]?.id, 'early')
+  assert.equal(harness.replaced.length, 0)
+  assert.equal((harness.requests[1]!.options as { history: string }).history, 'complete')
+  harness.lifecycle.load(true)
+  harness.requests[1]!.deferred.resolve(page('obsolete'))
+  harness.requests[2]!.deferred.resolve(page('current'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(harness.replaced.map(result => result.sessions[0]?.id), ['current'])
+  assert.equal(harness.recent.at(-1), null)
 })

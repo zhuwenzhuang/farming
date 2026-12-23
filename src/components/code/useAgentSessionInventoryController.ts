@@ -17,6 +17,7 @@ type SessionPageOptions = {
   cursor?: string
   limit?: number
   fresh?: boolean
+  history?: 'recent' | 'complete' | 'page'
   signal?: AbortSignal
 }
 
@@ -28,6 +29,7 @@ export interface AgentSessionInventoryControllerOptions {
 
 export interface AgentSessionInventoryRequestLifecyclePorts {
   fetchPage: (options?: SessionPageOptions) => Promise<AgentSessionPage>
+  showRecent?: (page: AgentSessionPage | null) => void
   replaceFirstPage: (page: AgentSessionPage) => void
   replaceVisiblePage: (page: AgentSessionPage) => void
   appendPage: (page: AgentSessionPage) => void
@@ -48,7 +50,7 @@ export class AgentSessionInventoryRequestLifecycle {
   private backgroundTimer: number | null = null
   private backgroundFresh = false
   private backgroundCancel: (() => void) | null = null
-  private firstPageRequest: { limit: number; fresh: boolean; promise: Promise<AgentSessionPage> } | null = null
+  private firstPageRequest: { limit: number; fresh: boolean; history?: SessionPageOptions['history']; promise: Promise<AgentSessionPage> } | null = null
   private visibleRefreshVersion = 0
 
   constructor(private readonly ports: AgentSessionInventoryRequestLifecyclePorts) {}
@@ -57,18 +59,22 @@ export class AgentSessionInventoryRequestLifecycle {
     if (options.cursor) return this.ports.fetchPage(options)
     const limit = options.limit || AGENT_SESSION_PAGE_SIZE
     const fresh = options.fresh === true
+    const history = options.history
     const current = this.firstPageRequest
-    if (current?.limit === limit && current.fresh === fresh) return current.promise
+    if (current?.limit === limit && current.fresh === fresh && current.history === history) return current.promise
     const request = this.ports.fetchPage({ ...options, limit }).finally(() => {
       if (this.firstPageRequest?.promise === request) this.firstPageRequest = null
     })
-    this.firstPageRequest = { limit, fresh, promise: request }
+    this.firstPageRequest = { limit, fresh, history, promise: request }
     return request
   }
 
-  load(fresh = false) {
+  load(fresh: boolean | 'history' = false) {
     let cancelled = false
-    if (fresh && this.backgroundTimer !== null) {
+    const isFresh = fresh === true
+    const isHistory = fresh === 'history'
+    const trackLoading = isFresh || isHistory
+    if (trackLoading && this.backgroundTimer !== null) {
       this.ports.clearTimer(this.backgroundTimer)
       this.backgroundTimer = null
       this.backgroundFresh = false
@@ -78,28 +84,46 @@ export class AgentSessionInventoryRequestLifecycle {
     const controller = this.ports.createAbortController()
     this.loadAbort = controller
     const generation = ++this.generation
-    if (fresh) {
+    if (trackLoading) {
       this.ports.setFreshLoading(true)
       this.ports.setFreshError('')
     }
-    this.fetchFirstPage(fresh ? { fresh: true, signal: controller.signal } : { signal: controller.signal })
+    const requestOptions: SessionPageOptions = isHistory
+      ? { history: 'recent', signal: controller.signal }
+      : isFresh
+        ? { fresh: true, signal: controller.signal }
+        : { signal: controller.signal }
+    const finish = () => {
+      if (this.loadAbort === controller) this.loadAbort = null
+      if (!cancelled && trackLoading && generation === this.generation) this.ports.setFreshLoading(false)
+    }
+    const handleFailure = () => {
+      if (!controller.signal.aborted && !cancelled && generation === this.generation && trackLoading) {
+        this.ports.setFreshError(this.ports.freshErrorMessage())
+      }
+    }
+    this.fetchFirstPage(requestOptions)
       .then(page => {
-        if (!cancelled && generation === this.generation) this.ports.replaceFirstPage(page)
-      })
-      .catch(() => {
-        if (!controller.signal.aborted && !cancelled && generation === this.generation && fresh) {
-          this.ports.setFreshError(this.ports.freshErrorMessage())
+        if (cancelled || generation !== this.generation) return
+        if (isHistory && page.partial) {
+          this.ports.showRecent?.(page)
+          return this.ports.fetchPage({ history: 'complete', limit: AGENT_SESSION_PAGE_SIZE, signal: controller.signal })
+            .then(completePage => {
+              if (cancelled || generation !== this.generation) return
+              this.ports.showRecent?.(null)
+              this.ports.replaceFirstPage(completePage)
+            })
         }
+        this.ports.showRecent?.(null)
+        this.ports.replaceFirstPage(page)
       })
-      .finally(() => {
-        if (this.loadAbort === controller) this.loadAbort = null
-        if (!cancelled && fresh && generation === this.generation) this.ports.setFreshLoading(false)
-      })
+      .catch(handleFailure)
+      .finally(finish)
     return () => {
       cancelled = true
       controller.abort()
       if (this.loadAbort === controller) this.loadAbort = null
-      if (fresh && generation === this.generation) this.ports.setFreshLoading(false)
+      if (trackLoading && generation === this.generation) this.ports.setFreshLoading(false)
     }
   }
 
@@ -130,7 +154,7 @@ export class AgentSessionInventoryRequestLifecycle {
     this.loadingMore = true
     const generation = this.generation
     try {
-      const page = await this.ports.fetchPage({ cursor: nextCursor })
+      const page = await this.ports.fetchPage({ cursor: nextCursor, history: 'page' })
       if (generation !== this.generation) return false
       this.ports.appendPage(page)
       return page.sessions.length > 0
@@ -174,6 +198,7 @@ export function useAgentSessionInventoryController({
   )
   const [freshLoading, setFreshLoading] = useState(false)
   const [freshError, setFreshError] = useState('')
+  const [recentHistory, setRecentHistory] = useState<AgentSessionPage | null>(null)
   const [searchedSessions, setSearchedSessions] = useState<AgentSessionHistoryItem[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
   const inventoryRef = useRef(inventory)
@@ -194,14 +219,17 @@ export function useAgentSessionInventoryController({
 
   const fetchAgentSessions = useCallback(async (options: SessionPageOptions = {}) => {
     const params = new URLSearchParams({ limit: String(options.limit || AGENT_SESSION_PAGE_SIZE) })
+    if (options.history) params.set('history', options.history)
     if (options.cursor) params.set('cursor', options.cursor)
     if (options.fresh) params.set('force', '1')
     const response = await fetch(appPath(`/api/agent-sessions?${params.toString()}`), {
-      cache: options.fresh ? 'no-store' : 'default',
+      cache: options.fresh || options.history ? 'no-store' : 'default',
       signal: options.signal,
     })
     if (!response.ok) throw new Error(`Failed to load Agent sessions: ${response.status}`)
     const data = await response.json() as {
+      partial?: boolean
+      projects?: AgentSessionPage['projects']
       sessions?: AgentSessionHistoryItem[]
       nextCursor?: string
       hasMore?: boolean
@@ -211,6 +239,8 @@ export function useAgentSessionInventoryController({
     const sessions = Array.isArray(data.sessions) ? data.sessions : []
     return {
       sessions,
+      partial: data.partial,
+      projects: data.projects,
       availableTags: data.availableTags,
       nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : '',
       hasMore: data.hasMore === true,
@@ -222,6 +252,7 @@ export function useAgentSessionInventoryController({
   if (lifecycleRef.current === null) {
     lifecycleRef.current = new AgentSessionInventoryRequestLifecycle({
       fetchPage: fetchAgentSessions,
+      showRecent: setRecentHistory,
       replaceFirstPage: page => dispatch({ type: 'first-page-replaced', page }),
       replaceVisiblePage: page => dispatch({ type: 'visible-page-replaced', page }),
       appendPage: page => dispatch({ type: 'page-appended', page }),
@@ -235,7 +266,7 @@ export function useAgentSessionInventoryController({
     })
   }
   const lifecycle = lifecycleRef.current
-  const loadAgentSessions = useCallback((fresh = false) => lifecycle.load(fresh), [lifecycle])
+  const loadAgentSessions = useCallback((fresh: boolean | 'history' = false) => lifecycle.load(fresh), [lifecycle])
   const scheduleBackgroundLoad = useCallback((fresh = false) => lifecycle.scheduleBackgroundLoad(fresh), [lifecycle])
   const invalidateForHistory = useCallback(() => lifecycle.invalidateForHistory(), [lifecycle])
   const loadMore = useCallback(() => lifecycle.loadMore(), [lifecycle])
@@ -276,6 +307,7 @@ export function useAgentSessionInventoryController({
 
   return {
     agentSessionInventory: inventory,
+    recentHistory,
     dispatchAgentSessionInventory: dispatch,
     agentSessionsFreshLoading: freshLoading,
     agentSessionsFreshError: freshError,

@@ -1,6 +1,6 @@
 import { expect, openFarming, test } from './fixtures'
 
-test('History groups recent projects, previews without a writer and keeps the transcript on conflict', async ({ page }, testInfo) => {
+test('History shows a continuous timeline with expandable project filter, previews without a writer, and keeps drafts on conflict', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1360, height: 860 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const settings = await page.request.post('/farming/api/settings', { data: { language: 'zh', instanceName: 'Farming demo' } })
@@ -15,17 +15,42 @@ test('History groups recent projects, previews without a writer and keeps the tr
     ['farming', '修复分屏切换时的焦点丢失', 820],
     ['notebook', '支持 Markdown 表格', 1500],
     ['tools/atlas', '检查构建脚本', 3000],
+    ['delta', '整理部署文档', 3600],
+    ['omega', '优化日志过滤', 4200],
+    ['zeta', '完善测试夹具', 4800],
   ].map(([project, title, minutes], i) => ({
     provider: i === 2 || i === 4 ? 'claude' : 'codex',
     providerName: i === 2 || i === 4 ? 'Claude Code' : 'Codex',
     providerHomeId: 'default', capabilities: ['resume'],
     model: i === 2 || i === 4 ? 'sonnet' : 'gpt-5.5', effort: 'high',
-    id: `019b04ab-fd51-7101-8550-50ec198fa1b${i}`, title,
+    id: `019b04ab-fd51-7101-8550-50ec198fa1b${i.toString(16)}`, title,
     workspace: `/workspace/${project}`, updatedAt: new Date(Date.now() - Number(minutes) * 60000).toISOString(),
   }))
-  await page.route(/\/api\/agent-sessions\?/, route => route.fulfill({ json: { sessions, total: sessions.length } }))
+  const otherSession = {
+    provider: 'codex', providerName: 'Codex', providerHomeId: 'default', capabilities: ['resume'],
+    model: 'gpt-5.5', effort: 'high',
+    id: '019b04ab-fd51-7101-8550-50ec198fa1ff', title: '临时验证脚本',
+    workspace: '/tmp/farming-live-verify-demo', updatedAt: new Date(Date.now() - 5400 * 60000).toISOString(),
+  }
+  const allSessions = [...sessions, otherSession]
+  const projects = [
+    { id: '/workspace/farming', updatedAt: Date.parse(sessions[0]!.updatedAt), count: 4 },
+    { id: '/workspace/atlas', updatedAt: Date.parse(sessions[1]!.updatedAt), count: 3 },
+    { id: '/workspace/notebook', updatedAt: Date.parse(sessions[7]!.updatedAt), count: 1 },
+    { id: '/workspace/tools/atlas', updatedAt: Date.parse(sessions[8]!.updatedAt), count: 1 },
+    { id: '/workspace/delta', updatedAt: Date.parse(sessions[9]!.updatedAt), count: 1 },
+    { id: '/workspace/omega', updatedAt: Date.parse(sessions[10]!.updatedAt), count: 1 },
+    { id: '/workspace/zeta', updatedAt: Date.parse(sessions[11]!.updatedAt), count: 1 },
+    { id: '/tmp/farming-live-verify-demo', updatedAt: Date.parse(otherSession.updatedAt), count: 1, other: true },
+  ]
+  await page.route(/\/api\/agent-sessions\?/, route => {
+    const url = new URL(route.request().url())
+    const project = url.searchParams.get('project')
+    const filtered = project ? allSessions.filter(s => s.workspace === project) : allSessions
+    return route.fulfill({ json: { sessions: filtered, total: filtered.length, hasMore: false, nextCursor: '', projects } })
+  })
   await page.route(/\/api\/agent-sessions\/codex\/[^/]+\/transcript\?/, route => route.fulfill({ json: {
-    ...sessions[0], sessionId: sessions[0].id, format: 'turns', transcript: { turns: [
+    ...sessions[0], sessionId: sessions[0]!.id, format: 'turns', transcript: { turns: [
       { id: '1', userMessage: '终端持续输出的时候，我往上翻日志，为什么总是跳回底部？',
         finalMessage: '新日志到达时，终端会自动滚到底部，打断你正在看的内容。可以让自动跟随只在视图已经停在底部时生效。' },
       { id: '2', userMessage: '可以。再加一个回到底部的按钮。', finalMessage: '向上滚动时保留当前阅读位置。点击 **回到底部** 后，终端会继续跟随最新输出。' },
@@ -38,17 +63,21 @@ test('History groups recent projects, previews without a writer and keeps the tr
   })
   await openFarming(page)
   await page.getByTestId('code-nav-history').click()
-  // Persisted task runs can sort ahead of the fixture's provider sessions.
-  const projects = page.getByTestId('code-history-project')
-  const groups = projects.filter({ has: page.locator('.code-history-project-path', { hasText: /^\/workspace\// }) })
-  await expect(groups.locator('.code-history-project-heading strong')).toHaveText(['farming', 'atlas', 'notebook', 'atlas'])
-  await expect(projects.locator('.code-history-project-heading[aria-expanded=true]')).toHaveCount(2)
-  const first = groups.first()
-  const toggle = first.locator('.code-history-project-heading')
-  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
-  await expect(first.getByTestId('code-session-history-primary')).toHaveCount(3)
-  await expect(first).toContainText('Claude Code')
-  await expect(groups.nth(2).getByRole('button')).toHaveAttribute('aria-expanded', 'false')
+
+  // Timeline shows sessions chronologically without collapsed project accordions.
+  const allBtn = page.getByTestId('code-history-all')
+  await expect(allBtn).toHaveAttribute('aria-pressed', 'true')
+  const cards = page.getByTestId('code-session-history-card')
+  await expect(cards.first()).toContainText('优化终端滚动体验')
+  await expect(cards.nth(1)).toContainText('排查首页加载缓慢的问题')
+  await expect(cards.nth(2)).toContainText('Claude Code')
+  // Duplicate project names disambiguate cleanly; temporary directories are tucked under Other directories.
+  const filter = page.getByTestId('code-history-project-filter')
+  await expect(filter.getByTestId('code-history-project')).toHaveText(['farming', 'workspace/atlas', 'notebook', 'tools/atlas', 'delta'])
+  await expect(filter).not.toContainText('farming-live-verify-demo')
+  // Resume UUIDs do not clutter the default timeline subtitle.
+  await expect(page.getByTestId('code-history-resume-id')).toHaveCount(0)
+
   const capture = async (name: string) => {
     await page.mouse.move(1, 1)
     for (const theme of ['light', 'dark', 'paper']) {
@@ -62,16 +91,41 @@ test('History groups recent projects, previews without a writer and keeps the tr
     }
   }
   await capture('projects')
-  await first.getByTestId('code-history-project-more').click()
-  await expect(first.getByTestId('code-session-history-primary')).toHaveCount(4)
-  await first.getByTestId('code-session-history-primary').first().click()
+
+  // Expanding the filter wraps remaining primary projects and exposes Other directories.
+  await page.getByTestId('code-history-projects-expand').click()
+  await expect(filter.getByTestId('code-history-project')).toHaveCount(7)
+  const otherToggle = page.getByTestId('code-history-other-projects-toggle')
+  await expect(otherToggle).toContainText('其他目录 (1)')
+  await otherToggle.click()
+  await expect(page.getByTestId('code-history-other-projects-list')).toContainText('farming-live-verify-demo')
+  // Selecting an Other directory filters to it, auto-collapses, and pins the selected chip next to All.
+  await page.getByTestId('code-history-other-projects-list').getByTestId('code-history-project').first().click()
+  await expect(page.getByTestId('code-history-projects-expand')).toHaveAttribute('aria-expanded', 'false')
+  await expect(filter.getByTestId('code-history-project').first()).toHaveAttribute('aria-pressed', 'true')
+  await expect(cards).toHaveCount(1)
+  await expect(cards.first()).toContainText('临时验证脚本')
+
+  // Filter to farming project.
+  await filter.getByTestId('code-history-project').filter({ hasText: /^farming$/ }).click()
+  await expect(cards).toHaveCount(4)
+
+  // Open first session preview without resuming.
+  await cards.first().getByTestId('code-session-history-primary').click()
   const preview = page.getByTestId('code-history-session-preview')
   await expect(preview).toContainText('继续跟随最新输出')
+  await expect(preview.getByTestId('code-history-preview-context')).toContainText('优化终端滚动体验')
   await expect(preview.getByTestId('code-history-preview-readonly-badge')).toHaveCount(0)
   await expect(preview.getByTestId('code-agent-transcript-scroll')).toBeVisible()
   await expect(preview.locator('header')).toHaveCount(0)
   await expect(preview.getByTestId('code-session-curation')).toHaveCount(0)
   await expect(preview.getByTestId('code-history-preview-share')).toHaveCount(0)
+  // Details popover Share icon stays properly sized (14px).
+  await preview.getByTestId('code-session-details').click()
+  const shareIconBox = await preview.getByTestId('code-history-preview-share').locator('svg').boundingBox()
+  expect(shareIconBox && shareIconBox.width <= 16 && shareIconBox.height <= 16).toBe(true)
+  await page.keyboard.press('Escape')
+
   const mode = preview.getByTestId('code-acp-mode')
   const model = preview.getByTestId('code-acp-model-picker')
   await expect(mode).toHaveAttribute('data-acp-value', 'agent')
@@ -93,8 +147,8 @@ test('History groups recent projects, previews without a writer and keeps the tr
   await preview.getByTestId('code-acp-mode-menu').getByText('只读', { exact: true }).click()
   expect(resumes).toBe(0)
   await preview.getByTestId('code-history-preview-back').click()
-  await expect(first.getByTestId('code-session-history-primary')).toHaveCount(4)
-  await first.getByTestId('code-session-history-primary').first().click()
+  await expect(cards).toHaveCount(4)
+  await cards.first().getByTestId('code-session-history-primary').click()
   await expect(mode).toHaveAttribute('data-acp-value', 'read-only')
   await expect(input).toContainText('再检查一下移动端的表现。')
   expect(resumes).toBe(0)
@@ -115,9 +169,10 @@ test('History groups recent projects, previews without a writer and keeps the tr
   await page.getByTestId('code-mobile-more').click()
   await expect(preview.getByTestId('code-session-curation')).toHaveCount(0)
   await page.getByTestId('code-mobile-back').click()
-  await expect(first).toBeVisible()
-  await groups.nth(3).locator('.code-history-project-heading').click()
-  await expect(groups.nth(3)).toContainText('检查构建脚本')
+  // Mobile History hides the redundant panel heading beneath the mobile topbar.
+  await expect(page.locator('.code-history-panel-header .code-side-view-heading')).toBeHidden()
+  await allBtn.click()
+  await expect(cards.filter({ hasText: '检查构建脚本' })).toHaveCount(1)
 })
 
 test('History uses each provider’s own model and permission settings without starting it', async ({ page }) => {
@@ -142,14 +197,9 @@ test('History uses each provider’s own model and permission settings without s
   })
   await openFarming(page)
   await page.getByTestId('code-nav-history').click()
-  const group = page.getByTestId('code-history-project').filter({ hasText: '/workspace/project' })
-  const heading = group.locator('.code-history-project-heading')
-  await expect(heading).toBeVisible()
-  if (await heading.getAttribute('aria-expanded') === 'false') await heading.click()
-  await group.getByTestId('code-history-project-more').click()
   for (const provider of providers) {
     const config = page.waitForResponse(response => response.url().includes('/api/history-composer?provider=' + provider + '&'))
-    await group.getByTestId('code-session-history-primary').filter({ hasText: 'Session ' + provider }).click()
+    await page.getByTestId('code-session-history-primary').filter({ hasText: 'Session ' + provider }).click()
     const response = await config
     expect(response.ok(), provider).toBeTruthy()
     const defaults = await response.json()

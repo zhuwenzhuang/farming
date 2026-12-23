@@ -1202,6 +1202,7 @@ export function CodeWorkspace({
   const agentSessionInventorySearchQuery = searchQuery.trim().toLowerCase()
   const {
     agentSessionInventory,
+    recentHistory,
     dispatchAgentSessionInventory,
     agentSessionsFreshLoading,
     agentSessionsFreshError,
@@ -1311,7 +1312,9 @@ export function CodeWorkspace({
   const visibleLiveAgents = agentListState.liveAgents
   const visibleArchivedAgents = agentListState.archivedAgents
   const visibleArchivedRuns = taskHistory
-  const visibleHistoryAgentSessions = historyAgentSessions
+  const visibleHistoryAgentSessions = recentHistory
+    ? historyAgentSessionsForSessions(recentHistory.sessions, mainPageSessionKeys, agentListState.claimedAgentSessionKeys)
+    : historyAgentSessions
   const [historySelectedTag, setHistorySelectedTag] = useState('')
   useEffect(() => {
     if (historySelectedTag && agentSessionInventory.availableTags && !agentSessionInventory.availableTags.some(tag => tag.name === historySelectedTag)) setHistorySelectedTag('')
@@ -5866,7 +5869,7 @@ export function CodeWorkspace({
   useEffect(() => {
     if (activeView !== 'history') return undefined
     const cancelSettings = loadGlobalSettings()
-    const cancelSessions = loadAgentSessions(true)
+    const cancelSessions = loadAgentSessions('history')
     return () => {
       cancelSettings()
       cancelSessions()
@@ -6387,6 +6390,9 @@ export function CodeWorkspace({
         archivedRuns={visibleArchivedRuns}
         archivedAgents={visibleArchivedAgents}
         historyAgentSessions={visibleHistoryAgentSessions}
+        historyMainPageKeys={mainPageSessionKeys}
+        historyProjects={recentHistory?.projects ?? agentSessionInventory.projects}
+        historyPartial={Boolean(recentHistory)}
         historyAvailableTags={agentSessionInventory.availableTags}
         historySelectedTag={historySelectedTag}
         onHistorySelectTag={setHistorySelectedTag}
@@ -6645,6 +6651,18 @@ export function CodeWorkspace({
         previewedHistorySession={previewedHistorySession}
         historyDetailsTrigger={historyDetailsTrigger}
         onPreviewHistorySession={(provider, id, home, session) => {
+          if (!readOnly) {
+            const targetKey = agentSessionId({ provider, id, providerHomeId: home })
+            const existingOpen = visibleLiveAgents.find(
+              agent => agentListState.claimedAgentSessionKeyByAgentId.get(agent.id) === targetKey,
+            )
+            if (existingOpen) {
+              setPreviewedHistorySession(null)
+              setMainPaneMode('terminal')
+              onActivateTerminal(existingOpen.id, { focusTerminal: !isTouchInputViewport() })
+              return
+            }
+          }
           setPreviewedHistorySession({
             provider,
             sessionId: id,

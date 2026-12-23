@@ -312,6 +312,9 @@ interface CodeMainAreaProps {
   archivedRuns: TaskHistoryEntry[]
   archivedAgents: Agent[]
   historyAgentSessions: AgentSessionHistoryItem[]
+  historyMainPageKeys: ReadonlySet<string>
+  historyProjects?: import('./agent-session-inventory').HistoryProject[]
+  historyPartial?: boolean
   historyAvailableTags?: Array<{ name: string; count: number }>
   historySelectedTag?: string
   onHistorySelectTag?: (tag: string) => void
@@ -659,6 +662,9 @@ export function CodeMainArea({
   archivedRuns,
   archivedAgents,
   historyAgentSessions,
+  historyMainPageKeys,
+  historyProjects,
+  historyPartial,
   historyAvailableTags,
   historySelectedTag,
   onHistorySelectTag,
@@ -1298,6 +1304,9 @@ export function CodeMainArea({
                   archivedRuns={archivedRuns}
                   archivedAgents={archivedAgents}
                   agentSessions={historyAgentSessions}
+                  mainPageKeys={historyMainPageKeys}
+                  projects={historyProjects}
+                  partial={historyPartial}
                   openSessionKeys={openHistorySessionKeys}
                   loading={historyAgentSessionsLoading}
                   error={historyAgentSessionsError}

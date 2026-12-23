@@ -197,6 +197,7 @@ export function useAgentComposerState({
         // the preserved key. Empty UI-only state is still safe to discard.
         if (
           state.draft
+          || Boolean(state.selection && (state.selection.mode || state.selection.model || state.selection.effort))
           || (state.contextReferences?.length ?? 0) > 0
           || state.attachments.length > 0
           || state.mode !== 'default'

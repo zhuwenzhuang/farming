@@ -1,7 +1,14 @@
 import { compareProjectAgents } from './agent-selection'
 import type { Agent } from '@/types/agent'
 import { projectWorkspaceFromAgentState } from '../../../shared/agent-state-semantics.js'
-import { encodeProviderSessionKey } from '../../../shared/provider-session-identity.js'
+import {
+  CHATS_PROJECT_ID,
+  UNASSIGNED_PROJECT_ID,
+  encodeProviderSessionKey,
+  historySessionProjectId,
+  isOtherHistoryDirectory,
+  sessionProjectId,
+} from '../../../shared/provider-session-identity.js'
 import { formatWorkspaceForDisplay } from '@/lib/workspace-options'
 import type {
   AgentSessionHistoryItem,
@@ -11,7 +18,7 @@ import type {
 } from './types'
 
 export const MAIN_AGENT_PROJECT_ID = '__farming_main_agent__'
-export const CHATS_PROJECT_ID = '__agent_chats__'
+export { CHATS_PROJECT_ID, UNASSIGNED_PROJECT_ID, isOtherHistoryDirectory }
 
 export function workspaceTargetId(target: SearchTarget) {
   if (target.kind === 'agent-session') {
@@ -90,7 +97,11 @@ export function agentSessionWorkingDirectory(session: AgentSessionHistoryItem) {
 }
 
 export function agentSessionProjectId(session: AgentSessionHistoryItem) {
-  return session.projectless ? CHATS_PROJECT_ID : agentSessionWorkspace(session) || '__agent_sessions__'
+  return sessionProjectId(session)
+}
+
+export function agentSessionHistoryProjectId(session: AgentSessionHistoryItem) {
+  return historySessionProjectId(session)
 }
 
 export function agentSessionProjectName(session: AgentSessionHistoryItem) {

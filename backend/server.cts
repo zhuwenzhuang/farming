@@ -1588,6 +1588,8 @@ app.use(routePath(BASE_PATH, '/api'), createAgentSessionRouter({
   },
   listDisplayRecords: () => configManager.listAgentSessionRecords(),
   listSessions: () => currentAgentSessions(),
+  historyPage: waitForRefresh => agentSessionInventory.historyPage(waitForRefresh),
+  recentHistory: () => agentSessionInventory.recentHistory(),
   sessionExists: async (provider, sessionId, providerHomeId) => {
     const resolved = requestedProviderHome(provider, providerHomeId);
     if (!resolved.home?.path) throw new Error(resolved.error || 'Unknown Agent Home; metadata was not pruned');

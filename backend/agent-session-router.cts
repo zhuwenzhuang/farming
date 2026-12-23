@@ -5,8 +5,13 @@ import {
   searchAgentSessions,
 } from './agent-session-history.cjs';
 import type { AgentSession } from './agent-session-history.cjs';
+const os = require('os') as typeof import('os');
 import { mainPageAgentSessionFromKey, mainPageAgentSessionKey } from './main-page-session.cjs';
-import { canonicalProviderSessionKey } from '../shared/provider-session-identity.js';
+import {
+  canonicalProviderSessionKey,
+  historySessionProjectId,
+  isOtherHistoryDirectory,
+} from '../shared/provider-session-identity.js';
 import { availableSessionTags, normalizeSessionTags, parseSessionDisplayPatch, sessionCuration, type SessionDisplayPatch } from '../shared/session-curation.js';
 import { manageSessionTags } from './session-curation-service.cjs';
 import type { Router as ExpressRouterLike } from 'express';
@@ -56,6 +61,8 @@ interface AgentSessionRouterPort {
   invalidate(): void;
   listDisplayRecords(): readonly AgentSessionDisplayRecord[];
   listSessions(): Promise<AgentSession[]>;
+  historyPage?(waitForRefresh: boolean): AgentSession[] | null;
+  recentHistory?(): Promise<AgentSession[]>;
   publishStateMetadata(state: { mainPageSessionKeys: string[] }): void;
   rememberMainPageSessionKey(sessionKey: string, patch: MainPageSessionRecordPatch): void;
   removeMainPageSessionKeys(sessionKeys: readonly string[]): void;
@@ -165,6 +172,29 @@ function withSearchTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRouterLike {
   const router = expressFactory.Router();
 
+  // Only the History view opts in. Publish an early page while slower Homes
+  // finish, then let its follow-up request join the same authoritative scan.
+  async function historyList(mode: 'recent' | 'complete' | 'page') {
+    if (mode !== 'recent') {
+      const cached = service.historyPage?.(mode === 'complete');
+      if (cached) return { sessions: cached, partial: false };
+    }
+    const scan = service.listSessions();
+    if (mode !== 'recent' || !service.recentHistory) return { sessions: await scan, partial: false };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        scan,
+        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 250); }),
+      ]);
+      if (result) return { sessions: result, partial: false };
+      const rows = await service.recentHistory();
+      return rows.length ? { sessions: rows, partial: true } : { sessions: await scan, partial: false };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   router.get('/agent-sessions', async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
@@ -172,7 +202,26 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
       const limit = Number.isFinite(requestedLimit) ? Math.max(0, Math.min(1000, requestedLimit)) : 60;
       const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : '';
       if (req.query.force === '1') service.invalidate();
-      const allSessions = applyProviderSessionDisplayStates(await service.listSessions(), service.listDisplayRecords());
+      const mode = req.query.history;
+      const history = req.query.force !== '1' && (mode === 'recent' || mode === 'complete' || mode === 'page')
+        ? await historyList(mode) : null;
+      const allSessions = applyProviderSessionDisplayStates(history?.sessions ?? await service.listSessions(), service.listDisplayRecords());
+      const projectMap = new Map<string, { updatedAt: number; count: number; other?: boolean }>();
+      if (history && !cursor && !req.query.project) {
+        const homeDir = os.homedir();
+        for (const session of allSessions) {
+          const id = historySessionProjectId(session);
+          const ts = Date.parse(session.updatedAt || session.createdAt || '') || 0;
+          const existing = projectMap.get(id);
+          if (!existing) {
+            const other = isOtherHistoryDirectory(id, homeDir);
+            projectMap.set(id, { updatedAt: ts, count: 1, ...(other ? { other: true } : {}) });
+          } else {
+            existing.count += 1;
+            if (ts > existing.updatedAt) existing.updatedAt = ts;
+          }
+        }
+      }
       const availableTags = availableSessionTags(allSessions);
       let tags: string[];
       try {
@@ -181,7 +230,9 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
         res.status(400).json({ error: caughtError(caught).message });
         return;
       }
-      const sessions = allSessions.filter(session => tags.every(tag => session.tags?.includes(tag))
+      const requestedProject = typeof req.query.project === 'string' ? req.query.project : '';
+      const sessions = allSessions.filter(session => (!requestedProject || historySessionProjectId(session) === requestedProject)
+        && tags.every(tag => session.tags?.includes(tag))
         && (req.query.hasNote !== '1' || Boolean(session.note))
         && (req.query.curated !== '1' || Boolean(session.tags?.length || session.note)));
       const page = paginateAgentSessions(sessions, { limit: Math.max(1, limit), cursor });
@@ -191,6 +242,8 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
       }
       res.json({
         sessions: page.sessions,
+        ...(history?.partial ? { partial: true } : {}),
+        ...(projectMap.size ? { projects: [...projectMap].map(([id, info]) => ({ id, ...info })) } : {}),
         availableTags,
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
@@ -213,7 +266,8 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
       if (req.query.force === '1') service.invalidate();
       const timeoutMs = Number(settings.searchTimeoutMs) || 10_000;
       const startedAt = Date.now();
-      const inventory = await withSearchTimeout(
+      const cachedInventory = req.query.force !== '1' ? service.historyPage?.(false) ?? null : null;
+      const inventory = cachedInventory ?? await withSearchTimeout(
         service.listSessions(),
         timeoutMs,
       );

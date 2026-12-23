@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Agent, TaskHistoryEntry } from '@/types/agent'
 import { agentTitle, formatRelativeAge } from '@/lib/format'
 import { agentIconName, agentIconNameFromCommand, type AgentIconName } from '@/lib/agent-presentation'
@@ -10,23 +10,25 @@ import {
   ChevronDownGlyph,
   ChevronLeftGlyph,
   ChevronRightGlyph,
+  ChevronUpGlyph,
   CloseGlyph,
   ExternalLinkGlyph,
-  FolderGlyph,
   SearchGlyph,
   TerminalSquareGlyph,
 } from '@/components/IconGlyphs'
 import {
+  CHATS_PROJECT_ID,
+  UNASSIGNED_PROJECT_ID,
+  agentSessionHistoryProjectId,
   agentSessionId,
-  agentSessionProjectId,
-  agentSessionProjectName,
-  agentSessionWorkspace,
   agentSessionUpdatedAt,
   effortLabel,
-  formatAgentSessionWorkspace,
-  projectWorkspaceForAgent,
+  isOtherHistoryDirectory,
   projectNameForWorkspace,
+  projectWorkspaceForAgent,
 } from './model'
+import { historyAgentSessionsForSessions } from './agent-list-state'
+import type { HistoryProject } from './agent-session-inventory'
 import type { CodeCopy } from './copy'
 import type { AgentSessionHistoryItem } from './types'
 import { resumedAgentSessionSourceIdentity } from './session-display'
@@ -49,6 +51,9 @@ interface HistoryPanelProps {
   archivedRuns: TaskHistoryEntry[]
   archivedAgents: Agent[]
   agentSessions: AgentSessionHistoryItem[]
+  mainPageKeys?: ReadonlySet<string>
+  projects?: HistoryProject[]
+  partial?: boolean
   openSessionKeys: ReadonlySet<string>
   loading: boolean
   error: string
@@ -68,62 +73,259 @@ interface HistoryPanelProps {
 
 const HISTORY_SEARCH_DEBOUNCE_MS = 150
 const HISTORY_PAGE_SIZE = 12
-const RECENT_PROJECTS = 2
-const RECENT_SESSIONS = 3
+const COLLAPSED_PRIMARY_PROJECTS = 5
 
-// Input is already deduplicated and sorted newest first. Keep directory identity
-// separate from its label so equally named checkouts never share a group.
-function groupHistory(items: HistoryAgentItem[]) {
-  const groups = new Map<string, { name: string; workspace: string; items: HistoryAgentItem[] }>()
-  for (const item of items) {
-    const workspace = item.kind === 'session' ? agentSessionWorkspace(item.session)
-      : item.kind === 'agent' ? projectWorkspaceForAgent(item.agent) : historyRunWorkspace(item.entry)
-    const key = item.kind === 'session' ? agentSessionProjectId(item.session) : workspace
-    let group = groups.get(key)
-    if (!group) {
-      const name = item.kind === 'session' ? agentSessionProjectName(item.session) : projectNameForWorkspace(workspace)
-      group = { name, workspace, items: [] }
-      groups.set(key, group)
-    }
-    group.items.push(item)
-  }
-  return [...groups]
+interface ProjectFilterEntry {
+  id: string
+  label: string
+  title: string
+  updatedAt: number
+  other: boolean
 }
 
-function HistoryProject({ name, workspace, items, defaultOpen, partial, copy, renderItem }: {
-  name: string
-  workspace: string
-  items: HistoryAgentItem[]
-  defaultOpen: boolean
-  partial: boolean
+function itemProjectId(item: HistoryAgentItem) {
+  if (item.kind === 'session') return agentSessionHistoryProjectId(item.session)
+  return item.kind === 'agent'
+    ? projectWorkspaceForAgent(item.agent) || UNASSIGNED_PROJECT_ID
+    : historyRunWorkspace(item.entry) || UNASSIGNED_PROJECT_ID
+}
+
+function shortDistinguishingLabel(displayPath: string, peers: readonly string[], basename: string): string {
+  const segments = displayPath.replace(/\\/g, '/').split('/').filter(Boolean)
+  if (segments.length <= 2) return segments.join('/') || displayPath
+  const parentTwo = segments.slice(-2).join('/')
+  const sameParentTwo = peers.filter(peer => peer !== displayPath
+    && peer.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/') === parentTwo)
+  if (sameParentTwo.length === 0) return parentTwo
+  // Walk from root to find the first segment that separates this path from duplicates
+  // (e.g., disk6/.../odps_src vs disk13/.../odps_src) instead of truncating the tail.
+  const peerSegments = sameParentTwo.map(peer => peer.replace(/\\/g, '/').split('/').filter(Boolean))
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const seg = segments[i]
+    if (seg === '~') continue
+    if (peerSegments.some(other => other[i] !== seg)) {
+      return i === segments.length - 2 ? `${seg}/${basename}` : `${seg}/…/${basename}`
+    }
+  }
+  return displayPath
+}
+
+function buildProjectFilters(
+  items: readonly HistoryAgentItem[],
+  serverProjects: readonly HistoryProject[] | undefined,
+): { primary: ProjectFilterEntry[]; other: ProjectFilterEntry[]; labelById: Map<string, string> } {
+  const byId = new Map<string, { updatedAt: number; other: boolean }>()
+  for (const project of serverProjects || []) {
+    byId.set(project.id, {
+      updatedAt: project.updatedAt,
+      other: project.other === true || isOtherHistoryDirectory(project.id),
+    })
+  }
+  for (const item of items) {
+    const id = itemProjectId(item)
+    const existing = byId.get(id)
+    if (!existing) {
+      byId.set(id, { updatedAt: item.updatedAt, other: isOtherHistoryDirectory(id) })
+    } else if (item.updatedAt > existing.updatedAt) {
+      existing.updatedAt = item.updatedAt
+    }
+  }
+
+  const raw = [...byId.entries()]
+    .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+    .map(([id, info]) => {
+      const special = id === CHATS_PROJECT_ID || id === UNASSIGNED_PROJECT_ID
+      const name = id === CHATS_PROJECT_ID
+        ? 'Chats'
+        : id === UNASSIGNED_PROJECT_ID
+          ? 'Agent Sessions'
+          : projectNameForWorkspace(id)
+      const displayPath = special ? name : formatWorkspaceForDisplay(id)
+      return { id, name, displayPath, title: special ? name : id, updatedAt: info.updatedAt, other: info.other }
+    })
+
+  const allByName = new Map<string, string[]>()
+  const primaryByName = new Map<string, string[]>()
+  for (const entry of raw) {
+    const allList = allByName.get(entry.name)
+    if (allList) allList.push(entry.displayPath)
+    else allByName.set(entry.name, [entry.displayPath])
+    if (!entry.other) {
+      const primaryList = primaryByName.get(entry.name)
+      if (primaryList) primaryList.push(entry.displayPath)
+      else primaryByName.set(entry.name, [entry.displayPath])
+    }
+  }
+
+  const labelById = new Map<string, string>()
+  const primary: ProjectFilterEntry[] = []
+  const other: ProjectFilterEntry[] = []
+  for (const entry of raw) {
+    // Disambiguate primary repositories only against other primary repositories
+    // so deleted worktrees or temp folders in "Other directories" never force
+    // a parent-path prefix onto an active repo's chip label.
+    const peers = (entry.other ? allByName : primaryByName).get(entry.name) || []
+    const label = peers.length <= 1
+      ? entry.name
+      : shortDistinguishingLabel(entry.displayPath, peers, entry.name)
+    labelById.set(entry.id, label)
+    const item: ProjectFilterEntry = {
+      id: entry.id,
+      label,
+      title: entry.title,
+      updatedAt: entry.updatedAt,
+      other: entry.other,
+    }
+    if (entry.other) other.push(item)
+    else primary.push(item)
+  }
+  return { primary, other, labelById }
+}
+
+function HistoryProjectFilter({
+  primary,
+  other,
+  selected,
+  select,
+  copy,
+}: {
+  primary: readonly ProjectFilterEntry[]
+  other: readonly ProjectFilterEntry[]
+  selected: string
+  select: (id: string) => void
   copy: CodeCopy
-  renderItem: (item: HistoryAgentItem) => ReactNode
 }) {
-  const [expanded, setExpanded] = useState<boolean>()
-  const [limit, setLimit] = useState(RECENT_SESSIONS)
-  const open = expanded ?? defaultOpen
-  const more = items.length > limit
+  const [expanded, setExpanded] = useState(false)
+  const [otherOpen, setOtherOpen] = useState(false)
+
+  if (primary.length === 0 && other.length === 0) return null
+
+  const collapsedPrimary = primary.slice(0, COLLAPSED_PRIMARY_PROJECTS)
+  const selectedEntry = selected
+    ? primary.find(item => item.id === selected) || other.find(item => item.id === selected) || null
+    : null
+  const pinnedSelected = selectedEntry && !collapsedPrimary.some(item => item.id === selectedEntry.id)
+    ? selectedEntry
+    : null
+  const visiblePrimary = expanded
+    ? primary
+    : pinnedSelected
+      ? [pinnedSelected, ...collapsedPrimary.slice(0, COLLAPSED_PRIMARY_PROJECTS - 1)]
+      : collapsedPrimary
+  const canExpand = primary.length > COLLAPSED_PRIMARY_PROJECTS || other.length > 0
+
+  const handleSelect = (id: string) => {
+    select(id)
+    setExpanded(false)
+    setOtherOpen(false)
+  }
+
   return (
-    <section className="code-history-project" data-testid="code-history-project">
-      <button type="button" className="code-history-project-heading" aria-expanded={open}
-        onClick={() => setExpanded(!open)} title={workspace || name}>
-        {open ? <ChevronDownGlyph /> : <ChevronRightGlyph />}
-        <FolderGlyph />
-        <strong>{name}</strong>
-        <span className="code-history-project-count">{items.length}{partial ? '+' : ''}</span>
-        {workspace && <span className="code-history-project-path" dir="auto">{formatWorkspaceForDisplay(workspace)}</span>}
-      </button>
-      {open && <div className="code-history-project-items">
-        {items.slice(0, limit).map(renderItem)}
-        {items.length > RECENT_SESSIONS && (
-          <button type="button" className="code-history-more" data-testid="code-history-project-more"
-            onClick={() => setLimit(more ? limit + HISTORY_PAGE_SIZE : RECENT_SESSIONS)}>
-            {more ? copy.showMore : copy.showLess}
+    <div
+      className={`code-history-project-filter${expanded ? ' expanded' : ''}`}
+      role="group"
+      aria-label={copy.searchAllProjects}
+      data-testid="code-history-project-filter"
+    >
+      <div className="code-history-project-list">
+        <button
+          type="button"
+          className="code-history-project-chip"
+          aria-pressed={!selected}
+          data-testid="code-history-all"
+          onClick={() => handleSelect('')}
+        >
+          <span>{copy.searchAll}</span>
+        </button>
+        {visiblePrimary.map(project => (
+          <button
+            type="button"
+            key={project.id}
+            title={project.title}
+            data-testid="code-history-project"
+            className="code-history-project-chip"
+            aria-pressed={selected === project.id}
+            onClick={() => handleSelect(selected === project.id ? '' : project.id)}
+          >
+            <span dir="auto">{project.label}</span>
+          </button>
+        ))}
+        {canExpand && (
+          <button
+            type="button"
+            className="code-history-project-expand"
+            data-testid="code-history-projects-expand"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(current => {
+              if (current) setOtherOpen(false)
+              return !current
+            })}
+          >
+            <span>{expanded ? copy.historyCollapseProjects : copy.historyExpandProjects}</span>
+            {expanded ? <ChevronUpGlyph /> : <ChevronDownGlyph />}
           </button>
         )}
-      </div>}
-    </section>
+      </div>
+      {expanded && other.length > 0 && (
+        <div className="code-history-other-projects">
+          <button
+            type="button"
+            className="code-history-other-toggle"
+            data-testid="code-history-other-projects-toggle"
+            aria-expanded={otherOpen}
+            onClick={() => setOtherOpen(current => !current)}
+          >
+            <span>{copy.historyOtherDirectories(other.length)}</span>
+            {otherOpen ? <ChevronUpGlyph /> : <ChevronDownGlyph />}
+          </button>
+          {otherOpen && (
+            <div className="code-history-project-list" data-testid="code-history-other-projects-list">
+              {other.map(project => (
+                <button
+                  type="button"
+                  key={project.id}
+                  title={project.title}
+                  data-testid="code-history-project"
+                  className="code-history-project-chip"
+                  aria-pressed={selected === project.id}
+                  onClick={() => handleSelect(selected === project.id ? '' : project.id)}
+                >
+                  <span dir="auto">{project.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   )
+}
+
+type ProjectPage = {
+  id: string
+  sessions: AgentSessionHistoryItem[]
+  nextCursor: string
+  total: number
+}
+
+async function fetchProjectPage(id: string, cursor: string, signal: AbortSignal): Promise<ProjectPage> {
+  const params = new URLSearchParams({ history: 'page', project: id, limit: '60' })
+  if (cursor) params.set('cursor', cursor)
+  const response = await fetch(appPath(`/api/agent-sessions?${params}`), { signal, cache: 'no-store' })
+  if (!response.ok) throw new Error(`Failed to load History: ${response.status}`)
+  const data = await response.json() as {
+    sessions?: AgentSessionHistoryItem[]
+    nextCursor?: string
+    hasMore?: boolean
+    total?: number
+  }
+  const sessions = Array.isArray(data.sessions) ? data.sessions : []
+  return {
+    id,
+    sessions,
+    nextCursor: data.hasMore && typeof data.nextCursor === 'string' ? data.nextCursor : '',
+    total: Number.isFinite(data.total) ? Math.max(sessions.length, Math.floor(data.total as number)) : sessions.length,
+  }
 }
 
 function historyRunIconName(entry: TaskHistoryEntry) {
@@ -209,23 +411,23 @@ function historyMeta(...parts: Array<string | undefined | null>) {
   return parts.map(part => String(part || '').trim()).filter(Boolean).join(' · ')
 }
 
-function historyRunMeta(entry: TaskHistoryEntry) {
-  return historyMeta(formatWorkspaceForDisplay(historyRunWorkspace(entry)))
+function historyRunMeta(entry: TaskHistoryEntry, projectLabel?: string) {
+  return historyMeta(projectLabel || formatWorkspaceForDisplay(historyRunWorkspace(entry)))
 }
 
-function historyAgentMeta(agent: Agent) {
+function historyAgentMeta(agent: Agent, projectLabel?: string) {
   return historyMeta(
+    projectLabel || formatWorkspaceForDisplay(projectWorkspaceForAgent(agent)),
     agent.providerSessionProvider || agent.engineName,
-    formatWorkspaceForDisplay(projectWorkspaceForAgent(agent))
   )
 }
 
-function historySessionMeta(session: AgentSessionHistoryItem, includeWorkspace = true) {
+function historySessionMeta(session: AgentSessionHistoryItem, projectLabel?: string) {
   return historyMeta(
+    projectLabel,
     session.providerName || session.provider,
     session.model,
     session.effort ? effortLabel(session.effort) : '',
-    includeWorkspace ? formatAgentSessionWorkspace(session) : ''
   )
 }
 
@@ -391,6 +593,13 @@ function normalizeHistorySearchValue(value: unknown) {
   return String(value || '').normalize('NFKC').toLocaleLowerCase()
 }
 
+function queryMatchesResumeId(resumeId: string | undefined, normalizedQuery: string): boolean {
+  if (!resumeId || !normalizedQuery) return false
+  const id = normalizeHistorySearchValue(resumeId)
+  const tokens = normalizedQuery.split(/\s+/).filter(Boolean)
+  return tokens.length > 0 && tokens.every(token => id.includes(token))
+}
+
 export function filterHistoryAgentItems(
   items: HistoryAgentItem[],
   query: string,
@@ -434,7 +643,13 @@ export function filterHistoryAgentItems(
       ? [historyRunMeta(item.entry), item.entry.command, item.entry.task]
       : item.kind === 'agent'
         ? [historyAgentMeta(item.agent), item.agent.command]
-        : [historySessionMeta(item.session), item.session.provider, item.session.searchSnippet, ...(item.session.tags || []).map(tag => `#${tag}`), item.session.note]
+        : [
+            historySessionMeta(item.session, formatWorkspaceForDisplay(item.session.workspace || item.session.cwd || '')),
+            item.session.provider,
+            item.session.searchSnippet,
+            ...(item.session.tags || []).map(tag => `#${tag}`),
+            item.session.note,
+          ]
     if (matches([title, ...details, resumeId].join('\n'))) otherMatches.push(item)
   }
 
@@ -459,6 +674,9 @@ export function HistoryPanel({
   archivedRuns,
   archivedAgents,
   agentSessions,
+  mainPageKeys,
+  projects,
+  partial = false,
   openSessionKeys,
   loading,
   error,
@@ -479,9 +697,59 @@ export function HistoryPanel({
   onSelectTag,
 }: HistoryPanelProps) {
   const [query, setQuery] = useState('')
+  const [selectedProject, setSelectedProject] = useState('')
   const [page, setPage] = useState(0)
   const [loadingNextPage, setLoadingNextPage] = useState(false)
-  const [tagState, setTagState] = useState<{ tag: string; sessions: AgentSessionHistoryItem[]; loading: boolean; error: string }>({ tag: '', sessions: [], loading: false, error: '' })
+  const [projectState, setProjectState] = useState<{
+    id: string
+    sessions: AgentSessionHistoryItem[]
+    nextCursor: string
+    total: number | null
+    loading: boolean
+    error: string
+  }>({ id: '', sessions: [], nextCursor: '', total: null, loading: false, error: '' })
+  const [tagState, setTagState] = useState<{ tag: string; sessions: AgentSessionHistoryItem[]; loading: boolean; error: string }>({
+    tag: '', sessions: [], loading: false, error: '',
+  })
+
+  useEffect(() => {
+    if (!selectedProject) {
+      setProjectState({ id: '', sessions: [], nextCursor: '', total: null, loading: false, error: '' })
+      return undefined
+    }
+    const controller = new AbortController()
+    setProjectState(current => ({
+      id: selectedProject,
+      sessions: current.id === selectedProject ? current.sessions : [],
+      nextCursor: current.id === selectedProject ? current.nextCursor : '',
+      total: current.id === selectedProject ? current.total : null,
+      loading: true,
+      error: '',
+    }))
+    void fetchProjectPage(selectedProject, '', AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]))
+      .then(result => {
+        if (controller.signal.aborted) return
+        setProjectState({
+          id: selectedProject,
+          sessions: result.sessions,
+          nextCursor: result.nextCursor,
+          total: result.total,
+          loading: false,
+          error: '',
+        })
+      })
+      .catch(caught => {
+        if (controller.signal.aborted) return
+        setProjectState(current => ({
+          ...current,
+          id: selectedProject,
+          loading: false,
+          error: caught instanceof Error ? caught.message : String(caught),
+        }))
+      })
+    return () => controller.abort()
+  }, [selectedProject, providerSessionTotal])
+
   useEffect(() => {
     if (!selectedTag) return
     const controller = new AbortController()
@@ -491,7 +759,10 @@ export function HistoryPanel({
       const params = new URLSearchParams({ tag: selectedTag, limit: '1000', force: '1' })
       try {
         for (;;) {
-          const response = await fetch(appPath(`/api/agent-sessions?${params}`), { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
+          const response = await fetch(appPath(`/api/agent-sessions?${params}`), {
+            cache: 'no-store',
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+          })
           if (!response.ok) throw new Error(`Failed to filter History: ${response.status}`)
           const data = await response.json() as { sessions: AgentSessionHistoryItem[]; hasMore: boolean; nextCursor: string }
           sessions.push(...data.sessions)
@@ -501,35 +772,76 @@ export function HistoryPanel({
         }
         if (!controller.signal.aborted) setTagState({ tag: selectedTag, sessions, loading: false, error: '' })
       } catch (caught) {
-        if (!controller.signal.aborted) setTagState({ tag: selectedTag, sessions: [], loading: false, error: caught instanceof Error ? caught.message : String(caught) })
+        if (!controller.signal.aborted) {
+          setTagState({ tag: selectedTag, sessions: [], loading: false, error: caught instanceof Error ? caught.message : String(caught) })
+        }
       }
     })()
     return () => controller.abort()
   }, [selectedTag])
-  const loadedSessions = selectedTag && tagState.tag === selectedTag && !tagState.loading ? tagState.sessions : agentSessions
+
+  const projectSessions = useMemo(() => {
+    if (!selectedProject || projectState.id !== selectedProject || projectState.sessions.length === 0) return null
+    return mainPageKeys
+      ? historyAgentSessionsForSessions(projectState.sessions, mainPageKeys, openSessionKeys)
+      : projectState.sessions
+  }, [mainPageKeys, openSessionKeys, projectState.id, projectState.sessions, selectedProject])
+
+  const allTimelineItems = useMemo(
+    () => buildHistoryAgentItems(archivedRuns, archivedAgents, agentSessions),
+    [archivedRuns, archivedAgents, agentSessions],
+  )
+  const { primary: primaryProjects, other: otherProjects, labelById: projectLabelById } = useMemo(
+    () => buildProjectFilters(allTimelineItems, projects),
+    [allTimelineItems, projects],
+  )
+
+  const loadedSessions = selectedTag && tagState.tag === selectedTag && !tagState.loading
+    ? tagState.sessions
+    : selectedProject && projectSessions
+      ? projectSessions
+      : agentSessions
+
   const handledRevealRequestRef = useRef(0)
   const normalizedQuery = query.trim()
   const hasQuery = Boolean(normalizedQuery)
-  const grouped = !hasQuery && !selectedTag
+  const pagedMode = hasQuery || Boolean(selectedTag)
   const [searchState, setSearchState] = useState<{
     query: string
     sessions: AgentSessionHistoryItem[]
     loading: boolean
   }>({ query: '', sessions: [], loading: false })
-  const searchedSessions = searchState.query === normalizedQuery ? searchState.sessions : []
-  const searchedSessionIds = new Set(searchedSessions.map(agentSessionId))
-  const historyAgents = buildHistoryAgentItems(
+  const searchedSessions = useMemo(
+    () => (searchState.query === normalizedQuery ? searchState.sessions : []),
+    [normalizedQuery, searchState.query, searchState.sessions],
+  )
+  const searchedSessionIds = useMemo(() => new Set(searchedSessions.map(agentSessionId)), [searchedSessions])
+
+  const historyAgents = useMemo(() => buildHistoryAgentItems(
     archivedRuns,
     archivedAgents,
-    hasQuery ? mergeHistoryAgentSessions(loadedSessions, searchedSessions) : loadedSessions
-  )
-  const displayedHistoryAgents = filterHistoryAgentItems(historyAgents, normalizedQuery, searchedSessionIds).filter(item => !selectedTag || (item.kind === 'session' && item.session.tags?.includes(selectedTag)))
+    hasQuery ? mergeHistoryAgentSessions(loadedSessions, searchedSessions) : loadedSessions,
+  ), [archivedAgents, archivedRuns, hasQuery, loadedSessions, searchedSessions])
+
+  const displayedHistoryAgents = useMemo(() => {
+    const filteredByQuery = filterHistoryAgentItems(historyAgents, normalizedQuery, searchedSessionIds)
+    return filteredByQuery.filter(item => {
+      if (selectedProject && itemProjectId(item) !== selectedProject) return false
+      if (selectedTag && !(item.kind === 'session' && item.session.tags?.includes(selectedTag))) return false
+      return true
+    })
+  }, [historyAgents, normalizedQuery, searchedSessionIds, selectedProject, selectedTag])
+
   const historyPage = getHistoryAgentPage(displayedHistoryAgents, page)
-  const canLoadMore = !selectedTag && canLoadMoreAgentSessions
-  const totalHistoryItems = historyAgents.length
-  const searchLoading = hasQuery && (
-    searchState.query !== normalizedQuery || searchState.loading
+  // Search and tag filters already query the full server-side session set.
+  // Never advertise a fake "1+" page or load unrelated unsearched sessions.
+  const canLoadMore = !hasQuery && !selectedTag && (
+    selectedProject ? Boolean(projectState.id === selectedProject && projectState.nextCursor) : canLoadMoreAgentSessions
   )
+  const totalHistoryItems = historyAgents.length
+  const searchLoading = hasQuery && (searchState.query !== normalizedQuery || searchState.loading)
+  const projectLoading = Boolean(selectedProject && projectState.id === selectedProject && projectState.loading)
+  const syncingInline = (loading || partial || projectLoading) && displayedHistoryAgents.length > 0
 
   useEffect(() => {
     if (!normalizedQuery) {
@@ -546,8 +858,8 @@ export function HistoryPanel({
             setSearchState({ query: normalizedQuery, sessions, loading: false })
           }
         })
-        .catch(error => {
-          if (error instanceof DOMException && error.name === 'AbortError') return
+        .catch(caught => {
+          if (caught instanceof DOMException && caught.name === 'AbortError') return
           if (!controller.signal.aborted) {
             setSearchState({ query: normalizedQuery, sessions: [], loading: false })
           }
@@ -562,10 +874,11 @@ export function HistoryPanel({
 
   useEffect(() => {
     setPage(0)
-  }, [normalizedQuery, selectedTag])
+  }, [normalizedQuery, selectedProject, selectedTag])
 
   useEffect(() => {
     if (!revealSession) return
+    setSelectedProject('')
     setQuery(revealSession.sessionId)
     setPage(0)
   }, [revealSession])
@@ -591,24 +904,49 @@ export function HistoryPanel({
     if (page !== historyPage.page) setPage(historyPage.page)
   }, [historyPage.page, page])
 
-  const showNextPage = async () => {
-    const nextPage = historyPage.page + 1
-    if (!grouped && nextPage < historyPage.totalPages) {
-      setPage(nextPage)
-      return
-    }
+  const loadMoreTimeline = async () => {
     if (!canLoadMore || loadingNextPage) return
-
     setLoadingNextPage(true)
     try {
-      if (await onLoadMoreAgentSessions() && !grouped) setPage(nextPage)
+      if (selectedProject && projectState.id === selectedProject && projectState.nextCursor) {
+        const result = await fetchProjectPage(selectedProject, projectState.nextCursor, AbortSignal.timeout(15_000))
+        setProjectState(current => {
+          if (current.id !== selectedProject) return current
+          const seen = new Set(current.sessions.map(agentSessionId))
+          const merged = [...current.sessions]
+          for (const session of result.sessions) {
+            const key = agentSessionId(session)
+            if (!seen.has(key)) {
+              seen.add(key)
+              merged.push(session)
+            }
+          }
+          return { ...current, sessions: merged, nextCursor: result.nextCursor, total: result.total }
+        })
+      } else {
+        await onLoadMoreAgentSessions()
+      }
     } finally {
       setLoadingNextPage(false)
     }
   }
 
+  const showNextSearchPage = () => {
+    const nextPage = historyPage.page + 1
+    if (nextPage < historyPage.totalPages) setPage(nextPage)
+  }
+
   const renderItem = (item: HistoryAgentItem) => {
     const openOnMainPage = openSessionKeys.has(historyItemSessionKey(item))
+    const projectId = itemProjectId(item)
+    const projectLabel = selectedProject
+      ? undefined
+      : projectLabelById.get(projectId)
+    const sourceSessionId = historyItemSourceSession(item)?.sessionId
+    const matchedResumeId = hasQuery && queryMatchesResumeId(sourceSessionId, normalizeHistorySearchValue(normalizedQuery))
+      ? sourceSessionId
+      : undefined
+
     if (item.kind === 'run') {
       const { entry } = item
       return (
@@ -621,6 +959,7 @@ export function HistoryPanel({
             type="button"
             className="code-history-card-primary"
             data-testid="code-archived-run-primary"
+            title={sourceSessionId ? `Resume ID: ${sourceSessionId}` : historyRunWorkspace(entry) || undefined}
             aria-label={`${copy.continueRun}: ${historyRunTitle(entry)}`}
             onClick={() => onContinueRun(entry)}
           >
@@ -628,11 +967,11 @@ export function HistoryPanel({
               <span className="code-history-card-title">{historyRunTitle(entry)}</span>
               <HistoryMeta
                 iconName={historyRunIconName(entry)}
-                resumeId={historyItemSourceSession(item)?.sessionId}
+                resumeId={matchedResumeId}
                 openOnMainPage={openOnMainPage}
                 openOnMainPageLabel={copy.openOnMainPage}
               >
-                {historyRunMeta(entry)}
+                {historyRunMeta(entry, projectLabel)}
               </HistoryMeta>
             </span>
           </button>
@@ -664,6 +1003,7 @@ export function HistoryPanel({
             type="button"
             className="code-history-card-primary"
             data-testid="code-archived-agent-primary"
+            title={sourceSessionId ? `Resume ID: ${sourceSessionId}` : projectWorkspaceForAgent(agent) || undefined}
             aria-label={`${copy.open}: ${agentTitle(agent)}`}
             onClick={() => onOpenArchivedAgent(agent.id)}
           >
@@ -671,11 +1011,11 @@ export function HistoryPanel({
               <span className="code-history-card-title">{agentTitle(agent)}</span>
               <HistoryMeta
                 iconName={historyArchivedAgentIconName(agent)}
-                resumeId={historyItemSourceSession(item)?.sessionId}
+                resumeId={matchedResumeId}
                 openOnMainPage={openOnMainPage}
                 openOnMainPageLabel={copy.openOnMainPage}
               >
-                {historyAgentMeta(agent)}
+                {historyAgentMeta(agent, projectLabel)}
               </HistoryMeta>
             </span>
           </button>
@@ -725,11 +1065,11 @@ export function HistoryPanel({
             <span className="code-history-card-title">{sessionTitle}</span>
             <HistoryMeta
               iconName={agentIconName(session.provider)}
-              resumeId={grouped ? undefined : session.id}
+              resumeId={matchedResumeId}
               openOnMainPage={openOnMainPage}
               openOnMainPageLabel={copy.openOnMainPage}
             >
-              {historySessionMeta(session, !grouped)}
+              {historySessionMeta(session, projectLabel)}
             </HistoryMeta>
             <SessionTags tags={session.tags || []} limit={3} />
             {session.note ? <span className="code-history-note-excerpt" data-testid="code-history-note-excerpt" title={session.note}>{session.note}</span> : null}
@@ -749,6 +1089,12 @@ export function HistoryPanel({
       </article>
     )
   }
+
+  const effectiveTotal = selectedProject && projectState.id === selectedProject && projectState.total !== null
+    ? projectState.total
+    : selectedTag
+      ? tagState.sessions.length
+      : providerSessionTotal
 
   return (
     <div className="code-history-panel" data-testid="code-history-panel">
@@ -792,6 +1138,15 @@ export function HistoryPanel({
           )}
         </div>
       </div>
+
+      <HistoryProjectFilter
+        primary={primaryProjects}
+        other={otherProjects}
+        selected={selectedProject}
+        select={setSelectedProject}
+        copy={copy}
+      />
+
       {availableTags.length > 0 ? (
         <div className="code-history-tag-filter code-content-toolbar" data-testid="code-history-tag-filter" aria-label={copy.history}>
           <button type="button" className="code-content-toolbar-text" aria-pressed={!selectedTag} onClick={() => onSelectTag?.('')}>{copy.searchAll}</button>
@@ -799,9 +1154,12 @@ export function HistoryPanel({
             onClick={() => onSelectTag?.(selectedTag === tag.name ? '' : tag.name)}>{`${tag.name} ${tag.count}`}</button>)}
         </div>
       ) : null}
+
       {selectedTag && tagState.loading ? <div role="status" data-testid="code-session-tag-filter-loading">{copy.loading}</div> : null}
       {selectedTag && tagState.error ? <div role="alert">{tagState.error}</div> : null}
-      {loading && totalHistoryItems === 0 ? (
+      {selectedProject && projectState.error ? <div className="code-history-refresh-error" role="alert">{projectState.error}</div> : null}
+
+      {(loading || projectLoading) && displayedHistoryAgents.length === 0 ? (
         <div className="code-empty-workspace" data-testid="code-history-loading">
           <h2>{copy.loading}</h2>
         </div>
@@ -818,57 +1176,65 @@ export function HistoryPanel({
         <div className="code-empty-workspace" data-testid="code-history-search-loading">
           <h2>{copy.searching}</h2>
         </div>
-      ) : (hasQuery || selectedTag) && displayedHistoryAgents.length === 0 ? (
+      ) : (hasQuery || selectedTag || selectedProject) && displayedHistoryAgents.length === 0 ? (
         <div className="code-empty-workspace" data-testid="code-empty-history-search">
           <h2>{copy.noMatchingAgents}</h2>
         </div>
       ) : (
         <div className="code-history-list">
           {error ? <div className="code-history-refresh-error" data-testid="code-history-refresh-error" role="status">{error}</div> : null}
+          {(syncingInline || (hasQuery && searchLoading)) ? (
+            <div className="code-history-syncing" data-testid="code-history-syncing" role="status">
+              {hasQuery && searchLoading ? copy.searching : copy.historySyncingSessions}
+            </div>
+          ) : null}
           <section className="code-history-section" data-testid="code-history-agents">
-            {!grouped ? historyPage.items.map(renderItem) :
-              groupHistory(displayedHistoryAgents).map(([key, group], index) => (
-                <HistoryProject key={key} {...group} defaultOpen={index < RECENT_PROJECTS}
-                  partial={canLoadMore} copy={copy} renderItem={renderItem} />
-              ))}
+            {(pagedMode ? historyPage.items : displayedHistoryAgents).map(renderItem)}
           </section>
-          {grouped ? (
-            canLoadMore && <button type="button" className="code-history-more"
-              disabled={loadingNextPage} onClick={() => void showNextPage()}>
-              {loadingNextPage ? copy.loading : copy.loadMoreChanges}
-              {providerSessionTotal !== null && ` · ${copy.historyProviderSessionTotal(providerSessionTotal)}`}
-            </button>
-          ) : <nav className="code-history-pagination" data-testid="code-history-pagination" aria-label={copy.historyPagination}>
-            <button
-              type="button"
-              onClick={() => setPage(current => Math.max(0, current - 1))}
-              disabled={historyPage.page === 0}
-              aria-label={copy.previousPage}
-              title={copy.previousPage}
-            >
-              <ChevronLeftGlyph />
-            </button>
-            <span data-testid="code-history-page-status">
-              {copy.historyPageStatus(
-                historyPage.page + 1,
-                historyPage.totalPages,
-                historyPage.totalItems,
-                canLoadMore
-              )}
-              {providerSessionTotal !== null && ` · ${copy.historyProviderSessionTotal(selectedTag ? tagState.sessions.length : providerSessionTotal)}`}
-            </span>
-            <button
-              type="button"
-              onClick={() => void showNextPage()}
-              disabled={loadingNextPage || (
-                historyPage.page >= historyPage.totalPages - 1 && !canLoadMore
-              )}
-              aria-label={copy.nextPage}
-              title={copy.nextPage}
-            >
-              <ChevronRightGlyph />
-            </button>
-          </nav>}
+          {!pagedMode ? (
+            canLoadMore && (
+              <button
+                type="button"
+                className="code-history-more"
+                data-testid="code-history-load-more"
+                disabled={loadingNextPage}
+                onClick={() => void loadMoreTimeline()}
+              >
+                {loadingNextPage ? copy.loading : copy.loadMoreChanges}
+                {effectiveTotal !== null && ` · ${copy.historyProviderSessionTotal(effectiveTotal)}`}
+              </button>
+            )
+          ) : (
+            <nav className="code-history-pagination" data-testid="code-history-pagination" aria-label={copy.historyPagination}>
+              <button
+                type="button"
+                onClick={() => setPage(current => Math.max(0, current - 1))}
+                disabled={historyPage.page === 0}
+                aria-label={copy.previousPage}
+                title={copy.previousPage}
+              >
+                <ChevronLeftGlyph />
+              </button>
+              <span data-testid="code-history-page-status">
+                {copy.historyPageStatus(
+                  historyPage.page + 1,
+                  historyPage.totalPages,
+                  historyPage.totalItems,
+                  false,
+                )}
+                {effectiveTotal !== null && ` · ${copy.historyProviderSessionTotal(effectiveTotal)}`}
+              </span>
+              <button
+                type="button"
+                onClick={showNextSearchPage}
+                disabled={historyPage.page >= historyPage.totalPages - 1}
+                aria-label={copy.nextPage}
+                title={copy.nextPage}
+              >
+                <ChevronRightGlyph />
+              </button>
+            </nav>
+          )}
         </div>
       )}
     </div>

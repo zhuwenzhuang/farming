@@ -1,7 +1,10 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_PROVIDER_HOME_ID = exports.PROVIDER_SESSION_IDENTITY_VERSION = void 0;
+exports.UNASSIGNED_PROJECT_ID = exports.CHATS_PROJECT_ID = exports.DEFAULT_PROVIDER_HOME_ID = exports.PROVIDER_SESSION_IDENTITY_VERSION = void 0;
+exports.sessionProjectId = sessionProjectId;
+exports.historySessionProjectId = historySessionProjectId;
+exports.isOtherHistoryDirectory = isOtherHistoryDirectory;
 exports.providerSessionIdentity = providerSessionIdentity;
 exports.providerSessionIdentityPayload = providerSessionIdentityPayload;
 exports.providerSessionIdentityTupleKey = providerSessionIdentityTupleKey;
@@ -19,6 +22,47 @@ exports.canonicalResumedProviderSessionSource = canonicalResumedProviderSessionS
 exports.legacyProviderSessionKeyAlias = legacyProviderSessionKeyAlias;
 exports.PROVIDER_SESSION_IDENTITY_VERSION = 2;
 exports.DEFAULT_PROVIDER_HOME_ID = 'default';
+exports.CHATS_PROJECT_ID = '__agent_chats__';
+exports.UNASSIGNED_PROJECT_ID = '__agent_sessions__';
+function sessionProjectId(session) {
+    return session.projectless ? exports.CHATS_PROJECT_ID : session.workspace || session.cwd || exports.UNASSIGNED_PROJECT_ID;
+}
+function historySessionProjectId(session) {
+    return session.projectless
+        ? exports.CHATS_PROJECT_ID
+        : session.historyProjectId || session.workspace || session.cwd || exports.UNASSIGNED_PROJECT_ID;
+}
+const OTHER_DIR_TEMP_RE = /^(?:\/(?:private\/)?(?:tmp|var\/tmp|var\/folders)(?:\/|$)|[a-z]:\/(?:windows\/temp|users\/[^/]+\/appdata\/local\/temp)(?:\/|$))/i;
+const OTHER_DIR_SEGMENT_RE = /(?:^|\/)(?:tmp|temp|scratch)(?:\/|$)/i;
+const OTHER_DIR_FIXTURE_NAME_RE = /^(?:farming-(?:e2e|live|agy|attachment|test|smoke|verify|tmp|check)(?:[-_.].*)?|wt-[a-z0-9._-]*[0-9a-f]{6,})$|(?:^|[-_.])(?:e2e|playwright|fixture|verify|smoke)(?:$|[-_.0-9])/i;
+/** Classify non-project directories (unassigned, bare home, temp/scratch, hidden
+ *  tool dirs, automated E2E/verify fixtures) into the secondary "Other directories"
+ *  group so active repositories stay clean without hiding any history. */
+function isOtherHistoryDirectory(projectId, homeDir = '') {
+    if (!projectId || projectId === exports.UNASSIGNED_PROJECT_ID)
+        return true;
+    if (projectId === exports.CHATS_PROJECT_ID)
+        return false;
+    const normalized = projectId.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!normalized)
+        return true;
+    if (homeDir) {
+        const normalizedHome = homeDir.replace(/\\/g, '/').replace(/\/+$/, '');
+        if (normalizedHome && normalized === normalizedHome)
+            return true;
+    }
+    if (OTHER_DIR_TEMP_RE.test(normalized))
+        return true;
+    if (OTHER_DIR_SEGMENT_RE.test(normalized))
+        return true;
+    const segments = normalized.split('/').filter(Boolean);
+    if (segments.some(segment => segment.startsWith('.')))
+        return true;
+    const basename = segments[segments.length - 1] || '';
+    if (OTHER_DIR_FIXTURE_NAME_RE.test(basename))
+        return true;
+    return false;
+}
 const AGENT_SESSION_KEY_PREFIX = 'agent-session:';
 const RESUMED_SOURCE_INFIX = '-history';
 const RESUMED_FORK_SOURCE_INFIX = '-history-fork';

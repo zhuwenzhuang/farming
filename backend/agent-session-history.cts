@@ -74,6 +74,7 @@ interface AgentSession {
   cliVersion?: string;
   createdAt?: string;
   cwd?: string;
+  historyProjectId?: string;
   effort?: string;
   id?: string;
   model?: string;

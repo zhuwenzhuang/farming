@@ -1,7 +1,16 @@
 import type { AgentSessionHistoryItem } from './types'
 import { agentSessionId } from './model'
 
+export interface HistoryProject {
+  id: string
+  updatedAt: number
+  count?: number
+  other?: boolean
+}
+
 export interface AgentSessionPage {
+  partial?: boolean
+  projects?: HistoryProject[]
   availableTags?: Array<{ name: string; count: number }>
   sessions: AgentSessionHistoryItem[]
   nextCursor: string
@@ -10,6 +19,7 @@ export interface AgentSessionPage {
 }
 
 export interface AgentSessionInventoryState {
+  projects?: HistoryProject[]
   availableTags?: Array<{ name: string; count: number }>
   pageSize: number
   sessions: AgentSessionHistoryItem[]
@@ -48,6 +58,7 @@ function replaceFirstPage(
 ): AgentSessionInventoryState {
   return {
     ...state,
+    projects: page.projects ?? state.projects,
     sessions: page.sessions,
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
@@ -105,6 +116,7 @@ export function reduceAgentSessionInventory(
     case 'visible-page-replaced':
       return {
         ...state,
+        projects: action.page.projects ?? state.projects,
         sessions: action.page.sessions,
         nextCursor: action.page.nextCursor,
         hasMore: action.page.hasMore,
