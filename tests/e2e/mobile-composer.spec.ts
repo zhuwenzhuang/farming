@@ -1,8 +1,10 @@
+import type { Locator, Page } from '@playwright/test'
+import type { InputMessage } from '../../src/types/messages'
 import type { ComposerInputElement } from '../../src/components/code/composer-input-element'
 import { expectValue, selectText, selection } from './composer-test-input'
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, openFarming, terminalRows, test } from './fixtures'
+import { expect, openFarming, terminalCheckpointOutput, terminalRows, test } from './fixtures'
 
 const longDraft = `你来做一个长任务
 1.先clone velox到本地reference目录下，然后和我们runtime的实现比对优劣。注意这个比对必须是用实际测试比对的，有针对实际数据处理的性能数字并且和cpu与内存细化等硬件细化指标做量化分析。
@@ -12,45 +14,137 @@ const longDraft = `你来做一个长任务
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
-test('mobile Terminal sends committed IME candidates once even without a final input event', async ({ page, workspaceRoot }) => {
+async function openTerminalComposer(page: Page, workspace: string, command: 'bash' | 'codex') {
   const response = await page.request.post('/farming/api/control/agents', {
-    data: { command: 'bash', workspace: workspaceRoot, agentRuntimeMode: 'terminal' },
+    data: { command, workspace, agentRuntimeMode: 'terminal' },
   })
   expect(response.ok()).toBeTruthy()
   const { agentId } = await response.json() as { agentId: string }
+  const writes: unknown[] = []
+  page.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+    const message = JSON.parse(String(payload)) as InputMessage
+    if (message.type === 'input' && message.agentId === agentId) writes.push(message.input ?? message.inputParts)
+  }))
   await openFarming(page)
   await page.getByTestId('code-mobile-menu').tap()
   await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).tap()
   await page.waitForFunction(id => window.__farmingTerminalTest?.isReady(id), agentId)
   const input = page.getByTestId('code-composer-input')
   const send = page.getByTestId('code-composer-send')
+  return { agentId, input, send, writes }
+}
+
+// Use the native textarea edit path. IMEs differ in when (or whether) they
+// report the committed candidate through a final input event.
+async function composeCandidate(input: Locator, committed: string, spelling = '', finalInput: 'before' | 'after' | 'none' = 'none') {
+  await input.evaluate((element, { spelling, committed, finalInput }) => {
+    const textarea = element as HTMLTextAreaElement
+    const start = textarea.selectionStart
+    const notify = (data: string, isComposing: boolean) => textarea.dispatchEvent(new InputEvent('input', {
+      bubbles: true, inputType: isComposing ? 'insertCompositionText' : 'insertText', data, isComposing,
+    }))
+    textarea.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    if (spelling) {
+      textarea.setRangeText(spelling, start, textarea.selectionEnd, 'end')
+      notify(spelling, true)
+    }
+    textarea.setRangeText(committed, start, textarea.selectionEnd, 'end')
+    if (finalInput === 'before') notify(committed, true)
+    textarea.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: committed }))
+    if (finalInput === 'after') notify(committed, false)
+  }, { spelling, committed, finalInput })
+}
+
+test('mobile Terminal sends committed IME candidates once even without a final input event', async ({ page, workspaceRoot }) => {
+  const { agentId, input, send, writes } = await openTerminalComposer(page, workspaceRoot, 'bash')
   const prefix = "printf 'IME:%s\\n' "
+  const expected: string[] = []
   for (const scenario of [
-    { initial: '', spelling: '', committed: prefix + '选词', finalInput: false },
-    { initial: prefix, spelling: 'tihuan', committed: '替换', finalInput: false },
-    { initial: prefix, spelling: '', committed: '中文', finalInput: true },
-  ]) {
+    { initial: '', spelling: '', committed: prefix + '选词', finalInput: 'none' },
+    { initial: prefix, spelling: 'tihuan', committed: '替换', finalInput: 'none' },
+    { initial: prefix, spelling: 'zhongwen', committed: '中文', finalInput: 'after' },
+    { initial: prefix, spelling: 'shouji', committed: '手机', finalInput: 'before' },
+  ] as const) {
     await input.tap()
     if (scenario.initial) await page.keyboard.insertText(scenario.initial)
-    await input.evaluate((element, { spelling, committed, finalInput }) => {
-      const textarea = element as HTMLTextAreaElement
-      const start = textarea.selectionStart
-      textarea.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
-      if (spelling) {
-        textarea.setRangeText(spelling, start, start, 'end')
-        textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', isComposing: true }))
-      }
-      textarea.setRangeText(committed, start, textarea.selectionEnd, 'end')
-      textarea.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: committed }))
-      if (finalInput) textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: committed }))
-    }, scenario)
+    await composeCandidate(input, scenario.committed, scenario.spelling, scenario.finalInput)
     const command = scenario.initial + scenario.committed
     await expect(send).toHaveAttribute('data-action', 'send')
     await expect(input).toHaveValue(command)
+    expect(writes).toEqual(expected)
     await send.tap()
     await expect(input).toHaveValue('')
     const output = 'IME:' + command.slice(prefix.length)
     await expect.poll(async () => (await terminalRows(page, agentId, 30)).filter(row => row.trim() === output)).toHaveLength(1)
+    expected.push(command + '\r')
+    expect(writes).toEqual(expected)
+  }
+})
+
+test('mobile Terminal keeps surrounding text through IME cancellation and consecutive selections', async ({ page, workspaceRoot }) => {
+  const { agentId, input, send, writes } = await openTerminalComposer(page, workspaceRoot, 'bash')
+  await input.tap()
+  await composeCandidate(input, '', 'quxiao')
+  await expect(input).toHaveValue('')
+  await expect(send).toBeDisabled()
+  await page.getByTestId('code-composer-editor-toggle').tap()
+  const prefix = "printf 'IME:%s\\n' A"
+  await input.fill(prefix + 'oldB')
+  await selectText(input, prefix.length, prefix.length + 3)
+  await composeCandidate(input, '你好', 'nihao')
+  await composeCandidate(input, '', 'quxiao')
+  await composeCandidate(input, '世界', 'shijie')
+  const command = prefix + '你好世界B'
+  await expect(input).toHaveValue(command)
+  expect(writes).toEqual([])
+  await send.tap()
+  await expect(input).toHaveValue('')
+  await expect.poll(() => terminalCheckpointOutput(page, agentId)).toContain('IME:A你好世界B')
+  expect(writes).toEqual([command + '\r'])
+})
+
+test('mobile Terminal preserves the IME commit in a busy Codex follow-up', async ({ page, workspaceRoot }) => {
+  const { agentId, input, send, writes } = await openTerminalComposer(page, workspaceRoot, 'codex')
+  await expect(send).toHaveAttribute('data-action', 'interrupt')
+  await input.tap()
+  await composeCandidate(input, '选词测试', 'xuanciceshi')
+  await send.tap()
+  await expect(input).toHaveValue('')
+  await expect(page.getByTestId('code-pending-followup-row')).toContainText('选词测试')
+  expect(writes).toEqual([])
+  await page.getByTestId('code-pending-followup-send-next').tap()
+  await expect.poll(() => terminalCheckpointOutput(page, agentId)).toContain('选词测试')
+  expect(writes).toEqual([[{ type: 'paste', text: '选词测试' }, '\r']])
+})
+
+test('mobile Terminal accepts Chromium IME commits and cancellations', async ({ page, workspaceRoot, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Input.imeSetComposition requires Chromium')
+  const { agentId, input, send, writes } = await openTerminalComposer(page, workspaceRoot, 'bash')
+  const cdp = await page.context().newCDPSession(page)
+  const compose = (text: string) => cdp.send('Input.imeSetComposition', {
+    text, selectionStart: text.length, selectionEnd: text.length,
+  })
+  try {
+    await input.tap()
+    await compose('pin')
+    await expect(input).toHaveValue('pin')
+    await compose('')
+    await expect(input).toHaveValue('')
+    await expect(send).toBeDisabled()
+    const prefix = "printf 'IME:%s\\n' "
+    await page.keyboard.insertText(prefix)
+    await compose('zhong')
+    await compose('zhongwen')
+    await cdp.send('Input.insertText', { text: '中文' })
+    await compose('shuru')
+    await cdp.send('Input.insertText', { text: '输入' })
+    expect(writes).toEqual([])
+    await send.tap()
+    await expect(input).toHaveValue('')
+    await expect.poll(() => terminalCheckpointOutput(page, agentId)).toContain('IME:中文输入')
+    expect(writes).toEqual([prefix + '中文输入\r'])
+  } finally {
+    await cdp.detach()
   }
 })
 
