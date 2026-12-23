@@ -1116,6 +1116,15 @@ body.code-resizing-language-server-dock {
   transform: translateX(-50%);
 }
 
+.code-copy-toast.code-menu-hint {
+  bottom: auto;
+  transform: none;
+  pointer-events: none;
+  width: max-content;
+  text-align: center;
+  line-height: 20px;
+}
+
 .code-copy-toast.anchored {
   --code-copy-toast-safe-half-width: min(180px, calc(50vw - 16px));
   left: clamp(

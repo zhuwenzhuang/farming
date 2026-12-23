@@ -58,6 +58,7 @@ async function createControlAgent(page: import('@playwright/test').Page, command
 
 async function installStateSocket(page: import('@playwright/test').Page, initialState: FarmingState) {
   await page.addInitScript((state) => {
+    let sequence = 0
     const sockets = new Set<{
       readyState: number
       onopen: ((event: Event) => void) | null
@@ -84,17 +85,37 @@ async function installStateSocket(page: import('@playwright/test').Page, initial
           this.readyState = MockWebSocket.OPEN
           this.onopen?.(new Event('open'))
           this.onmessage?.({
-            data: JSON.stringify({ type: 'state', generation: 'mobile-test-server', sequence: 0, state }),
+            data: JSON.stringify({ type: 'state', generation: 'mobile-test-server', sequence: ++sequence, state }),
           } as MessageEvent)
           this.heartbeatTimer = window.setInterval(() => {
             this.onmessage?.({
-              data: JSON.stringify({ type: 'state', generation: 'mobile-test-server', sequence: 0, state }),
+              data: JSON.stringify({ type: 'state', generation: 'mobile-test-server', sequence: ++sequence, state }),
             } as MessageEvent)
           }, 2_000)
         }, 0)
       }
 
-      send() {}
+      send(data: string) {
+        const request = JSON.parse(data) as { type: string; requestId: string; agentId: string; protocolVersion: number }
+        if (request.type === 'protocol-hello') {
+          this.onmessage?.(new MessageEvent('message', {
+            data: JSON.stringify({ ...request, minProtocolVersion: request.protocolVersion, accessMode: 'owner' }),
+          }))
+          return
+        }
+        if (request.type !== 'terminal-checkpoint-request') return
+        const agent = state.agents.find(candidate => candidate.id === request.agentId)
+        if (!agent?.runtimeEpoch) return
+        queueMicrotask(() => this.onmessage?.(new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'terminal-checkpoint-result', requestId: request.requestId, agentId: agent.id, ok: true,
+            session: {
+              runtimeEpoch: agent.runtimeEpoch, status: agent.status, output: agent.previewText,
+              outputSeq: 1, stateRevision: 1, cols: 50, rows: 24,
+            },
+          }),
+        })))
+      }
 
       close() {
         if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer)
@@ -105,13 +126,14 @@ async function installStateSocket(page: import('@playwright/test').Page, initial
     }
 
     window.__farmingEmitState = nextState => {
+      state = nextState
       for (const socket of sockets) {
         if (socket.readyState === MockWebSocket.OPEN) {
           socket.onmessage?.({
             data: JSON.stringify({
               type: 'state',
               generation: 'mobile-test-server',
-              sequence: 0,
+              sequence: ++sequence,
               state: nextState,
             }),
           } as MessageEvent)
@@ -210,6 +232,81 @@ function runtimeMenuAgent(agentId: string, workspace: string, mode: 'terminal' |
 }
 
 test.describe('mobile Farming Code user story', () => {
+  test.describe('disabled menu explanations', () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+    test('explains disabled Agent actions without selecting them or moving the menu', { tag: '@iphone-human' }, async ({ page, workspaceRoot }, testInfo) => {
+      const agent = runtimeMenuAgent('mobile-disabled-actions', workspaceRoot, 'terminal')
+      agent.runtimeEpoch = 'menu-test-epoch'
+      agent.terminalInputReceived = true
+      agent.providerHomePath = workspaceRoot
+      const state = (working: boolean, temporary: boolean): FarmingState => ({
+        agents: [{
+          ...agent,
+          providerSessionTemporary: temporary,
+          runtimeObservation: { ...agent.runtimeObservation, phase: working ? 'working' : 'idle' },
+        }],
+        taskHistory: [], mainPageSessionKeys: [], mainAgentId: null, systemStats: null,
+      })
+      const requests: string[] = []
+      await page.route(`/farming/api/agents/${agent.id}`, async route => {
+        requests.push(route.request().method())
+        await route.fulfill({ json: {} })
+      })
+      await installStateSocket(page, state(true, true))
+      await openFarming(page)
+      await revealMobileSidebar(page)
+      await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agent.id}"]`).tap()
+      await expect(page.getByTestId('code-terminal-pane')).toBeVisible()
+      await page.waitForFunction(id => window.__farmingTerminalTest?.isReady(id), agent.id, { timeout: 8000 })
+      await expect(page.getByTestId('code-agent-opening')).toBeHidden()
+      await page.getByTestId('code-mobile-more').tap()
+      const menu = page.getByTestId('code-options-menu')
+      const chat = menu.getByRole('menuitem', { name: 'Switch to Chat' })
+      const handoff = menu.getByRole('menuitem', { name: 'Hand off to new Agent' })
+      const hint = page.getByTestId('code-menu-hint')
+      await expect(chat).toBeDisabled()
+      await expect(handoff).toBeDisabled()
+      await expect(hint).toBeHidden()
+      for (const appearance of ['light', 'dark', 'paper'] as const) {
+        await page.evaluate(value => {
+          document.documentElement.dataset.appearance = value
+          document.body.dataset.appearance = value
+        }, appearance)
+        const before = await menu.boundingBox()
+        // Send a real tap even though the menu item is semantically disabled.
+        await chat.tap({ force: true })
+        await expect(hint).toHaveText('Wait for this turn to finish before switching.')
+        expect(await menu.boundingBox()).toEqual(before)
+        const box = await hint.boundingBox()
+        expect(box!.y).toBeGreaterThanOrEqual(before!.y + before!.height)
+        expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+        await page.screenshot({ path: testInfo.outputPath(`menu-hint-${appearance}.png`) })
+      }
+      await handoff.tap({ force: true })
+      await expect(hint).toHaveText('Handoff requires a confirmed conversation.')
+      await expect(page.getByTestId('input-dialog')).toBeHidden()
+      await expect(hint).toBeHidden({ timeout: 3500 })
+      await expect(menu).toBeVisible()
+      await chat.tap({ force: true })
+      await page.evaluate(next => window.__farmingEmitState?.(next), state(false, true))
+      await expect(hint).toBeHidden()
+      await chat.tap({ force: true })
+      await expect(hint).toHaveText(/verified resumable session/)
+      await chat.hover()
+      await page.mouse.down()
+      await page.evaluate(next => window.__farmingEmitState?.(next), state(false, false))
+      await expect(chat).toBeEnabled()
+      await expect(handoff).toBeEnabled()
+      await page.mouse.up()
+      await expect(hint).toBeHidden()
+      await expect(menu).toBeVisible()
+      await menu.getByRole('menuitem', { name: 'Settings' }).tap()
+      await expect(page.getByTestId('code-settings-panel')).toBeVisible()
+      expect(requests).toEqual([])
+    })
+  })
+
   test('switches Chat and Terminal from the Agent three-dot menu', {
     tag: ['@critical-behavior', '@behavior-CODE-RUNTIME-SWITCHING'],
   }, async ({ page, workspaceRoot }) => {

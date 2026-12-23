@@ -20,6 +20,7 @@ import {
   type ContextMenuEntry,
   type ContextMenuIconKind,
 } from './menu-model'
+import { useMenuItemHint } from './useMenuItemHint'
 import type { CodeCopy } from './copy'
 import type { RelatedRowsVisibility } from './useWorkspaceContextMenu'
 import type { AgentSessionHistoryItem, ProjectGroup } from './types'
@@ -277,6 +278,13 @@ export function CodeOverlays({
   const canDeleteWorktree = projectCanDeleteWorktree(contextMenuProject)
   const canMarkProjectRead = Boolean(contextMenuProject?.agents.some(agent => agent.unread))
   const agentChatMode = contextMenuAgent?.runtimeBinding.kind !== 'terminal'
+  const handoffReason = !contextMenuAgent?.providerSessionKey || contextMenuAgent.providerSessionTemporary === true
+    ? copy.handoffSourceUnavailable
+    : !contextMenuAgent.providerHomePath ? copy.handoffHomeUnavailable : undefined
+  const switchReason = runtimeSwitchDisabled ? copy.runtimeSwitchPending
+    : isAgentTurnActive(contextMenuAgent) ? copy.runtimeSwitchActiveTurn
+    : !canSwitchAgentRuntime(contextMenuAgent) ? copy.runtimeSwitchUnconfirmed
+    : undefined
   const agentMenuEntries = compactContextMenuEntries([
     {
       type: 'item',
@@ -358,9 +366,8 @@ export function CodeOverlays({
       label: copy.handoffAgent,
       icon: 'fork',
       hidden: !agentMenuAvailabilityState.handoff,
-      disabled: !contextMenuAgent?.providerSessionKey || contextMenuAgent.providerSessionTemporary === true || !contextMenuAgent.providerHomePath,
-      title: !contextMenuAgent?.providerSessionKey || contextMenuAgent.providerSessionTemporary === true || !contextMenuAgent.providerHomePath
-        ? copy.handoffSourceUnavailable : copy.handoffDescription,
+      disabledReason: handoffReason,
+      title: handoffReason ? undefined : copy.handoffDescription,
       onSelect: onHandoffAgent,
     },
     { type: 'separator', id: 'agent-runtime-separator' },
@@ -370,8 +377,7 @@ export function CodeOverlays({
       label: agentChatMode ? copy.switchToTerminal : copy.switchToChat,
       icon: agentChatMode ? 'terminal' : 'chat',
       hidden: !agentMenuAvailabilityState.switchRuntime,
-      disabled: runtimeSwitchDisabled || isAgentTurnActive(contextMenuAgent) || !canSwitchAgentRuntime(contextMenuAgent),
-      title: canSwitchAgentRuntime(contextMenuAgent) ? undefined : copy.runtimeSwitchIdentityUnavailable,
+      disabledReason: switchReason,
       onSelect: () => {
         if (!contextMenuAgent) return
         onSwitchAgentRuntime(contextMenuAgent.id, agentChatMode ? 'terminal' : 'chat')
@@ -513,7 +519,7 @@ export function CodeOverlays({
           onKeyDownCapture={onContextMenuKeyDown}
           onKeyDown={onContextMenuKeyDown}
         >
-          <ContextMenuEntries entries={compactContextMenuEntries([
+          <ContextMenuEntries key={contextMenuAgent?.id} entries={compactContextMenuEntries([
             ...(contextMenuAgent ? agentMenuEntries : []),
             { type: 'separator', id: 'options-agent-separator' },
             ...optionsMenuEntries,
@@ -530,7 +536,7 @@ export function CodeOverlays({
           onKeyDownCapture={onContextMenuKeyDown}
           onKeyDown={onContextMenuKeyDown}
         >
-          <ContextMenuEntries entries={agentMenuEntries} />
+          <ContextMenuEntries key={contextMenuAgent.id} entries={agentMenuEntries} />
         </div>
       )}
       {contextMenuAgentSession && (
@@ -786,6 +792,7 @@ function ResourceInventory({ heading, items }: { heading: string; items: string[
 }
 
 function ContextMenuEntries({ entries }: { entries: ContextMenuEntry[] }) {
+  const { hint, itemProps } = useMenuItemHint(entries)
   return (
     <>
       {entries.map(entry => {
@@ -803,7 +810,7 @@ function ContextMenuEntries({ entries }: { entries: ContextMenuEntry[] }) {
             className={entry.danger ? 'danger' : undefined}
             disabled={entry.disabled}
             title={entry.title}
-            onClick={entry.onSelect}
+            {...itemProps(entry)}
           >
             {typeof entry.checked === 'boolean' && (
               <span className="code-context-menu-icon" aria-hidden="true">{entry.checked ? <CheckGlyph /> : null}</span>
@@ -822,6 +829,7 @@ function ContextMenuEntries({ entries }: { entries: ContextMenuEntry[] }) {
           </button>
         )
       })}
+      {hint}
     </>
   )
 }

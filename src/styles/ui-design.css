@@ -186,6 +186,17 @@
   cursor: not-allowed;
 }
 
+.code-menu-surface.code-context-menu button[aria-disabled="true"] {
+  background: transparent;
+  color: var(--code-text-disabled);
+  cursor: not-allowed;
+}
+
+.code-menu-surface.code-context-menu button[aria-disabled="true"]:focus-visible {
+  outline: 1px solid var(--code-focus-ring);
+  outline-offset: -2px;
+}
+
 .code-menu-surface.code-menu-list :where(button).danger {
   color: var(--code-danger);
 }

@@ -347,6 +347,7 @@ export interface CodeCopy {
   agentRuntimeLabel: (name: string) => string
   handoffDescription: string
   handoffSourceUnavailable: string
+  handoffHomeUnavailable: string
   handoffFailed: string
   handingOff: string
   forkNewWorktree: string
@@ -431,6 +432,9 @@ export interface CodeCopy {
   permissionProfileSavedForNextLaunch: string
   permissionProfileRestarting: string
   runtimeSwitchIdentityUnavailable: string
+  runtimeSwitchPending: string
+  runtimeSwitchActiveTurn: string
+  runtimeSwitchUnconfirmed: string
   runtimeModeRestarting: string
   terminalProfileApplying: string
   terminalProfileApplied: string
@@ -1213,7 +1217,8 @@ const EN_COPY: CodeCopy = {
   handoffWorkspace: 'Workspace (same as source):',
   agentRuntimeLabel: name => `${name} runtime`,
   handoffDescription: 'Choose an Agent and Home. It will read the source conversation, explain its understanding, and wait for your instructions.',
-  handoffSourceUnavailable: 'Handoff requires a confirmed source conversation and Home.',
+  handoffSourceUnavailable: 'Handoff requires a confirmed conversation.',
+  handoffHomeUnavailable: 'Handoff requires a confirmed Agent Home.',
   handoffFailed: 'Could not confirm the handoff. Retry with the same selection to check its outcome.',
   handingOff: 'Handing off…',
   forkNewWorktree: 'Continue in new worktree',
@@ -1322,6 +1327,9 @@ const EN_COPY: CodeCopy = {
   permissionProfileSavedForNextLaunch: 'Saved for new agents. Running sessions keep the permissions they launched with.',
   permissionProfileRestarting: 'Switching agent permissions…',
   runtimeSwitchIdentityUnavailable: 'Chat/Terminal switching is unavailable until this conversation has a verified resumable session.',
+  runtimeSwitchPending: 'A switch is in progress. Please wait.',
+  runtimeSwitchActiveTurn: 'Wait for this turn to finish before switching.',
+  runtimeSwitchUnconfirmed: 'Switching requires a verified resumable session.',
   runtimeModeRestarting: 'Restarting Agent…',
   terminalProfileApplying: 'Applying model to Codex Terminal…',
   terminalProfileApplied: 'Codex Terminal model updated.',
@@ -2104,7 +2112,8 @@ const ZH_COPY: CodeCopy = {
   handoffWorkspace: '工作区（沿用来源）：',
   agentRuntimeLabel: name => `${name} 运行方式`,
   handoffDescription: '选择 Agent 类型和 Home。新 Agent 会先阅读原会话，说明理解，然后等待你的指示。',
-  handoffSourceUnavailable: '交接需要已确认身份和 Home 的来源会话。',
+  handoffSourceUnavailable: '会话尚未确认，暂时无法交接',
+  handoffHomeUnavailable: 'Agent Home 尚未确认，暂时无法交接',
   handoffFailed: '未能确认交接结果。保持当前选择重试，可核对结果。',
   handingOff: '正在交接…',
   forkNewWorktree: '在新 worktree 中继续',
@@ -2250,6 +2259,9 @@ const ZH_COPY: CodeCopy = {
   permissionProfileSavedForNextLaunch: '已保存给新 Agent。运行中的会话保留启动时的权限。',
   permissionProfileRestarting: '正在切换 Agent 权限…',
   runtimeSwitchIdentityUnavailable: '尚未确认此会话可恢复的 Session 身份，暂时无法切换 Chat/Terminal。',
+  runtimeSwitchPending: '正在切换，请稍候',
+  runtimeSwitchActiveTurn: '请等本轮结束后再切换',
+  runtimeSwitchUnconfirmed: '会话尚未确认，暂时无法切换',
   runtimeModeRestarting: '正在重启 Agent…',
   terminalProfileApplying: '正在应用 Codex Terminal 模型…',
   terminalProfileApplied: 'Codex Terminal 模型已更新。',

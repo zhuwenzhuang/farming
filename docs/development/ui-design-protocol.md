@@ -311,6 +311,14 @@ views and read-only access expose page actions only. It snapshots the target
 Agent when opened, uses the shared menu recipe, and scrolls within the visual
 viewport when space is limited.
 
+Disabled runtime switching and handoff commands in the Agent menu keep their
+usual size. A tap explains the current reason for two seconds without selecting
+the command or closing the menu. Another tap replaces the hint and restarts its
+timer. Mouse hover shows the reason after 350 ms and keyboard focus exposes it
+immediately, including to screen readers. Keep one hint outside the menu where
+space permits. Clear it when the reason changes or the menu closes. A gesture
+that starts while disabled must never execute a newly available command.
+
 Distinguish visual bounds from hit bounds without overlapping adjacent targets.
 Primary touch navigation can keep larger targets than dense detail rows under
 their documented contracts. Neither difference permits a second menu design or

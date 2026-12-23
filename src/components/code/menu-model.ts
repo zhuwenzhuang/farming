@@ -12,6 +12,7 @@ export type ContextMenuEntry =
     removeIcon?: boolean
     checked?: boolean
     disabled?: boolean
+    disabledReason?: string
     danger?: boolean
     hidden?: boolean
     onSelect: () => void
