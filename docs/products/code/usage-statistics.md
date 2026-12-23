@@ -6,6 +6,23 @@ The backend owns usage snapshots. Local token activity and account quota are
 separate measurements: logs describe work on configured Agent Homes, including
 cached tokens; they never prove an account's remaining allowance or bill.
 
+## Sidebar and resets
+
+The Code sidebar shows the percentage left in each provider’s headline window,
+even when the local token rate is zero. It prefers the default Home with a valid
+reading, then the first available reading. The row stays on one line. Select
+`+N` to see all providers. Hover or focus a provider for individual windows,
+automatic reset times and available manual resets. Click to keep the card open.
+The expanded view retains local token rates and history.
+
+Codex reports an available count independently of the optional credit list.
+Show zero only when reported, and the earliest known future expiry when available.
+Only an owner can spend a credit. After confirmation, Farming rechecks the Home,
+account, credit count and reset times in the same Codex session that consumes
+one credit. A changed snapshot requires fresh confirmation. Concurrent or repeated
+submissions cannot reuse the offer. Refresh after each attempt and never retry
+an uncertain result automatically. HTTP fallback reads are display-only.
+
 ## State And Ownership
 
 A summary read captures the configured Homes and one timestamp, collects one

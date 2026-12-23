@@ -307,11 +307,15 @@ test('audits compact Composer and sidebar geometry across mobile widths and appe
       expect(machineHeight).toBeLessThanOrEqual(28)
 
       const usageOpen = page.getByTestId('code-mobile-usage-open')
-      await expect(usageOpen).toContainText('Weekly · 5h')
+      await expect(usageOpen).toContainText('Left')
+      await expect(usageOpen).toContainText('28%')
+      await expect(usageOpen).toHaveAccessibleName(/Codex, 28% left/)
       await usageOpen.click()
       const quota = page.getByTestId('code-usage-mobile-quota')
       await expect(quota).toContainText('5h')
       await expect(quota).toContainText('Weekly')
+      await expect(quota).toContainText('65% left')
+      await expect(quota).toContainText('28% left')
       await expect(quota.locator('.code-usage-provider')).toHaveCount(2)
       await evidence.capture({
         page,

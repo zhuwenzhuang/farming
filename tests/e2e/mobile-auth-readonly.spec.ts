@@ -58,6 +58,11 @@ async function reopenMobileNavigationFromFile(page: Page) {
 test('retains explicit tokens and QR desktop startup without login cookies', async ({ page, browser }, testInfo) => {
   test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires isolated token authentication')
   await openAuthenticatedOwner(page)
+  const resetPath = '/farming/api/usage/codex/reset'
+  const reset = { homeId: 'default', offer: 'expired-test-offer', confirm: true }
+  expect((await page.request.post(resetPath, { data: { ...reset, confirm: false } })).status()).toBe(400)
+  expect((await page.request.post(resetPath, { data: { ...reset, homeId: '' } })).status()).toBe(400)
+  expect((await page.request.post(resetPath, { data: reset })).status()).toBe(409)
   expect(new URL(page.url()).searchParams.get('token')).toBe(OWNER_TOKEN)
   await page.context().clearCookies()
   const reopenedOwner = await page.reload({ waitUntil: 'domcontentloaded' })
@@ -91,6 +96,7 @@ test('retains explicit tokens and QR desktop startup without login cookies', asy
     await recipient.clearCookies()
     await guest.goto(readOnlyUrl)
     await expect(guest.getByTestId('code-read-only-share-banner')).toBeVisible()
+    expect((await guest.request.post(new URL(resetPath, guest.url()).href, { data: reset })).status()).toBe(403)
     const cookie = (await recipient.cookies()).find(item => item.name.startsWith('farming_token'))
     expect(cookie).toBeTruthy()
     const token = decodeURIComponent(cookie!.value)

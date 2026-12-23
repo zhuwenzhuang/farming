@@ -16,6 +16,9 @@ export interface AccountQuota {
   reason?: string;
   reasonCode?: 'authentication' | 'unsupported' | 'timeout' | 'transport' | 'invalid-response' | 'process' | 'rejected';
   retryAt?: number;
+  resetCreditsAvailable?: number;
+  resetCreditsExpireAt?: number;
+  resetOffer?: string;
   accountId?: string;
   planType?: string;
   limitId?: string;

@@ -93,7 +93,7 @@ export async function codexQuota(home: string, requests: QuotaRequests,
       return { usedPercent: item?.used_percent, resetsAt: item?.reset_at,
         windowDurationMins: typeof seconds === 'number' ? Math.ceil(seconds / 60) : null };
     };
-    return { ...normalizeAccountQuota({ rateLimits: {
+    return { ...normalizeAccountQuota({ rateLimitResetCredits: data.rate_limit_reset_credits, rateLimits: {
       primary: window(limits?.primary_window), secondary: window(limits?.secondary_window),
     } }, Date.now()), source };
   }));

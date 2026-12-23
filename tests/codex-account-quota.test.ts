@@ -3,7 +3,82 @@ import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { normalizeAccountQuota, readCodexAccountQuota } from '../backend/codex-account-quota.cjs'
+import { normalizeAccountQuota, readCodexAccountQuota, resetCodexQuota } from '../backend/codex-account-quota.cjs'
+
+test('Codex uses the reported credit count and only future available expirations', () => {
+  const read = (rateLimitResetCredits: unknown) => normalizeAccountQuota({
+    rateLimits: { primary: { usedPercent: 80, windowDurationMins: 300 } }, rateLimitResetCredits,
+  }, 1000)
+  for (const availableCount of [null, '2', -1, 0.1, NaN]) {
+    assert.equal(read({ availableCount }).resetCreditsAvailable, undefined)
+  }
+  assert.equal(read({ availableCount: 0 }).resetCreditsAvailable, 0)
+  const result = read({ availableCount: 6, credits: [
+    { status: 'available', expiresAt: 7 }, { status: 'redeemed', expiresAt: 3 },
+    { status: 'available', expiresAt: 4 }, { status: 'available', expiresAt: 1 },
+  ] })
+  assert.equal(result.resetCreditsAvailable, 6)
+  assert.equal(result.resetCreditsExpireAt, 4000)
+  const fallback = read({ available_count: 2, credits: [{ status: 'available', expires_at: '2030-01-01T00:00:00Z' }] })
+  assert.equal(fallback.resetCreditsExpireAt, Date.UTC(2030, 0, 1))
+  assert.equal(fallback.resetOffer, undefined)
+})
+
+test('a confirmed Codex reset rechecks Home, identity and credits and never replays a request', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'farming-reset-'))
+  const executable = path.join(home, 'fake-codex')
+  const log = path.join(home, 'mutations')
+  const options = (mode = 'reset') => ({ executable, env: { MODE: mode }, timeoutMs: mode === 'hang' ? 700 : 4000 })
+  try {
+    await writeFile(log, '')
+    await writeFile(executable, `#!/usr/bin/env node
+const mode=process.env.MODE;
+require('readline').createInterface({input:process.stdin}).on('line', line => {
+  const {id,method,params}=JSON.parse(line);
+  if(!id)return;
+  let result={};
+  if(method==='account/rateLimits/read')result={
+    accountId:mode==='changed'?'another':'fixture',
+    rateLimits:{primary:{usedPercent:95,windowDurationMins:300}},
+    rateLimitResetCredits:{availableCount:mode==='zero'?0:mode==='fewer'?1:2}
+  };
+  if(method==='account/rateLimitResetCredit/consume'){
+    require('fs').appendFileSync(process.env.CODEX_HOME+'/mutations', JSON.stringify(params)+'\\n');
+    if(mode==='hang')return;
+    result={outcome:mode};
+  }
+  console.log(JSON.stringify({id,result}));
+});
+`, { mode: 0o755 })
+    assert.equal((await readCodexAccountQuota(home, options('zero'))).resetOffer, undefined)
+    const issue = async () => {
+      const quota = await readCodexAccountQuota(home, options())
+      assert.ok(quota.resetOffer)
+      assert.ok(!JSON.stringify(quota).includes('fixture'))
+      return quota.resetOffer
+    }
+    const first = await issue()
+    assert.equal(await issue(), first)
+    assert.equal(await resetCodexQuota(home + '-other', first, options()), 'stale')
+    assert.equal(await resetCodexQuota(home, first, options('changed')), 'stale')
+    assert.equal(await resetCodexQuota(home, await issue(), options('fewer')), 'stale')
+    const changed = await issue()
+    await writeFile(path.join(home, 'auth.json'), JSON.stringify({ tokens: { account_id: 'other-login' } }))
+    assert.equal(await resetCodexQuota(home, changed, options()), 'stale')
+    assert.equal((await readCodexAccountQuota(home, options())).resetOffer, undefined)
+    await writeFile(path.join(home, 'auth.json'), JSON.stringify({ tokens: { account_id: 'fixture' } }))
+    assert.equal(await readFile(log, 'utf8'), '')
+    const keys = []
+    for (const mode of ['reset', 'alreadyRedeemed', 'nothingToReset', 'noCredit', 'hang']) {
+      const key = await issue()
+      keys.push({ idempotencyKey: key })
+      const submit = () => resetCodexQuota(home, key, options(mode))
+      assert.deepEqual(await Promise.all([submit(), submit()]), [mode === 'hang' ? 'unknown' : mode, 'stale'])
+      assert.equal(await submit(), 'stale')
+    }
+    assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line)), keys)
+  } finally { await rm(home, { recursive: true, force: true }) }
+})
 
 test('only the authoritative codex bucket supplies quota; null is not zero usage', () => {
   const limit = (usedPercent: unknown) => ({ limitId: 'codex', primary: { usedPercent, windowDurationMins: 10080, resetsAt: 2000000000 } })

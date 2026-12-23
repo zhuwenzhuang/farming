@@ -382,6 +382,8 @@ export interface ProviderQuotaForecast {
 }
 
 export interface ProviderQuota {
+  headline?: ProviderQuotaLimit
+  retryAt?: number
   limits?: ProviderQuotaLimit[]
   sampledAt?: number
   homeId?: string
@@ -395,6 +397,8 @@ export interface ProviderQuota {
   limitName?: string | null
   planType?: string
   resetCreditsAvailable?: number | null
+  resetCreditsExpireAt?: number
+  resetOffer?: string
   primary?: ProviderQuotaLimit | null
   secondary?: ProviderQuotaLimit | null
 }

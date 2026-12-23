@@ -97,7 +97,7 @@ test('Codex falls back only for a saved ChatGPT account and preserves RPC authen
     assert.equal(url, 'https://chatgpt.com/backend-api/wham/usage')
     assert.equal(headers.get('chatgpt-account-id'), 'demo-account')
     assert.equal(headers.get('authorization'), 'Bearer demo-login')
-    return Response.json({ rate_limit: {
+    return Response.json({ rate_limit_reset_credits: { available_count: 2 }, rate_limit: {
       primary_window: { used_percent: 0, limit_window_seconds: 18000, reset_at: 2100000000 },
       secondary_window: { used_percent: 95, limit_window_seconds: 604800 },
     } })
@@ -113,6 +113,8 @@ test('Codex falls back only for a saved ChatGPT account and preserves RPC authen
   assert.equal(calls.length, 1)
   assert.deepEqual(result.primary, { usedPercent: 0, windowMinutes: 300, resetsAt: 2100000000000 })
   assert.equal(result.secondary?.usedPercent, 95)
+  assert.equal(result.resetCreditsAvailable, 2)
+  assert.equal(result.resetOffer, undefined)
   assert.ok(!JSON.stringify(result).includes('demo-'))
 })
 

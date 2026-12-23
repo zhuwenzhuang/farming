@@ -1,5 +1,124 @@
 import { expect, openFarming, openNewAgentDialog, startAgentFromOpenDialog, test } from './fixtures'
 
+for (const appearance of ['light', 'dark', 'paper'] as const) {
+  test(`quota strip keeps idle providers visible (${appearance})`, async ({ page }, testInfo) => {
+    const { usage } = fixture()
+    const { sampledAt } = usage
+    const meter = (usedPercent: number, minutes: number, left: number) =>
+      ({ usedPercent, windowMinutes: minutes, resetsAt: sampledAt + left * 60_000 })
+    const home = (homeId: string, used: number) => {
+      const primary = meter(42, 300, 135)
+      const secondary = meter(used, 10080, 3060)
+      return { homeId, homeLabel: homeId, source: 'fixture', sampledAt, available: true, primary, secondary,
+        resetCreditsAvailable: homeId === 'default' ? 2 : 0,
+        resetCreditsExpireAt: homeId === 'default' ? sampledAt + 7 * 86400000 : undefined,
+        resetOffer: homeId === 'default' ? 'fake-offer' : undefined,
+        headline: used > 42 ? secondary : primary }
+    }
+    const providers = [['codex', 'Codex', 95], ['claude', 'Claude Code', 62],
+      ['agy', 'Antigravity', 38], ['copilot', 'GitHub Copilot', 0]] as const
+    const rows = providers.map(([provider, providerName, used]) => {
+      const limit = { ...meter(used, provider === 'copilot' ? 43200 : 10080, 3060),
+        label: provider === 'copilot' ? 'AI Credits' : provider === 'agy' ? 'Gemini · Weekly' : 'Weekly' }
+      return { provider, providerName, auth: { available: true, status: 'Logged in', source: 'fixture' },
+        quota: { available: true, source: 'fixture', accounts: provider === 'codex'
+          ? [home('default', 95), home('work', 27)]
+          : [{ available: true, source: 'fixture', sampledAt, homeId: 'default', limits: [limit], headline: limit }] },
+        tokenUsage: { ...usage.providers[0]!.tokenUsage, available: provider !== 'copilot',
+          tokensPerMinute: provider === 'claude' ? 60 : provider === 'copilot' ? null : 0 } }
+    })
+    const submissions: unknown[] = []
+    await page.route(/\/api\/usage\/codex\/reset$/, route => {
+      submissions.push(route.request().postDataJSON())
+      Object.assign(rows[0]!.quota.accounts[0]!, { resetCreditsAvailable: 1, resetOffer: 'next-offer' })
+      return route.fulfill({ json: { outcome: 'reset' } })
+    })
+    await page.route(/\/api\/usage(?:\?|$)/, route => route.fulfill({ json: { usage: { ...usage, providers: rows } } }))
+    const loaded = page.waitForResponse(/\/api\/usage(?:\?|$)/)
+    await openFarming(page)
+    await loaded
+    await page.emulateMedia({ colorScheme: appearance === 'dark' ? 'dark' : 'light', reducedMotion: 'reduce' })
+    await page.evaluate(value => { document.documentElement.dataset.appearance = value; document.body.dataset.appearance = value }, appearance)
+    const toggle = page.getByTestId('code-usage-toggle')
+    const footer = page.locator('.code-sidebar-footer:visible').first()
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+    await expect(footer).toContainText('5% left')
+    await expect(footer.getByText('5% left', { exact: true })).toHaveCSS('font-weight', '300')
+    await page.mouse.move(640, 450)
+    await footer.screenshot({ path: testInfo.outputPath(`detail-${appearance}.png`) })
+    await toggle.click()
+    await page.mouse.move(640, 450)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await footer.screenshot({ path: testInfo.outputPath(`footer-${appearance}.png`) })
+    await page.screenshot({ path: testInfo.outputPath(`context-${appearance}.png`), clip: { x: 0, y: 600, width: 640, height: 300 } })
+    const strip = page.getByTestId('code-quota-strip')
+    const codex = page.getByTestId('code-quota-codex')
+    const card = page.getByTestId('code-quota-preview')
+    await expect(strip.locator('.code-quota-reading:visible')).toHaveText(['5%', '38%', '62%', '100%'])
+    const normalColor = await strip.getByText('100%', { exact: true }).evaluate(node => getComputedStyle(node).color)
+    await expect(codex.getByText('5%', { exact: true })).toHaveCSS('color', normalColor)
+    await expect(codex.getByText('5%', { exact: true })).toHaveCSS('font-weight', '300')
+    await expect(strip.locator('.agent-launch-icon')).toHaveCount(4)
+    const tops = await strip.locator('.code-quota-reading').evaluateAll(buttons =>
+      buttons.map(button => button.getBoundingClientRect().top))
+    expect(new Set(tops).size).toBe(1)
+    await expect(strip).not.toContainText('tok/min')
+    await codex.hover()
+    await expect(card).toContainText('reset 2d 3h')
+    await expect(card).toContainText('work')
+    await expect(card).toContainText('2 resets left')
+    await expect(card.getByText('5%', { exact: true })).toHaveCSS('font-weight', '300')
+    await expect(card.getByText('5%', { exact: true })).toHaveCSS('color', normalColor)
+    const bars = await card.locator('.code-quota-track > span').evaluateAll(nodes =>
+      nodes.map(node => getComputedStyle(node).backgroundColor))
+    expect(new Set(bars).size).toBe(1)
+    await expect(card).toContainText('0 resets left')
+    await expect(card.getByRole('button', { name: 'Reset' })).toHaveCount(1)
+    await page.screenshot({ path: testInfo.outputPath(`preview-${appearance}.png`), clip: { x: 0, y: page.viewportSize()!.height - 490, width: 355, height: 490 } })
+    await card.hover()
+    await expect(card).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(card).toHaveCount(0)
+    await codex.click()
+    await page.mouse.move(680, 440)
+    await expect(codex).toHaveAttribute('aria-pressed', 'true')
+    await page.mouse.click(190, 180)
+    await expect(card).toHaveCount(0)
+    await strip.getByTestId('code-quota-claude').focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(codex).toBeFocused()
+    await expect(card).toContainText('Left')
+    await expect(card).toContainText('5%')
+    await page.keyboard.press('Tab')
+    const reset = card.getByRole('button', { name: 'Reset' })
+    await expect(reset).toBeFocused()
+    await reset.click()
+    const dialog = page.getByRole('dialog', { name: 'Reset Codex limits?' })
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await expect(dialog).toContainText('Home · default')
+    await dialog.screenshot({ path: testInfo.outputPath(`reset-${appearance}.png`) })
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    expect(submissions).toHaveLength(0)
+    await codex.click()
+    await reset.click()
+    await dialog.getByRole('button', { name: 'Use 1 reset' }).click()
+    await expect(page.getByRole('dialog', { name: 'Codex reset' })).toContainText('One reset credit was used')
+    expect(submissions).toEqual([{ homeId: 'default', offer: 'fake-offer', confirm: true }])
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await codex.hover()
+    await expect(card).toContainText('1 reset left')
+    await page.keyboard.press('Escape')
+    await strip.evaluate(node => { node.style.width = '168px' })
+    const more = strip.getByRole('button', { name: /Show all quotas/ })
+    await expect(more).toBeVisible()
+    expect(await strip.evaluate(node => node.scrollWidth <= node.clientWidth)).toBeTruthy()
+    await strip.screenshot({ path: testInfo.outputPath(`narrow-${appearance}.png`) })
+    await more.click()
+    await expect(page.getByTestId('code-usage-mobile-quota').locator('.code-usage-provider')).toHaveCount(4)
+  })
+}
+
 function fixture() {
   const sampledAt = Date.now()
   const date = new Date(sampledAt)

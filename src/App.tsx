@@ -1379,12 +1379,14 @@ export function App() {
     }
 
     firstLoadTimer = window.setTimeout(loadUsage, 1500)
+    window.addEventListener('farming:usage-refresh', loadUsage)
     timer = window.setInterval(loadUsage, 60_000)
 
     return () => {
       cancelled = true
       usageRequestRef.current?.abort()
       usageRequestRef.current = null
+      window.removeEventListener('farming:usage-refresh', loadUsage)
       if (firstLoadTimer !== undefined) window.clearTimeout(firstLoadTimer)
       if (timer !== undefined) window.clearInterval(timer)
     }

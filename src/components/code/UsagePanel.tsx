@@ -1,10 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  ChevronDownGlyph,
-  ChevronRightGlyph,
-  CloseGlyph,
-} from '@/components/IconGlyphs'
+import { CloseGlyph } from '@/components/IconGlyphs'
+import { AgentLaunchIcon } from './AgentLaunchIcon'
+import { QuotaStrip } from './QuotaStrip'
+import { formatUsageWindow } from './quota-format'
+import { QuotaResetScope, ResetCredits } from './QuotaReset'
 import type {
   Agent,
   ProviderQuotaLimit,
@@ -21,15 +21,6 @@ import { agentDisplayName, agentTitle } from '@/lib/format'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import { useDismissiblePopover } from './useDismissiblePopover'
 import type { AgentLaunchOption } from './agent-launch-options'
-
-function formatUsageWindow(minutes: number | null | undefined) {
-  const value = Number(minutes)
-  if (!Number.isFinite(value) || value <= 0) return 'Window'
-  if (value === 10080) return 'Weekly'
-  if (value % 1440 === 0) return `${value / 1440}d`
-  if (value % 60 === 0) return `${value / 60}h`
-  return `${value}m`
-}
 
 function formatPercent(value: number | null | undefined) {
   if (value === null || value === undefined) return '--'
@@ -64,20 +55,6 @@ function formatQuotaLimitTitle(source: string, limit: ProviderQuotaLimit) {
   if (used !== '--') parts.push(`${used} used`)
   if (remaining !== '-- left') parts.push(remaining)
   return parts.filter(Boolean).join(' / ')
-}
-
-function formatQuotaReset(resetsAt: number | null | undefined, now: number) {
-  const timestamp = Number(resetsAt)
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return null
-  const remainingMinutes = Math.max(0, Math.round((timestamp - now) / 60_000))
-  if (remainingMinutes === 0) return 'reset now'
-  if (remainingMinutes >= 24 * 60) {
-    return `reset ${Math.floor(remainingMinutes / (24 * 60))}d ${Math.floor((remainingMinutes % (24 * 60)) / 60)}h`
-  }
-  if (remainingMinutes >= 60) {
-    return `reset ${Math.floor(remainingMinutes / 60)}h ${remainingMinutes % 60}m`
-  }
-  return `reset ${remainingMinutes}m`
 }
 
 function formatCompactNumber(value: number) {
@@ -137,132 +114,8 @@ function providerLocalTokenRate(usageSummary: UsageSummary | null) {
   }, 0)
 }
 
-function quotaRemainingPercent(limit: ProviderQuotaLimit) {
-  const forecastRemaining = limit.forecast?.remainingPercent
-  if (typeof forecastRemaining === 'number' && Number.isFinite(forecastRemaining)) {
-    return Math.max(0, Math.min(100, forecastRemaining))
-  }
-  if (limit.usedPercent === null || limit.usedPercent === undefined) return null
-  const usedPercent = Number(limit.usedPercent)
-  if (!Number.isFinite(usedPercent)) return null
-  return Math.max(0, Math.min(100, 100 - usedPercent))
-}
-
-function quotaLimitSortWeight(limit: ProviderQuotaLimit) {
-  const minutes = Number(limit.windowMinutes)
-  if (Number.isFinite(minutes) && minutes >= 7 * 24 * 60 - 60) return 0
-  if (Number.isFinite(minutes) && minutes >= 5 * 60 - 15 && minutes <= 5 * 60 + 15) return 1
-  return 2
-}
-
-function providerQuotaLimits(provider: UsageProviderSummary) {
-  return (provider.quota.accounts || [provider.quota]).filter(quota => quota.available).flatMap(quota =>
-    (quota.limits || [quota.primary, quota.secondary]).filter((limit): limit is ProviderQuotaLimit => Boolean(limit))
-      .map(limit => ({ ...limit, homeLabel: provider.quota.accounts && provider.quota.accounts.length > 1 ? quota.homeLabel : undefined })))
-    .map(limit => ({
-      label: [limit.homeLabel, limit.label || formatUsageWindow(limit.windowMinutes)].filter(Boolean).join(' · '),
-      limit,
-      remaining: quotaRemainingPercent(limit),
-      exhaustedAt: typeof limit.forecast?.projectedExhaustedAt === 'number' && Number.isFinite(limit.forecast.projectedExhaustedAt)
-        ? limit.forecast.projectedExhaustedAt
-        : null,
-    }))
-    .filter(item => item.remaining !== null)
-    .sort((a, b) => quotaLimitSortWeight(a.limit) - quotaLimitSortWeight(b.limit))
-}
-
-function providerHasTokenBurn(provider: UsageProviderSummary) {
-  const tokensPerMinute = Number(provider.tokenUsage.tokensPerMinute)
-  return Number.isFinite(tokensPerMinute) && tokensPerMinute > 0
-}
-
-function dynamicQuotaProvider(usageSummary: UsageSummary | null) {
-  const providers = visibleUsageProviders(usageSummary)
-  if (!providers.length) return null
-  const candidates = providers
-    .filter(provider => providerHasTokenBurn(provider) && provider.quota.available)
-    .map(provider => {
-      const limits = providerQuotaLimits(provider)
-      const lowLimits = limits.filter(item => item.remaining !== null && item.remaining < 50)
-      if (!lowLimits.length) return null
-      const earliestExhaustedAt = lowLimits.reduce<number | null>((best, item) => {
-        if (item.exhaustedAt === null) return best
-        return best === null ? item.exhaustedAt : Math.min(best, item.exhaustedAt)
-      }, null)
-      const lowestRemaining = lowLimits.reduce((best, item) => Math.min(best, item.remaining ?? 100), 100)
-      return {
-        provider,
-        limits,
-        earliestExhaustedAt,
-        lowestRemaining,
-      }
-    })
-    .filter((item): item is NonNullable<typeof item> => Boolean(item))
-
-  return candidates.sort((a, b) => {
-    if (a.earliestExhaustedAt !== null && b.earliestExhaustedAt !== null) {
-      return a.earliestExhaustedAt - b.earliestExhaustedAt
-    }
-    if (a.earliestExhaustedAt !== null) return -1
-    if (b.earliestExhaustedAt !== null) return 1
-    return a.lowestRemaining - b.lowestRemaining
-  })[0] ?? null
-}
-
-function formatDynamicQuotaSummary(usageSummary: UsageSummary | null, now: number) {
-  const candidate = dynamicQuotaProvider(usageSummary)
-  if (!candidate) return null
-
-  const parts = [candidate.provider.providerName]
-  candidate.limits.forEach(item => {
-    parts.push(`${item.label} ${Math.round(item.remaining ?? 0)}%`)
-    const reset = formatQuotaReset(item.limit.resetsAt, now)
-    if (reset) parts.push(reset)
-  })
-  return parts.join(' · ')
-}
-
-function formatMobileQuotaSummary(providers: UsageProviderSummary[]) {
-  const provider = providers.find(item => item.provider === 'codex' && item.quota.available)
-    ?? providers.find(item => item.quota.available)
-  if (!provider) return 'Activity'
-  const windows = providerQuotaLimits(provider).map(item => item.label)
-  return windows.length > 0 ? windows.join(' · ') : provider.providerName
-}
-
-function formatCollapsedUsageSummary(
-  usageSummary: UsageSummary | null,
-  systemStats: SystemStats | null,
-  now: number,
-) {
-  const dynamicSummary = formatDynamicQuotaSummary(usageSummary, now)
-  if (dynamicSummary) {
-    return dynamicSummary
-  }
-
-  const parts: string[] = []
-  const localTokenRate = providerLocalTokenRate(usageSummary)
-  if (localTokenRate !== null) parts.push(formatTokenRate(localTokenRate))
-  if (systemStats) parts.push(`CPU ${systemStats.cpu}% / MEM ${systemStats.memory.percentage}%`)
-  return parts.join(' · ') || '5m'
-}
-
 function systemStatsWithFallback(liveStats: SystemStats | null, usageSummary: UsageSummary | null) {
   return liveStats ?? usageSummary?.systemStats ?? null
-}
-
-function CollapsedUsageSummary({ usageSummary, now }: { usageSummary: UsageSummary | null; now: number }) {
-  const liveStats = useBackendSystemStats()
-  const summary = formatCollapsedUsageSummary(
-    usageSummary,
-    systemStatsWithFallback(liveStats, usageSummary),
-    now,
-  )
-  return (
-    <span className="code-usage-summary" data-testid="code-usage-summary" title={summary}>
-      {summary}
-    </span>
-  )
 }
 
 function SystemUsageRow({ usageSummary }: { usageSummary: UsageSummary | null }) {
@@ -278,6 +131,7 @@ function SystemUsageRow({ usageSummary }: { usageSummary: UsageSummary | null })
 }
 
 interface UsagePanelProps {
+  readOnly: boolean
   collapsed: boolean
   mainAgent: Agent | null
   now: number
@@ -1096,7 +950,11 @@ function UsageActivityHeatmaps({ usageSummary }: { usageSummary: UsageSummary })
   )
 }
 
-export function UsagePanel({
+export function UsagePanel(props: UsagePanelProps) {
+  return <QuotaResetScope readOnly={props.readOnly}><UsagePanelContents {...props} /></QuotaResetScope>
+}
+
+function UsagePanelContents({
   collapsed,
   mainAgent,
   now,
@@ -1132,50 +990,13 @@ export function UsagePanel({
         onToggleCollapsed()
       }}
     >
-      {mobileDetailAvailable && (
-        <button
-          type="button"
-          className="code-usage-mobile-open"
-          data-testid="code-mobile-usage-open"
-          onClick={() => setMobileDetailOpen(true)}
-        >
-          <span>Usage</span>
-          <span>
-            {formatMobileQuotaSummary(providers)}
-            <ChevronRightGlyph />
-          </span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="code-usage-header"
-        data-testid="code-usage-toggle"
-        aria-expanded={!collapsed}
-        title="Provider local token usage refreshes periodically."
-        onClick={onToggleCollapsed}
-      >
-        <span className="code-usage-title">
-          <span className={`code-usage-chevron ${collapsed ? 'collapsed' : 'expanded'}`} aria-hidden="true">
-            {collapsed ? <ChevronRightGlyph /> : <ChevronDownGlyph />}
-          </span>
-          <span>Usage</span>
-        </span>
-        <span className="code-usage-header-meta">
-          {collapsed
-            ? usageError ? <span className="code-usage-summary" role="status">Usage unavailable</span> : <CollapsedUsageSummary usageSummary={usageSummary} now={now} />
-            : (
-              <span
-                className="code-usage-summary"
-                data-testid="code-usage-summary"
-                title="5-minute rate · hourly and daily activity"
-              >
-                5m rate · activity
-              </span>
-              )}
-        </span>
-      </button>
+      <QuotaStrip providers={providers} now={now} collapsed={collapsed} onToggle={onToggleCollapsed}
+        mobileAvailable={mobileDetailAvailable} onMobileOpen={() => setMobileDetailOpen(true)} error={usageError ?? ''} />
       {!collapsed && (
-        <>
+        <div className="code-usage-expanded">
+          <div className="code-usage-row code-usage-heading">
+            <strong>Usage</strong><span data-testid="code-usage-summary">5m rate · activity</span>
+          </div>
           {usageError && <div className="code-usage-row" role="status">{usageError}</div>}
           {providers.length > 0 && usageSummary?.timeline && <UsageActivityHeatmaps usageSummary={usageSummary} />}
           {mainAgent && (
@@ -1236,7 +1057,7 @@ export function UsagePanel({
             </div>
           )}
           <SystemUsageRow usageSummary={usageSummary} />
-        </>
+        </div>
       )}
       {mobileDetailOpen && mobileDetailAvailable && usageSummary && (
         <UsageActivityDialog
@@ -1259,7 +1080,7 @@ function ProviderUsage({
   return (
     <div className="code-usage-provider">
       <div className="code-usage-row code-usage-provider-heading">
-        <span>{provider.providerName}</span>
+        <span><AgentLaunchIcon name={provider.provider} className="code-quota-icon" />{provider.providerName}</span>
         <strong title={provider.auth?.status}>{formatAuthStatus(provider)}</strong>
       </div>
       {accounts.map((quota, index) => {
@@ -1278,11 +1099,15 @@ function ProviderUsage({
             <span>{label}Quota</span><strong>{status}</strong>
           </div>
         }
-        return (quota.limits || [quota.primary, quota.secondary]).filter((limit): limit is ProviderQuotaLimit => Boolean(limit)).map((limit, windowIndex) => (
-          <div key={`${quota.homeId || index}:${windowIndex}`} className="code-usage-row code-usage-subrow" title={formatQuotaLimitTitle(title, limit)}>
-            <span>{label}{limit.label || formatUsageWindow(limit.windowMinutes)}</span><strong>{formatQuotaRemaining(limit)}</strong>
-          </div>
-        ))
+        return <div key={quota.homeId || index}>
+          {(quota.limits || [quota.primary, quota.secondary]).filter((limit): limit is ProviderQuotaLimit => Boolean(limit)).map((limit, windowIndex) => (
+            <div key={windowIndex} className="code-usage-row code-usage-subrow" title={formatQuotaLimitTitle(title, limit)}>
+              <span>{label}{limit.label || formatUsageWindow(limit.windowMinutes)}</span>
+              <span className="code-quota-value">{formatQuotaRemaining(limit)}</span>
+            </div>
+          ))}
+          <ResetCredits account={quota} prefix={label} />
+        </div>
       })}
       {quotaReasons.map(reason => <small key={reason} className="code-usage-subrow code-usage-quota-reason">{reason}</small>)}
       <div className="code-usage-row code-usage-subrow" title={provider.tokenUsage.reason || provider.tokenUsage.source}>

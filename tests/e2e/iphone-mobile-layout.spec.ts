@@ -899,7 +899,7 @@ test.describe('iPhone mobile layout', () => {
       await expect(page.getByTestId('code-sidebar')).not.toHaveClass(/collapsed/)
       await expect(more).toBeVisible()
       await expect(mobileUsage).toBeVisible({ timeout: 30_000 })
-      await expect(mobileUsage).toContainText('Usage')
+      await expect(mobileUsage).toHaveAccessibleName(/^Usage\b/)
       await expect(mobileUsage).toHaveCSS('min-height', '44px')
     }
     await assertDrawerReady()

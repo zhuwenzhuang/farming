@@ -307,6 +307,7 @@ import {
   createSharedConfigRouter,
 } from '../extensions/shared-config/backend/index.cjs';
 import { UsageMonitor } from './usage-monitor.cjs';
+import { resetCodexQuota } from './codex-account-quota.cjs';
 import { createUsageRouter } from './usage-router.cjs';
 import { CodexContextWindowReader } from './codex-context-window.cjs';
 import { AsyncCache } from './async-cache.cjs';
@@ -1452,6 +1453,32 @@ app.use(routePath(BASE_PATH, '/api/usage'), createUsageRouter({
     usageSummaryCache.invalidate();
   },
 }));
+
+app.post(routePath(BASE_PATH, '/api/usage/codex/reset'), express.json({ limit: '4kb' }), async (req, res) => {
+  if (authEnabled && tokenAuth.accessForToken(tokenAuth.extractToken(req)) !== 'owner') {
+    res.status(403).json({ error: 'Owner access required.' });
+    return;
+  }
+  const { homeId, offer, confirm } = req.body ?? {};
+  if (confirm !== true || typeof homeId !== 'string' || !homeId.trim() || typeof offer !== 'string' || !offer) {
+    res.status(400).json({ error: 'Confirm a specific Codex Home and reset offer.' });
+    return;
+  }
+  const requested = requestedProviderHome('codex', homeId);
+  if (!requested.home) {
+    res.status(requested.status).json({ outcome: 'stale' });
+    return;
+  }
+  try {
+    const outcome = await resetCodexQuota(requested.home.path, offer, { timeoutMs: 20_000 });
+    res.status(outcome === 'stale' ? 409 : outcome === 'unknown' ? 502 : 200).json({ outcome });
+  } catch {
+    res.status(502).json({ outcome: 'unknown' });
+  } finally {
+    usageMonitor.invalidateDailyCache();
+    usageSummaryCache.invalidate();
+  }
+});
 
 const readProviderContextWindows: HttpHandler = async (req, res) => {
   try {

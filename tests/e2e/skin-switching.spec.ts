@@ -76,7 +76,7 @@ test('opens the distinct Farming CRT introduction from its product mark', async 
   await expect(dialog).toBeVisible()
 })
 
-test('shows the quota reset countdown in the collapsed Code Usage summary', async ({ page }) => {
+test('shows the quota reset countdown on hover in the collapsed Code Usage summary', async ({ page }) => {
   await page.route(/\/api\/usage(?:\?|$)/, async route => {
     const sampledAt = Date.now()
     await route.fulfill({
@@ -119,7 +119,10 @@ test('shows the quota reset countdown in the collapsed Code Usage summary', asyn
 
   await openFarming(page)
 
-  await expect(page.getByTestId('code-usage-summary')).toHaveText('Codex · Weekly 24% · reset 2d 3h')
+  const codex = page.getByTestId('code-quota-codex')
+  await expect(codex).toHaveText('24%')
+  await codex.hover()
+  await expect(page.getByTestId('code-quota-preview')).toContainText('reset 2d 3h')
 })
 
 test('keeps Codex 5h and weekly quota reachable on mobile without token history', async ({ page }) => {
@@ -139,6 +142,7 @@ test('keeps Codex 5h and weekly quota reachable on mobile without token history'
             quota: {
               available: true,
               source: 'codex token_count events',
+              homeId: 'default', resetCreditsAvailable: 1, resetOffer: 'mobile-fixture',
               primary: { usedPercent: 35, windowMinutes: 5 * 60, resetsAt: sampledAt + 60 * 60_000 },
               secondary: { usedPercent: 72, windowMinutes: 7 * 24 * 60, resetsAt: sampledAt + 3 * 24 * 60 * 60_000 },
             },
@@ -164,7 +168,8 @@ test('keeps Codex 5h and weekly quota reachable on mobile without token history'
   await page.getByTestId('code-mobile-menu').click()
   const openUsage = page.getByTestId('code-mobile-usage-open')
   await expect(openUsage).toBeVisible()
-  await expect(openUsage).toContainText('Weekly · 5h')
+  await expect(openUsage).toContainText('28%')
+  await expect(openUsage.getByText('28%', { exact: true })).toHaveCSS('font-weight', '300')
   await openUsage.click()
 
   const quota = page.getByTestId('code-usage-mobile-quota')
@@ -173,6 +178,13 @@ test('keeps Codex 5h and weekly quota reachable on mobile without token history'
   await expect(quota).toContainText('65% left')
   await expect(quota).toContainText('Weekly')
   await expect(quota).toContainText('28% left')
+  await expect(quota).toContainText('1 reset left')
+  await quota.getByRole('button', { name: 'Reset' }).click()
+  const confirm = page.getByRole('dialog', { name: 'Reset Codex limits?' })
+  await expect(confirm).toBeVisible()
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirm).toHaveCount(0)
+  await expect(quota).toBeVisible()
   await expect(page.getByText('Local token activity is not available yet.')).toBeVisible()
 })
 

@@ -610,6 +610,7 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'GET /api/claude/models',
   'GET /api/usage',
   'GET /api/usage/day',
+  'POST /api/usage/codex/reset',
   'POST /api/provider-context-windows',
   'POST /api/codex/context-windows',
   'GET /api/update',

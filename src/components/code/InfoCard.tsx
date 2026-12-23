@@ -2,8 +2,10 @@ import { useId, useLayoutEffect, type ReactNode, type RefObject } from 'react'
 import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import { isCompactViewport } from '@/lib/responsive-mode'
 
-/** Read-only entity details. The caller owns visibility; this shell owns geometry. */
-export function InfoCard({ surfaceRef: ref, anchor, testId, icon, title, meta, children, onKeepOpen, onLeave, onDismiss }: {
+/** The caller owns visibility. This shell owns geometry and dismissal. */
+export function InfoCard({ surfaceRef: ref, anchor, placement = 'side', interactive, testId, icon, title, meta, children, onKeepOpen, onLeave, onDismiss }: {
+  interactive?: boolean
+  placement?: 'side' | 'above'
   surfaceRef: RefObject<HTMLDivElement | null>
   anchor: HTMLElement
   testId: string
@@ -39,9 +41,15 @@ export function InfoCard({ surfaceRef: ref, anchor, testId, icon, title, meta, c
       const right = left + (viewport?.width ?? owner.innerWidth) - gutter * 2
       const bottom = top + (viewport?.height ?? owner.innerHeight) - gutter * 2
       card.style.maxWidth = `${Math.max(0, right - left)}px`
-      card.style.maxHeight = `${Math.max(0, bottom - top)}px`
       const target = anchor.getBoundingClientRect()
+      const limit = placement === 'above' ? target.top - gap : bottom
+      card.style.maxHeight = `${Math.max(0, limit - top)}px`
       const rect = card.getBoundingClientRect()
+      if (placement === 'above') {
+        card.style.left = `${Math.max(left, Math.min(target.left + (target.width - rect.width) / 2, right - rect.width))}px`
+        card.style.top = `${Math.max(top, limit - rect.height)}px`
+        return
+      }
       const x = target.right + gap + rect.width <= right
         ? target.right + gap
         : target.left - gap - rect.width
@@ -68,9 +76,9 @@ export function InfoCard({ surfaceRef: ref, anchor, testId, icon, title, meta, c
       viewport?.removeEventListener('resize', place)
       viewport?.removeEventListener('scroll', place)
     }
-  }, [anchor, id, onDismiss, ref])
+  }, [anchor, id, onDismiss, placement, ref])
   return (
-    <div ref={ref} id={id} role="tooltip" className="code-info-card" data-testid={testId}
+    <div ref={ref} id={id} role={interactive ? 'dialog' : 'tooltip'} aria-label={interactive ? title : undefined} className="code-info-card" data-testid={testId}
       onMouseEnter={onKeepOpen} onMouseDown={onKeepOpen} onMouseLeave={onLeave}>
       <div className="code-info-card-header">
         <span className="code-info-card-icon">{icon}</span>

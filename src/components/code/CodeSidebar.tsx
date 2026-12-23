@@ -1087,6 +1087,7 @@ export const CodeSidebar = memo(function CodeSidebar({
         </div>
         {!sidebarCollapsed && (
           <UsagePanel
+            readOnly={readOnly}
             collapsed={usageCollapsed}
             mainAgent={mainAgent}
             now={now}
