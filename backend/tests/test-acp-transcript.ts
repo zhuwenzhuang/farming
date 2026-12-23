@@ -1289,4 +1289,25 @@ assert.deepStrictEqual(
 assert.strictEqual(replayedTarget.entries[0]?.content?.[0]?.text, 'prior');
 assert.strictEqual(replayedTarget.entries[2]?.content?.[0]?.text, 'followup');
 
+// When an autonomous turn begins with assistant preamble text before a tool call,
+// checkpoint recovery must restore the boundary before the text rather than moving it to the tool.
+const preambleSource = new AcpSessionState({ provider: 'agy', sessionId: 'sess-preamble', cwd: '/tmp' });
+preambleSource.apply({ sessionId: 'sess-preamble', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'prior' } } });
+preambleSource.beginAutonomousTurn('wake-preamble-1', 'schedule');
+preambleSource.apply({ sessionId: 'sess-preamble', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'checking' } } });
+preambleSource.apply({ sessionId: 'sess-preamble', update: { sessionUpdate: 'tool_call', toolCallId: 'tool-after-text', title: 'Check', kind: 'execute', status: 'completed' } });
+preambleSource.completePrompt('end_turn');
+const preambleReplayed = new AcpSessionState({ provider: 'agy', sessionId: 'sess-preamble', cwd: '/tmp' });
+preambleReplayed.apply({ sessionId: 'sess-preamble', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'prior' } } });
+preambleReplayed.apply({ sessionId: 'sess-preamble', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'checking' } } });
+preambleReplayed.apply({ sessionId: 'sess-preamble', update: { sessionUpdate: 'tool_call', toolCallId: 'tool-after-text', title: 'Check', kind: 'execute', status: 'completed' } });
+preambleReplayed.restoreReplayDetails(preambleSource.captureReplayDetails());
+assert.deepStrictEqual(
+  preambleReplayed.entries.map(entry => entry.type),
+  ['message', 'autonomous_turn', 'message', 'tool'],
+  'autonomous boundary must remain before preamble assistant text even when a tool follows',
+);
+assert.strictEqual(preambleReplayed.entries[0]?.content?.[0]?.text, 'prior');
+assert.strictEqual(preambleReplayed.entries[2]?.content?.[0]?.text, 'checking');
+
 console.log('ACP transcript tests passed');

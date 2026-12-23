@@ -2166,8 +2166,8 @@ export function CodeWorkspace({
       instanceNameWriteRevisionRef.current += 1
     }
   }, [])
-  const searchHistoryAgentSessions = useCallback(async (query: string, signal: AbortSignal) => {
-    const sessions = await fetchSearchedAgentSessions(query, signal)
+  const searchHistoryAgentSessions = useCallback(async (query: string, signal: AbortSignal, project = '') => {
+    const sessions = await fetchSearchedAgentSessions(query, signal, project)
     const decoratedSessions = applySessionDisplayOverrides(sessions, agentSessionPinnedOverrides, {})
     return historyAgentSessionsForSessions(
       decoratedSessions,
@@ -6393,6 +6393,7 @@ export function CodeWorkspace({
         historyMainPageKeys={mainPageSessionKeys}
         historyProjects={recentHistory?.projects ?? agentSessionInventory.projects}
         historyPartial={Boolean(recentHistory)}
+        historyInventoryRevision={agentSessionInventory.revision}
         historyAvailableTags={agentSessionInventory.availableTags}
         historySelectedTag={historySelectedTag}
         onHistorySelectTag={setHistorySelectedTag}
@@ -6650,6 +6651,17 @@ export function CodeWorkspace({
         />}
         previewedHistorySession={previewedHistorySession}
         historyDetailsTrigger={historyDetailsTrigger}
+        onOpenLiveHistorySession={sessionKey => {
+          if (readOnly || !sessionKey) return false
+          const existingOpen = visibleLiveAgents.find(
+            agent => agentListState.claimedAgentSessionKeyByAgentId.get(agent.id) === sessionKey,
+          )
+          if (!existingOpen) return false
+          setPreviewedHistorySession(null)
+          setMainPaneMode('terminal')
+          onActivateTerminal(existingOpen.id, { focusTerminal: !isTouchInputViewport() })
+          return true
+        }}
         onPreviewHistorySession={(provider, id, home, session) => {
           if (!readOnly) {
             const targetKey = agentSessionId({ provider, id, providerHomeId: home })

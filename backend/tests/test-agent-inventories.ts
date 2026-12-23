@@ -467,8 +467,13 @@ async function run() {
   const mainRepo = path.join(root, 'repo-main');
   const worktreeDir = path.join(root, 'wt-feature-a');
   const deletedSiblingWorktree = path.join(root, 'repo-main-worktrees', 'old-branch');
+  const deletedShallowNestedWorktree = path.join(root, 'repo-main', '.worktrees', 'missing');
+  const deletedClaudeNestedWorktree = path.join(root, 'repo-main', '.claude', 'worktrees', 'missing');
+  const deletedDeepNestedWorktree = path.join(root, 'repo-main', '.worktrees', 'missing', 'a', 'b');
+  const independentNestedRepo = path.join(root, 'repo-main', '.worktrees', 'independent-repo');
   fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'wt-feature-a'), { recursive: true });
   fs.mkdirSync(worktreeDir, { recursive: true });
+  fs.mkdirSync(path.join(independentNestedRepo, '.git'), { recursive: true });
   fs.writeFileSync(path.join(mainRepo, '.git', 'worktrees', 'wt-feature-a', 'commondir'), '../..\n');
   fs.writeFileSync(path.join(worktreeDir, '.git'), `gitdir: ${path.join(mainRepo, '.git', 'worktrees', 'wt-feature-a')}\n`);
   const worktreeHistory = new AgentSessionInventory({
@@ -476,14 +481,47 @@ async function run() {
     listSessions: async () => [
       { provider: 'codex', id: sessionId, cwd: worktreeDir, workspace: worktreeDir, title: 'wt-session' },
       { provider: 'codex', id: '019f0000-0000-7000-8000-000000000099', cwd: deletedSiblingWorktree, workspace: deletedSiblingWorktree, title: 'deleted-wt-session' },
+      { provider: 'codex', id: '019f0000-0000-7000-8000-000000000098', cwd: deletedShallowNestedWorktree, workspace: deletedShallowNestedWorktree, title: 'deleted-shallow-nested' },
+      { provider: 'codex', id: '019f0000-0000-7000-8000-000000000097', cwd: deletedClaudeNestedWorktree, workspace: deletedClaudeNestedWorktree, title: 'deleted-claude-nested' },
+      { provider: 'codex', id: '019f0000-0000-7000-8000-000000000096', cwd: deletedDeepNestedWorktree, workspace: deletedDeepNestedWorktree, title: 'deleted-deep-nested' },
+      { provider: 'codex', id: '019f0000-0000-7000-8000-000000000095', cwd: independentNestedRepo, workspace: independentNestedRepo, title: 'independent-nested' },
     ],
   });
   caches.push(worktreeHistory);
   const wtSnapshot = await worktreeHistory.snapshot(metadata);
-  assert.strictEqual(wtSnapshot.sessions[0].workspace, fs.realpathSync(worktreeDir));
-  assert.strictEqual(wtSnapshot.sessions[0].historyProjectId, fs.realpathSync(mainRepo));
-  assert.strictEqual(wtSnapshot.sessions[1].workspace, deletedSiblingWorktree);
-  assert.strictEqual(wtSnapshot.sessions[1].historyProjectId, fs.realpathSync(mainRepo));
+  const realMainRepo = fs.realpathSync(mainRepo);
+  const byTitle = new Map<string, { workspace?: string; historyProjectId?: string }>(
+    wtSnapshot.sessions.map((s: { title?: string; workspace?: string; historyProjectId?: string }) => [s.title || '', s]),
+  );
+  assert.strictEqual(byTitle.get('wt-session')?.workspace, fs.realpathSync(worktreeDir));
+  assert.strictEqual(byTitle.get('wt-session')?.historyProjectId, realMainRepo);
+  assert.strictEqual(byTitle.get('deleted-wt-session')?.historyProjectId, realMainRepo);
+  assert.strictEqual(byTitle.get('deleted-shallow-nested')?.historyProjectId, realMainRepo);
+  assert.strictEqual(byTitle.get('deleted-claude-nested')?.historyProjectId, realMainRepo);
+  assert.strictEqual(byTitle.get('deleted-deep-nested')?.historyProjectId, realMainRepo);
+  assert.strictEqual(byTitle.get('independent-nested')?.historyProjectId, undefined, 'independently owned nested git repo must not be collapsed');
+
+  // A failed refresh must prevent historyPage(true) from promoting a pre-failure cached list as authoritative.
+  let failSecondScan = false;
+  const failingRefreshHistory = new AgentSessionInventory({
+    cacheFile: path.join(root, 'cache', 'failing-refresh-history.json'),
+    listSessions: async () => {
+      if (failSecondScan) throw new Error('simulated scan failure');
+      return [{ provider: 'codex', id: sessionId, cwd: realMainRepo, workspace: realMainRepo, title: 'initial-scan' }];
+    },
+  });
+  caches.push(failingRefreshHistory);
+  await failingRefreshHistory.snapshot(metadata);
+  assert.strictEqual(failingRefreshHistory.historyPage(true)?.[0]?.title, 'initial-scan');
+  failSecondScan = true;
+  // Trigger a refresh scan without clearing lastList (simulating concurrent history=recent followed by failed scan).
+  fs.writeFileSync(sessionIndex, 'trigger-refresh-fail');
+  await assert.rejects(() => failingRefreshHistory.snapshot(metadata), /simulated scan failure/);
+  assert.strictEqual(
+    failingRefreshHistory.historyPage(true),
+    null,
+    'historyPage(true) must never promote a pre-failure cached snapshot to an authoritative complete result',
+  );
 
   const unstableHistory = new AgentSessionInventory({
     cacheFile: path.join(root, 'cache', 'unstable-history.json'),

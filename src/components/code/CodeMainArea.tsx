@@ -315,6 +315,7 @@ interface CodeMainAreaProps {
   historyMainPageKeys: ReadonlySet<string>
   historyProjects?: import('./agent-session-inventory').HistoryProject[]
   historyPartial?: boolean
+  historyInventoryRevision?: number
   historyAvailableTags?: Array<{ name: string; count: number }>
   historySelectedTag?: string
   onHistorySelectTag?: (tag: string) => void
@@ -367,10 +368,11 @@ interface CodeMainAreaProps {
   onCloseSearch: () => void
   onBackToProjects: () => void
   onLoadMoreHistoryAgentSessions: () => boolean | Promise<boolean>
-  onSearchHistoryAgentSessions: (query: string, signal: AbortSignal) => Promise<AgentSessionHistoryItem[]>
+  onSearchHistoryAgentSessions: (query: string, signal: AbortSignal, project?: string) => Promise<AgentSessionHistoryItem[]>
   renderHistoryComposer: (props: AcpComposerProps) => ReactNode
   previewedHistorySession?: HistorySessionPreviewTarget | null
   historyDetailsTrigger: RefObject<HTMLButtonElement | null>
+  onOpenLiveHistorySession?: (sessionKey: string) => boolean
   onPreviewHistorySession: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
   onCloseHistorySessionPreview?: () => void
   onContinueArchivedRun: (entry: TaskHistoryEntry) => void
@@ -665,6 +667,7 @@ export function CodeMainArea({
   historyMainPageKeys,
   historyProjects,
   historyPartial,
+  historyInventoryRevision,
   historyAvailableTags,
   historySelectedTag,
   onHistorySelectTag,
@@ -714,6 +717,7 @@ export function CodeMainArea({
   renderHistoryComposer,
   previewedHistorySession = null,
   historyDetailsTrigger,
+  onOpenLiveHistorySession,
   onPreviewHistorySession,
   onCloseHistorySessionPreview,
   onContinueArchivedRun,
@@ -1307,12 +1311,14 @@ export function CodeMainArea({
                   mainPageKeys={historyMainPageKeys}
                   projects={historyProjects}
                   partial={historyPartial}
+                  inventoryRevision={historyInventoryRevision}
                   openSessionKeys={openHistorySessionKeys}
                   loading={historyAgentSessionsLoading}
                   error={historyAgentSessionsError}
                   providerSessionTotal={providerSessionTotal}
                   revealSession={historySessionRevealRequest}
                   now={now}
+                  onOpenLiveSession={onOpenLiveHistorySession}
                   onPreviewSession={(...args) => {
                     const panel = mainAreaRef.current?.querySelector<HTMLElement>('.code-history-view')
                     if (panel) historyReturn.current = { panel, scroll: panel.scrollTop, focus: document.activeElement instanceof HTMLElement ? document.activeElement : null }

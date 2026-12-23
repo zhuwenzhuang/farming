@@ -330,6 +330,7 @@ interface AutonomousBoundaryAnchor {
   beforeTextHash: string;
   afterTextPrefix: string;
   firstToolId?: string;
+  firstEventKind?: 'text' | 'tool';
   turnId: string;
   trigger: string;
   turnStartedAt: number | null;
@@ -412,6 +413,7 @@ function normalizeAutonomousBoundaries(raw: unknown): AutonomousBoundaryAnchor[]
       beforeTextHash: record.beforeTextHash,
       afterTextPrefix: record.afterTextPrefix.slice(0, 128),
       ...(typeof record.firstToolId === 'string' && record.firstToolId ? { firstToolId: record.firstToolId } : {}),
+      ...(record.firstEventKind === 'text' || record.firstEventKind === 'tool' ? { firstEventKind: record.firstEventKind } : {}),
       turnId: record.turnId.slice(0, 512),
       trigger: typeof record.trigger === 'string' && record.trigger ? record.trigger.slice(0, 64) : 'background',
       turnStartedAt: typeof record.turnStartedAt === 'number' && Number.isFinite(record.turnStartedAt) ? record.turnStartedAt : null,
@@ -677,15 +679,19 @@ class AcpSessionState {
       if (!turnId || seenTurnIds.has(turnId)) continue;
       // Only persist settled or post-boundary historical markers.
       let firstToolId: string | undefined;
+      let firstEventKind: 'text' | 'tool' | undefined;
       let afterText = '';
       for (let j = i + 1; j < this.entries.length; j += 1) {
         const next = this.entries[j];
         if ((next.type === 'message' && next.role === 'user') || next.type === 'autonomous_turn') break;
         if (!firstToolId && next.type === 'tool' && typeof next.id === 'string' && next.id) {
           firstToolId = next.id;
+          if (!firstEventKind) firstEventKind = 'tool';
         }
         if (next.type === 'message' && next.role === 'assistant') {
-          afterText += entryTextContent(next);
+          const chunkText = entryTextContent(next);
+          if (chunkText && !firstEventKind) firstEventKind = 'text';
+          afterText += chunkText;
           if (afterText.length >= 128) break;
         }
       }
@@ -697,6 +703,7 @@ class AcpSessionState {
         beforeTextHash: createHash('sha256').update(assistantText).digest('hex'),
         afterTextPrefix: afterText.slice(0, 128),
         ...(firstToolId ? { firstToolId } : {}),
+        ...(firstEventKind ? { firstEventKind } : {}),
         turnId: turnId.slice(0, 512),
         trigger: typeof entry.trigger === 'string' && entry.trigger ? entry.trigger.slice(0, 64) : 'background',
         turnStartedAt: typeof entry.turnStartedAt === 'number' && Number.isFinite(entry.turnStartedAt) ? entry.turnStartedAt : null,
@@ -769,20 +776,20 @@ class AcpSessionState {
         this.touchEntry(created);
         return created;
       };
-      let restored = false;
-      if (anchor.firstToolId) {
+      const tryRestoreByTool = (): boolean => {
+        if (!anchor.firstToolId) return false;
         const toolIdx = this.entries.findIndex((entry, idx) =>
           idx >= segStart && idx < segEnd && entry.type === 'tool' && String(entry.id || '') === anchor.firstToolId);
-        if (toolIdx >= 0) {
-          const prev = toolIdx > segStart ? this.entries[toolIdx - 1] : null;
-          if (prev?.type !== 'autonomous_turn') {
-            this.entries.splice(toolIdx, 0, makeEntry());
-            existingTurnIds.add(anchor.turnId);
-          }
-          restored = true;
+        if (toolIdx < 0) return false;
+        const prev = toolIdx > segStart ? this.entries[toolIdx - 1] : null;
+        if (prev?.type !== 'autonomous_turn') {
+          this.entries.splice(toolIdx, 0, makeEntry());
+          existingTurnIds.add(anchor.turnId);
         }
-      }
-      if (!restored && (anchor.afterTextPrefix || anchor.beforeTextLength > 0)) {
+        return true;
+      };
+      const tryRestoreByText = (): boolean => {
+        if (!anchor.afterTextPrefix && anchor.beforeTextLength <= 0) return false;
         const assistantEntries: Array<{ idx: number; text: string }> = [];
         let combinedText = '';
         for (let i = segStart; i < segEnd; i += 1) {
@@ -798,41 +805,42 @@ class AcpSessionState {
         const hashMatches = beforeSlice.length === anchor.beforeTextLength
           && createHash('sha256').update(beforeSlice).digest('hex') === anchor.beforeTextHash;
         const afterMatches = !anchor.afterTextPrefix || afterSlice.startsWith(anchor.afterTextPrefix);
-        if (hashMatches && afterMatches && afterSlice.length > 0) {
-          let offset = 0;
-          for (const item of assistantEntries) {
-            const nextOffset = offset + item.text.length;
-            if (anchor.beforeTextLength === offset) {
-              const prev = item.idx > segStart ? this.entries[item.idx - 1] : null;
-              if (prev?.type !== 'autonomous_turn') {
-                this.entries.splice(item.idx, 0, makeEntry());
-                existingTurnIds.add(anchor.turnId);
-              }
-              restored = true;
-              break;
-            }
-            if (anchor.beforeTextLength > offset && anchor.beforeTextLength < nextOffset) {
-              const target = this.entries[item.idx];
-              const localOffset = anchor.beforeTextLength - offset;
-              const { before, after } = splitContentAtOffset(target.content || [], localOffset);
-              target.content = before;
-              this.touchEntry(target);
-              const splitAfter: AcpEntry = {
-                ...clone(target),
-                id: this.uniqueMessageEntryId(String(target.messageId || ''), 'message'),
-                content: after,
-              };
-              this.entryIds.add(String(splitAfter.id));
-              this.touchEntry(splitAfter);
-              this.entries.splice(item.idx + 1, 0, makeEntry(), splitAfter);
+        if (!hashMatches || !afterMatches || afterSlice.length === 0) return false;
+        let offset = 0;
+        for (const item of assistantEntries) {
+          const nextOffset = offset + item.text.length;
+          if (anchor.beforeTextLength === offset) {
+            const prev = item.idx > segStart ? this.entries[item.idx - 1] : null;
+            if (prev?.type !== 'autonomous_turn') {
+              this.entries.splice(item.idx, 0, makeEntry());
               existingTurnIds.add(anchor.turnId);
-              restored = true;
-              break;
             }
-            offset = nextOffset;
+            return true;
           }
+          if (anchor.beforeTextLength > offset && anchor.beforeTextLength < nextOffset) {
+            const target = this.entries[item.idx];
+            const localOffset = anchor.beforeTextLength - offset;
+            const { before, after } = splitContentAtOffset(target.content || [], localOffset);
+            target.content = before;
+            this.touchEntry(target);
+            const splitAfter: AcpEntry = {
+              ...clone(target),
+              id: this.uniqueMessageEntryId(String(target.messageId || ''), 'message'),
+              content: after,
+            };
+            this.entryIds.add(String(splitAfter.id));
+            this.touchEntry(splitAfter);
+            this.entries.splice(item.idx + 1, 0, makeEntry(), splitAfter);
+            existingTurnIds.add(anchor.turnId);
+            return true;
+          }
+          offset = nextOffset;
         }
-      }
+        return false;
+      };
+      const restored = anchor.firstEventKind === 'text'
+        ? (tryRestoreByText() || tryRestoreByTool())
+        : (tryRestoreByTool() || tryRestoreByText());
       if (!restored) unmatched.push(clone(anchor));
     }
     this.preservedAutonomousBoundaries = unmatched.slice(-MAX_AUTONOMOUS_BOUNDARIES);

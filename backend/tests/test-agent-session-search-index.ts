@@ -176,6 +176,15 @@ async function run(): Promise<void> {
     assert.deepStrictEqual(afterAppend.sessions.map(s => s.id), [codexId]);
     assert(afterAppend.sessions[0].searchSnippet?.includes('emerald_incremental_token'));
 
+    // H0. Project-scoped search restricts results without evicting other projects from the shared index.
+    const indexedBeforeScoped = index.getIndexedSessionCount();
+    const wrongProjectScoped = await index.search(sessions, 'RangeHistoAlgo', { project: sessions[1].workspace });
+    assert.deepStrictEqual(wrongProjectScoped.sessions, []);
+    assert.strictEqual(index.getIndexedSessionCount(), indexedBeforeScoped, 'project-scoped search must not evict unrelated indexed sessions');
+    const rightProjectScoped = await index.search(sessions, 'RangeHistoAlgo', { project: sessions[0].workspace });
+    assert.deepStrictEqual(rightProjectScoped.sessions.map(s => s.id), [codexId]);
+    assert.strictEqual(index.getIndexedSessionCount(), indexedBeforeScoped);
+
     // H. Pruning removes deleted sessions from SQLite index.
     const reduced = sessions.filter(s => s.id !== piId);
     const afterPrune = await index.search(reduced, 'obsidian_telemetry');

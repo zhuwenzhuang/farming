@@ -68,6 +68,13 @@ interface Entry {
   retryAt: number;
 }
 
+export class QuotaIdentityChangedError extends Error {
+  constructor(message = 'Account credentials changed during quota check.') {
+    super(message);
+    this.name = 'QuotaIdentityChangedError';
+  }
+}
+
 // Shared only within one monitor. No raw credentials or response bodies in cache keys or values.
 export class QuotaRequests {
   private entries = new Map<string, Entry>();
@@ -95,6 +102,9 @@ export class QuotaRequests {
     }, error => {
       entry.expires = 0;
       if (this.entries.get(key) === entry) this.entries.delete(key);
+      if (error instanceof QuotaIdentityChangedError) {
+        return unavailable(source, 'authentication', error.message);
+      }
       if (error instanceof DOMException && error.name === 'AbortError') {
         return unavailable(source, 'timeout', 'Account quota refresh deadline reached.');
       }

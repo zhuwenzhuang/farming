@@ -199,16 +199,24 @@ export async function readAgyLiveScheduledTasks(
     const boundedRows = rows.slice(0, 128);
     const schedules: AgyNativeScheduledTask[] = [];
     for (const row of boundedRows) {
-      if (!(row.metadata instanceof Uint8Array)) {
-        if (typeof row.metadata_len === 'number' && row.metadata_len > 0) complete = false;
+      if (!(row.metadata instanceof Uint8Array) || row.metadata.length === 0) {
+        // An active step_type=132 row with missing, empty, or oversized metadata
+        // cannot be positively identified as a non-schedule tool.
+        complete = false;
         continue;
       }
       try {
         const call = readProtobufLengthDelimitedField(row.metadata, 4);
-        const id = call && readProtobufLengthDelimitedField(call, 1);
         const name = call && readProtobufLengthDelimitedField(call, 2);
-        if (!id || !name || Buffer.from(name).toString() !== 'schedule') continue;
-        const callId = Buffer.from(id).toString().trim();
+        const toolName = name ? Buffer.from(name).toString().trim() : '';
+        if (!call || !toolName) {
+          complete = false;
+          continue;
+        }
+        // Only skip when we positively identify a non-schedule tool.
+        if (toolName !== 'schedule') continue;
+        const id = readProtobufLengthDelimitedField(call, 1);
+        const callId = id ? Buffer.from(id).toString().trim() : '';
         if (!callId) {
           complete = false;
           continue;

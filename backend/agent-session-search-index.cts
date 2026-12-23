@@ -21,6 +21,7 @@ import {
   listCopilotSessionFilesAsync,
 } from './copilot-session-store.cjs';
 import { mainPageAgentSessionKey } from './main-page-session.cjs';
+import { historySessionProjectId } from '../shared/provider-session-identity.js';
 
 interface SqliteStatementSync {
   run(...params: unknown[]): unknown;
@@ -63,6 +64,7 @@ export interface AgentSessionFullTextSearchResult {
 
 export interface AgentSessionFullTextSearchOptions {
   limit?: number;
+  project?: string;
   projectNames?: Record<string, string>;
   syncBudgetMs?: number;
 }
@@ -682,8 +684,10 @@ export class AgentSessionSearchIndex {
       }
     }
 
+    const requestedProject = typeof options.project === 'string' ? options.project : '';
     const sessionByKey = new Map<string, AgentSession>();
     for (const session of sessions) {
+      if (requestedProject && historySessionProjectId(session) !== requestedProject) continue;
       const key = buildSessionKey(session);
       if (key) sessionByKey.set(key, session);
     }

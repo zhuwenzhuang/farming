@@ -206,8 +206,9 @@ export function useAgentSessionInventoryController({
   const freshErrorMessageRef = useRef(freshErrorMessage)
   freshErrorMessageRef.current = freshErrorMessage
 
-  const fetchSearchedAgentSessions = useCallback(async (query: string, signal: AbortSignal) => {
+  const fetchSearchedAgentSessions = useCallback(async (query: string, signal: AbortSignal, project = '') => {
     const params = new URLSearchParams({ q: query, limit: String(AGENT_SESSION_SEARCH_LIMIT) })
+    if (project) params.set('project', project)
     const response = await fetch(appPath(`/api/agent-sessions/search?${params.toString()}`), {
       signal,
       cache: 'no-store',

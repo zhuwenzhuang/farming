@@ -1126,9 +1126,8 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
   }
   if (lastTurn && activeSession) {
     lastTurn.status = 'inProgress'
-  } else if (lastTurn && includesLatest && !lastTurn.stopReason
-    && ['cancelled', 'canceled', 'max_tokens', 'max_turn_requests', 'refusal', 'error', 'failed', 'stopped', 'cancel_error']
-      .includes(stringValue(session.stopReason).toLowerCase())) {
+  } else if (lastTurn && includesLatest && ['cancelled', 'canceled', 'max_tokens', 'max_turn_requests', 'refusal', 'error', 'failed', 'stopped', 'cancel_error']
+    .includes(stringValue(session.stopReason).toLowerCase())) {
     lastTurn.status = 'interrupted'
   }
   // Result presence and stream termination are separate facts: a final-answer

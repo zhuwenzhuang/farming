@@ -62,12 +62,22 @@ async function resolveExistingRepoRoot(candidate: string): Promise<string | null
 }
 
 async function resolveGitWorktreeMainRepo(dirPath: string): Promise<string | null> {
+  const nestedMatch = dirPath.match(NESTED_WORKTREE_RE);
+  const expectedNestedParent = nestedMatch?.[1] ? path.resolve(nestedMatch[1]) : null;
   let current = dirPath;
   for (let depth = 0; depth < 4; depth += 1) {
     const dotGit = path.join(current, '.git');
     try {
       const stat = await fsp.lstat(dotGit);
-      if (stat.isDirectory()) return null;
+      if (stat.isDirectory()) {
+        // Walking out of a deleted nested worktree (e.g. <repo>/.worktrees/missing)
+        // lands directly on the parent repository's .git directory, whereas an
+        // independently owned nested git repo has its own .git at a deeper path.
+        if (expectedNestedParent && path.resolve(current) === expectedNestedParent) {
+          return await fsp.realpath(current).catch(() => current);
+        }
+        return null;
+      }
       if (stat.isFile() && stat.size > 0 && stat.size <= 4096) {
         const text = await fsp.readFile(dotGit, 'utf8');
         const match = text.match(/^\s*gitdir:\s*(.+?)\s*$/m);
@@ -101,9 +111,8 @@ async function resolveGitWorktreeMainRepo(dirPath: string): Promise<string | nul
     if (parent === current) break;
     current = parent;
   }
-  const nested = dirPath.match(NESTED_WORKTREE_RE);
-  if (nested?.[1]) {
-    const repoRoot = await resolveExistingRepoRoot(nested[1]);
+  if (expectedNestedParent) {
+    const repoRoot = await resolveExistingRepoRoot(expectedNestedParent);
     if (repoRoot) return repoRoot;
   }
   const sibling = dirPath.match(SIBLING_WORKTREE_RE);
@@ -650,13 +659,20 @@ class AgentSessionInventory {
   private pendingSnapshot: Promise<AgentSessionInventorySnapshot> | null = null;
   private revision = 0;
   private requestedRevision = 0;
+  private scanGeneration = 0;
   // Read-only History pages can share one scan. These rows never establish
   // authoritative Home membership or drive recovery and deletion.
-  private lastList: { sessions: AgentSession[]; at: number } | null = null;
+  private lastList: { sessions: AgentSession[]; at: number; scanGeneration: number } | null = null;
   private completedGroups: AgentSession[][] = [];
 
   historyPage(waitForRefresh = false): AgentSession[] | null {
-    if (waitForRefresh && this.pendingSnapshot) return null;
+    if (waitForRefresh) {
+      if (this.pendingSnapshot) return null;
+      // Never satisfy an authoritative completion request with a snapshot that
+      // predates the most recently started (including failed) refresh scan.
+      if (!this.lastList || this.lastList.scanGeneration !== this.scanGeneration) return null;
+      return Date.now() - this.lastList.at < 60_000 ? this.lastList.sessions : null;
+    }
     return this.lastList && Date.now() - this.lastList.at < 60_000 ? this.lastList.sessions : null;
   }
 
@@ -697,7 +713,8 @@ class AgentSessionInventory {
   ): Promise<AgentSessionInventorySnapshot> {
     this.requestedRevision = this.revision;
     if (this.pendingSnapshot) return this.pendingSnapshot;
-    const pending = this.load(metadata);
+    const scanGeneration = ++this.scanGeneration;
+    const pending = this.load(metadata, scanGeneration);
     this.pendingSnapshot = pending;
     const clearPending = () => {
       if (this.pendingSnapshot === pending) {
@@ -711,6 +728,7 @@ class AgentSessionInventory {
 
   private async load(
     metadata: () => AgentSessionInventoryMetadata,
+    scanGeneration: number,
   ): Promise<AgentSessionInventorySnapshot> {
     // A reader joining after invalidation must get a chance to scan its
     // revision, even when the previous request was on its last attempt.
@@ -821,7 +839,7 @@ class AgentSessionInventory {
       }
       const sessions = await canonicalSessionWorkspaces(mergeSessions(groups.map(group => group.sessions)));
       if (revision !== this.revision) continue;
-      this.lastList = { sessions, at: Date.now() };
+      this.lastList = { sessions, at: Date.now(), scanGeneration };
       return {
         authoritativeHomes: sessions.length < INVENTORY_LIMIT
           ? groups.flatMap(group => group.authoritative ? [{

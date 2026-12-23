@@ -310,6 +310,14 @@ async function run(): Promise<void> {
     assert.strictEqual(limitedSearchBody.sessions.length, 1);
     assert.strictEqual(limitedSearchBody.total, 3);
 
+    // Project-scoped search filters by canonical project BEFORE applying the limit cap.
+    const scopedSearch = await fetch(`${baseUrl}/search?q=session&limit=1&project=${encodeURIComponent('/repo/gamma')}`);
+    assert.strictEqual(scopedSearch.status, 200);
+    const scopedSearchBody = await scopedSearch.json() as SearchResponse;
+    assert.strictEqual(scopedSearchBody.sessions.length, 1);
+    assert.strictEqual(scopedSearchBody.sessions[0].id, 'session-gamma');
+    assert.strictEqual(scopedSearchBody.total, 1);
+
     listFailure = new Error('inventory unavailable');
     const failedList = await fetch(baseUrl);
     assert.strictEqual(failedList.status, 500);

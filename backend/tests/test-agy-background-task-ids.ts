@@ -228,7 +228,23 @@ test('readAgyLiveScheduledTasks decodes live schedule steps, rejects overflow va
   assert.equal(withOversized?.complete, false);
   assert.equal(withOversized?.tasks.some(item => item.callId === 'call_timer'), true);
 
-  db.exec('DELETE FROM steps WHERE idx IN (6, 7, 8)');
+  // Missing or empty metadata on an active step_type=132 row, or decodable metadata lacking a tool name/callId,
+  // must also mark the snapshot incomplete so tracked schedules are never pruned.
+  db.exec('DELETE FROM steps WHERE idx = 8');
+  db.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (9, 132, 2, NULL, NULL)').run();
+  assert.equal((await readAgyLiveScheduledTasks(home, live))?.complete, false);
+  db.exec('DELETE FROM steps WHERE idx = 9');
+  db.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (10, 132, 2, ?, NULL)')
+    .run(field(0x22, field(0x0a, 'call_nameless')));
+  assert.equal((await readAgyLiveScheduledTasks(home, live))?.complete, false);
+  db.exec('DELETE FROM steps WHERE idx = 10');
+
+  // Positively identified non-schedule active tool (e.g. bash) keeps complete: true.
+  db.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (11, 132, 2, ?, NULL)')
+    .run(field(0x22, Buffer.concat([field(0x0a, 'call_bash'), field(0x12, 'bash')])));
+  assert.equal((await readAgyLiveScheduledTasks(home, live))?.complete, true);
+
+  db.exec('DELETE FROM steps WHERE idx IN (6, 7, 11)');
   db.exec('UPDATE steps SET status = 3 WHERE idx IN (2, 3)');
   assert.deepEqual(await readAgyLiveScheduledTasks(home, live), { tasks: [], complete: true });
 });

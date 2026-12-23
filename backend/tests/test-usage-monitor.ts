@@ -762,6 +762,54 @@ async function run() {
   assert.strictEqual(Math.round(switchedAgyAccount?.headline?.usedPercent ?? -1), 10);
   assert.strictEqual(agyQuotaReads, 2, 'account switch inside same Home must invalidate cached quota');
 
+  // If credentials change mid-flight during an AGY quota command, the sample must be discarded
+  // as unavailable rather than cached under the pre-switch fingerprint.
+  const raceHome = path.join(root, 'agy-race-home');
+  fs.mkdirSync(raceHome, { recursive: true });
+  fs.writeFileSync(path.join(raceHome, 'antigravity-oauth-token'), 'race-account-a');
+  let raceQuotaCalls = 0;
+  const agyRaceMonitor = new UsageMonitor({
+    codexQuotaReader: async () => ({ available: false, source: 'test', sampledAt: now, reason: 'No account quota' }),
+    configDir: root,
+    scanBudgetMs: 30_000,
+    codexHome,
+    claudeHome,
+    openCodeHome,
+    quotaBudgetMs: 2_000,
+    getProviderHomes: () => ({ agy: [{ id: 'default', path: raceHome }] }),
+    commandRunner: async (command, args) => {
+      if (command === 'agy' && args[0] === '--version') return { stdout: '1.6.3\n', stderr: '' };
+      if (command === 'agy' && args.includes('usage')) {
+        raceQuotaCalls += 1;
+        if (raceQuotaCalls === 1) {
+          fs.writeFileSync(path.join(raceHome, 'antigravity-oauth-token'), 'race-account-b');
+        }
+        return {
+          stdout: JSON.stringify({
+            status: 'SUCCESS',
+            command: { name: 'usage', data: { groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-pro', window: '5h', remaining_fraction: 0.9, reset_time: new Date(Date.now() + 3_600_000).toISOString() }] }] } },
+          }),
+          stderr: '',
+        };
+      }
+      return { stdout: '', stderr: '' };
+    },
+    usageHistoryClient: {
+      async collect() {
+        return { schemaVersion: 13, source: 'test', sampledAt: now, cache: { scan_complete: true, errors: 0 }, providers: {} };
+      },
+    },
+  });
+  const midSwitchSummary = await agyRaceMonitor.getUsageSummary({ now });
+  const midSwitchAccount = midSwitchSummary.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0];
+  assert.strictEqual(midSwitchAccount?.available, false, 'mid-flight account switch must discard quota sample');
+  assert.strictEqual(midSwitchAccount?.reasonCode, 'authentication');
+  // Switching back to race-account-a must NOT serve the discarded sample from cache.
+  fs.writeFileSync(path.join(raceHome, 'antigravity-oauth-token'), 'race-account-a');
+  const afterSwitchBack = await agyRaceMonitor.getUsageSummary({ now });
+  assert.strictEqual(afterSwitchBack.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0]?.available, true);
+  assert.strictEqual(raceQuotaCalls, 2, 'discarded mid-switch sample must not poison cache for original identity');
+
   process.env.PATH = originalPath;
 
   for (const [, args] of calls) {

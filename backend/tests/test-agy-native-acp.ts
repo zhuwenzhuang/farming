@@ -63,6 +63,19 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     },10);
    },30);
   }
+  if(req.method==='session/load' && fs.existsSync(path.join(home,'burst-wake'))) {
+   setTimeout(()=>{
+    for(let i=1;i<=520;i++){
+     send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:i===520?' TAIL_MARKER_520':'x'}}}});
+    }
+    send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'tool_call',toolCallId:'burst-tool',title:'Burst finish',kind:'execute',status:'completed'}}});
+    const finish=setInterval(()=>{
+     if(!fs.existsSync(path.join(home,'burst-wake-done'))) return;
+     clearInterval(finish);
+     send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'usage_update',used:200,size:1000}}});
+    },10);
+   },20);
+  }
   result={sessionId:id,configOptions:config(state),modes:{currentModeId:state.mode,availableModes:modeOptions.map(x=>({id:x.value,name:x.name}))}};
  } else if(req.method==='session/set_config_option') {
   fs.appendFileSync(path.join(home,'requests.jsonl'),JSON.stringify(p)+'\\n');
@@ -566,7 +579,8 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     assert.equal(runtime.getSession('agy-0').scheduledTaskCount, 0);
     nativeDb.exec('UPDATE steps SET status = 3 WHERE idx = 1');
 
-    // Genuine live wake after session/load (verified by live planner step in SQLite) activates even when stopReason is ''.
+    // Genuine live wake after session/load (verified by live planner step in SQLite) activates even when stopReason is '',
+    // and non-forced idle release must not terminate the waking Agent.
     nativeDb.prepare('INSERT INTO steps (idx, step_type, status) VALUES (2, 15, 8)').run();
     fs.writeFileSync(path.join(homes[0], 'post-load-wake'), '');
     await runtime.unregisterAgentAndWait('agy-0');
@@ -575,12 +589,64 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
       sessionId: sessions[0].sessionId, historyMode: 'load', capabilityRuntimeEpoch: 'epoch-sched-stop' });
     await waitFor(() => runtime.getSession('agy-0').state === 'working'
       && runtime.getSession('agy-0').entries.some(entry => entry.type === 'autonomous_turn'));
+    const blockedRelease = await runtime.retainAgent('agy-0', false);
+    assert.equal(blockedRelease.retained, false, 'non-forced idle release must not terminate an active autonomous wake');
     nativeDb.exec('UPDATE steps SET status = 3 WHERE idx = 2');
     fs.writeFileSync(path.join(homes[0], 'post-load-wake-done'), '');
     await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);
-    nativeDb.close();
     fs.unlinkSync(path.join(homes[0], 'post-load-wake'));
     fs.unlinkSync(path.join(homes[0], 'post-load-wake-done'));
+
+    // A 520-notification burst during deferred wake verification must overflow cleanly without dropping
+    // assistant text, tool transitions, or the terminal usage_update.
+    nativeDb.prepare('INSERT INTO steps (idx, step_type, status) VALUES (3, 15, 8)').run();
+    fs.writeFileSync(path.join(homes[0], 'burst-wake'), '');
+    await runtime.unregisterAgentAndWait('agy-0');
+    await runtime.prepareAgent({ agentId: 'agy-0', provider: 'agy', executable, providerHomePath: homes[0], cwd: root,
+      configDir: path.join(root, 'config'), approvalMode: 'approve', farmingSystemPrompt: 'native bootstrap',
+      sessionId: sessions[0].sessionId, historyMode: 'load', capabilityRuntimeEpoch: 'epoch-sched-stop' });
+    await waitFor(() => {
+      const snap = runtime.getSession('agy-0');
+      const hasMarker = snap.entries.some(e => e.type === 'message' && Array.isArray(e.content) && e.content.some(b => typeof b.text === 'string' && b.text.includes('TAIL_MARKER_520')));
+      const hasTool = snap.entries.some(e => e.type === 'tool' && e.id === 'burst-tool' && e.status === 'completed');
+      return snap.state === 'working' && hasMarker && hasTool;
+    }, 8000);
+    nativeDb.exec('UPDATE steps SET status = 3 WHERE idx = 3');
+    fs.writeFileSync(path.join(homes[0], 'burst-wake-done'), '');
+    await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);
+    fs.unlinkSync(path.join(homes[0], 'burst-wake-done'));
+
+    // A 520-notification burst with NO active SQLite work must preserve all notifications without
+    // fabricating an unverified autonomous turn.
+    await runtime.unregisterAgentAndWait('agy-0');
+    await runtime.prepareAgent({ agentId: 'agy-0', provider: 'agy', executable, providerHomePath: homes[0], cwd: root,
+      configDir: path.join(root, 'config'), approvalMode: 'approve', farmingSystemPrompt: 'native bootstrap',
+      sessionId: sessions[0].sessionId, historyMode: 'load', capabilityRuntimeEpoch: 'epoch-sched-stop' });
+    await waitFor(() => {
+      const snap = runtime.getSession('agy-0');
+      return snap.entries.some(e => e.type === 'message' && Array.isArray(e.content) && e.content.some(b => typeof b.text === 'string' && b.text.includes('TAIL_MARKER_520')))
+        && snap.entries.some(e => e.type === 'tool' && e.id === 'burst-tool' && e.status === 'completed');
+    }, 8000);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.equal(runtime.getSession('agy-0').state, 'idle', 'passive burst overflow without SQLite proof must not fabricate a working autonomous turn');
+    assert.equal(runtime.getSession('agy-0').entries.some(e => e.type === 'autonomous_turn'), false);
+    nativeDb.close();
+    fs.unlinkSync(path.join(homes[0], 'burst-wake'));
+
+    // Failed initial SQLite hydration (corrupt DB) must block non-forced idle release instead of assuming inactivity.
+    const corruptDbPath = path.join(homes[0], 'conversations', `${sessions[0].sessionId}.db`);
+    const savedDbBytes = fs.readFileSync(corruptDbPath);
+    try {
+      fs.writeFileSync(corruptDbPath, 'not-a-valid-sqlite-database');
+      await runtime.unregisterAgentAndWait('agy-0');
+      await runtime.prepareAgent({ agentId: 'agy-0', provider: 'agy', executable, providerHomePath: homes[0], cwd: root,
+        configDir: path.join(root, 'config'), approvalMode: 'approve', farmingSystemPrompt: 'native bootstrap',
+        sessionId: sessions[0].sessionId, historyMode: 'load', capabilityRuntimeEpoch: 'epoch-sched-stop' });
+      const unresolvedRelease = await runtime.retainAgent('agy-0', false);
+      assert.equal(unresolvedRelease.retained, false, 'failed initial SQLite hydration must prevent non-forced idle release');
+    } finally {
+      fs.writeFileSync(corruptDbPath, savedDbBytes);
+    }
 
     fs.writeFileSync(path.join(homes[1], 'omit-default'), '');
     await assert.rejects(prepare('unsupported', homes[1]), /did not advertise permission mode bypassPermissions/);

@@ -19,6 +19,7 @@ export interface AgentSessionPage {
 }
 
 export interface AgentSessionInventoryState {
+  revision: number
   projects?: HistoryProject[]
   availableTags?: Array<{ name: string; count: number }>
   pageSize: number
@@ -43,6 +44,7 @@ export type AgentSessionInventoryAction =
 
 export function createAgentSessionInventoryState(pageSize: number): AgentSessionInventoryState {
   return {
+    revision: 0,
     pageSize,
     sessions: [],
     nextCursor: '',
@@ -58,6 +60,7 @@ function replaceFirstPage(
 ): AgentSessionInventoryState {
   return {
     ...state,
+    revision: state.revision + 1,
     projects: page.projects ?? state.projects,
     sessions: page.sessions,
     nextCursor: page.nextCursor,
@@ -82,6 +85,7 @@ function appendPage(
   })
   return {
     ...state,
+    revision: state.revision + 1,
     sessions,
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
@@ -116,6 +120,7 @@ export function reduceAgentSessionInventory(
     case 'visible-page-replaced':
       return {
         ...state,
+        revision: state.revision + 1,
         projects: action.page.projects ?? state.projects,
         sessions: action.page.sessions,
         nextCursor: action.page.nextCursor,

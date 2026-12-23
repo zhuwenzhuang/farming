@@ -69,7 +69,7 @@ interface AgentSessionRouterPort {
   searchSessions?: (
     sessions: readonly AgentSession[],
     query: string,
-    options: { limit: number; projectNames: Record<string, string>; syncBudgetMs?: number },
+    options: { limit: number; project?: string; projectNames: Record<string, string>; syncBudgetMs?: number },
   ) => Promise<{
     query: string;
     scope: string;
@@ -260,6 +260,7 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
     try {
       res.setHeader('Cache-Control', 'no-store');
       const query = typeof req.query.q === 'string' ? req.query.q : '';
+      const requestedProject = typeof req.query.project === 'string' ? req.query.project : '';
       const requestedLimit = Number(req.query.limit);
       const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(1000, requestedLimit)) : 100;
       const settings = service.getSettings();
@@ -271,21 +272,28 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
         service.listSessions(),
         timeoutMs,
       );
-      const sessions = applyProviderSessionDisplayStates(inventory, service.listDisplayRecords());
+      const decorated = applyProviderSessionDisplayStates(inventory, service.listDisplayRecords());
       const remainingMs = Math.max(250, timeoutMs - (Date.now() - startedAt));
       const result = service.searchSessions
         ? await withSearchTimeout(
-            service.searchSessions(sessions, query, {
+            service.searchSessions(decorated, query, {
               limit,
+              ...(requestedProject ? { project: requestedProject } : {}),
               projectNames: settings.projectNames,
               syncBudgetMs: Math.min(1_500, Math.max(250, Math.floor(remainingMs * 0.5))),
             }),
             remainingMs,
           )
-        : searchAgentSessions(sessions, query, {
-            limit,
-            projectNames: settings.projectNames,
-          });
+        : searchAgentSessions(
+            requestedProject
+              ? decorated.filter(session => historySessionProjectId(session) === requestedProject)
+              : decorated,
+            query,
+            {
+              limit,
+              projectNames: settings.projectNames,
+            },
+          );
       res.json({
         ...result,
         sessions: result.sessions,

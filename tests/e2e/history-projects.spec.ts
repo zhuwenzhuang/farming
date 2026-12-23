@@ -43,6 +43,22 @@ test('History shows a continuous timeline with expandable project filter, previe
     { id: '/workspace/zeta', updatedAt: Date.parse(sessions[11]!.updatedAt), count: 1 },
     { id: '/tmp/farming-live-verify-demo', updatedAt: Date.parse(otherSession.updatedAt), count: 1, other: true },
   ]
+  await page.routeWebSocket(/\/ws(?:\?|$)/, ws => {
+    const server = ws.connectToServer()
+    server.onMessage(msg => {
+      if (typeof msg === 'string') {
+        try {
+          const parsed = JSON.parse(msg) as { type?: string; history?: unknown[] }
+          if (parsed.type === 'init' && Array.isArray(parsed.history)) {
+            ws.send(JSON.stringify({ ...parsed, history: [] }))
+            return
+          }
+        } catch {}
+      }
+      ws.send(msg)
+    })
+    ws.onMessage(msg => server.send(msg))
+  })
   await page.route(/\/api\/agent-sessions\?/, route => {
     const url = new URL(route.request().url())
     const project = url.searchParams.get('project')

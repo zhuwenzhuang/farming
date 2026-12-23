@@ -10,7 +10,7 @@ import {
   type UsageHistoryProvider,
   type UsageHistoryResult,
 } from './usage-history-client.cjs';
-import { mostUsed, QuotaRequests, unavailable, type AccountQuota } from './account-quota.cjs';
+import { mostUsed, QuotaIdentityChangedError, QuotaRequests, unavailable, type AccountQuota } from './account-quota.cjs';
 import { claudeQuota, codexQuota, copilotQuota, openCodeQuota } from './subscription-quota.cjs';
 import { agyExplicitHomeCliArgs } from './agy-conversation-store.cjs';
 import { parseCliVersion, compareCliVersions } from './executable-discovery.cjs';
@@ -1258,8 +1258,15 @@ const LIVE_PROVIDER_USAGE_COLLECTORS: Readonly<
   }),
   'agy-cli': Object.freeze({
     readQuota: async (home: string, requests: QuotaRequests, run: CommandRunner) => {
-      const identity = await agyAuthFingerprint(home);
-      return requests.read('agy-quota', home, identity, () => readAgyAccountQuota(home, run));
+      const beforeIdentity = await agyAuthFingerprint(home);
+      return requests.read('agy-quota', home, beforeIdentity, async () => {
+        const quota = await readAgyAccountQuota(home, run);
+        const afterIdentity = await agyAuthFingerprint(home);
+        if (afterIdentity !== beforeIdentity) {
+          throw new QuotaIdentityChangedError('Antigravity credentials changed during quota check.');
+        }
+        return quota;
+      });
     },
   }),
   'opencode-go': Object.freeze({ readQuota: openCodeQuota }),

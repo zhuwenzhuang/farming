@@ -1551,6 +1551,12 @@ button.code-agent-transcript-message-source {
   gap: 2px;
 }
 
+.code-agent-transcript-background-truncated {
+  color: var(--code-text-subtle);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .code-agent-transcript-background-stop-scope {
   display: flex;
   align-items: baseline;
