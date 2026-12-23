@@ -169,7 +169,7 @@ test('keeps Codex 5h and weekly quota reachable on mobile without token history'
   const openUsage = page.getByTestId('code-mobile-usage-open')
   await expect(openUsage).toBeVisible()
   await expect(openUsage).toContainText('28%')
-  await expect(openUsage.getByText('28%', { exact: true })).toHaveCSS('font-weight', '300')
+  await expect(openUsage.getByText('28%', { exact: true })).toHaveCSS('font-weight', '500')
   await openUsage.click()
 
   const quota = page.getByTestId('code-usage-mobile-quota')
@@ -396,7 +396,7 @@ test('keeps Code Usage to real token sources and renders a compact activity heat
   await page.getByTestId('code-usage-toggle').click()
 
   const panel = page.getByTestId('code-usage-panel')
-  await expect(page.getByTestId('code-usage-summary')).toHaveText('5m rate · activity')
+  await expect(page.getByTestId('code-usage-toggle')).toHaveAttribute('aria-expanded', 'true')
   await expect(panel.getByText('Codex', { exact: true })).toBeVisible()
   await expect(panel.getByText('Claude', { exact: true })).toHaveCount(0)
   await expect(panel.getByText('OpenCode', { exact: true })).toHaveCount(0)

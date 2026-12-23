@@ -32,22 +32,16 @@
 }
 
 .code-usage-expanded {
-  order: -1;
   max-height: min(57vh, 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 2px 6px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--code-border-subtle);
-}
-
-.code-usage-heading {
-  margin-bottom: 6px;
-  font-weight: 600;
-  text-transform: uppercase;
+  padding: 6px 2px 2px;
+  margin-top: 2px;
+  border-top: 1px solid var(--code-border-subtle);
 }
 
 .code-quota-strip,
+.code-quota-title,
 .code-quota-items,
 .code-quota-reading,
 .code-quota-toggle,
@@ -61,23 +55,24 @@
 .code-quota-strip,
 .code-usage-mobile-open,
 .code-quota-value {
-  font-weight: 300;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
-.code-quota-strip,
-.code-quota-items {
+.code-quota-strip {
   justify-content: space-between;
+  gap: 4px;
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 
 .code-quota-items {
   flex: 1;
+  justify-content: flex-end;
   position: relative;
   white-space: nowrap;
-  gap: 2px;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .code-quota-items > * {
@@ -166,9 +161,45 @@
   cursor: pointer;
 }
 
+.code-quota-strip .code-quota-title {
+  flex: none;
+  padding: 0 3px 0 2px;
+  font-weight: 500;
+  color: var(--code-text-subtle);
+}
+
+.code-quota-strip .code-quota-title[aria-expanded="true"] {
+  color: var(--code-text);
+  font-weight: 600;
+}
+
 .code-quota-strip .code-quota-reading,
 .code-quota-reading {
+  gap: 3px;
   color: var(--code-text);
+  font-weight: 500;
+}
+
+.code-quota-strip .code-quota-reading.is-unavailable,
+.code-quota-reading.is-unavailable {
+  color: var(--code-text-subtle);
+}
+
+.code-quota-reading.is-unavailable .code-quota-icon {
+  opacity: 0.62;
+}
+
+.code-quota-strip .code-quota-reading.is-low,
+.code-quota-reading.is-low {
+  color: var(--code-warning);
+}
+
+.code-quota-unavailable-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--code-warning);
+  flex: none;
 }
 
 body.code-mode .agent-launch-icon.code-quota-icon {
@@ -183,11 +214,19 @@ body.code-mode .agent-launch-icon.code-quota-icon {
     background: var(--code-bg-hover);
     color: var(--code-text);
   }
+
+  .code-quota-strip .code-quota-reading.is-low:hover {
+    color: var(--code-warning);
+  }
 }
 
 .code-quota-strip button:is(:focus-visible, [data-preview="true"]) {
   background: var(--code-bg-hover);
   color: var(--code-text);
+}
+
+.code-quota-strip .code-quota-reading.is-low:is(:focus-visible, [data-preview="true"]) {
+  color: var(--code-warning);
 }
 
 .code-quota-strip button:focus-visible {
@@ -196,24 +235,39 @@ body.code-mode .agent-launch-icon.code-quota-icon {
 }
 
 .code-quota-toggle {
+  flex: none;
   min-width: 22px;
+  width: 24px;
+  padding: 0;
   justify-content: center;
 }
 
-@container code-sidebar (max-width: 270px) {
-  .code-quota-strip,
-  .code-quota-items {
+@container code-sidebar (max-width: 300px) {
+  .code-quota-strip {
     gap: 2px;
     font-size: 11px;
   }
 
+  .code-quota-items {
+    gap: 3px;
+    font-size: 11px;
+  }
+
+  .code-quota-strip .code-quota-reading,
   .code-quota-reading {
     gap: 2px;
+    padding: 0 2px;
+  }
+
+  body.code-mode .agent-launch-icon.code-quota-icon {
+    width: 14px;
+    height: 14px;
   }
 }
 
 .code-quota-toggle:only-child {
   width: 100%;
+  padding: 0 4px 0 2px;
   justify-content: space-between;
 }
 
@@ -273,6 +327,16 @@ body.code-mode .agent-launch-icon.code-quota-icon {
 
 .code-quota-value {
   color: var(--code-text);
+}
+
+.code-quota-value.is-low,
+.code-quota-window.is-low .code-quota-value,
+.code-usage-row strong.code-quota-status-warning {
+  color: var(--code-warning);
+}
+
+.code-quota-window.is-low .code-quota-track > span {
+  background: var(--code-warning);
 }
 
 .code-usage-provider {
@@ -1080,7 +1144,8 @@ body.code-mode .agent-launch-icon.code-quota-icon {
 
 .code-usage-row strong {
   color: var(--code-text);
-  font-weight: 600;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .code-usage-main-agent-block {

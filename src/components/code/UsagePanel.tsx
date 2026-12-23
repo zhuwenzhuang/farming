@@ -994,9 +994,6 @@ function UsagePanelContents({
         mobileAvailable={mobileDetailAvailable} onMobileOpen={() => setMobileDetailOpen(true)} error={usageError ?? ''} />
       {!collapsed && (
         <div className="code-usage-expanded">
-          <div className="code-usage-row code-usage-heading">
-            <strong>Usage</strong><span data-testid="code-usage-summary">5m rate · activity</span>
-          </div>
           {usageError && <div className="code-usage-row" role="status">{usageError}</div>}
           {providers.length > 0 && usageSummary?.timeline && <UsageActivityHeatmaps usageSummary={usageSummary} />}
           {mainAgent && (
@@ -1096,16 +1093,20 @@ function ProviderUsage({
             : quota.reasonCode === 'transport' ? 'Connection failed'
             : quota.reasonCode === 'rejected' ? 'Request rejected' : 'Unavailable'
           return <div key={quota.homeId || index} className="code-usage-row code-usage-subrow" title={title}>
-            <span>{label}Quota</span><strong>{status}</strong>
+            <span>{label}Quota</span>
+            <strong className={quota.reasonCode !== 'unsupported' ? 'code-quota-status-warning' : undefined}>{status}</strong>
           </div>
         }
         return <div key={quota.homeId || index}>
-          {(quota.limits || [quota.primary, quota.secondary]).filter((limit): limit is ProviderQuotaLimit => Boolean(limit)).map((limit, windowIndex) => (
-            <div key={windowIndex} className="code-usage-row code-usage-subrow" title={formatQuotaLimitTitle(title, limit)}>
-              <span>{label}{limit.label || formatUsageWindow(limit.windowMinutes)}</span>
-              <span className="code-quota-value">{formatQuotaRemaining(limit)}</span>
-            </div>
-          ))}
+          {(quota.limits || [quota.primary, quota.secondary]).filter((limit): limit is ProviderQuotaLimit => Boolean(limit)).map((limit, windowIndex) => {
+            const isLow = typeof limit.usedPercent === 'number' && Math.round(100 - limit.usedPercent) <= 20
+            return (
+              <div key={windowIndex} className="code-usage-row code-usage-subrow" title={formatQuotaLimitTitle(title, limit)}>
+                <span>{label}{limit.label || formatUsageWindow(limit.windowMinutes)}</span>
+                <span className={`code-quota-value${isLow ? ' is-low' : ''}`}>{formatQuotaRemaining(limit)}</span>
+              </div>
+            )
+          })}
           <ResetCredits account={quota} prefix={label} />
         </div>
       })}

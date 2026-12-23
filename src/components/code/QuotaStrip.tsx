@@ -43,10 +43,17 @@ function entryFor(provider: UsageProviderSummary) {
 
 type Entry = ReturnType<typeof entryFor>[number]
 
+const LOW_QUOTA_LEFT_PERCENT = 20
+
+function isLowQuota(used: number | undefined) {
+  return typeof used === 'number' && Math.round(100 - used) <= LOW_QUOTA_LEFT_PERCENT
+}
+
 function Reading({ entry }: { entry: Entry }) {
   return <>
     <AgentLaunchIcon name={entry.provider.provider} className="code-quota-icon" />
-    <span>{entry.used === undefined ? '!' : quotaLeft(entry.used)}</span>
+    <span>{entry.used === undefined ? '--' : quotaLeft(entry.used)}</span>
+    {entry.used === undefined && <span className="code-quota-unavailable-dot" aria-hidden="true" />}
   </>
 }
 
@@ -65,7 +72,7 @@ function QuotaDetails({ entry, now, preview, dismiss }: { entry: Entry; now: num
       {!limits.length && <span>{account.reason || 'Quota unavailable'}</span>}
       {limits.map((limit, i) => {
         const value = quotaLeft(limit.usedPercent)
-        return <div className="code-quota-window" key={i}>
+        return <div className={`code-quota-window${isLowQuota(limit.usedPercent) ? ' is-low' : ''}`} key={i}>
           <div>
             <span>{limit.label || formatUsageWindow(limit.windowMinutes)}</span>
             <span className="code-quota-reset">{formatQuotaReset(limit.resetsAt, now)}</span>
@@ -156,18 +163,21 @@ export function QuotaStrip({ providers, now, collapsed, onToggle, onMobileOpen, 
     {mobileAvailable && <button type="button" className="code-usage-mobile-open" data-testid="code-mobile-usage-open"
       aria-label={['Usage', ...entries.map(entry => description(entry))].join(', ')}
       onClick={onMobileOpen}>
-      <span>{entries.length ? 'Left' : 'Usage'}</span>
-      <FittedItems>{entries.map(entry =>
-        <span className="code-quota-reading" key={entry.provider.provider}><Reading entry={entry} /></span>)}</FittedItems>
+      <span>Usage</span>
+      <FittedItems>{entries.map(entry => {
+        const tone = entry.used === undefined ? ' is-unavailable' : isLowQuota(entry.used) ? ' is-low' : ''
+        return <span className={`code-quota-reading${tone}`} key={entry.provider.provider}><Reading entry={entry} /></span>
+      })}</FittedItems>
       <ChevronRightGlyph />
     </button>}
     <div className="code-quota-strip" data-testid="code-quota-strip">
       {entries.length > 0 && <>
-        <span>Left</span>
+        <button type="button" className="code-quota-title" aria-expanded={!collapsed} onClick={onToggle}>Usage</button>
         <FittedItems onOpen={onMobileOpen}>
           {entries.map(entry => {
             const id = entry.provider.provider
-            return <button key={id} type="button" className="code-quota-reading" data-testid={`code-quota-${id}`}
+            const tone = entry.used === undefined ? ' is-unavailable' : isLowQuota(entry.used) ? ' is-low' : ''
+            return <button key={id} type="button" className={`code-quota-reading${tone}`} data-testid={`code-quota-${id}`}
               aria-label={description(entry)} aria-pressed={preview?.id === id && preview.pinned}
               data-preview={preview?.id === id}
               onMouseEnter={event => show(id, event.currentTarget)} onMouseLeave={leave}

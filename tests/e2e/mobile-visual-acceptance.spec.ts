@@ -307,7 +307,7 @@ test('audits compact Composer and sidebar geometry across mobile widths and appe
       expect(machineHeight).toBeLessThanOrEqual(28)
 
       const usageOpen = page.getByTestId('code-mobile-usage-open')
-      await expect(usageOpen).toContainText('Left')
+      await expect(usageOpen).toContainText('Usage')
       await expect(usageOpen).toContainText('28%')
       await expect(usageOpen).toHaveAccessibleName(/Codex, 28% left/)
       await usageOpen.click()
