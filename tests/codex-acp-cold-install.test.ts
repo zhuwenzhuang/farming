@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const upstreamSha = '812b89aafbf686423fce75a108e2d62b9d074f28f91141361ddc2b188e63e008';
-const patchedSha = '7b01768eaddcac18ce63846cd28e28078b87c7567d892849aa3f7060cdc32649';
+const patchedSha = 'bda6d42451d02c36fad36e6d5c026d785a9617f4922d8f23bc8eff64ae3ba29a';
 const hash = (file: string): string => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 test('a cold Codex ACP installation applies the reviewed patch through the product installer', () => {

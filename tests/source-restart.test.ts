@@ -78,12 +78,12 @@ test('npm restart reconciles source dependencies before stopping Farming', async
   restartAt('2.17.0');
   assert.ok(fs.existsSync(file('node_modules/.bin/adapter')));
 
-  await pin('2.17.0');
-  fs.renameSync(file('2.17.0.tgz'), file('unavailable'));
+  await pin('2.18.0');
+  fs.renameSync(file('2.18.0.tgz'), file('unavailable'));
   fs.rmSync(file('cache'), { recursive: true, force: true });
   write('events', '');
   npm(['restart'], false);
   assert.equal(read('events'), '');
-  fs.renameSync(file('unavailable'), file('2.17.0.tgz'));
-  restartAt('2.17.0');
+  fs.renameSync(file('unavailable'), file('2.18.0.tgz'));
+  restartAt('2.18.0');
 });

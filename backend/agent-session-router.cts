@@ -203,7 +203,7 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
       const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : '';
       if (req.query.force === '1') service.invalidate();
       const mode = req.query.history;
-      const history = req.query.force !== '1' && (mode === 'recent' || mode === 'complete' || mode === 'page')
+      const history = (mode === 'recent' || (req.query.force !== '1' && (mode === 'complete' || mode === 'page')))
         ? await historyList(mode) : null;
       const allSessions = applyProviderSessionDisplayStates(history?.sessions ?? await service.listSessions(), service.listDisplayRecords());
       const projectMap = new Map<string, { updatedAt: number; count: number; other?: boolean }>();

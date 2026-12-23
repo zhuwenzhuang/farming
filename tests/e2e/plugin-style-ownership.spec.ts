@@ -57,7 +57,7 @@ test('Plugin style owners preserve the light, dark, and narrow runtime cascade',
       muted: 'rgb(87, 96, 106)',
       subtle: 'rgb(110, 119, 129)',
       badgeBackground: 'rgba(31, 35, 40, 0.055)',
-      warning: 'rgb(154, 103, 0)',
+      warning: 'rgb(130, 86, 0)',
       warningBackground: 'rgba(210, 153, 34, 0.14)',
     },
     dark: {

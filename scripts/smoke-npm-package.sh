@@ -293,7 +293,7 @@ const path = require('path');
 
 const [packageRoot, codexVendorEntry, claudeVendorEntry, piVendorEntry] = process.argv.slice(2);
 const sha256 = filePath => crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-const expectedCodexVendor = 'ad69fe49c2f8edfaf36e861f755f26aa0273053b86ce412215311f668eb3652a';
+const expectedCodexVendor = '49abb3d0a2a4702b685776babf5a5945a0829dc6f4139cfa1cb1fea4c49655ba';
 const expectedClaudeVendor = 'bc4d52eacf6e5a0dfcf8c03cc09a2e72f40ecae626f20d1bed46919c31bb29e1';
 const expectedPiVendor = '75ea0692503b80acd78bbfeb459aa867035affc2d498107fa313a72a3d59c96b';
 if (sha256(codexVendorEntry) !== expectedCodexVendor) {

@@ -589,8 +589,9 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
       sessionId: sessions[0].sessionId, historyMode: 'load', capabilityRuntimeEpoch: 'epoch-sched-stop' });
     await waitFor(() => runtime.getSession('agy-0').state === 'working'
       && runtime.getSession('agy-0').entries.some(entry => entry.type === 'autonomous_turn'));
-    const blockedRelease = await runtime.retainAgent('agy-0', false);
-    assert.equal(blockedRelease.retained, false, 'non-forced idle release must not terminate an active autonomous wake');
+    await assert.rejects(runtime.retainAgent('agy-0', false), /working/i,
+      'non-forced idle release must reject and not terminate an active autonomous wake');
+    assert.equal(runtime.getSession('agy-0').state, 'working');
     nativeDb.exec('UPDATE steps SET status = 3 WHERE idx = 2');
     fs.writeFileSync(path.join(homes[0], 'post-load-wake-done'), '');
     await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);

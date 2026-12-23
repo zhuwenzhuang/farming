@@ -458,13 +458,13 @@
 +    try {
 +      const response = await this.sendRequest({ method: "thread/unsubscribe", params });
 +      this.unloadOnUnsubscribe.delete(threadId);
-+      if (response.status !== "unsubscribed" || closed) return response;
++      if (response.status === "notLoaded" || closed) return response;
 +      const wait = settledWithin(closedPromise, THREAD_UNLOAD_TIMEOUT_MS);
 +      const result = await this.waitWhileConnected("the thread to close", wait, () => {
 +        release();
 +        resolveClosed();
 +      });
-+      if (result === "pending") throw new Error(`Timed out waiting for Codex to close thread ${threadId}`);
++      if (result === "pending") throw new Error(`Codex writer release timed out for thread ${threadId}`);
 +      return response;
 +    } finally {
        release();

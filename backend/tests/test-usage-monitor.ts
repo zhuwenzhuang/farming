@@ -711,6 +711,8 @@ async function run() {
   fs.writeFileSync(path.join(agyCacheHome, 'antigravity-oauth-token'), 'account-a');
   let agyQuotaReads = 0;
   let agyDelayMs = 80;
+  let resolveFirstAgyProbe: (() => void) | null = null;
+  const firstAgyProbeDone = new Promise<void>(resolve => { resolveFirstAgyProbe = resolve; });
   const agyCacheMonitor = new UsageMonitor({
     codexHome,
     claudeHome,
@@ -721,12 +723,14 @@ async function run() {
       if (command === 'agy' && args[0] === '--version') return { stdout: '1.6.3\n', stderr: '' };
       if (command === 'agy' && args.includes('usage')) {
         agyQuotaReads += 1;
+        const callNumber = agyQuotaReads;
         await new Promise(resolve => setTimeout(resolve, agyDelayMs));
         const token = fs.existsSync(path.join(agyCacheHome, 'antigravity-oauth-token'))
           ? fs.readFileSync(path.join(agyCacheHome, 'antigravity-oauth-token'), 'utf8')
           : '';
         if (!token) throw new Error('not logged in');
         const remaining = token === 'account-a' ? 0.6 : 0.9;
+        if (callNumber === 1) queueMicrotask(() => resolveFirstAgyProbe?.());
         return {
           stdout: JSON.stringify({
             status: 'SUCCESS',
@@ -746,10 +750,15 @@ async function run() {
   const firstBudgetTimedOut = await agyCacheMonitor.getUsageSummary({ now });
   const firstAgyAccount = firstBudgetTimedOut.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0];
   assert.strictEqual(firstAgyAccount?.reasonCode, 'timeout');
-  // Wait for the decoupled background probe to finish and verify the next ordinary read hits the healthy cached result!
-  await new Promise(resolve => setTimeout(resolve, 110));
-  const secondAgySummary = await agyCacheMonitor.getUsageSummary({ now });
-  const secondAgyAccount = secondAgySummary.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0];
+  // Wait for the decoupled background probe to finish and commit its cache entry before reading again.
+  await firstAgyProbeDone;
+  let secondAgyAccount = null;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const secondAgySummary = await agyCacheMonitor.getUsageSummary({ now });
+    secondAgyAccount = secondAgySummary.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0] ?? null;
+    if (secondAgyAccount?.available) break;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
   assert.strictEqual(secondAgyAccount?.available, true);
   assert.strictEqual(Math.round(secondAgyAccount?.headline?.usedPercent ?? -1), 40);
   assert.strictEqual(agyQuotaReads, 1, 'decoupled probe must complete and populate cache without extra CLI call');

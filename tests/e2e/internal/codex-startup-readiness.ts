@@ -6,7 +6,7 @@ export function freshCodexSessionConfigured(rendered: string, activity: string |
     || rendered.includes('Model selection is disabled until startup completes')) return false
   // 0.178 replaces the help block with a logo and an Agent navigation footer.
   const agentHome = /^\s*› Ask Codex to do anything\s*$/m.test(rendered)
-    && /^\s*← for agents · \? for shortcuts\s*$/m.test(rendered)
+    && /^\s*← for agents · \? for shortcuts(?:\s+⚠.*)?\s*$/m.test(rendered)
     && /[\u2801-\u28ff]{6,}/u.test(rendered)
   return agentHome || rendered.includes('To get started, describe a task or try one of these commands:')
     && /^\s*\/status [-—] show current session configuration\s*$/m.test(rendered)

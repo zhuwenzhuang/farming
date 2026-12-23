@@ -5764,13 +5764,12 @@ class AcpRuntime extends EventEmitter {
       this.activeSubagentSessionIds(binding).length
       || binding.detachedCommands.size > 0
       || binding.scheduledTasks.size > 0
-      || binding.activeTurn
       || binding.pendingDeferredWake
       || binding.nativeWorkHydration
       || (acpSessionProviderPolicy(binding.provider).liveScheduledTasks
         && binding.nativeWorkHydrationState !== 'complete'),
     );
-    if (!force && hasIndependentWork()) {
+    if (!force && !binding.activeTurn && hasIndependentWork()) {
       return { retained: false, sessionId: binding.sessionId };
     }
     const mutation = force ? { action: 'supervision release' } : this.beginSessionMutation(binding, 'idle release');

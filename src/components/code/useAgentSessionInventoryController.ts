@@ -89,7 +89,7 @@ export class AgentSessionInventoryRequestLifecycle {
       this.ports.setFreshError('')
     }
     const requestOptions: SessionPageOptions = isHistory
-      ? { history: 'recent', signal: controller.signal }
+      ? { fresh: true, history: 'recent', signal: controller.signal }
       : isFresh
         ? { fresh: true, signal: controller.signal }
         : { signal: controller.signal }

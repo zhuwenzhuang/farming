@@ -112,11 +112,12 @@ export function selectBrowserScreen(files) {
     if (['src/components/code/model.ts', 'src/components/code/ModelMatrixPicker.tsx', 'src/components/code/useCodexModelCatalog.ts', 'tests/e2e/model-matrix.spec.ts'].includes(filename)) select(['model-isolation']);
     // The separate live-provider composite remains mandatory for this case;
     // the early deterministic screen exercises its shared interaction owners.
-    if (['tests/e2e/internal/real-codex-release-case.spec.ts', 'tests/e2e/internal/release-model-profile.ts'].includes(filename)) select(['interaction', 'wire-state']);
+    if (['tests/e2e/internal/real-codex-release-case.spec.ts', 'tests/e2e/internal/release-model-profile.ts',
+      'tests/e2e/internal/codex-startup-readiness.ts'].includes(filename)) select(['interaction', 'wire-state']);
     if (/^tests\/e2e\/(backend-connection-status|mermaid-module-recovery|background-chat-continuity)\.spec\.ts$/.test(filename)) select(['interaction']);
     if (['src/hooks/useInteractionLayer.ts', 'src/lib/interaction-history.ts', 'src/lib/interaction-layer.ts',
       'src/lib/terminal-session-interaction.ts', 'src/components/review/ReviewPage.tsx', 'src/lib/review/api.ts'].includes(filename)) select(['interaction', 'ui-boundaries']);
-    if (/^src\/(components\/(CodeSelect\.css|code\/(AgentHomesSettingsPanel\.tsx|navigation-highlight\.ts))|styles\/(code-style-sources\.ts|empty\.css|history\.css|navigation-states\.css|pet\.css|review\.css|settings\.css|ui-design\.css|usage\.css))$|^tests\/e2e\/(agent-plugins|desktop-responsive-navigation|display-flows|highlight-protocol|mobile-interaction|multi-agent-state-gallery|navigation-highlight|settings-focus|ui-design-protocol)\.spec\.ts$/.test(filename)) select(['ui-contract-oracles', 'ui-boundaries']);
+    if (/^src\/(components\/(CodeSelect\.css|code\/(AgentHomesSettingsPanel\.tsx|navigation-highlight\.ts))|styles\/(code-style-sources\.ts|empty\.css|history\.css|navigation-states\.css|pet\.css|review\.css|settings\.css|ui-design\.css|usage\.css))$|^tests\/e2e\/(agent-plugins|desktop-responsive-navigation|display-flows|highlight-protocol|mobile-interaction|multi-agent-state-gallery|navigation-highlight|plugin-style-ownership|settings-focus|ui-design-protocol)\.spec\.ts$/.test(filename)) select(['ui-contract-oracles', 'ui-boundaries']);
     if (filename === 'tests/e2e/quote-selection.spec.ts') select(['quoted-side', 'interaction']);
     if (['backend/provider-adapters.cts', 'tests/e2e/default-agent-permissions.spec.ts',
       'tests/e2e/fixtures/pi'].includes(filename)) select(['permissions']);
