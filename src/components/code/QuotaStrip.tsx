@@ -32,11 +32,11 @@ function headline(account: ProviderQuota) {
 
 function entryFor(provider: UsageProviderSummary) {
   const accounts = provider.quota.accounts ?? [provider.quota]
-  const readings = accounts.map(account => ({ account, used: headline(account) }))
+  const readings = accounts
+    .map(account => ({ account, used: headline(account) }))
+    .filter((row): row is { account: ProviderQuota; used: number } => row.used !== undefined)
   // Default is a stable identity, not necessarily the account of the selected terminal.
-  const selected = readings.find(row => row.account.homeId === 'default' && row.used !== undefined)
-    ?? readings.find(row => row.used !== undefined)
-    ?? readings.find(row => row.account.available || (row.account.reasonCode && row.account.reasonCode !== 'unsupported'))
+  const selected = readings.find(row => row.account.homeId === 'default') ?? readings[0]
   if (!selected) return []
   return [{ provider, accounts, ...selected }]
 }
@@ -45,22 +45,19 @@ type Entry = ReturnType<typeof entryFor>[number]
 
 const LOW_QUOTA_LEFT_PERCENT = 20
 
-function isLowQuota(used: number | undefined) {
-  return typeof used === 'number' && Math.round(100 - used) <= LOW_QUOTA_LEFT_PERCENT
+function isLowQuota(used: number) {
+  return Math.round(100 - used) <= LOW_QUOTA_LEFT_PERCENT
 }
 
 function Reading({ entry }: { entry: Entry }) {
   return <>
     <AgentLaunchIcon name={entry.provider.provider} className="code-quota-icon" />
-    <span>{entry.used === undefined ? '--' : quotaLeft(entry.used)}</span>
-    {entry.used === undefined && <span className="code-quota-unavailable-dot" aria-hidden="true" />}
+    <span>{quotaLeft(entry.used)}</span>
   </>
 }
 
 function description(entry: Entry) {
-  const detail = entry.used === undefined ? 'quota unavailable'
-    : `${quotaLeft(entry.used)} left`
-  return [entry.provider.providerName, entry.accounts.length > 1 && entry.account.homeLabel, detail].filter(Boolean).join(', ')
+  return [entry.provider.providerName, entry.accounts.length > 1 && entry.account.homeLabel, `${quotaLeft(entry.used)} left`].filter(Boolean).join(', ')
 }
 
 function QuotaDetails({ entry, now, preview, dismiss }: { entry: Entry; now: number; preview: Preview; dismiss: () => void }) {
@@ -165,7 +162,7 @@ export function QuotaStrip({ providers, now, collapsed, onToggle, onMobileOpen, 
       onClick={onMobileOpen}>
       <span>Usage</span>
       <FittedItems>{entries.map(entry => {
-        const tone = entry.used === undefined ? ' is-unavailable' : isLowQuota(entry.used) ? ' is-low' : ''
+        const tone = isLowQuota(entry.used) ? ' is-low' : ''
         return <span className={`code-quota-reading${tone}`} key={entry.provider.provider}><Reading entry={entry} /></span>
       })}</FittedItems>
       <ChevronRightGlyph />
@@ -176,7 +173,7 @@ export function QuotaStrip({ providers, now, collapsed, onToggle, onMobileOpen, 
         <FittedItems onOpen={onMobileOpen}>
           {entries.map(entry => {
             const id = entry.provider.provider
-            const tone = entry.used === undefined ? ' is-unavailable' : isLowQuota(entry.used) ? ' is-low' : ''
+            const tone = isLowQuota(entry.used) ? ' is-low' : ''
             return <button key={id} type="button" className={`code-quota-reading${tone}`} data-testid={`code-quota-${id}`}
               aria-label={description(entry)} aria-pressed={preview?.id === id && preview.pinned}
               data-preview={preview?.id === id}

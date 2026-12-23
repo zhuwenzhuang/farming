@@ -10,7 +10,9 @@ cached tokens; they never prove an account's remaining allowance or bill.
 
 The Code sidebar shows the percentage left in each provider’s headline window,
 even when the local token rate is zero. It prefers the default Home with a valid
-reading, then the first available reading. The row stays on one line. Select
+reading, then the first available reading; providers whose Homes have no
+available quota reading stay hidden from the collapsed bar and keep their
+failure details in the expanded view. The row stays on one line. Select
 `+N` to see all providers. Hover or focus a provider for individual windows,
 automatic reset times and available manual resets. Click to keep the card open.
 The expanded view retains local token rates and history.

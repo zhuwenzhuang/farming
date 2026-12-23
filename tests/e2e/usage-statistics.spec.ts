@@ -168,7 +168,11 @@ function fixture() {
         ] }, tokenUsage: { available: false, totalTokens: null, tokensPerMinute: null, reason: 'Unavailable', source: 'fixture' } },
       { provider: 'claude', providerName: 'Claude Code', auth: { available: true, status: 'Logged in', source: 'fixture' },
         quota: { available: false, source: 'fixture', reasonCode: 'unsupported', reason: 'The provider does not expose account quota.' },
-        tokenUsage: { available: false, totalTokens: null, tokensPerMinute: null, reason: 'History scan failed', source: 'fixture' } }],
+        tokenUsage: { available: false, totalTokens: null, tokensPerMinute: null, reason: 'History scan failed', source: 'fixture' } },
+      { provider: 'copilot', providerName: 'GitHub Copilot', auth: { available: true, status: 'Logged in', source: 'fixture' },
+        quota: { available: false, source: 'GitHub Copilot usage', accounts: [
+          { available: false, source: 'GitHub Copilot usage', homeId: 'default', homeLabel: 'default', reasonCode: 'timeout', reason: 'Copilot quota read timed out.', sampledAt },
+        ] }, tokenUsage: { available: false, totalTokens: null, tokensPerMinute: null, reason: 'Unavailable', source: 'fixture' } }],
     },
     detail: (tokens: number) => ({ date: day, timeZone: 'Asia/Shanghai', available: true, sampledAt, total: breakdown(tokens),
       agents: [{ key: 'codex:demo', provider: 'codex', sessionId: 'demo', label: 'Demo Agent', ...breakdown(tokens) }],
@@ -193,11 +197,17 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await page.emulateMedia({ colorScheme: appearance === 'dark' ? 'dark' : 'light', reducedMotion: 'reduce' })
     await page.evaluate(value => { document.documentElement.dataset.appearance = value; document.body.dataset.appearance = value }, appearance)
     const toggle = page.getByTestId('code-usage-toggle')
+    const strip = page.getByTestId('code-quota-strip')
+    await expect(strip.getByTestId('code-quota-codex')).toHaveText('51%')
+    await expect(strip.getByTestId('code-quota-agy')).toHaveText('75%')
+    await expect(strip.getByTestId('code-quota-claude')).toHaveCount(0)
+    await expect(strip.getByTestId('code-quota-copilot')).toHaveCount(0)
     if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
     const panel = page.getByTestId('code-usage-panel')
     await expect(panel).toContainText('51% left')
     await expect(panel).toContainText('Gemini Models · weekly')
     await expect(panel).toContainText('75% left')
+    await expect(panel).toContainText('Copilot quota read timed out.')
     const restart = panel.getByTestId('code-main-agent-restart')
     const restartMenu = panel.getByTestId('code-main-agent-restart-menu')
     await restart.click()

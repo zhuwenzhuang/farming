@@ -1167,9 +1167,9 @@ async function readAgyAccountQuota(home: string, runner: CommandRunner): Promise
     }
     const legacy = compareCliVersions(version, '1.5.22') < 0;
     if (legacy) source = 'agy /usage';
-    const args = legacy ? ['-p', '/usage', '--output-format', 'json', '--print-timeout', '7s'] : ['usage', '--json'];
+    const args = legacy ? ['-p', '/usage', '--output-format', 'json', '--print-timeout', '10s'] : ['usage', '--json'];
     const result = await runner('agy', [...agyExplicitHomeCliArgs(home), ...args], {
-      ...options, timeoutMs: 8_000,
+      ...options, timeoutMs: 12_000,
     });
     stdout = result.stdout || '';
   } catch (error) {
@@ -1224,7 +1224,10 @@ const LIVE_PROVIDER_USAGE_COLLECTORS: Readonly<
     readAuth: readClaudeAuthStatus,
     readQuota: claudeQuota,
   }),
-  'agy-cli': Object.freeze({ readQuota: (home: string, _: QuotaRequests, run: CommandRunner) => readAgyAccountQuota(home, run) }),
+  'agy-cli': Object.freeze({
+    readQuota: (home: string, requests: QuotaRequests, run: CommandRunner) =>
+      requests.read('agy-quota', home, home, () => readAgyAccountQuota(home, run)),
+  }),
   'opencode-go': Object.freeze({ readQuota: openCodeQuota }),
   'copilot-cli': Object.freeze({ readQuota: copilotQuota }),
 });
