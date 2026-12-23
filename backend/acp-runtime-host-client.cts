@@ -93,14 +93,13 @@ function acpRuntimeHostSpawnCommand(
   const sourceHostScript = hostScript.endsWith('.cjs')
     ? hostScript.slice(0, -4) + '.cts'
     : '';
-  const tsxLoader = platform === 'win32'
-    ? pathToFileURL(require.resolve('tsx')).href
-    : require.resolve('tsx');
-  const args = packaged
-    ? ['--acp-runtime-host']
-    : (!fs.existsSync(hostScript) && sourceHostScript && fs.existsSync(sourceHostScript)
-      ? ['--import', tsxLoader, sourceHostScript]
-      : [hostScript]);
+  let args = [hostScript];
+  if (packaged) {
+    args = ['--acp-runtime-host'];
+  } else if (sourceHostScript && !fs.existsSync(hostScript) && fs.existsSync(sourceHostScript)) {
+    const loader = require.resolve('tsx');
+    args = ['--import', platform === 'win32' ? pathToFileURL(loader).href : loader, sourceHostScript];
+  }
   const executable = packaged
     ? process.execPath
     : (env.FARMING_NODE_BIN || process.execPath);

@@ -1,4 +1,6 @@
 import { Socket } from 'node:net';
+import * as nodeModule from 'node:module';
+import { pathToFileURL } from 'node:url';
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -151,6 +153,22 @@ async function main() {
   splitUtf8Client.handleData(splitUtf8Response.subarray(splitUtf8At + splitUtf8Character.length));
   assert.deepStrictEqual(splitUtf8Messages, [{ id: 1, ok: true, result: '1174 行' }]);
 
+  // App bundles ship compiled hosts without devDependencies. Synchronous
+  // module hooks are available starting with Node 22.15.
+  const noDevDependencies = nodeModule.registerHooks?.({
+    resolve(specifier, context, nextResolve) {
+      assert.notStrictEqual(specifier, 'tsx', 'compiled ACP launch must not resolve the TypeScript loader');
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const compiledHost = path.join(__dirname, 'compiled-host.cjs');
+    assert.deepStrictEqual(acpRuntimeHostSpawnCommand(compiledHost, {}, false).args, [compiledHost]);
+    assert.deepStrictEqual(acpRuntimeHostSpawnCommand(compiledHost, {}, true).args, ['--acp-runtime-host']);
+  } finally {
+    noDevDependencies?.deregister();
+  }
+
   assert.deepStrictEqual(
     acpRuntimeHostSpawnCommand('/opt/farming/backend/acp-runtime-host.cjs', {
       FARMING_NODE_BIN: '/opt/farming/node',
@@ -175,6 +193,16 @@ async function main() {
   let first;
   let second;
   try {
+    const source = path.join(configDir, 'host.cts');
+    const compiled = path.join(configDir, 'host.cjs');
+    fs.writeFileSync(source, '');
+    const loader = require.resolve('tsx');
+    assert.deepStrictEqual(acpRuntimeHostSpawnCommand(compiled, {}, false, 'linux').args,
+      ['--import', loader, source]);
+    assert.deepStrictEqual(acpRuntimeHostSpawnCommand(compiled, {}, false, 'win32').args,
+      ['--import', pathToFileURL(loader).href, source]);
+    fs.writeFileSync(compiled, '');
+    assert.deepStrictEqual(acpRuntimeHostSpawnCommand(compiled, {}, false).args, [compiled]);
     await host.start();
     first = new AcpRuntimeHostClient({ configDir, socketPath, connectRetries: 5 });
     await first.ensureConnected();
