@@ -710,21 +710,25 @@ async function run() {
   fs.mkdirSync(agyCacheHome, { recursive: true });
   fs.writeFileSync(path.join(agyCacheHome, 'antigravity-oauth-token'), 'account-a');
   let agyQuotaReads = 0;
-  let agyDelayMs = 80;
+  let releaseFirstAgyProbe: (() => void) | null = null;
+  const firstProbeGate = new Promise<void>(resolve => { releaseFirstAgyProbe = resolve; });
   let resolveFirstAgyProbe: (() => void) | null = null;
   const firstAgyProbeDone = new Promise<void>(resolve => { resolveFirstAgyProbe = resolve; });
   const agyCacheMonitor = new UsageMonitor({
+    codexQuotaReader: async () => ({ available: false, source: 'test', sampledAt: now, reason: 'No account quota' }),
+    configDir: root,
+    scanBudgetMs: 30_000,
     codexHome,
     claudeHome,
     openCodeHome,
-    quotaBudgetMs: 25,
+    quotaBudgetMs: 200,
     getProviderHomes: () => ({ agy: [{ id: 'default', path: agyCacheHome }] }),
     commandRunner: async (command, args) => {
       if (command === 'agy' && args[0] === '--version') return { stdout: '1.6.3\n', stderr: '' };
       if (command === 'agy' && args.includes('usage')) {
         agyQuotaReads += 1;
         const callNumber = agyQuotaReads;
-        await new Promise(resolve => setTimeout(resolve, agyDelayMs));
+        if (callNumber === 1) await firstProbeGate;
         const token = fs.existsSync(path.join(agyCacheHome, 'antigravity-oauth-token'))
           ? fs.readFileSync(path.join(agyCacheHome, 'antigravity-oauth-token'), 'utf8')
           : '';
@@ -750,7 +754,8 @@ async function run() {
   const firstBudgetTimedOut = await agyCacheMonitor.getUsageSummary({ now });
   const firstAgyAccount = firstBudgetTimedOut.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0];
   assert.strictEqual(firstAgyAccount?.reasonCode, 'timeout');
-  // Wait for the decoupled background probe to finish and commit its cache entry before reading again.
+  // Release and wait for the decoupled background probe to finish and commit its cache entry before reading again.
+  releaseFirstAgyProbe?.();
   await firstAgyProbeDone;
   let secondAgyAccount = null;
   for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -763,7 +768,6 @@ async function run() {
   assert.strictEqual(Math.round(secondAgyAccount?.headline?.usedPercent ?? -1), 40);
   assert.strictEqual(agyQuotaReads, 1, 'decoupled probe must complete and populate cache without extra CLI call');
   // Switching account token invalidates cache immediately without requiring explicit fresh refresh.
-  agyDelayMs = 0;
   fs.writeFileSync(path.join(agyCacheHome, 'antigravity-oauth-token'), 'account-b');
   const switchedAgySummary = await agyCacheMonitor.getUsageSummary({ now });
   const switchedAgyAccount = switchedAgySummary.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0];

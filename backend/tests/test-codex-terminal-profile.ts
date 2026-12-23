@@ -834,6 +834,36 @@ async function run() {
   abortController.abort(new Error('profile canceled by test'));
   await assert.rejects(abortedProfile, /profile canceled by test/);
 
+  // Codex 0.180+ renders hyphenated display labels without ".0" and can leave
+  // a single space between "(current)" and the description column.
+  const CODEX_180_MODEL_MENU = [
+    'Select Model and Effort',
+    '  1. GPT-6.3 Astra      Our most capable and intuitive model.',
+    '  6. GPT-6 Astra        Previous generation model for complex coding and professional work.',
+    '› 7. GPT-6 Sol (current) Legacy model for coding and everyday work.',
+    '  8. GPT-6 Luna         Fast and affordable model for easier tasks.',
+  ].join('\n');
+  assert.strictEqual(modelSelectionInput(CODEX_180_MODEL_MENU, 'gpt-6-sol', DISPLAY_MODEL_CATALOG), '7');
+  assert.strictEqual(modelSelectionInput(CODEX_180_MODEL_MENU, 'gpt-6-luna', DISPLAY_MODEL_CATALOG), '8');
+  let codex180Preview = '› Ask Codex to do anything\n\nGPT-6 Sol low · /workspace\n← for agents · ? for shortcuts';
+  const codex180Inputs: unknown[] = [];
+  const codex180Applied = await applyCodexTerminalProfile({
+    profile: { model: 'gpt-6-luna', effort: 'low', serviceTier: 'default' },
+    readModelCatalog: async () => DISPLAY_MODEL_CATALOG,
+    readPreview: async () => codex180Preview,
+    sendInput: async input => {
+      codex180Inputs.push(input);
+      if (Array.isArray(input) && input[0]?.text === '/model') codex180Preview = CODEX_180_MODEL_MENU;
+      else if (input === '8') codex180Preview = REASONING_MENU.replace('gpt-5.6-sol', 'GPT-6 Luna');
+      else if (input === '1') codex180Preview = '› Ask Codex to do anything\n\nGPT-6 Luna low · /workspace\n← for agents · ? for shortcuts';
+    },
+    sleep: async () => {},
+    pollIntervalMs: 0,
+    timeoutMs: 1000,
+  });
+  assert.deepStrictEqual(codex180Applied, { model: 'gpt-6-luna', effort: 'low', serviceTier: 'default' });
+  assert.deepStrictEqual(codex180Inputs, [[{ type: 'paste', text: '/model' }, '\r'], '8', '1']);
+
   console.log('test-codex-terminal-profile passed');
 }
 

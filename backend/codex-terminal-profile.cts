@@ -224,6 +224,31 @@ function normalizedValue(value: unknown): string {
   return String(value || '').trim().toLowerCase();
 }
 
+function canonicalCodexModelLabel(value: unknown): string {
+  return normalizedValue(value)
+    .replace(/^gpt[- ](\d+)\.0(?=[- ])/, 'gpt-$1')
+    .replace(/\s+/g, '-');
+}
+
+function resolveCatalogModelLabel(
+  label: string,
+  catalog: readonly CodexTerminalModelIdentity[],
+): string {
+  const trimmed = label.trim();
+  if (!trimmed || !catalog.length) return '';
+  const lower = normalizedValue(trimmed);
+  const exactValue = catalog.filter(item => normalizedValue(item.value) === lower);
+  if (exactValue.length === 1) return normalizedValue(exactValue[0].value);
+  const exactDisplay = catalog.filter(item => item.displayName.trim() === trimmed);
+  if (exactDisplay.length === 1) return normalizedValue(exactDisplay[0].value);
+  const canonical = canonicalCodexModelLabel(trimmed);
+  const canonicalMatches = catalog.filter(item => (
+    canonicalCodexModelLabel(item.value) === canonical
+    || (item.displayName && canonicalCodexModelLabel(item.displayName) === canonical)
+  ));
+  return canonicalMatches.length === 1 ? normalizedValue(canonicalMatches[0].value) : '';
+}
+
 function normalizedReasoning(value: unknown): string {
   const normalized = normalizedValue(value).replace(/[\s_-]+/g, '');
   if (normalized === 'extrahigh') return 'xhigh';
@@ -377,7 +402,7 @@ function modelSelectionInput(
   const target = normalizedValue(model);
   const options = codexModelMenuOptions(previewText);
   if (!options) return null;
-  const label = (item: NumberedMenuOption): string => item.label.replace(/\s+\(current\)$/, '').trim();
+  const label = (item: NumberedMenuOption): string => item.label.replace(/\s+\(current\)(?:\s+.*)?$/, '').trim();
   const input = (item?: NumberedMenuOption): string => item?.input || (item?.selected ? '\r' : '');
   const exactIds = options.filter(item => normalizedValue(label(item)) === target);
   if (exactIds.length > 1) throw new Error(`Codex model menu is ambiguous for ${target}`);
@@ -391,7 +416,21 @@ function modelSelectionInput(
   }
   const matches = options.filter(item => label(item) === displayName);
   if (matches.length > 1) throw new Error(`Codex model menu is ambiguous for ${target}`);
-  return input(matches[0]);
+  if (matches.length === 1) return input(matches[0]);
+  const canonicalDisplay = canonicalCodexModelLabel(displayName);
+  const canonicalTarget = canonicalCodexModelLabel(target);
+  if (catalog.filter(item => {
+    const itemCanonical = canonicalCodexModelLabel(item.displayName || item.value);
+    return itemCanonical === canonicalDisplay || itemCanonical === canonicalTarget;
+  }).length !== 1) {
+    throw new Error(`Codex model display name is ambiguous for ${target}`);
+  }
+  const canonicalMatches = options.filter(item => {
+    const itemCanonical = canonicalCodexModelLabel(label(item));
+    return itemCanonical === canonicalDisplay || itemCanonical === canonicalTarget;
+  });
+  if (canonicalMatches.length > 1) throw new Error(`Codex model menu is ambiguous for ${target}`);
+  return input(canonicalMatches[0]);
 }
 
 function modelCursorKey(option: NumberedMenuOption): string {
@@ -420,14 +459,31 @@ function moreReasoningSelectionInput(previewText: unknown): string | null {
 
 function codexTerminalProfileFromPreview(
   previewText: unknown,
+  catalog: readonly CodexTerminalModelIdentity[] = [],
 ): CodexTerminalProfile | null {
   const text = String(previewText || '');
+  const confirmedTier = codexServiceTierConfirmations(text).at(-1) || null;
+  if (catalog.length > 0) {
+    const footer = codexTerminalIdleFooter(text);
+    const footerMatch = footer.match(
+      /^[ \t]*(.+?)[ \t]+(minimal|low|medium|high|xhigh|extra\s+high|max|ultra)(?:[ \t]+(?:ultrafast|fast))?[ \t]*[·•][ \t]*(?:~|\/)/i,
+    );
+    if (footerMatch) {
+      const resolvedModel = resolveCatalogModelLabel(footerMatch[1], catalog);
+      if (resolvedModel) {
+        return {
+          model: resolvedModel,
+          effort: normalizedReasoning(footerMatch[2]),
+          serviceTier: codexServiceTierFromFooter(text) ?? confirmedTier?.serviceTier ?? 'default',
+        };
+      }
+    }
+  }
   const matches = Array.from(text.matchAll(
     /\b([A-Za-z0-9][A-Za-z0-9._:/-]*-[A-Za-z0-9._-]+)\s+(minimal|low|medium|high|xhigh|extra\s+high|max|ultra)\b/gi
   ));
   const match = matches[matches.length - 1];
   if (!match) return null;
-  const confirmedTier = codexServiceTierConfirmations(text).at(-1) || null;
   return {
     model: normalizedValue(match[1]),
     effort: normalizedReasoning(match[2]),
@@ -578,6 +634,7 @@ async function applyCodexTerminalProfile({
   }
 
   let pickerDepth = 0;
+  let modelCatalog: readonly CodexTerminalModelIdentity[] = [];
   try {
     if (!profileMatches(current, target)) {
       // Sending into a TUI is an uncertain commit: the PTY may receive the
@@ -619,7 +676,6 @@ async function applyCodexTerminalProfile({
           { ...waitOptions, timeoutMessage: 'Codex did not open its full model menu' },
         );
       }
-      let modelCatalog: readonly CodexTerminalModelIdentity[] = [];
       let modelInput = modelSelectionInput(modelMenu.preview, target.model) || '';
       if (!modelInput && readModelCatalog) {
         modelCatalog = await runStep(readModelCatalog, 'Timed out reading the Codex model catalog');
@@ -670,7 +726,7 @@ async function applyCodexTerminalProfile({
       const reasoningStep = await waitForPreview<ReasoningStepResult>(
         readPreview,
         text => {
-          const nextProfile = codexTerminalProfileFromPreview(text);
+          const nextProfile = codexTerminalProfileFromPreview(text, modelCatalog);
           if (isCodexTerminalComposerPreview(text) && profileMatches(nextProfile, target)) return { complete: true };
           const options = codexReasoningMenuOptions(text);
           return options && options.length > 0 ? { options } : null;
@@ -715,7 +771,7 @@ async function applyCodexTerminalProfile({
         const applied = await waitForPreview(
           readPreview,
           text => isCodexTerminalComposerPreview(text)
-            && profileMatches(codexTerminalProfileFromPreview(text), target),
+            && profileMatches(codexTerminalProfileFromPreview(text, modelCatalog), target),
           {
             ...waitOptions,
             timeoutMessage: `Codex did not confirm ${target.model} ${target.effort}`,
@@ -723,11 +779,11 @@ async function applyCodexTerminalProfile({
         );
         pickerDepth = 0;
         preview = applied.preview;
-        current = codexTerminalProfileFromPreview(preview);
+        current = codexTerminalProfileFromPreview(preview, modelCatalog);
       } else {
         pickerDepth = 0;
         preview = reasoningStep.preview;
-        current = codexTerminalProfileFromPreview(preview);
+        current = codexTerminalProfileFromPreview(preview, modelCatalog);
       }
     }
 
@@ -735,7 +791,7 @@ async function applyCodexTerminalProfile({
       current = codexTerminalProfileFromPreview(String(await runStep(
         readPreview,
         'Timed out reading the active Codex model',
-      ) || ''));
+      ) || ''), modelCatalog);
     }
     if (!current) throw new Error('Codex Terminal stopped reporting its active model');
     const beforeTierOutput = readOutput ? String(await runStep(readOutput, 'Timed out reading Codex Terminal output') || '') : '';
