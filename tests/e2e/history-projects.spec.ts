@@ -48,9 +48,12 @@ test('History shows a continuous timeline with expandable project filter, previe
     server.onMessage(msg => {
       if (typeof msg === 'string') {
         try {
-          const parsed = JSON.parse(msg) as { type?: string; history?: unknown[] }
-          if (parsed.type === 'init' && Array.isArray(parsed.history)) {
-            ws.send(JSON.stringify({ ...parsed, history: [] }))
+          const parsed = JSON.parse(msg) as {
+            type?: string
+            state?: { taskHistory?: unknown[] }
+          }
+          if ((parsed.type === 'state' || parsed.type === 'state-delta') && parsed.state && Array.isArray(parsed.state.taskHistory)) {
+            ws.send(JSON.stringify({ ...parsed, state: { ...parsed.state, taskHistory: [] } }))
             return
           }
         } catch {}

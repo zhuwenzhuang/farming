@@ -45,6 +45,7 @@ const definitions = [
   ['kanban-auth', 'release:fast-screen:kanban-auth'],
   ['harness', 'release:fast-screen:harness'],
   ['session-curation', 'release:fast-screen:session-curation'],
+  ['history-projects', 'release:fast-screen:history-projects'],
   ['usage', 'release:fast-screen:usage'],
   ['review', 'release:fast-screen:review'],
   ['review-responsive', 'release:fast-screen:review-responsive'],
@@ -140,7 +141,9 @@ export function selectBrowserScreen(files) {
     if (/^src\/(components\/kanban\/|lib\/kanban\/|styles\/kanban\.css$)|^shared\/kanban(?:-guides|-reader-location)?\.(ts|js)$|^backend\/kanban-.*\.cts$|^backend\/data\/kanban\/harness\/|^tests\/e2e\/kanban\.spec\.ts$/.test(filename)) select(['kanban', 'kanban-auth']);
     if (/^(backend\/harness-|shared\/(harness-loop|session-archive)\.|src\/components\/(kanban\/(KanbanGuides|KanbanHarnessEvolution)\.tsx|harness\/)|src\/styles\/harness-workbench\.css$|tests\/e2e\/harness-loop\.spec\.ts$)/.test(filename)) select(['harness']);
     if (/^shared\/session-curation\.|^src\/components\/code\/(HistorySessionPreviewPane|SessionCurationBar|SessionTags|agent-session-inventory|useAgentSessionInventoryController)\.|^tests\/e2e\/history-session-preview\.spec\.ts$/.test(filename)) select(['session-curation']);
-    if (/^frontend\/skins\/crt\/billing-controller\.|^src\/components\/code\/UsagePanel\.tsx$|^tests\/e2e\/usage-statistics\.spec\.ts$/.test(filename)) select(['usage']);
+    if (/^shared\/provider-session-identity\.(ts|js)$|^src\/components\/code\/HistoryPanel\.tsx$|^src\/lib\/shared-now\.ts$|^tests\/e2e\/history-projects\.spec\.ts$/.test(filename)) select(['history-projects']);
+    if (/^frontend\/skins\/crt\/billing-controller\.|^src\/components\/code\/(UsagePanel|QuotaStrip)\.tsx$|^src\/lib\/shared-now\.ts$|^tests\/e2e\/usage-statistics\.spec\.ts$/.test(filename)) select(['usage']);
+    if (filename === 'src/components/code/agent-row-state.ts') select(['sidebar', 'background-work']);
     if (/^src\/(components\/review\/|lib\/review\/|styles\/review\.css$)|^tests\/e2e\/review(?:-selection|-isolation)?\.spec\.ts$/.test(filename)) select(['review', 'review-responsive']);
     if (/^tests\/e2e\/review-responsive\.spec\.ts(?:$|-snapshots\/)/.test(filename)) select(['review-responsive']);
     if (['src/App.tsx', 'src/components/IconGlyphs.tsx'].includes(filename)) select(['kanban', 'interaction', 'background-work']);

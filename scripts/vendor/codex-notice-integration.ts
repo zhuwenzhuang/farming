@@ -136,6 +136,9 @@ export function integrateCodexNotices(source: string): string {
     } catch (err) {
       throw err instanceof Error ? explainCodexError(err, { codexHome: this.codexHome }) : err;
     }
+    if ((request.method === "thread/start" || request.method === "thread/resume" || request.method === "thread/fork") && request.params.config?.["thread_unload_delay_secs"] === 0) {
+      this.unloadOnUnsubscribe.add(result.thread.id);
+    }
     for (const callback of this.codexEventHandlers) {
       callback({ eventType: "response", ...result });
     }
@@ -163,6 +166,9 @@ export function integrateCodexNotices(source: string): string {
       throw err instanceof Error ? explainCodexError(err, { codexHome: this.codexHome }) : err;
     } finally {
       if (diagnosticScope !== null) this.diagnosticScopes.delete(diagnosticScope);
+    }
+    if ((request.method === "thread/start" || request.method === "thread/resume" || request.method === "thread/fork") && request.params.config?.["thread_unload_delay_secs"] === 0) {
+      this.unloadOnUnsubscribe.add(result.thread.id);
     }
     if (diagnosticScope?.kind === "pending") {
       const handler = typeof result?.thread?.id === "string" ? this.notificationHandlers.get(result.thread.id) : void 0;

@@ -885,7 +885,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     acp: {
       executablePolicy: 'managed',
       packageName: '@agentclientprotocol/codex-acp',
-      version: '2.16.1',
+      version: '2.17.0',
       resumeIssue(sessionId, code, data) {
         if (code === -32600 && data.reason === 'thread_active_writer' && data.threadId === sessionId) {
           return 'session_external_writer';
@@ -963,7 +963,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     acp: {
       executablePolicy: 'managed',
       packageName: '@agentclientprotocol/claude-agent-acp',
-      version: '0.118.1',
+      version: '0.119.2',
       sharedRuntime: true,
       config: {
         approvalModes: {

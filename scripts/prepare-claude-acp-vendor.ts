@@ -5,9 +5,9 @@ import path from 'node:path';
 import * as esbuild from 'esbuild';
 
 const projectRoot = path.join(__dirname, '..');
-const expectedVersion = '0.118.1';
-const expectedSdkVersion = '0.3.347';
-const expectedBundleSha256 = '766b668ef8db48609eb5c3bc712ed4cfb7bcb567ee34a9a98781c0acf6eed206';
+const expectedVersion = '0.119.2';
+const expectedSdkVersion = '0.3.355';
+const expectedBundleSha256 = 'bc4d52eacf6e5a0dfcf8c03cc09a2e72f40ecae626f20d1bed46919c31bb29e1';
 const packageRoot = path.dirname(require.resolve('@agentclientprotocol/claude-agent-acp/package.json'));
 const packageJsonPath = path.join(packageRoot, 'package.json');
 // Pinned ACP SDK 2 resolves its stable entry under dist/v1/stable.

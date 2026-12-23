@@ -339,4 +339,16 @@ test('Kanban, Review, background commands and timeline outbox select their ownin
   assert(scripts['release:fast-screen:outbox'].includes('FARMING_PLAYWRIGHT_OUTPUT_DIR'));
   assert.deepEqual(selectBrowserScreen(['src/components/unknown/IssueBoard.tsx']).unmapped,
     ['src/components/unknown/IssueBoard.tsx']);
+
+  const historyUsagePlan = selectBrowserScreen([
+    'shared/provider-session-identity.ts',
+    'shared/provider-session-identity.js',
+    'src/components/code/QuotaStrip.tsx',
+    'src/components/code/agent-row-state.ts',
+    'src/lib/shared-now.ts',
+    'tests/e2e/history-projects.spec.ts',
+  ]);
+  assert.deepEqual(historyUsagePlan.unmapped, []);
+  assert.deepEqual(historyUsagePlan.lanes.map(lane => lane.name),
+    ['sidebar', 'history-projects', 'usage', 'background-work']);
 });

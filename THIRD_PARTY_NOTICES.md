@@ -46,7 +46,7 @@ are preserved in `dist/frontend-licenses.txt` during the frontend build.
 | Package | Version | License | Purpose |
 | --- | --- | --- | --- |
 | `@a2a-js/sdk` | 1.3.0 | Apache-2.0 | A2A Agent communication protocol client and server |
-| `@agentclientprotocol/sdk` | 2.15.0 | Apache-2.0 | ACP JSON-RPC client and protocol types |
+| `@agentclientprotocol/sdk` | 2.16.0 | Apache-2.0 | ACP JSON-RPC client and protocol types |
 | `@visactor/vtable` | 1.26.8 | MIT | Virtualized read-only spreadsheet rendering |
 | `@xterm/addon-clipboard` | 0.2.0 | MIT | Browser terminal clipboard integration |
 | `@xterm/addon-fit` | 0.11.0 | MIT | Browser terminal sizing |
@@ -113,12 +113,12 @@ files under `dist/acp/`:
 
 | Package | Version | License | Purpose |
 | --- | --- | --- | --- |
-| `@agentclientprotocol/codex-acp` | 2.16.1 | Apache-2.0 | Reviewed and patched Codex ACP adapter |
-| `@openai/codex` | 0.179.0 | Apache-2.0 | Codex executable discovery and launch bridge; platform CLI binaries are excluded |
-| `@agentclientprotocol/claude-agent-acp` | 0.118.1 | Apache-2.0 | Claude Code ACP adapter |
-| `@agentclientprotocol/sdk` | 2.15.0 | Apache-2.0 | Protocol runtime bundled inside the Codex and Claude ACP adapters |
+| `@agentclientprotocol/codex-acp` | 2.17.0 | Apache-2.0 | Reviewed and patched Codex ACP adapter |
+| `@openai/codex` | 0.180.0 | Apache-2.0 | Codex executable discovery and launch bridge; platform CLI binaries are excluded |
+| `@agentclientprotocol/claude-agent-acp` | 0.119.2 | Apache-2.0 | Claude Code ACP adapter |
+| `@agentclientprotocol/sdk` | 2.16.0 | Apache-2.0 | Protocol runtime bundled inside the Codex and Claude ACP adapters |
 | `diff` | 9.0.0 | BSD-3-Clause | Exact patch generation bundled inside the Claude ACP adapter |
-| `@anthropic-ai/claude-agent-sdk` | 0.3.347 | Anthropic commercial terms | Claude Agent SDK bridge; platform CLI binaries are excluded |
+| `@anthropic-ai/claude-agent-sdk` | 0.3.355 | Anthropic commercial terms | Claude Agent SDK bridge; platform CLI binaries are excluded |
 | `pi-acp` | 0.0.35 | MIT | Pi ACP adapter, with Farming Agent Home isolation and bootstrap patches |
 | `@agentclientprotocol/sdk` | 0.26.0 | Apache-2.0 | Protocol runtime bundled inside the Pi ACP adapter |
 | `zod` | 4.6.7 | MIT | Schema validation bundled inside the Pi ACP adapter |

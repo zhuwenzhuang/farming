@@ -1,6 +1,6 @@
 {
   "name": "farming-code",
-  "version": "2.2.110",
+  "version": "2.2.111",
   "farmingUserInstall": 1,
   "description": "Farming Code is a self-hosted browser workspace for running and supervising AI coding agents",
   "main": "backend/server.cjs",
@@ -182,6 +182,7 @@
     "release:fast-screen:kanban-auth": "playwright test tests/e2e/kanban.spec.ts --project=chromium --workers=1 --retries=0 --grep 'read-only Kanban shares'",
     "release:fast-screen:harness": "FARMING_PLAYWRIGHT_AUTH=1 FARMING_HARNESS_ALLOW_HOST_EVAL=1 playwright test tests/e2e/harness-loop.spec.ts --project=chromium",
     "release:fast-screen:session-curation": "FARMING_PLAYWRIGHT_AUTH=1 playwright test tests/e2e/history-session-preview.spec.ts --project=chromium",
+    "release:fast-screen:history-projects": "playwright test tests/e2e/history-projects.spec.ts --project=chromium --workers=1 --retries=0",
     "release:fast-screen:usage": "playwright test tests/e2e/usage-statistics.spec.ts --project=chromium",
     "release:fast-screen:review": "playwright test tests/e2e/review.spec.ts tests/e2e/review-selection.spec.ts tests/e2e/review-isolation.spec.ts --project=chromium --workers=1 --retries=0 --grep 'Gerrit-style review controls|complete Light, Dark, and Paper|selected code range|diff preferences across a refresh|scoped to each patchset|refreshes a review revision|git-range endpoint|invalid|optimistic comment|in-flight comment save|uncertain comment saves|every comparison source|Reviewed and current diff preferences|standalone review bundle|Farming app bundle|retains the selected Review file after collapse|protects and recovers review drafts'",
     "release:fast-screen:review-responsive": "playwright test tests/e2e/review-responsive.spec.ts --project=chromium --project=iphone-webkit --workers=1 --retries=0",
@@ -227,7 +228,7 @@
   },
   "dependencies": {
     "@a2a-js/sdk": "1.3.0",
-    "@agentclientprotocol/sdk": "2.15.0",
+    "@agentclientprotocol/sdk": "2.16.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/addon-webgl": "^0.19.0",
@@ -276,8 +277,8 @@
     "saxes"
   ],
   "devDependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.118.1",
-    "@agentclientprotocol/codex-acp": "2.16.1",
+    "@agentclientprotocol/claude-agent-acp": "0.119.2",
+    "@agentclientprotocol/codex-acp": "2.17.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.59.1",
     "@tiptap/core": "3.32.0",
@@ -331,26 +332,26 @@
   "overrides": {
     "@hono/node-server": "2.0.11",
     "dompurify": "3.4.13",
-    "@openai/codex": "0.179.0",
+    "@openai/codex": "0.180.0",
     "lodash": "4.18.1",
     "minimist": "1.2.8",
     "katex": "$katex"
   },
   "optionalDependencies": {
-    "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.347",
-    "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.347",
-    "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.347",
-    "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.347",
-    "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.347",
-    "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.347",
-    "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.347",
-    "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.347",
-    "@openai/codex-darwin-arm64": "npm:@openai/codex@0.179.0-darwin-arm64",
-    "@openai/codex-darwin-x64": "npm:@openai/codex@0.179.0-darwin-x64",
-    "@openai/codex-linux-arm64": "npm:@openai/codex@0.179.0-linux-arm64",
-    "@openai/codex-linux-x64": "npm:@openai/codex@0.179.0-linux-x64",
-    "@openai/codex-win32-arm64": "npm:@openai/codex@0.179.0-win32-arm64",
-    "@openai/codex-win32-x64": "npm:@openai/codex@0.179.0-win32-x64"
+    "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.355",
+    "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.355",
+    "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.355",
+    "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.355",
+    "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.355",
+    "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.355",
+    "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.355",
+    "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.355",
+    "@openai/codex-darwin-arm64": "npm:@openai/codex@0.180.0-darwin-arm64",
+    "@openai/codex-darwin-x64": "npm:@openai/codex@0.180.0-darwin-x64",
+    "@openai/codex-linux-arm64": "npm:@openai/codex@0.180.0-linux-arm64",
+    "@openai/codex-linux-x64": "npm:@openai/codex@0.180.0-linux-x64",
+    "@openai/codex-win32-arm64": "npm:@openai/codex@0.180.0-win32-arm64",
+    "@openai/codex-win32-x64": "npm:@openai/codex@0.180.0-win32-x64"
   },
   "allowScripts": {
     "esbuild@0.27.7": true,
