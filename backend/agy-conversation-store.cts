@@ -77,70 +77,80 @@ export function isSafeAgyConversationId(value: unknown): value is string {
   return typeof value === 'string' && SAFE_CONVERSATION_ID_RE.test(value.trim());
 }
 
-function readProtobufLengthDelimitedField(value: Uint8Array, field: number): Uint8Array | null {
-  let cursor = 0;
-  let found: Uint8Array | null = null;
-  function varint(maxBytes: number): number {
-    let result = 0;
-    for (let offset = 0; cursor < value.length && offset < maxBytes; offset++) {
-      const byte = value[cursor++];
-      result += (byte & 0x7f) * 2 ** (7 * offset);
-      if ((byte & 0x80) === 0) return result;
+function readProtobufVarint(value: Uint8Array, cursorRef: { cursor: number }, maxBytes: number): number {
+  let result = 0n;
+  for (let offset = 0; cursorRef.cursor < value.length && offset < maxBytes; offset++) {
+    const byte = value[cursorRef.cursor++];
+    // In a 10-byte 64-bit varint, bits 1..6 of the 10th byte cannot be set.
+    if (offset === 9 && (byte & 0xfe) !== 0) throw new Error('Invalid protobuf varint overflow');
+    result += BigInt(byte & 0x7f) << BigInt(7 * offset);
+    if ((byte & 0x80) === 0) {
+      if (result > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Protobuf varint exceeds safe integer');
+      return Number(result);
     }
-    throw new Error('Invalid protobuf varint');
   }
-  while (cursor < value.length) {
-    const tag = varint(5);
+  throw new Error('Invalid protobuf varint');
+}
+
+function skipProtobufVarint(value: Uint8Array, cursorRef: { cursor: number }, maxBytes: number): void {
+  for (let offset = 0; cursorRef.cursor < value.length && offset < maxBytes; offset++) {
+    const byte = value[cursorRef.cursor++];
+    if (offset === 9 && (byte & 0xfe) !== 0) throw new Error('Invalid protobuf varint overflow');
+    if ((byte & 0x80) === 0) return;
+  }
+  throw new Error('Invalid protobuf varint');
+}
+
+function readProtobufLengthDelimitedField(value: Uint8Array, field: number): Uint8Array | null {
+  const ref = { cursor: 0 };
+  let found: Uint8Array | null = null;
+  while (ref.cursor < value.length) {
+    const tag = readProtobufVarint(value, ref, 5);
     const number = tag >>> 3;
     const wire = tag & 7;
     if (!number || tag > 0xffffffff) throw new Error('Invalid protobuf tag');
     if (number === field && (wire !== 2 || found)) throw new Error('Ambiguous protobuf field');
     if (wire === 0) {
-      varint(10);
+      skipProtobufVarint(value, ref, 10);
       continue;
     }
-    const size = wire === 2 ? varint(5) : wire === 1 ? 8 : wire === 5 ? 4 : -1;
-    const end = cursor + size;
+    const size = wire === 2 ? readProtobufVarint(value, ref, 5) : wire === 1 ? 8 : wire === 5 ? 4 : -1;
+    const end = ref.cursor + size;
     if (size < 0 || end > value.length) throw new Error('Invalid protobuf field');
-    if (number === field) found = value.subarray(cursor, end);
-    cursor = end;
+    if (number === field) found = value.subarray(ref.cursor, end);
+    ref.cursor = end;
   }
   return found;
 }
 
 function readProtobufVarintField(value: Uint8Array, field: number): number | null {
-  let cursor = 0;
+  const ref = { cursor: 0 };
   let found: number | null = null;
-  function varint(maxBytes: number): number {
-    let result = 0;
-    for (let offset = 0; cursor < value.length && offset < maxBytes; offset++) {
-      const byte = value[cursor++];
-      result += (byte & 0x7f) * 2 ** (7 * offset);
-      if ((byte & 0x80) === 0) return result;
-    }
-    throw new Error('Invalid protobuf varint');
-  }
-  while (cursor < value.length) {
-    const tag = varint(5);
+  while (ref.cursor < value.length) {
+    const tag = readProtobufVarint(value, ref, 5);
     const number = tag >>> 3;
     const wire = tag & 7;
     if (!number || tag > 0xffffffff) throw new Error('Invalid protobuf tag');
     if (wire === 0) {
-      const parsed = varint(10);
       if (number === field) {
         if (found !== null) throw new Error('Ambiguous protobuf field');
-        found = parsed;
+        found = readProtobufVarint(value, ref, 10);
+      } else {
+        skipProtobufVarint(value, ref, 10);
       }
       continue;
     }
     if (number === field) throw new Error('Unexpected protobuf wire type');
-    const size = wire === 2 ? varint(5) : wire === 1 ? 8 : wire === 5 ? 4 : -1;
-    const end = cursor + size;
+    const size = wire === 2 ? readProtobufVarint(value, ref, 5) : wire === 1 ? 8 : wire === 5 ? 4 : -1;
+    const end = ref.cursor + size;
     if (size < 0 || end > value.length) throw new Error('Invalid protobuf field');
-    cursor = end;
+    ref.cursor = end;
   }
   return found;
 }
+
+const MAX_VALID_TIMESTAMP_MS = 8_640_000_000_000_000;
+const MAX_VALID_TIMESTAMP_SEC = Math.floor(MAX_VALID_TIMESTAMP_MS / 1000);
 
 export interface AgyNativeScheduledTask {
   callId: string;
@@ -152,12 +162,18 @@ export interface AgyNativeScheduledTask {
   isDaemon?: boolean;
 }
 
+export interface AgyLiveScheduledTasksSnapshot {
+  tasks: AgyNativeScheduledTask[];
+  complete: boolean;
+}
+
 /** Read currently live Antigravity schedule steps (status PENDING/RUNNING) from native SQLite.
- *  Returns null when the native database is unavailable so callers do not drop ACP-observed state. */
+ *  Returns null when the native database is unavailable so callers do not drop ACP-observed state.
+ *  Sets complete=false whenever any row could not be decoded completely, preventing destructive pruning. */
 export async function readAgyLiveScheduledTasks(
   home: string,
   sessionId: string,
-): Promise<AgyNativeScheduledTask[] | null> {
+): Promise<AgyLiveScheduledTasksSnapshot | null> {
   if (!home || !isSafeAgyConversationId(sessionId)) return null;
   const sqlite = loadNodeSqlite();
   if (!sqlite) return null;
@@ -172,28 +188,43 @@ export async function readAgyLiveScheduledTasks(
       return null;
     }
     const rows = db.prepare(`
-      SELECT CASE WHEN length(metadata) <= 32768 THEN metadata END AS metadata,
+      SELECT length(metadata) AS metadata_len,
+             CASE WHEN length(metadata) <= 32768 THEN metadata END AS metadata,
              CASE WHEN length(task_details) <= 4096 THEN task_details END AS task_details
       FROM steps
       WHERE step_type = 132 AND status IN (1, 2)
       LIMIT 129
     `).all();
-    if (rows.length > 128) return null;
+    let complete = rows.length <= 128;
+    const boundedRows = rows.slice(0, 128);
     const schedules: AgyNativeScheduledTask[] = [];
-    for (const row of rows) {
-      if (!(row.metadata instanceof Uint8Array)) continue;
+    for (const row of boundedRows) {
+      if (!(row.metadata instanceof Uint8Array)) {
+        if (typeof row.metadata_len === 'number' && row.metadata_len > 0) complete = false;
+        continue;
+      }
       try {
         const call = readProtobufLengthDelimitedField(row.metadata, 4);
         const id = call && readProtobufLengthDelimitedField(call, 1);
         const name = call && readProtobufLengthDelimitedField(call, 2);
         if (!id || !name || Buffer.from(name).toString() !== 'schedule') continue;
         const callId = Buffer.from(id).toString().trim();
-        if (!callId) continue;
-        const created = readProtobufLengthDelimitedField(row.metadata, 1);
-        const createdSeconds = created ? readProtobufVarintField(created, 1) : null;
-        const createdAtMs = typeof createdSeconds === 'number' && Number.isFinite(createdSeconds) && createdSeconds > 0
-          ? createdSeconds * 1000
-          : undefined;
+        if (!callId) {
+          complete = false;
+          continue;
+        }
+        let createdAtMs: number | undefined;
+        try {
+          const created = readProtobufLengthDelimitedField(row.metadata, 1);
+          const createdSeconds = created ? readProtobufVarintField(created, 1) : null;
+          if (typeof createdSeconds === 'number' && Number.isSafeInteger(createdSeconds)
+            && createdSeconds > 0 && createdSeconds <= MAX_VALID_TIMESTAMP_SEC) {
+            const ms = createdSeconds * 1000;
+            if (Number.isSafeInteger(ms) && ms > 0 && ms <= MAX_VALID_TIMESTAMP_MS) createdAtMs = ms;
+          }
+        } catch {
+          // Malformed optional timestamp must not discard a live schedule step.
+        }
         const rawArgs = call && readProtobufLengthDelimitedField(call, 3);
         let durationSeconds: number | undefined;
         let cronExpression: string | undefined;
@@ -203,7 +234,9 @@ export async function readAgyLiveScheduledTasks(
           try {
             const parsed = JSON.parse(Buffer.from(rawArgs).toString('utf8')) as Record<string, unknown>;
             const rawDuration = Number(parsed?.DurationSeconds);
-            if (Number.isFinite(rawDuration) && rawDuration > 0) durationSeconds = rawDuration;
+            if (Number.isFinite(rawDuration) && rawDuration > 0 && rawDuration <= MAX_VALID_TIMESTAMP_SEC) {
+              durationSeconds = rawDuration;
+            }
             if (typeof parsed?.CronExpression === 'string' && parsed.CronExpression.trim()) {
               cronExpression = parsed.CronExpression.trim().slice(0, 128);
             }
@@ -217,14 +250,22 @@ export async function readAgyLiveScheduledTasks(
         }
         let taskId: string | undefined;
         if (row.task_details instanceof Uint8Array) {
-          const task = readProtobufLengthDelimitedField(row.task_details, 1);
-          const candidate = task ? Buffer.from(task).toString() : '';
-          const prefix = `${sessionId}/`;
-          if (candidate.startsWith(prefix) && /^task-[0-9]+$/.test(candidate.slice(prefix.length))) {
-            taskId = candidate;
+          try {
+            const task = readProtobufLengthDelimitedField(row.task_details, 1);
+            const candidate = task ? Buffer.from(task).toString() : '';
+            const prefix = `${sessionId}/`;
+            if (candidate.startsWith(prefix) && /^task-[0-9]+$/.test(candidate.slice(prefix.length))) {
+              taskId = candidate;
+            }
+          } catch {
+            // Malformed optional task_details must not discard a live schedule step.
           }
         }
-        const wakeAt = createdAtMs && durationSeconds ? createdAtMs + Math.round(durationSeconds * 1000) : undefined;
+        const computedWake = createdAtMs && durationSeconds ? createdAtMs + Math.round(durationSeconds * 1000) : undefined;
+        const wakeAt = typeof computedWake === 'number' && Number.isSafeInteger(computedWake)
+          && computedWake > 0 && computedWake <= MAX_VALID_TIMESTAMP_MS
+          ? computedWake
+          : undefined;
         schedules.push({
           callId,
           ...(taskId ? { taskId } : {}),
@@ -235,10 +276,11 @@ export async function readAgyLiveScheduledTasks(
           ...(isDaemon ? { isDaemon } : {}),
         });
       } catch {
-        // Ignore malformed metadata rows.
+        // Malformed metadata makes this snapshot incomplete so tracked schedules are not pruned.
+        complete = false;
       }
     }
-    return schedules;
+    return { tasks: schedules, complete };
   } catch {
     return null;
   } finally {

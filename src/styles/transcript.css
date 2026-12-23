@@ -3769,3 +3769,20 @@ body.code-mode:not(.code-compact-layout) .code-agent-work-pane.has-chat-width-to
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.code-agent-transcript-autonomous-heading {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--code-text-subtle);
+  margin: 0 0 6px;
+}
+
+.code-agent-transcript-background-stop-error {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--code-danger-soft);
+  color: var(--code-danger);
+  font-size: 12px;
+  line-height: 1.4;
+}

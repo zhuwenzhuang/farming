@@ -183,6 +183,7 @@ interface AcpCheckpoint extends DataRecord {
   revision?: unknown;
   resetBeforeRevision?: unknown;
   entries?: unknown;
+  autonomousBoundaries?: unknown;
   activePlanEntryId?: unknown;
   plan?: unknown;
   usage?: unknown;
@@ -323,17 +324,110 @@ interface ModelChange extends Omit<ForkOrigin, 'sourceSessionId'> {
 
 type HistoryAnchor = { status: 'ready' | 'unavailable'; afterEntryId: string };
 
+interface AutonomousBoundaryAnchor {
+  userPrefixHash: string;
+  beforeTextLength: number;
+  beforeTextHash: string;
+  afterTextPrefix: string;
+  firstToolId?: string;
+  turnId: string;
+  trigger: string;
+  turnStartedAt: number | null;
+  turnCompletedAt: number | null;
+  turnDurationMs: number | null;
+  turnStopReason?: string;
+}
+
+const MAX_AUTONOMOUS_BOUNDARIES = 64;
+
 interface ReplayDetails {
   provider: string;
   sessionId: string;
   cwd: string;
   times: Map<string, { turnStartedAt: number; turnCompletedAt: number; turnDurationMs: number }>;
   edits: Map<string, AcpContent[]>;
+  autonomousBoundaries: AutonomousBoundaryAnchor[];
+}
+
+function entryTextContent(entry: AcpEntry | null | undefined): string {
+  if (!entry || !Array.isArray(entry.content)) return '';
+  let text = '';
+  for (const block of entry.content) {
+    if (block?.type === 'text' && typeof block.text === 'string') text += block.text;
+  }
+  return text;
+}
+
+function splitContentAtOffset(content: AcpContent[], offset: number): { before: AcpContent[]; after: AcpContent[] } {
+  const before: AcpContent[] = [];
+  const after: AcpContent[] = [];
+  let cursor = 0;
+  let split = false;
+  for (const block of content) {
+    if (split) {
+      after.push(clone(block));
+      continue;
+    }
+    if (block?.type !== 'text' || typeof block.text !== 'string') {
+      if (cursor < offset) before.push(clone(block));
+      else {
+        split = true;
+        after.push(clone(block));
+      }
+      continue;
+    }
+    const len = block.text.length;
+    if (cursor + len < offset) {
+      before.push(clone(block));
+      cursor += len;
+    } else if (cursor + len === offset) {
+      before.push(clone(block));
+      cursor += len;
+      split = true;
+    } else {
+      const cut = Math.max(0, offset - cursor);
+      if (cut > 0) before.push({ ...clone(block), text: block.text.slice(0, cut) });
+      if (cut < len) after.push({ ...clone(block), text: block.text.slice(cut) });
+      cursor += len;
+      split = true;
+    }
+  }
+  return { before, after };
+}
+
+function normalizeAutonomousBoundaries(raw: unknown): AutonomousBoundaryAnchor[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AutonomousBoundaryAnchor[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Partial<AutonomousBoundaryAnchor>;
+    if (typeof record.userPrefixHash !== 'string'
+      || typeof record.beforeTextLength !== 'number' || !Number.isSafeInteger(record.beforeTextLength) || record.beforeTextLength < 0
+      || typeof record.beforeTextHash !== 'string'
+      || typeof record.afterTextPrefix !== 'string'
+      || typeof record.turnId !== 'string' || !record.turnId) continue;
+    out.push({
+      userPrefixHash: record.userPrefixHash,
+      beforeTextLength: record.beforeTextLength,
+      beforeTextHash: record.beforeTextHash,
+      afterTextPrefix: record.afterTextPrefix.slice(0, 128),
+      ...(typeof record.firstToolId === 'string' && record.firstToolId ? { firstToolId: record.firstToolId } : {}),
+      turnId: record.turnId.slice(0, 512),
+      trigger: typeof record.trigger === 'string' && record.trigger ? record.trigger.slice(0, 64) : 'background',
+      turnStartedAt: typeof record.turnStartedAt === 'number' && Number.isFinite(record.turnStartedAt) ? record.turnStartedAt : null,
+      turnCompletedAt: typeof record.turnCompletedAt === 'number' && Number.isFinite(record.turnCompletedAt) ? record.turnCompletedAt : null,
+      turnDurationMs: typeof record.turnDurationMs === 'number' && Number.isFinite(record.turnDurationMs) ? record.turnDurationMs : null,
+      ...(typeof record.turnStopReason === 'string' && record.turnStopReason ? { turnStopReason: record.turnStopReason } : {}),
+    });
+    if (out.length >= MAX_AUTONOMOUS_BOUNDARIES) break;
+  }
+  return out;
 }
 
 class AcpSessionState {
   private entryIds = new Set<string>();
   private trustedInputPrefixes: AcpEntry[][] = [];
+  private preservedAutonomousBoundaries: AutonomousBoundaryAnchor[] = [];
   // Only live admissions own content-based echo matching; checkpoints cannot rearm it.
   private promptEchoBlocks = new WeakMap<AcpEntry, number>();
   private promptNoticeIds = new WeakMap<AcpEntry, string[]>();
@@ -472,6 +566,7 @@ class AcpSessionState {
           && entry.role === 'user' && Array.isArray(entry.content)),
       )) as AcpEntry[][];
     }
+    state.preservedAutonomousBoundaries = normalizeAutonomousBoundaries(source.autonomousBoundaries);
     state.restoreForkOrigin(source.forkOrigin);
     state.restoreModelChanges(source.modelChanges);
     return state;
@@ -555,6 +650,192 @@ class AcpSessionState {
         this.trustedInputPrefixes.push(clone(saved));
       }
     }
+    const savedBoundaries = source.captureAutonomousBoundaries();
+    if (savedBoundaries.length) this.restoreAutonomousBoundaries(savedBoundaries);
+  }
+
+  captureAutonomousBoundaries(): AutonomousBoundaryAnchor[] {
+    const captured: AutonomousBoundaryAnchor[] = [];
+    const seenTurnIds = new Set<string>();
+    let prefix = '';
+    let assistantText = '';
+    for (let i = 0; i < this.entries.length; i += 1) {
+      const entry = this.entries[i];
+      if (entry.type === 'message' && entry.role === 'user') {
+        const blocks = entry.content || [];
+        const input = blocks.map(block => block.type === 'text' ? block.text : block);
+        prefix = createHash('sha256').update(prefix).update(JSON.stringify(input)).digest('hex');
+        assistantText = '';
+        continue;
+      }
+      if (entry.type === 'message' && entry.role === 'assistant') {
+        assistantText += entryTextContent(entry);
+        continue;
+      }
+      if (entry.type !== 'autonomous_turn') continue;
+      const turnId = String(entry.turnId || entry.id || '').trim();
+      if (!turnId || seenTurnIds.has(turnId)) continue;
+      // Only persist settled or post-boundary historical markers.
+      let firstToolId: string | undefined;
+      let afterText = '';
+      for (let j = i + 1; j < this.entries.length; j += 1) {
+        const next = this.entries[j];
+        if ((next.type === 'message' && next.role === 'user') || next.type === 'autonomous_turn') break;
+        if (!firstToolId && next.type === 'tool' && typeof next.id === 'string' && next.id) {
+          firstToolId = next.id;
+        }
+        if (next.type === 'message' && next.role === 'assistant') {
+          afterText += entryTextContent(next);
+          if (afterText.length >= 128) break;
+        }
+      }
+      if (!firstToolId && !afterText) continue;
+      seenTurnIds.add(turnId);
+      captured.push({
+        userPrefixHash: prefix,
+        beforeTextLength: assistantText.length,
+        beforeTextHash: createHash('sha256').update(assistantText).digest('hex'),
+        afterTextPrefix: afterText.slice(0, 128),
+        ...(firstToolId ? { firstToolId } : {}),
+        turnId: turnId.slice(0, 512),
+        trigger: typeof entry.trigger === 'string' && entry.trigger ? entry.trigger.slice(0, 64) : 'background',
+        turnStartedAt: typeof entry.turnStartedAt === 'number' && Number.isFinite(entry.turnStartedAt) ? entry.turnStartedAt : null,
+        turnCompletedAt: typeof entry.turnCompletedAt === 'number' && Number.isFinite(entry.turnCompletedAt) ? entry.turnCompletedAt : null,
+        turnDurationMs: typeof entry.turnDurationMs === 'number' && Number.isFinite(entry.turnDurationMs) ? entry.turnDurationMs : null,
+        ...(typeof entry.turnStopReason === 'string' && entry.turnStopReason ? { turnStopReason: entry.turnStopReason } : {}),
+      });
+    }
+    for (const preserved of this.preservedAutonomousBoundaries) {
+      if (!seenTurnIds.has(preserved.turnId)) {
+        seenTurnIds.add(preserved.turnId);
+        captured.push(clone(preserved));
+      }
+    }
+    return captured.slice(-MAX_AUTONOMOUS_BOUNDARIES);
+  }
+
+  restoreAutonomousBoundaries(anchors: readonly AutonomousBoundaryAnchor[]): void {
+    const normalized = normalizeAutonomousBoundaries(anchors);
+    if (!normalized.length) return;
+    const existingTurnIds = new Set(
+      this.entries
+        .filter(entry => entry.type === 'autonomous_turn')
+        .map(entry => String(entry.turnId || '')),
+    );
+    const unmatched: AutonomousBoundaryAnchor[] = [];
+    for (const anchor of normalized) {
+      if (existingTurnIds.has(anchor.turnId)) continue;
+      // Locate the exact user-turn segment matching anchor.userPrefixHash.
+      let prefix = '';
+      let segStart = 0;
+      let segEnd = this.entries.length;
+      let foundSegment = anchor.userPrefixHash === '';
+      if (foundSegment) {
+        const nextUser = this.entries.findIndex(entry => entry.type === 'message' && entry.role === 'user');
+        segEnd = nextUser >= 0 ? nextUser : this.entries.length;
+      } else {
+        for (let i = 0; i < this.entries.length; i += 1) {
+          const entry = this.entries[i];
+          if (entry.type === 'message' && entry.role === 'user') {
+            const blocks = entry.content || [];
+            const input = blocks.map(block => block.type === 'text' ? block.text : block);
+            prefix = createHash('sha256').update(prefix).update(JSON.stringify(input)).digest('hex');
+            if (prefix === anchor.userPrefixHash) {
+              segStart = i + 1;
+              const nextUser = this.entries.findIndex((e, idx) => idx > i && e.type === 'message' && e.role === 'user');
+              segEnd = nextUser >= 0 ? nextUser : this.entries.length;
+              foundSegment = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!foundSegment) {
+        unmatched.push(clone(anchor));
+        continue;
+      }
+      const makeEntry = (): AcpEntry => {
+        const created: AcpEntry = {
+          id: this.nextEntryId('autonomous'),
+          type: 'autonomous_turn',
+          turnId: anchor.turnId,
+          trigger: anchor.trigger,
+          turnStartedAt: anchor.turnStartedAt,
+          turnCompletedAt: anchor.turnCompletedAt,
+          turnDurationMs: anchor.turnDurationMs,
+          ...(anchor.turnStopReason ? { turnStopReason: anchor.turnStopReason } : {}),
+        };
+        this.entryIds.add(String(created.id));
+        this.touchEntry(created);
+        return created;
+      };
+      let restored = false;
+      if (anchor.firstToolId) {
+        const toolIdx = this.entries.findIndex((entry, idx) =>
+          idx >= segStart && idx < segEnd && entry.type === 'tool' && String(entry.id || '') === anchor.firstToolId);
+        if (toolIdx >= 0) {
+          const prev = toolIdx > segStart ? this.entries[toolIdx - 1] : null;
+          if (prev?.type !== 'autonomous_turn') {
+            this.entries.splice(toolIdx, 0, makeEntry());
+            existingTurnIds.add(anchor.turnId);
+          }
+          restored = true;
+        }
+      }
+      if (!restored && (anchor.afterTextPrefix || anchor.beforeTextLength > 0)) {
+        const assistantEntries: Array<{ idx: number; text: string }> = [];
+        let combinedText = '';
+        for (let i = segStart; i < segEnd; i += 1) {
+          const entry = this.entries[i];
+          if (entry.type === 'message' && entry.role === 'assistant') {
+            const text = entryTextContent(entry);
+            assistantEntries.push({ idx: i, text });
+            combinedText += text;
+          }
+        }
+        const beforeSlice = combinedText.slice(0, anchor.beforeTextLength);
+        const afterSlice = combinedText.slice(anchor.beforeTextLength);
+        const hashMatches = beforeSlice.length === anchor.beforeTextLength
+          && createHash('sha256').update(beforeSlice).digest('hex') === anchor.beforeTextHash;
+        const afterMatches = !anchor.afterTextPrefix || afterSlice.startsWith(anchor.afterTextPrefix);
+        if (hashMatches && afterMatches && afterSlice.length > 0) {
+          let offset = 0;
+          for (const item of assistantEntries) {
+            const nextOffset = offset + item.text.length;
+            if (anchor.beforeTextLength === offset) {
+              const prev = item.idx > segStart ? this.entries[item.idx - 1] : null;
+              if (prev?.type !== 'autonomous_turn') {
+                this.entries.splice(item.idx, 0, makeEntry());
+                existingTurnIds.add(anchor.turnId);
+              }
+              restored = true;
+              break;
+            }
+            if (anchor.beforeTextLength > offset && anchor.beforeTextLength < nextOffset) {
+              const target = this.entries[item.idx];
+              const localOffset = anchor.beforeTextLength - offset;
+              const { before, after } = splitContentAtOffset(target.content || [], localOffset);
+              target.content = before;
+              this.touchEntry(target);
+              const splitAfter: AcpEntry = {
+                ...clone(target),
+                id: this.uniqueMessageEntryId(String(target.messageId || ''), 'message'),
+                content: after,
+              };
+              this.entryIds.add(String(splitAfter.id));
+              this.touchEntry(splitAfter);
+              this.entries.splice(item.idx + 1, 0, makeEntry(), splitAfter);
+              existingTurnIds.add(anchor.turnId);
+              restored = true;
+              break;
+            }
+            offset = nextOffset;
+          }
+        }
+      }
+      if (!restored) unmatched.push(clone(anchor));
+    }
+    this.preservedAutonomousBoundaries = unmatched.slice(-MAX_AUTONOMOUS_BOUNDARIES);
   }
 
   captureForkOrigin(sourceSessionId: string): void {
@@ -1562,6 +1843,7 @@ class AcpSessionState {
   }
 
   exportCheckpoint(includeEntries = true) {
+    const autonomousBoundaries = this.captureAutonomousBoundaries();
     return {
       version: 1,
       provider: this.provider,
@@ -1572,6 +1854,7 @@ class AcpSessionState {
       resetBeforeRevision: this.resetBeforeRevision,
       ...(includeEntries ? { entries: clone(this.entries) } : {}),
       ...(this.trustedInputPrefixes.length ? { trustedInputPrefixes: clone(this.trustedInputPrefixes) } : {}),
+      ...(autonomousBoundaries.length ? { autonomousBoundaries } : {}),
       forkOrigin: clone(this.forkOrigin),
       modelChanges: clone(this.modelChanges),
       activePlanEntryId: this.activePlanEntry?.id || '',
@@ -1609,7 +1892,12 @@ class AcpSessionState {
 
   captureReplayDetails(): ReplayDetails {
     const details: ReplayDetails = {
-      provider: this.provider, sessionId: this.sessionId, cwd: this.cwd, times: new Map(), edits: new Map(),
+      provider: this.provider,
+      sessionId: this.sessionId,
+      cwd: this.cwd,
+      times: new Map(),
+      edits: new Map(),
+      autonomousBoundaries: this.captureAutonomousBoundaries(),
     };
     // Only retain presentation data in memory. Never persist file bodies or
     // recreate a tool call, a user turn, or a patch decision from this cache.
@@ -1636,6 +1924,9 @@ class AcpSessionState {
   restoreReplayDetails(details: ReplayDetails) {
     if (!this.sessionId || this.sessionId !== details.sessionId
       || this.provider !== details.provider || this.cwd !== details.cwd) return;
+    if (details.autonomousBoundaries?.length) {
+      this.restoreAutonomousBoundaries(details.autonomousBoundaries);
+    }
     this.visitReplayDetails((entry, key) => {
       const time = details.times.get(key);
       if (time && entry.turnStartedAt == null && entry.turnCompletedAt == null) Object.assign(entry, time);
@@ -1649,6 +1940,7 @@ class AcpSessionState {
   exportRecoveryCheckpoint(preserveMissingMedia = false) {
     // Native history owns ordinary conversation content. Keep only evidence
     // needed to reattach Farming provenance and media omitted by native replay.
+    const autonomousBoundaries = this.captureAutonomousBoundaries();
     const hasEvidence = this.entries.some(entry => entry.type === 'message' && entry.role === 'user' && (
       entry._meta?.peerMessage || entry._meta?.farmingHandoff || composerDocumentFromContent(entry.content)
       || (preserveMissingMedia && entry.content?.some(block => block.type === 'image' || block.type === 'audio'))
@@ -1663,6 +1955,7 @@ class AcpSessionState {
       sequence: this.sequence, revision: this.revision, resetBeforeRevision: this.resetBeforeRevision,
       entries: clone(inputs.slice(0, lastEvidence + 1)),
       ...(this.trustedInputPrefixes.length ? { trustedInputPrefixes: clone(this.trustedInputPrefixes) } : {}),
+      ...(autonomousBoundaries.length ? { autonomousBoundaries } : {}),
       forkOrigin: clone(this.forkOrigin), modelChanges: clone(this.modelChanges),
     };
   }

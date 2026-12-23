@@ -11,7 +11,7 @@ type Stop = { observe: (entry: AcpEntry) => void; close: () => void };
 export class AgyBackgroundTaskControl {
   private readonly tasks = new Map<string, Task>();
   private readonly stops = new Set<Stop>();
-  private readonly dispatched = new WeakSet<AcpEntry>();
+  private readonly dispatched = new Set<string>();
   private reading = false;
   private timer?: NodeJS.Timeout;
   private scheduledAt = Infinity;
@@ -31,10 +31,27 @@ export class AgyBackgroundTaskControl {
     const id = String(entry.id);
     if (!command || entry.status !== 'in_progress') {
       this.tasks.delete(id);
+      if (entry.status === 'completed' || entry.status === 'failed' || entry.status === 'cancelled') {
+        this.dispatched.delete(id);
+      }
       return;
     }
-    if (!this.tasks.has(id)) this.tasks.set(id, { entry, attempts: 0, nextReadAt: Date.now() + DISCOVERY_DELAYS_MS[0] });
+    const existing = this.tasks.get(id);
+    if (existing) {
+      // Rebind to the canonical ACP tool entry when a live update supersedes a
+      // hydrated placeholder while preserving discovered nativeId and Stop state.
+      existing.entry = entry;
+      return;
+    }
+    this.tasks.set(id, { entry, attempts: 0, nextReadAt: Date.now() + DISCOVERY_DELAYS_MS[0] });
     this.scheduleRead();
+  }
+
+  /** Remove a task from live handle tracking without synthesizing an ACP exit
+   *  status that could falsely settle or reject an in-flight Stop confirmation. */
+  forget(callId: string) {
+    if (!callId) return;
+    this.tasks.delete(callId);
   }
 
   private scheduleRead() {
@@ -82,6 +99,7 @@ export class AgyBackgroundTaskControl {
     clearTimeout(this.timer);
     for (const stop of this.stops) stop.close();
     this.tasks.clear();
+    this.dispatched.clear();
   }
 
   descriptor(entry: AcpEntry) {
@@ -106,8 +124,9 @@ export class AgyBackgroundTaskControl {
   }
 
   available(entry: AcpEntry) {
-    const task = this.tasks.get(String(entry.id));
-    return task?.entry === entry && Boolean(task.nativeId) && !this.dispatched.has(entry);
+    const callId = String(entry.id);
+    const task = this.tasks.get(callId);
+    return task?.entry === entry && Boolean(task.nativeId) && !this.dispatched.has(callId);
   }
 
   async stop(entry: AcpEntry, dispatch: (text: string, beforeDispatch: () => void) => Promise<unknown>, timeoutMs: number) {
@@ -115,7 +134,8 @@ export class AgyBackgroundTaskControl {
     const callId = String(entry.id);
     const expected = this.tasks.get(callId)?.nativeId;
     const ids = await this.readIds(home, sessionId, [callId]);
-    if (!expected || ids.get(callId) !== expected || !this.available(entry) || !this.context().open) {
+    const currentTask = this.tasks.get(callId);
+    if (!expected || ids.get(callId) !== expected || !currentTask || !this.available(currentTask.entry) || !this.context().open) {
       throw new Error('The selected Antigravity task is no longer available');
     }
     let receipt = false;
@@ -134,7 +154,7 @@ export class AgyBackgroundTaskControl {
           const input = update.rawInput as { Action?: unknown; TaskId?: unknown } | undefined;
           if (input?.Action === 'kill' && input.TaskId === expected && !update._meta?.is_mcp_tool_call) {
             if (update.status === 'failed' || update.status === 'cancelled') {
-              this.dispatched.delete(entry);
+              this.dispatched.delete(callId);
               reject(new Error('Antigravity could not stop the selected task'));
             }
             receipt ||= update.status === 'completed';
@@ -146,10 +166,11 @@ export class AgyBackgroundTaskControl {
     const stop = { observe, close };
     this.stops.add(stop);
     const beforeDispatch = () => {
-      if (!this.stops.has(stop) || !this.available(entry) || !this.context().open) {
+      const taskNow = this.tasks.get(callId);
+      if (!this.stops.has(stop) || !taskNow || !this.available(taskNow.entry) || !this.context().open) {
         throw new Error('The selected Antigravity task is no longer available');
       }
-      this.dispatched.add(entry);
+      this.dispatched.add(callId);
       this.changed();
     };
     try {

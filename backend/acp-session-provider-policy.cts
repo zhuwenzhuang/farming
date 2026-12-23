@@ -2,7 +2,7 @@ import {
   hasAgyActiveWork,
   hasAgyPendingWake,
   readAgyLiveScheduledTasks,
-  type AgyNativeScheduledTask,
+  type AgyLiveScheduledTasksSnapshot,
 } from './agy-conversation-store.cjs';
 import { isUnavailableAcpPeerReceipt } from '../shared/acp-peer-message';
 import { composerDocumentFromContent } from '../shared/composer-document.js';
@@ -29,7 +29,7 @@ interface AcpSessionProviderPolicy {
   toolReviewDetail?(metadata: unknown): string;
   commandOwnership: (entry: AcpEntry) => 'awaited' | 'detached' | null;
   scheduleTool?: (entry: AcpEntry) => ScheduledToolDescriptor | null;
-  liveScheduledTasks?: (home: string, sessionId: string) => Promise<AgyNativeScheduledTask[] | null>;
+  liveScheduledTasks?: (home: string, sessionId: string) => Promise<AgyLiveScheduledTasksSnapshot | null>;
   backgroundReplyEndsWithUsage?: boolean;
   cancelStopsDetachedCommands?: boolean;
   hasPendingWake?: (home: string, sessionId: string) => Promise<boolean>;

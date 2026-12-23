@@ -374,6 +374,14 @@ function run() {
   assert.strictEqual(formatScheduledWakeCountdown(now + 15_000, now, zhCopy), '即将继续');
   assert.strictEqual(formatScheduledWakeSummary(1, now + 180_000, now, zhCopy), '定时等待 · 约 3 分钟后继续');
   assert.strictEqual(formatScheduledWakeSummary(2, now + 180_000, now, zhCopy), '2 个定时唤醒 · 约 3 分钟后继续');
+  const zhRow = buildAgentRowDisplayState({ kind: 'agent', agent: agent({
+    command: 'agy',
+    agentRuntimeMode: 'acp',
+    runtimeBinding: { kind: 'acp', state: 'idle', scheduledTasks: 1, nextWakeAt: now + 180_000 },
+  }) }, now, { copy: zhCopy });
+  assert.strictEqual(zhRow.scheduleTitle, '约 3 分钟后继续');
+  assert.ok(zhRow.rowTitle.includes('约 3 分钟后继续') && !zhRow.rowTitle.includes('Resumes in'),
+    'Chinese sidebar accessible rowTitle must use localized schedule countdown');
 
   console.log('test-code-agent-row-state passed');
 }

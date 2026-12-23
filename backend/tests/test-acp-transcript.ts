@@ -1,4 +1,5 @@
 const assert = require('assert');
+const { AcpSessionState } = require('../acp-session-state.cjs');
 const { projectAcpTranscript: acpSessionTranscript } = require('../../src/components/code/acp/acp-entry-projection.ts');
 const {
   acpTranscriptEntries,
@@ -1234,5 +1235,58 @@ const liveEmptyAutonomousWake = acpSessionTranscript({
 assert.strictEqual(liveEmptyAutonomousWake.turns.length, 2, 'a live autonomous turn must remain visible before its first tool or chunk');
 assert.strictEqual(liveEmptyAutonomousWake.turns[1].autonomous, true);
 assert.strictEqual(liveEmptyAutonomousWake.turns[1].status, 'inProgress');
+
+// An empty cancelled or failed autonomous wake must stay its own turn and must NOT corrupt the preceding completed turn.
+for (const stopReason of ['cancelled', 'error']) {
+  const emptySettledWake = acpSessionTranscript({
+    state: stopReason === 'error' ? 'error' : 'idle',
+    stopReason,
+    entries: [
+      {
+        id: 'user-prior',
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'text', text: 'Watch it' }],
+        turnCompletedAt: 1_798_000_010_000,
+        turnDurationMs: 10_000,
+        turnStopReason: 'end_turn',
+      },
+      { id: 'answer-prior', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'Armed.' }] },
+      {
+        id: 'auto-empty',
+        type: 'autonomous_turn',
+        trigger: 'schedule',
+        turnStartedAt: 1_798_000_190_000,
+        turnCompletedAt: 1_798_000_192_000,
+        turnDurationMs: 2_000,
+        turnStopReason: stopReason,
+      },
+    ],
+  });
+  assert.strictEqual(emptySettledWake.turns.length, 2, `empty ${stopReason} autonomous turn must not vanish`);
+  assert.strictEqual(emptySettledWake.turns[0].status, 'completed', 'preceding completed turn must stay completed');
+  assert.strictEqual(emptySettledWake.turns[0].stopReason, 'end_turn');
+  assert.strictEqual(emptySettledWake.turns[1].autonomous, true);
+  assert.strictEqual(emptySettledWake.turns[1].status, 'interrupted');
+}
+
+// Completed autonomous turn boundaries survive authoritative history reload via checkpoint & replay details.
+const liveReloadSource = new AcpSessionState({ provider: 'agy', sessionId: 'sess-reload', cwd: '/tmp' });
+liveReloadSource.apply({ sessionId: 'sess-reload', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'prior' } } });
+liveReloadSource.beginAutonomousTurn('wake-reload-1', 'schedule');
+liveReloadSource.apply({ sessionId: 'sess-reload', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'followup' } } });
+liveReloadSource.completePrompt('end_turn');
+const replayedTarget = new AcpSessionState({ provider: 'agy', sessionId: 'sess-reload', cwd: '/tmp' });
+replayedTarget.apply({ sessionId: 'sess-reload', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'prior' } } });
+replayedTarget.apply({ sessionId: 'sess-reload', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'followup' } } });
+replayedTarget.restoreTrustedInputMetadata(liveReloadSource.exportRecoveryCheckpoint());
+replayedTarget.restoreReplayDetails(liveReloadSource.captureReplayDetails());
+assert.deepStrictEqual(
+  replayedTarget.entries.map(entry => entry.type),
+  ['message', 'autonomous_turn', 'message'],
+  'completed autonomous turn boundary must split coalesced replayed chunks idempotently',
+);
+assert.strictEqual(replayedTarget.entries[0]?.content?.[0]?.text, 'prior');
+assert.strictEqual(replayedTarget.entries[2]?.content?.[0]?.text, 'followup');
 
 console.log('ACP transcript tests passed');

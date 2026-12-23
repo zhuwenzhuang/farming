@@ -1,3 +1,5 @@
+const crypto = require('crypto') as typeof import('crypto');
+const fs = require('fs') as typeof import('fs');
 const os = require('os') as typeof import('os');
 const path = require('path') as typeof import('path');
 const { execFile } = require('child_process') as typeof import('child_process');
@@ -1150,6 +1152,36 @@ async function collectClaudeUsage(options: CollectionOptions = {}) {
   };
 }
 
+async function agyAuthFingerprint(home: string): Promise<string> {
+  const candidates = [
+    'antigravity-oauth-token',
+    'antigravity_state.pbtxt',
+    'oauth_creds.json',
+    'google_accounts.json',
+  ];
+  const hash = crypto.createHash('sha256').update(home);
+  for (const name of candidates) {
+    const file = path.join(home, name);
+    let handle: Awaited<ReturnType<typeof fs.promises.open>> | null = null;
+    try {
+      handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > 1024 * 1024) {
+        hash.update(`|${name}:nonfile`);
+        continue;
+      }
+      const buffer = Buffer.alloc(stat.size);
+      const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
+      hash.update(`|${name}:${bytesRead}:`).update(buffer.subarray(0, bytesRead));
+    } catch {
+      hash.update(`|${name}:missing`);
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  }
+  return hash.digest('hex');
+}
+
 async function readAgyAccountQuota(home: string, runner: CommandRunner): Promise<AccountQuota> {
   let source = 'agy usage --json';
   const sampledAt = Date.now();
@@ -1225,8 +1257,10 @@ const LIVE_PROVIDER_USAGE_COLLECTORS: Readonly<
     readQuota: claudeQuota,
   }),
   'agy-cli': Object.freeze({
-    readQuota: (home: string, requests: QuotaRequests, run: CommandRunner) =>
-      requests.read('agy-quota', home, home, () => readAgyAccountQuota(home, run)),
+    readQuota: async (home: string, requests: QuotaRequests, run: CommandRunner) => {
+      const identity = await agyAuthFingerprint(home);
+      return requests.read('agy-quota', home, identity, () => readAgyAccountQuota(home, run));
+    },
   }),
   'opencode-go': Object.freeze({ readQuota: openCodeQuota }),
   'copilot-cli': Object.freeze({ readQuota: copilotQuota }),
@@ -1471,12 +1505,17 @@ class UsageMonitor {
             const scopedRunner: CommandRunner = (command, args, opts) => this.commandRunner(command, args, {
               ...opts, signal, env: { ...process.env, ...opts?.env, [adapter.homeEnvKey]: home },
             });
+            // Keep shared cached quota probes decoupled from this caller's summary deadline
+            // so a tight summary budget does not abort and cache-poison a slow Home for later reads.
+            const quotaRunner: CommandRunner = (command, args, opts) => this.commandRunner(command, args, {
+              ...opts, env: { ...process.env, ...opts?.env, [adapter.homeEnvKey]: home },
+            });
             const reader = adapter.usage.liveCollector === 'codex-cli' && this.codexQuotaReader
               ? this.codexQuotaReader : collector.readQuota;
             const [auth, quota] = await Promise.all([
               signal.aborted ? undefined : Promise.race([authDeadline, collector.readAuth?.(scopedRunner)]),
               signal.aborted ? deadline : Promise.race([deadline,
-                reader(home, this.quotaRequests, scopedRunner, signal).catch(() =>
+                reader(home, this.quotaRequests, quotaRunner, signal).catch(() =>
                   unavailable('Account quota', 'transport', 'Account quota could not be read.')),
               ]),
             ]);

@@ -211,7 +211,7 @@
       "--code-text-subtle": "#6e7781",
       "--code-theme-dark-display": "none",
       "--code-theme-light-display": "block",
-      "--code-warning": "#9a6700",
+      "--code-warning": "#825600",
       "--code-warning-soft": "rgba(210, 153, 34, 0.14)",
       "--code-worktree-count-bg": "rgba(82, 99, 135, 0.08)",
       "--code-worktree-count-text": "#687388",

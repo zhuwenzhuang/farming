@@ -120,6 +120,7 @@ export interface CodeCopy {
   scheduledWakeCountdownMinutes: (minutes: number) => string
   scheduledWakeCountdownSoon: string
   scheduledWakeActivity: (count: number, countdown?: string) => string
+  scheduledTasksTruncated: (shown: number, total: number) => string
   agentTranscriptBackgroundWorking: string
   agentTranscriptBackgroundRun: string
   agentTranscriptBackgroundWorkingFor: (duration: string) => string
@@ -981,11 +982,12 @@ const EN_COPY: CodeCopy = {
   scheduledWakeActivity: (count, countdown) => countdown
     ? (count > 1 ? `${count} scheduled · ${countdown}` : `Scheduled · ${countdown}`)
     : `${count} scheduled wake${count === 1 ? '' : 's'}`,
+  scheduledTasksTruncated: (shown, total) => `Showing ${shown} of ${total} scheduled wakes`,
   agentTranscriptBackgroundWorking: 'Background run',
   agentTranscriptBackgroundRun: 'Background run',
   agentTranscriptBackgroundWorkingFor: duration => `Background run · ${duration}`,
   agentTranscriptBackgroundWorkedFor: duration => `Background run · ${duration}`,
-  agentTranscriptSyncingLive: 'Background run active',
+  agentTranscriptSyncingLive: 'Syncing live response…',
   agentTranscriptWorking: 'Processing',
   agentTranscriptLastActivity: title => `Last activity: ${title}`,
   agentTranscriptThinking: 'Thinking',
@@ -1891,11 +1893,12 @@ const ZH_COPY: CodeCopy = {
   scheduledWakeActivity: (count, countdown) => countdown
     ? (count > 1 ? `${count} 个定时唤醒 · ${countdown}` : `定时等待 · ${countdown}`)
     : `${count} 个定时唤醒`,
+  scheduledTasksTruncated: (shown, total) => `仅显示前 ${shown} / 共 ${total} 个定时唤醒`,
   agentTranscriptBackgroundWorking: '后台执行中',
   agentTranscriptBackgroundRun: '后台执行',
   agentTranscriptBackgroundWorkingFor: duration => `后台执行中 · ${duration}`,
   agentTranscriptBackgroundWorkedFor: duration => `后台执行 · 用时 ${duration}`,
-  agentTranscriptSyncingLive: '后台执行中',
+  agentTranscriptSyncingLive: '正在同步执行状态…',
   agentTranscriptWorking: '处理中',
   agentTranscriptLastActivity: title => `最近活动：${title}`,
   agentTranscriptThinking: '思考中',

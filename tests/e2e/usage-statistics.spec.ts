@@ -63,6 +63,25 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await expect(strip.getByText('62%', { exact: true })).toHaveCSS('color', normalColor)
     await expect(codex.getByText('5%', { exact: true })).not.toHaveCSS('color', normalColor)
     await expect(codex.getByText('5%', { exact: true })).toHaveCSS('font-weight', '500')
+    const lowContrast = await codex.evaluate(button => {
+      const parse = (color: string) => {
+        const m = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/)
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : [0, 0, 0, 1]
+      }
+      const lum = ([r, g, b]: number[]) => {
+        const lin = [r, g, b].map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 })
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+      }
+      const fg = parse(getComputedStyle(button).color)
+      let bg = [255, 255, 255]
+      for (let el: HTMLElement | null = button; el; el = el.parentElement) {
+        const c = parse(getComputedStyle(el).backgroundColor)
+        if (c[3] >= 0.99) { bg = [c[0], c[1], c[2]]; break }
+      }
+      const l1 = lum(fg), l2 = lum(bg)
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    })
+    expect(lowContrast).toBeGreaterThanOrEqual(4.5)
     await expect(strip.locator('.agent-launch-icon')).toHaveCount(4)
     const tops = await strip.locator('.code-quota-reading').evaluateAll(buttons =>
       buttons.map(button => button.getBoundingClientRect().top))

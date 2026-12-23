@@ -199,6 +199,11 @@ interface SubagentControl {
 const AUTONOMOUS_WAKE_CANCEL_GRACE_MS = 5_000;
 const SCHEDULE_RECONCILE_GRACE_MS = 15_000;
 const RECENT_SCHEDULE_WAKE_WINDOW_MS = 15_000;
+const MAX_SCHEDULE_RECONCILE_DELAY_MS = 2_147_483_647;
+const SCHEDULE_RECONCILE_FALLBACK_INTERVAL_MS = 60_000;
+const SCHEDULE_RECONCILE_RETRY_BASE_MS = 5_000;
+const MAX_VALID_WAKE_AT_MS = 8_640_000_000_000_000;
+const MAX_PENDING_DEFERRED_WAKE_NOTIFICATIONS = 512;
 
 interface ScheduledTaskState {
   entry: TranscriptEntry;
@@ -209,14 +214,26 @@ interface ScheduledTaskState {
   isDaemon?: boolean;
 }
 
+interface PendingDeferredWake {
+  id: string;
+  trigger: string;
+  turnCounter: number;
+  sessionId: string;
+  notifications: Array<{ notification: UnknownRecord; receivedAt: number }>;
+  replay: (suppressAutonomousStart: boolean) => void;
+}
+
 interface AcpBinding {
   agentTasks?: AgyBackgroundTaskControl;
   detachedCommands: Map<string, TranscriptEntry>;
   scheduledTasks: Map<string, ScheduledTaskState>;
   scheduleReconcileTimer: NodeJS.Timeout | null;
+  scheduleReconcileFailures: number;
+  independentWorkGeneration: number;
+  nativeWorkHydration: Promise<void> | null;
   lastCancelledAt: number;
   lastCompletedScheduleAt: number;
-  autonomousWakeCheckInFlight?: boolean;
+  pendingDeferredWake: PendingDeferredWake | null;
   pendingSessionSetup?: () => Promise<void>;
   chatTurn: ChatTurnState | null;
   retained?: boolean;
@@ -1955,8 +1972,12 @@ class AcpRuntime extends EventEmitter {
       detachedCommands: new Map(),
       scheduledTasks: new Map(),
       scheduleReconcileTimer: null,
+      scheduleReconcileFailures: 0,
+      independentWorkGeneration: 0,
+      nativeWorkHydration: null,
       lastCancelledAt: Number.NEGATIVE_INFINITY,
       lastCompletedScheduleAt: Number.NEGATIVE_INFINITY,
+      pendingDeferredWake: null,
       chatTurn: null,
       capabilityRuntimeEpoch,
       provider,
@@ -2508,7 +2529,11 @@ class AcpRuntime extends EventEmitter {
         this.emitRuntime(binding);
         this.emitSession(binding);
         if (historyMode !== 'new' && binding.state === 'idle') {
-          void this.reconcileNativeBackgroundWork(binding);
+          const hydration = this.reconcileNativeBackgroundWork(binding);
+          binding.nativeWorkHydration = hydration;
+          void hydration.finally(() => {
+            if (binding.nativeWorkHydration === hydration) binding.nativeWorkHydration = null;
+          });
         }
         void this.flushDeferredSessionChanges(binding);
         // A successful prepare consumes any reconnect reservation it carried.
@@ -2773,6 +2798,8 @@ class AcpRuntime extends EventEmitter {
   beginTurn(binding: AcpBinding): AcpTurn {
     this.requireOpenBinding(binding);
     if (binding.activeTurn) throw new Error(`ACP Agent is not ready (${binding.state})`);
+    this.flushPendingDeferredWakePassive(binding);
+    binding.independentWorkGeneration += 1;
     let resolveCompletion;
     const completion = new Promise(resolve => {
       resolveCompletion = resolve;
@@ -2845,13 +2872,25 @@ class AcpRuntime extends EventEmitter {
       clearTimeout(binding.scheduleReconcileTimer);
       binding.scheduleReconcileTimer = null;
     }
+    binding.scheduleReconcileFailures = 0;
     binding.scheduledTasks.clear();
+    binding.pendingDeferredWake = null;
+  }
+
+  flushPendingDeferredWakePassive(binding: AcpBinding) {
+    const pending = binding.pendingDeferredWake;
+    if (!pending) return;
+    binding.pendingDeferredWake = null;
+    if (this.isOpenBinding(binding) && binding.sessionId === pending.sessionId) {
+      pending.replay(true);
+    }
   }
 
   nextScheduledWakeAt(binding: AcpBinding): number | null {
     let earliest = Infinity;
     for (const item of binding.scheduledTasks.values()) {
-      if (typeof item.wakeAt === 'number' && Number.isFinite(item.wakeAt) && item.wakeAt > 0) {
+      if (typeof item.wakeAt === 'number' && Number.isSafeInteger(item.wakeAt)
+        && item.wakeAt > 0 && item.wakeAt <= MAX_VALID_WAKE_AT_MS) {
         earliest = Math.min(earliest, item.wakeAt);
       }
     }
@@ -2869,16 +2908,40 @@ class AcpRuntime extends EventEmitter {
       clearTimeout(binding.scheduleReconcileTimer);
       binding.scheduleReconcileTimer = null;
     }
-    if (!this.isOpenBinding(binding) || binding.scheduledTasks.size === 0) return;
+    if (!this.isOpenBinding(binding) || binding.scheduledTasks.size === 0) {
+      binding.scheduleReconcileFailures = 0;
+      return;
+    }
     const policy = acpSessionProviderPolicy(binding.provider);
     if (!policy.liveScheduledTasks) return;
     const earliestWakeAt = this.nextScheduledWakeAt(binding);
-    if (earliestWakeAt === null) return;
-    const delayMs = Math.max(1_000, earliestWakeAt + SCHEDULE_RECONCILE_GRACE_MS - Date.now());
+    let rawDelayMs: number;
+    if (binding.scheduleReconcileFailures > 0) {
+      rawDelayMs = Math.min(
+        SCHEDULE_RECONCILE_RETRY_BASE_MS * 2 ** Math.min(binding.scheduleReconcileFailures - 1, 4),
+        SCHEDULE_RECONCILE_FALLBACK_INTERVAL_MS,
+      );
+    } else if (earliestWakeAt !== null) {
+      rawDelayMs = Math.max(1_000, earliestWakeAt + SCHEDULE_RECONCILE_GRACE_MS - Date.now());
+    } else {
+      // Cron-only schedules without a concrete wakeAt still get low-frequency
+      // reconciliation so missed terminal notifications cannot stick forever.
+      rawDelayMs = SCHEDULE_RECONCILE_FALLBACK_INTERVAL_MS;
+    }
+    const clampedDelayMs = Math.min(rawDelayMs, MAX_SCHEDULE_RECONCILE_DELAY_MS);
+    const targetWakeAt = earliestWakeAt;
     binding.scheduleReconcileTimer = setTimeout(() => {
       binding.scheduleReconcileTimer = null;
+      if (
+        rawDelayMs > MAX_SCHEDULE_RECONCILE_DELAY_MS
+        && targetWakeAt !== null
+        && Date.now() < targetWakeAt
+      ) {
+        this.armScheduleReconcile(binding);
+        return;
+      }
       void this.reconcileScheduledTasks(binding);
-    }, delayMs);
+    }, clampedDelayMs);
     binding.scheduleReconcileTimer.unref?.();
   }
 
@@ -2886,16 +2949,30 @@ class AcpRuntime extends EventEmitter {
     if (!this.isOpenBinding(binding) || !binding.sessionId) return;
     const policy = acpSessionProviderPolicy(binding.provider);
     if (!policy.liveScheduledTasks) return;
-    const live = await policy.liveScheduledTasks(binding.providerHomePath, binding.sessionId).catch(() => null);
-    if (!live || !this.isOpenBinding(binding)) return;
+    const snapshot = await policy.liveScheduledTasks(binding.providerHomePath, binding.sessionId).catch(() => null);
+    if (!this.isOpenBinding(binding)) return;
+    if (!snapshot) {
+      if (binding.scheduledTasks.size > 0) {
+        binding.scheduleReconcileFailures += 1;
+        this.armScheduleReconcile(binding);
+      }
+      return;
+    }
+    binding.scheduleReconcileFailures = 0;
+    const live = snapshot.tasks;
     const liveByCallId = new Map(live.map(item => [item.callId, item]));
     let changed = false;
-    for (const id of [...binding.scheduledTasks.keys()]) {
-      if (!liveByCallId.has(id)) {
-        const removed = binding.scheduledTasks.get(id);
-        binding.scheduledTasks.delete(id);
-        if (removed) binding.agentTasks?.observe({ ...removed.entry, status: 'completed' }, false);
-        changed = true;
+    // Never prune tracked schedules from an incomplete/truncated SQLite snapshot.
+    if (snapshot.complete) {
+      for (const id of [...binding.scheduledTasks.keys()]) {
+        if (!liveByCallId.has(id)) {
+          binding.scheduledTasks.delete(id);
+          // Do not synthesize a 'completed' tool update: SQLite disappearance
+          // alone does not establish exit reason and must not falsely reject Stop.
+          binding.agentTasks?.forget(id);
+          binding.independentWorkGeneration += 1;
+          changed = true;
+        }
       }
     }
     for (const item of live) {
@@ -2923,10 +3000,12 @@ class AcpRuntime extends EventEmitter {
       };
       if (
         !existing
+        || existing.entry !== entry
         || existing.wakeAt !== nextState.wakeAt
         || existing.cronExpression !== nextState.cronExpression
         || existing.prompt !== nextState.prompt
       ) {
+        if (!existing) binding.independentWorkGeneration += 1;
         binding.scheduledTasks.set(item.callId, nextState);
         binding.agentTasks?.observe(entry, true);
         changed = true;
@@ -2988,36 +3067,65 @@ class AcpRuntime extends EventEmitter {
   canStartAutonomousReplySync(binding: AcpBinding): boolean {
     if (binding.activeTurn || binding.sessionMutation || binding.state !== 'idle') return false;
     if (binding.stopReason === 'end_turn') return true;
+    // After reconnect (stopReason === '') or cancellation, passive timers,
+    // detached tasks, or an elapsed cancel window are NOT proof of resumed
+    // execution. Only a schedule that just completed in this live epoch or
+    // explicit native verification can open an autonomous turn.
+    return binding.stopReason === ''
+      && Date.now() - binding.lastCompletedScheduleAt <= RECENT_SCHEDULE_WAKE_WINDOW_MS;
+  }
+
+  canVerifyDeferredAutonomousWake(binding: AcpBinding): boolean {
+    if (binding.activeTurn || binding.sessionMutation || binding.state !== 'idle') return false;
+    const policy = acpSessionProviderPolicy(binding.provider);
+    if (!policy.backgroundReplyEndsWithUsage || (!policy.hasActiveWork && !policy.hasPendingWake)) return false;
+    if (binding.stopReason === '') return true;
     if (binding.stopReason === 'cancelled') {
       return Date.now() >= binding.lastCancelledAt + AUTONOMOUS_WAKE_CANCEL_GRACE_MS;
     }
-    return binding.stopReason === '' && (
-      binding.scheduledTasks.size > 0
-      || binding.detachedCommands.size > 0
-      || Date.now() - binding.lastCompletedScheduleAt <= RECENT_SCHEDULE_WAKE_WINDOW_MS
-    );
+    return false;
   }
 
-  maybeVerifyDeferredAutonomousWake(
+  startDeferredAutonomousWakeCheck(
     binding: AcpBinding,
     id: string,
     trigger: string,
-    insertBeforeEntry?: TranscriptEntry,
+    firstNotification: UnknownRecord,
+    receivedAt: number,
+    replayOne: (notification: UnknownRecord, receivedAt: number, suppressAutonomousStart: boolean) => void,
   ) {
-    if (binding.activeTurn || binding.sessionMutation || binding.state !== 'idle' || binding.autonomousWakeCheckInFlight) return;
-    if (binding.stopReason !== '') return;
     const policy = acpSessionProviderPolicy(binding.provider);
-    if (!policy.backgroundReplyEndsWithUsage || (!policy.hasActiveWork && !policy.hasPendingWake)) return;
-    binding.autonomousWakeCheckInFlight = true;
+    const pending: PendingDeferredWake = {
+      id,
+      trigger,
+      turnCounter: binding.nextTurnId,
+      sessionId: binding.sessionId,
+      notifications: [{ notification: firstNotification, receivedAt }],
+      replay: suppressAutonomousStart => {
+        for (const item of pending.notifications) {
+          replayOne(item.notification, item.receivedAt, suppressAutonomousStart);
+        }
+      },
+    };
+    binding.pendingDeferredWake = pending;
     void (async () => {
+      let active = false;
       try {
         const detached = new Set(binding.detachedCommands.keys());
-        const active = (policy.hasActiveWork ? await policy.hasActiveWork(binding.providerHomePath, binding.sessionId, detached).catch(() => false) : false)
-          || (policy.hasPendingWake ? await policy.hasPendingWake(binding.providerHomePath, binding.sessionId).catch(() => false) : false);
-        if (!active || !this.isOpenBinding(binding) || binding.activeTurn || binding.sessionMutation || binding.state !== 'idle') return;
-        this.startBackgroundReply(binding, id, trigger, { insertBeforeEntry });
+        active = (policy.hasActiveWork ? await policy.hasActiveWork(binding.providerHomePath, pending.sessionId, detached).catch(() => false) : false)
+          || (policy.hasPendingWake ? await policy.hasPendingWake(binding.providerHomePath, pending.sessionId).catch(() => false) : false);
       } finally {
-        binding.autonomousWakeCheckInFlight = false;
+        if (binding.pendingDeferredWake === pending) {
+          binding.pendingDeferredWake = null;
+          if (this.isOpenBinding(binding) && binding.sessionId === pending.sessionId) {
+            if (active && !binding.activeTurn && !binding.sessionMutation && binding.state === 'idle' && binding.nextTurnId === pending.turnCounter) {
+              this.startBackgroundReply(binding, pending.id, pending.trigger);
+              pending.replay(true);
+            } else {
+              pending.replay(true);
+            }
+          }
+        }
       }
     })();
   }
@@ -3029,6 +3137,7 @@ class AcpRuntime extends EventEmitter {
     entry: TranscriptEntry | undefined,
     previousStatus: unknown,
     appendedEntry?: TranscriptEntry,
+    suppressAutonomousStart = false,
   ) {
     let turn = binding.activeTurn;
     const policy = acpSessionProviderPolicy(binding.provider);
@@ -3036,7 +3145,7 @@ class AcpRuntime extends EventEmitter {
     const previousScheduled = binding.scheduledTasks.size;
     const previousNextWakeAt = this.nextScheduledWakeAt(binding);
     const kind = String(update.sessionUpdate);
-    const canStartAutonomousReply = this.canStartAutonomousReplySync(binding);
+    const canStartAutonomousReply = !suppressAutonomousStart && this.canStartAutonomousReplySync(binding);
     const wakeTrigger = Date.now() - binding.lastCompletedScheduleAt <= RECENT_SCHEDULE_WAKE_WINDOW_MS ? 'schedule' : 'background';
     if (!turn && !binding.sessionMutation && binding.state === 'idle') {
       const taskId = policy.backgroundNotificationId?.(update);
@@ -3065,9 +3174,14 @@ class AcpRuntime extends EventEmitter {
             const existing = binding.scheduledTasks.get(toolId);
             const createdAt = existing?.createdAt
               ?? (typeof entry.lastActivityAt === 'number' && Number.isFinite(entry.lastActivityAt) ? entry.lastActivityAt : Date.now());
-            const wakeAt = scheduleInfo.durationSeconds !== undefined
+            const computedWake = scheduleInfo.durationSeconds !== undefined
               ? createdAt + Math.round(scheduleInfo.durationSeconds * 1000)
               : existing?.wakeAt;
+            const wakeAt = typeof computedWake === 'number' && Number.isSafeInteger(computedWake)
+              && computedWake > 0 && computedWake <= MAX_VALID_WAKE_AT_MS
+              ? computedWake
+              : undefined;
+            if (!existing) binding.independentWorkGeneration += 1;
             binding.scheduledTasks.set(toolId, {
               entry,
               createdAt,
@@ -3079,13 +3193,19 @@ class AcpRuntime extends EventEmitter {
             this.armScheduleReconcile(binding);
           }
         } else if (binding.scheduledTasks.delete(toolId)) {
+          binding.independentWorkGeneration += 1;
           this.armScheduleReconcile(binding);
           if (entry.status === 'completed') {
             binding.lastCompletedScheduleAt = Date.now();
-            if (!turn && !binding.sessionMutation && binding.state === 'idle' && policy.backgroundReplyEndsWithUsage && policy.hasPendingWake) {
+            const cancelBlocked = binding.stopReason === 'cancelled'
+              && Date.now() < binding.lastCancelledAt + AUTONOMOUS_WAKE_CANCEL_GRACE_MS;
+            if (!cancelBlocked && !turn && !binding.sessionMutation && binding.state === 'idle' && policy.backgroundReplyEndsWithUsage && policy.hasPendingWake) {
               const wakeId = 'background:schedule:' + toolId;
-              void policy.hasPendingWake(binding.providerHomePath, binding.sessionId).then(pending => {
-                if (pending && this.isOpenBinding(binding) && !binding.activeTurn && !binding.sessionMutation && binding.state === 'idle') {
+              const fenceTurnId = binding.nextTurnId;
+              const fenceSessionId = binding.sessionId;
+              void policy.hasPendingWake(binding.providerHomePath, fenceSessionId).then(pending => {
+                if (pending && this.isOpenBinding(binding) && binding.sessionId === fenceSessionId
+                  && binding.nextTurnId === fenceTurnId && !binding.activeTurn && !binding.sessionMutation && binding.state === 'idle') {
                   this.startBackgroundReply(binding, wakeId, 'schedule');
                 }
               }).catch(() => {});
@@ -3096,20 +3216,20 @@ class AcpRuntime extends EventEmitter {
         const ownership = airTask ? 'detached' : policy.commandOwnership(entry);
         const isRootTool = !entry._meta?.subagent_session_info && !entry._meta?.farming?.nativeSubagent;
         if (airTask && typeof input.sourceToolCallId === 'string') {
-          binding.detachedCommands.delete(input.sourceToolCallId);
+          if (binding.detachedCommands.delete(input.sourceToolCallId)) binding.independentWorkGeneration += 1;
           turn?.commandIds?.delete(input.sourceToolCallId);
           turn?.background?.release(input.sourceToolCallId);
         }
         if (ownership === 'detached' && ['pending', 'in_progress'].includes(String(entry.status))) {
           turn?.background?.release(toolId);
+          if (!binding.detachedCommands.has(toolId)) binding.independentWorkGeneration += 1;
           binding.detachedCommands.set(toolId, entry);
         } else if (binding.detachedCommands.delete(toolId) && policy.backgroundReplyEndsWithUsage
           && (entry.status === 'completed' || entry.status === 'failed')) {
+          binding.independentWorkGeneration += 1;
           if (canStartAutonomousReply) {
             this.startBackgroundReply(binding, 'background:' + toolId, 'background');
             turn = binding.activeTurn;
-          } else {
-            this.maybeVerifyDeferredAutonomousWake(binding, 'background:' + toolId, 'background');
           }
         } else if (policy.backgroundReplyEndsWithUsage && isRootTool && (
           (ownership === 'awaited' && previousStatus === 'in_progress' && (entry.status === 'completed' || entry.status === 'failed'))
@@ -3119,8 +3239,6 @@ class AcpRuntime extends EventEmitter {
           if (canStartAutonomousReply) {
             this.startBackgroundReply(binding, 'background:' + toolId, wakeTrigger, { insertBeforeEntry: insertBefore });
             turn = binding.activeTurn;
-          } else {
-            this.maybeVerifyDeferredAutonomousWake(binding, 'background:' + toolId, wakeTrigger, insertBefore);
           }
         }
         followupTool = Boolean(turn?.background && (!ownership || (ownership === 'awaited' && entry.status === 'pending'))
@@ -3136,8 +3254,6 @@ class AcpRuntime extends EventEmitter {
       if (canStartAutonomousReply) {
         this.startBackgroundReply(binding, wakeId, wakeTrigger, { insertBeforeEntry: appendedEntry });
         turn = binding.activeTurn;
-      } else {
-        this.maybeVerifyDeferredAutonomousWake(binding, wakeId, wakeTrigger, appendedEntry);
       }
     }
     if (
@@ -3880,7 +3996,11 @@ class AcpRuntime extends EventEmitter {
     const handlers: AcpClientHandlers = {
       sessionUpdate: (notification: UnknownRecord) => {
         notification = this.routeProviderChildUpdate(binding, notification);
-        const applyNotification = (normalizedNotification: UnknownRecord) => {
+        const applyNotification = (
+          normalizedNotification: UnknownRecord,
+          suppressAutonomousStart = false,
+          overrideReceivedAt?: number,
+        ) => {
           if (!this.isOpenBinding(binding) || binding.state === 'closed') return;
           const raw = normalizedNotification.update as UnknownRecord | undefined;
           if (raw?.sessionUpdate === 'subagent_update') {
@@ -3975,6 +4095,7 @@ class AcpRuntime extends EventEmitter {
             break;
           }
         }
+        const providerPolicy = acpSessionProviderPolicy(binding.provider);
         const toolId = String(native?.toolCallId || '');
         const previousTool = toolId ? targetState?.toolEntries.get(toolId) : undefined;
         const previousStatus = previousTool?.status;
@@ -3988,22 +4109,71 @@ class AcpRuntime extends EventEmitter {
           // Claude may publish the originating tool ID after the task itself.
           native.rawInput = { ...recordValue(previousTool.rawInput), ...recordValue(native.rawInput) };
         }
-        // A delayed progress packet cannot resurrect an already settled async task.
+        // A delayed progress packet cannot resurrect an already settled async, execute, schedule, or workflow task.
+        const isMonotonicTask = Boolean(
+          previousTool && (
+            toolId.startsWith('air-task:')
+            || previousTool.kind === 'execute'
+            || providerPolicy.scheduleTool?.(previousTool)
+            || providerPolicy.commandOwnership(previousTool) !== null
+          ),
+        );
         if (['cancelled', 'completed', 'failed'].includes(String(previousStatus))
-          && ((toolId.startsWith('air-task:') && !['cancelled', 'completed', 'failed'].includes(String(native?.status)))
-            || (previousTool?.kind === 'execute' && ['pending', 'in_progress'].includes(String(native?.status))))) return;
-        // Start a chunk-initiated autonomous turn BEFORE applying the chunk so
-        // an idless wake message never merges into the previous settled answer.
-        if (isPrimarySession && !binding.historyReplayActive && native
-          && (native.sessionUpdate === 'agent_thought_chunk' || native.sessionUpdate === 'agent_message_chunk')
-          && acpSessionProviderPolicy(binding.provider).backgroundReplyEndsWithUsage === true
-          && this.canStartAutonomousReplySync(binding)) {
-          const wakeTrigger = Date.now() - binding.lastCompletedScheduleAt <= RECENT_SCHEDULE_WAKE_WINDOW_MS ? 'schedule' : 'background';
-          this.startBackgroundReply(binding, 'background:wake:' + ((binding.nativeTurnSequence || 0) + 1), wakeTrigger);
+          && isMonotonicTask
+          && !['cancelled', 'completed', 'failed'].includes(String(native?.status))) return;
+        const effectiveReceivedAt = overrideReceivedAt ?? Date.now();
+        if (isPrimarySession && !binding.historyReplayActive && !suppressAutonomousStart && native
+          && providerPolicy.backgroundReplyEndsWithUsage === true) {
+          if (binding.pendingDeferredWake) {
+            if (binding.pendingDeferredWake.notifications.length < MAX_PENDING_DEFERRED_WAKE_NOTIFICATIONS) {
+              binding.pendingDeferredWake.notifications.push({ notification, receivedAt: effectiveReceivedAt });
+            }
+            return;
+          }
+          const updateKind = String(native.sessionUpdate || '');
+          const isChunkWake = updateKind === 'agent_thought_chunk' || updateKind === 'agent_message_chunk';
+          const syntheticTool: TranscriptEntry | null = (updateKind === 'tool_call' || updateKind === 'tool_call_update')
+            ? {
+                id: toolId,
+                type: 'tool',
+                kind: native.kind ?? previousTool?.kind,
+                name: native.name ?? previousTool?.name,
+                title: native.title ?? previousTool?.title,
+                status: native.status ?? previousTool?.status,
+                rawInput: native.rawInput ?? previousTool?.rawInput,
+                _meta: (native._meta ?? previousTool?._meta) as TranscriptEntry['_meta'],
+              }
+            : null;
+          const isScheduleTool = Boolean(syntheticTool && (providerPolicy.scheduleTool?.(syntheticTool) || binding.scheduledTasks.has(toolId)));
+          const toolOwnership = syntheticTool && !isScheduleTool ? providerPolicy.commandOwnership(syntheticTool) : null;
+          const isRootSyntheticTool = Boolean(syntheticTool && !syntheticTool._meta?.subagent_session_info && !syntheticTool._meta?.farming?.nativeSubagent);
+          const isToolWakeCandidate = Boolean(syntheticTool && !isScheduleTool && isRootSyntheticTool && (
+            (binding.detachedCommands.has(toolId) && (syntheticTool.status === 'completed' || syntheticTool.status === 'failed'))
+            || (toolOwnership === 'awaited' && previousStatus === 'in_progress' && (syntheticTool.status === 'completed' || syntheticTool.status === 'failed'))
+            || (updateKind === 'tool_call' && previousStatus === undefined && toolOwnership !== 'detached' && ['pending', 'in_progress'].includes(String(syntheticTool.status)))
+          ));
+          if (isChunkWake && this.canStartAutonomousReplySync(binding)) {
+            const wakeTrigger = Date.now() - binding.lastCompletedScheduleAt <= RECENT_SCHEDULE_WAKE_WINDOW_MS ? 'schedule' : 'background';
+            this.startBackgroundReply(binding, 'background:wake:' + ((binding.nativeTurnSequence || 0) + 1), wakeTrigger);
+          } else if ((isChunkWake || isToolWakeCandidate) && !this.canStartAutonomousReplySync(binding) && this.canVerifyDeferredAutonomousWake(binding)) {
+            const wakeTrigger = Date.now() - binding.lastCompletedScheduleAt <= RECENT_SCHEDULE_WAKE_WINDOW_MS ? 'schedule' : 'background';
+            const wakeId = isChunkWake
+              ? 'background:wake:' + ((binding.nativeTurnSequence || 0) + 1)
+              : 'background:' + toolId;
+            this.startDeferredAutonomousWakeCheck(
+              binding,
+              wakeId,
+              wakeTrigger,
+              notification,
+              effectiveReceivedAt,
+              (item, itemReceivedAt, suppress) => applyNotification(item, suppress, itemReceivedAt),
+            );
+            return;
+          }
         }
         const previousLastEntry = isPrimarySession ? targetState?.entries.at(-1) : undefined;
         if (targetState?.apply(notification, {
-          receivedAt: binding.historyReplayActive ? null : Date.now(),
+          receivedAt: binding.historyReplayActive ? null : effectiveReceivedAt,
         })) {
           const appendedEntry = isPrimarySession && targetState.entries.at(-1) !== previousLastEntry
             ? targetState.entries.at(-1)
@@ -4012,7 +4182,7 @@ class AcpRuntime extends EventEmitter {
           const update = notification.update as TranscriptEntry | undefined;
           if (isPrimarySession && !binding.historyReplayActive && update) {
             this.observeBackgroundWork(binding, update, toolId,
-              toolId ? targetState.toolEntries.get(toolId) : undefined, previousStatus, appendedEntry);
+              toolId ? targetState.toolEntries.get(toolId) : undefined, previousStatus, appendedEntry, suppressAutonomousStart);
           }
           if (update) this.updateSubagentControlFromParent(binding, update);
           const configPolicy = providerAcpConfigPolicy(binding.provider);
@@ -5499,18 +5669,38 @@ class AcpRuntime extends EventEmitter {
     const binding = this.requireBinding(agentId);
     if (binding.retained) return { retained: true, sessionId: binding.sessionId };
     this.requireOpenBinding(binding);
+    if (!force && binding.nativeWorkHydration) {
+      await binding.nativeWorkHydration.catch(() => {});
+      if (binding.retained) return { retained: true, sessionId: binding.sessionId };
+      this.requireOpenBinding(binding);
+    }
     if (binding.runtime && binding.runtime.bindings.size > 1 && !binding.initializeResponse?.agentCapabilities?.sessionCapabilities?.close) {
       throw new Error('Provider cannot independently release this shared side session');
     }
     if (force && binding.sessionMutation) throw new Error('Session mutation is still in progress');
+    this.flushPendingDeferredWakePassive(binding);
     const mutation = force ? { action: 'supervision release' } : this.beginSessionMutation(binding, 'idle release');
     if (force) binding.sessionMutation = mutation;
-    if (!force && (this.activeSubagentSessionIds(binding).length || binding.detachedCommands.size > 0 || binding.scheduledTasks.size > 0)) { this.endSessionMutation(binding, mutation); return { retained: false, sessionId: binding.sessionId }; }
+    const hasIndependentWork = () => Boolean(
+      this.activeSubagentSessionIds(binding).length
+      || binding.detachedCommands.size > 0
+      || binding.scheduledTasks.size > 0
+      || binding.activeTurn,
+    );
+    const workGeneration = binding.independentWorkGeneration;
+    if (!force && hasIndependentWork()) {
+      this.endSessionMutation(binding, mutation);
+      return { retained: false, sessionId: binding.sessionId };
+    }
     const reservation = (this.reconnectReservations.get(agentId) || 0) + 1;
     this.reconnectReservations.set(agentId, reservation);
     try {
       if (!this.checkpointStore || !this.checkpointIdentity(binding)) throw new Error('Idle release requires a saved transcript');
       await this.writeCheckpoint(binding);
+      if (!force && (binding.independentWorkGeneration !== workGeneration || hasIndependentWork())) {
+        this.reconnectReservations.delete(agentId);
+        return { retained: false, sessionId: binding.sessionId };
+      }
       const interruptedTurn = Boolean(binding.activeTurn);
       const stopped = await this.unregisterAgentAndWait(agentId, binding);
       if (!stopped) throw new Error('Idle release could not prove resource cleanup');

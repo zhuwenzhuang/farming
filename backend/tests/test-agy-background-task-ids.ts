@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { AgyBackgroundTaskControl } from '../agy-background-task-control.cjs';
 import {
   ensureAgyConversationDatabase,
   hasAgyActiveWork,
@@ -147,46 +148,117 @@ test('readAgyBackgroundTaskIds resolves schedule and run_workflow handles alongs
   );
 });
 
-test('readAgyLiveScheduledTasks decodes live schedule steps and distinguishes missing from empty databases', async t => {
+test('readAgyLiveScheduledTasks decodes live schedule steps, rejects overflow varints, and flags partial snapshots', async t => {
   const missingHome = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-agy-missing-sched-'));
   t.after(() => fs.rmSync(missingHome, { force: true, recursive: true }));
   assert.equal(await readAgyLiveScheduledTasks(missingHome, live), null);
 
   const { home, db } = fixture(t);
-  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), []);
+  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), { tasks: [], complete: true });
 
   const createdSec = 1_798_000_000;
-  const insertSchedule = (idx: number, call: string, args: Record<string, unknown>, taskId: string, status = 2, name = 'schedule') => {
+  const insertSchedule = (
+    idx: number,
+    call: string,
+    args: Record<string, unknown>,
+    taskDetails: Buffer | null,
+    status = 2,
+    name = 'schedule',
+  ) => {
     const metadata = Buffer.concat([
       timestampField(createdSec),
       field(0x22, Buffer.concat([field(0x0a, call), field(0x12, name), field(0x1a, JSON.stringify(args))])),
     ]);
     db.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (?, 132, ?, ?, ?)')
-      .run(idx, status, metadata, field(0x0a, taskId));
+      .run(idx, status, metadata, taskDetails);
   };
-  insertSchedule(2, 'call_timer', { DurationSeconds: 180, Prompt: 'Poll job status', TimerCondition: 'never' }, `${live}/task-7`, 2);
-  insertSchedule(3, 'call_cron', { CronExpression: '*/5 * * * *', Prompt: 'Check cluster', IsDaemon: true }, `${live}/task-8`, 1);
-  insertSchedule(4, 'call_done', { DurationSeconds: 60, Prompt: 'Already fired' }, `${live}/task-9`, 3);
-  insertSchedule(5, 'call_cmd', { CommandLine: 'sleep 10' }, `${live}/task-10`, 2, 'run_command');
+  insertSchedule(2, 'call_timer', { DurationSeconds: 180, Prompt: 'Poll job status', TimerCondition: 'never' }, field(0x0a, `${live}/task-7`), 2);
+  insertSchedule(3, 'call_cron', { CronExpression: '*/5 * * * *', Prompt: 'Check cluster', IsDaemon: true }, field(0x0a, `${live}/task-8`), 1);
+  insertSchedule(4, 'call_done', { DurationSeconds: 60, Prompt: 'Already fired' }, field(0x0a, `${live}/task-9`), 3);
+  insertSchedule(5, 'call_cmd', { CommandLine: 'sleep 10' }, field(0x0a, `${live}/task-10`), 2, 'run_command');
+  // Malformed optional task_details must NOT discard a valid live schedule row.
+  insertSchedule(6, 'call_bad_details', { DurationSeconds: 90, Prompt: 'Survive bad details' }, Buffer.from([0x0a, 0xff]), 2);
 
-  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), [
-    {
-      callId: 'call_timer',
-      taskId: `${live}/task-7`,
-      createdAtMs: createdSec * 1000,
-      wakeAt: (createdSec + 180) * 1000,
-      prompt: 'Poll job status',
-    },
-    {
-      callId: 'call_cron',
-      taskId: `${live}/task-8`,
-      createdAtMs: createdSec * 1000,
-      cronExpression: '*/5 * * * *',
-      prompt: 'Check cluster',
-      isDaemon: true,
-    },
+  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), {
+    complete: true,
+    tasks: [
+      {
+        callId: 'call_timer',
+        taskId: `${live}/task-7`,
+        createdAtMs: createdSec * 1000,
+        wakeAt: (createdSec + 180) * 1000,
+        prompt: 'Poll job status',
+      },
+      {
+        callId: 'call_cron',
+        taskId: `${live}/task-8`,
+        createdAtMs: createdSec * 1000,
+        cronExpression: '*/5 * * * *',
+        prompt: 'Check cluster',
+        isDaemon: true,
+      },
+      {
+        callId: 'call_bad_details',
+        createdAtMs: createdSec * 1000,
+        wakeAt: (createdSec + 90) * 1000,
+        prompt: 'Survive bad details',
+      },
+    ],
+  });
+
+  // Overflowing 10-byte varint in timestamp must be rejected (no unsafe float createdAtMs/wakeAt), keeping the schedule live.
+  const overflowVarint = Buffer.from([0x08, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]);
+  const overflowMeta = Buffer.concat([
+    field(0x0a, overflowVarint),
+    field(0x22, Buffer.concat([field(0x0a, 'call_overflow'), field(0x12, 'schedule'), field(0x1a, JSON.stringify({ DurationSeconds: 60 }))])),
   ]);
+  db.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (7, 132, 2, ?, NULL)')
+    .run(overflowMeta);
+  const withOverflow = await readAgyLiveScheduledTasks(home, live);
+  assert.equal(withOverflow?.complete, true);
+  const overflowTask = withOverflow?.tasks.find(item => item.callId === 'call_overflow');
+  assert.ok(overflowTask);
+  assert.equal(overflowTask?.createdAtMs, undefined);
+  assert.equal(overflowTask?.wakeAt, undefined);
 
+  // Oversized metadata (>32 KiB) must mark the snapshot incomplete so tracked tasks are not destructively pruned.
+  db.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (8, 132, 2, ?, NULL)')
+    .run(Buffer.alloc(40_000, 0x41));
+  const withOversized = await readAgyLiveScheduledTasks(home, live);
+  assert.equal(withOversized?.complete, false);
+  assert.equal(withOversized?.tasks.some(item => item.callId === 'call_timer'), true);
+
+  db.exec('DELETE FROM steps WHERE idx IN (6, 7, 8)');
   db.exec('UPDATE steps SET status = 3 WHERE idx IN (2, 3)');
-  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), []);
+  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), { tasks: [], complete: true });
+});
+
+test('AgyBackgroundTaskControl preserves Stop handles across entry rebind and does not fail Stop on forget()', async () => {
+  let changed = 0;
+  const control = new AgyBackgroundTaskControl(
+    () => ({ home: '/tmp/home', sessionId: live, open: true }),
+    () => { changed += 1; },
+    async () => new Map([['call_rebind', `${live}/task-42`]]),
+  );
+  const hydratedEntry = { id: 'call_rebind', type: 'tool', status: 'in_progress' };
+  control.observe(hydratedEntry, true);
+  await new Promise(resolve => setTimeout(resolve, 140));
+  assert.equal(control.descriptor(hydratedEntry)?.id, `native-task:${live}/task-42`);
+  assert.ok(changed >= 1);
+
+  // Real ACP tool notification supersedes synthetic hydrated object.
+  const realEntry = { id: 'call_rebind', type: 'tool', status: 'in_progress', title: 'Run schedule' };
+  control.observe(realEntry, true);
+  assert.equal(control.descriptor(realEntry)?.id, `native-task:${live}/task-42`);
+  assert.equal(control.descriptor(realEntry)?.canStop, true);
+
+  // SQLite disappearance calls forget() while Stop is pending; real kill receipt + failed exit still confirm cleanly.
+  const stopPromise = control.stop(realEntry, async (_text, beforeDispatch) => {
+    beforeDispatch();
+    control.observe({ id: 'kill-1', type: 'tool', status: 'completed', rawInput: { Action: 'kill', TaskId: `${live}/task-42` } }, false);
+    control.forget('call_rebind');
+    control.observe({ ...realEntry, status: 'failed' }, false);
+  }, 2000);
+  assert.deepEqual(await stopPromise, { stopped: true });
+  control.close();
 });

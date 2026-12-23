@@ -34,6 +34,7 @@ export interface AgentRowDisplayState {
 export interface AgentRowDisplayOptions {
   ageTimestamp?: number
   forceAgeVisible?: boolean
+  copy?: Pick<CodeCopy, 'scheduledWakeActivity' | 'scheduledWakeCountdownMinutes' | 'scheduledWakeCountdownSoon'>
 }
 
 export type AgentRowKeyBacking =
@@ -165,9 +166,13 @@ function agentRowStateFromAgent(
     : null
   const liveScheduled = !turnActive && scheduledCount > 0
   const scheduleTitle = liveScheduled
-    ? (nextWakeAt !== null
-      ? (nextWakeAt - now <= 45_000 ? 'Resumes soon' : `Resumes in ~${Math.max(1, Math.round((nextWakeAt - now) / 60_000))}m`)
-      : `${scheduledCount} scheduled wake${scheduledCount === 1 ? '' : 's'}`)
+    ? (options.copy
+      ? (scheduledCount === 1 && nextWakeAt !== null
+        ? formatScheduledWakeCountdown(nextWakeAt, now, options.copy)
+        : formatScheduledWakeSummary(scheduledCount, nextWakeAt, now, options.copy))
+      : (nextWakeAt !== null
+        ? (nextWakeAt - now <= 45_000 ? 'Resumes soon' : `Resumes in ~${Math.max(1, Math.round((nextWakeAt - now) / 60_000))}m`)
+        : `${scheduledCount} scheduled wake${scheduledCount === 1 ? '' : 's'}`))
     : ''
   const ageLabel = formatRelativeAge(ageTimestamp, now)
   return {

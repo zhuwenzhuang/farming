@@ -704,6 +704,64 @@ async function run() {
     healthyCodexOnlySummary.providers.find(entry => entry.provider === 'codex')?.tokenUsage.tokensPerMinute,
     1_200,
   );
+  // Antigravity quota cache invalidates immediately when Home auth state changes and
+  // does not poison subsequent reads when a summary deadline expires early.
+  const agyCacheHome = path.join(root, 'agy-cache-home');
+  fs.mkdirSync(agyCacheHome, { recursive: true });
+  fs.writeFileSync(path.join(agyCacheHome, 'antigravity-oauth-token'), 'account-a');
+  let agyQuotaReads = 0;
+  let agyDelayMs = 80;
+  const agyCacheMonitor = new UsageMonitor({
+    codexHome,
+    claudeHome,
+    openCodeHome,
+    quotaBudgetMs: 25,
+    getProviderHomes: () => ({ agy: [{ id: 'default', path: agyCacheHome }] }),
+    commandRunner: async (command, args) => {
+      if (command === 'agy' && args[0] === '--version') return { stdout: '1.6.3\n', stderr: '' };
+      if (command === 'agy' && args.includes('usage')) {
+        agyQuotaReads += 1;
+        await new Promise(resolve => setTimeout(resolve, agyDelayMs));
+        const token = fs.existsSync(path.join(agyCacheHome, 'antigravity-oauth-token'))
+          ? fs.readFileSync(path.join(agyCacheHome, 'antigravity-oauth-token'), 'utf8')
+          : '';
+        if (!token) throw new Error('not logged in');
+        const remaining = token === 'account-a' ? 0.6 : 0.9;
+        return {
+          stdout: JSON.stringify({
+            status: 'SUCCESS',
+            command: { name: 'usage', data: { groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-pro', window: '5h', remaining_fraction: remaining, reset_time: new Date(Date.now() + 3_600_000).toISOString() }] }] } },
+          }),
+          stderr: '',
+        };
+      }
+      return { stdout: '', stderr: '' };
+    },
+    usageHistoryClient: {
+      async collect() {
+        return { schemaVersion: 13, source: 'test', sampledAt: now, cache: { scan_complete: true, errors: 0 }, providers: {} };
+      },
+    },
+  });
+  const firstBudgetTimedOut = await agyCacheMonitor.getUsageSummary({ now });
+  const firstAgyAccount = firstBudgetTimedOut.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0];
+  assert.strictEqual(firstAgyAccount?.reasonCode, 'timeout');
+  // Wait for the decoupled background probe to finish and verify the next ordinary read hits the healthy cached result!
+  await new Promise(resolve => setTimeout(resolve, 110));
+  const secondAgySummary = await agyCacheMonitor.getUsageSummary({ now });
+  const secondAgyAccount = secondAgySummary.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0];
+  assert.strictEqual(secondAgyAccount?.available, true);
+  assert.strictEqual(Math.round(secondAgyAccount?.headline?.usedPercent ?? -1), 40);
+  assert.strictEqual(agyQuotaReads, 1, 'decoupled probe must complete and populate cache without extra CLI call');
+  // Switching account token invalidates cache immediately without requiring explicit fresh refresh.
+  agyDelayMs = 0;
+  fs.writeFileSync(path.join(agyCacheHome, 'antigravity-oauth-token'), 'account-b');
+  const switchedAgySummary = await agyCacheMonitor.getUsageSummary({ now });
+  const switchedAgyAccount = switchedAgySummary.providers.find(p => p.provider === 'agy')?.quota?.accounts?.[0];
+  assert.strictEqual(switchedAgyAccount?.available, true);
+  assert.strictEqual(Math.round(switchedAgyAccount?.headline?.usedPercent ?? -1), 10);
+  assert.strictEqual(agyQuotaReads, 2, 'account switch inside same Home must invalidate cached quota');
+
   process.env.PATH = originalPath;
 
   for (const [, args] of calls) {

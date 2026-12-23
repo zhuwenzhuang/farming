@@ -1,4 +1,5 @@
 import { useAgentSidebarDisclosure } from './AgentSidebarDisclosure'
+import { useScheduledCountdownNow } from '@/lib/shared-now'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import { CollaborationAgentIcon } from './CollaborationAgentIcon'
 import { pendingAgentQuestions, revealQuestions } from './acp/acp-elicitation-presentation'
@@ -3086,6 +3087,17 @@ function AgentRow({
     // an explicit choice made for this Agent's resources or earlier children.
     if (disclosureAgentId && hasRelatedRows) setExpanded(disclosureAgentId, true, true)
   }, [disclosureAgentId, hasRelatedRows, setExpanded])
+  const runtime = liveAgent?.runtimeBinding
+  const scheduledCount = liveAgent?.status === 'running' && runtime?.kind === 'acp'
+    ? Math.max(0, Number(runtime.scheduledTasks || 0))
+    : 0
+  const liveNextWakeAt = liveAgent?.status === 'running' && runtime?.kind === 'acp'
+    && typeof runtime.nextWakeAt === 'number' && Number.isFinite(runtime.nextWakeAt) && runtime.nextWakeAt > 0
+    ? runtime.nextWakeAt
+    : null
+  const scheduleNow = useScheduledCountdownNow(liveNextWakeAt, Boolean(liveAgent && scheduledCount > 0))
+  const effectiveScheduleNow = liveNextWakeAt !== null ? Math.max(now, scheduleNow) : now
+
   const backing = liveAgent
     ? { kind: 'agent' as const, agent: liveAgent }
     : session
@@ -3093,23 +3105,20 @@ function AgentRow({
       : null
   if (!backing) return null
 
-  const rowState = buildAgentRowDisplayState(backing, now, {
+  const rowState = buildAgentRowDisplayState(backing, effectiveScheduleNow, {
     ageTimestamp: dynamicPinningEnabled && liveAgent
       ? dynamicPinActivityAt(liveAgent, now)
       : undefined,
     forceAgeVisible: dynamicPinningEnabled,
+    copy,
   })
   const pendingQuestions = pendingAgentQuestions(liveAgent)
   const requiresResume = rowState.requiresResume
-  const runtime = liveAgent?.runtimeBinding
   const waitingCommands = liveAgent?.chatTurn?.status === 'active' ? liveAgent.chatTurn.backgroundCommands : undefined
-  const scheduledCount = liveAgent?.status === 'running' && runtime?.kind === 'acp'
-    ? Math.max(0, Number(runtime.scheduledTasks || 0))
-    : 0
   const scheduledDetail = !rowState.turnActive && scheduledCount > 0
-    ? (scheduledCount === 1 && runtime?.kind === 'acp' && runtime.nextWakeAt
-      ? formatScheduledWakeCountdown(runtime.nextWakeAt, now, copy)
-      : formatScheduledWakeSummary(scheduledCount, runtime?.kind === 'acp' ? runtime.nextWakeAt : null, now, copy))
+    ? (scheduledCount === 1 && liveNextWakeAt !== null
+      ? formatScheduledWakeCountdown(liveNextWakeAt, effectiveScheduleNow, copy)
+      : formatScheduledWakeSummary(scheduledCount, liveNextWakeAt, effectiveScheduleNow, copy))
     : ''
   const detachedDetail = runtime?.kind === 'acp' && runtime.detachedCommands
     ? copy.detachedCommandActivity(runtime.detachedCommands)

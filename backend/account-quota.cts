@@ -92,8 +92,12 @@ export class QuotaRequests {
       entry.retryAt = value.retryAt ?? 0;
       entry.expires = entry.retryAt || Math.min(value.sampledAt + (value.available ? 120_000 : 30_000), ...resets);
       return value;
-    }, () => {
+    }, error => {
       entry.expires = 0;
+      if (this.entries.get(key) === entry) this.entries.delete(key);
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return unavailable(source, 'timeout', 'Account quota refresh deadline reached.');
+      }
       return unavailable(source, 'transport', 'Account quota could not be read.');
     }) };
     this.entries.set(key, entry);

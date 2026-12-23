@@ -939,7 +939,7 @@ function finishTurn(turn: MutableTurn | null, keepTailAsProgress: boolean, parti
     || finished.userAudios.length > 0 || finished.userFiles.length > 0
     || finished.resultImages.length > 0 || finished.resultAudios.length > 0 || finished.resultFiles.length > 0
     || finished.processItems.length > 0 || Boolean(finished.completedGoals?.length)
-    || (finished.autonomous === true && keepTailAsProgress)
+    || finished.autonomous === true
     ? finished
     : null
 }
@@ -1126,8 +1126,9 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
   }
   if (lastTurn && activeSession) {
     lastTurn.status = 'inProgress'
-  } else if (lastTurn && includesLatest && ['cancelled', 'canceled', 'max_tokens', 'max_turn_requests', 'refusal', 'error', 'failed', 'stopped', 'cancel_error']
-    .includes(stringValue(session.stopReason).toLowerCase())) {
+  } else if (lastTurn && includesLatest && !lastTurn.stopReason
+    && ['cancelled', 'canceled', 'max_tokens', 'max_turn_requests', 'refusal', 'error', 'failed', 'stopped', 'cancel_error']
+      .includes(stringValue(session.stopReason).toLowerCase())) {
     lastTurn.status = 'interrupted'
   }
   // Result presence and stream termination are separate facts: a final-answer

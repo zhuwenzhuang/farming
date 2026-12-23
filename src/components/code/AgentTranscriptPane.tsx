@@ -99,7 +99,7 @@ import {
 } from '@/lib/reading-anchor'
 import type { WorkspaceShareTarget } from '@/lib/workspace-share-target'
 import { isCompactViewport } from '@/lib/responsive-mode'
-import { useSharedNow } from '@/lib/shared-now'
+import { useScheduledCountdownNow, useSharedNow } from '@/lib/shared-now'
 import { isPageActive } from '@/hooks/usePageVisibility'
 import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
 import { ContentViewerDialog } from '@/components/ContentViewerDialog'
@@ -2482,6 +2482,37 @@ function AgentTranscriptPatchResultCard({
   )
 }
 
+function ScheduledCountdownSummary({
+  count,
+  wakeAt,
+  enabled,
+  copy,
+}: {
+  count: number
+  wakeAt: number | null
+  enabled: boolean
+  copy: CodeCopy
+}) {
+  const now = useScheduledCountdownNow(wakeAt, enabled)
+  return <>{formatScheduledWakeSummary(count, wakeAt, now, copy)}</>
+}
+
+function ScheduledTaskTiming({
+  wakeAt,
+  cronExpression,
+  enabled,
+  copy,
+}: {
+  wakeAt?: number
+  cronExpression?: string
+  enabled: boolean
+  copy: CodeCopy
+}) {
+  const now = useScheduledCountdownNow(wakeAt, enabled)
+  const text = formatScheduledWakeCountdown(wakeAt, now, copy) || cronExpression || ''
+  return text ? <span>{text}</span> : null
+}
+
 function AgentTranscriptTurnView({
   turn,
   peerContinued = false,
@@ -2520,6 +2551,9 @@ function AgentTranscriptTurnView({
   detachedCommands,
   detachedTasks,
   scheduledTasks,
+  scheduledTaskCount,
+  nextWakeAt,
+  stoppingBackgroundTask = '',
   onStopBackgroundTask,
 }: {
   turn: AgentTranscriptTurn
@@ -2559,13 +2593,14 @@ function AgentTranscriptTurnView({
   detachedCommands?: number
   detachedTasks?: AgentTranscript['detachedTasks']
   scheduledTasks?: AgentTranscript['scheduledTasks']
+  scheduledTaskCount?: number
+  nextWakeAt?: number | null
+  stoppingBackgroundTask?: string
   onStopBackgroundTask?: (id: string) => Promise<void>
 }) {
   recordPerformanceTestRender(turn.status === 'inProgress'
     ? 'liveTranscriptTurn'
     : 'completedTranscriptTurn')
-  const [stoppingBackgroundTask, setStoppingBackgroundTask] = useState('')
-  const [backgroundStopError, setBackgroundStopError] = useState('')
   const { agentId } = useContext(TranscriptFileOpenContext)
   const turnRef = useRef<HTMLElement | null>(null)
   const liveActivityTextRef = useRef<HTMLSpanElement | null>(null)
@@ -2616,11 +2651,10 @@ function AgentTranscriptTurnView({
     : { ...turn, processItems: resolvedProcessItems }
   const liveToolActivity = source === 'acp' ? acpLiveTool(activityTurn, copy) : null
   const scheduledTaskList = scheduledTasks || []
-  const hasTimedSchedule = scheduledTaskList.some(task => typeof task.wakeAt === 'number' && Number.isFinite(task.wakeAt))
-  const progressClock = useSharedNow(clockActive && (
-    (turn.status === 'inProgress' && Boolean(turn.startedAt || liveToolActivity?.lastActivityAt))
-    || hasTimedSchedule
-  ))
+  const effectiveScheduledCount = Math.max(scheduledTaskList.length, Number(scheduledTaskCount || 0))
+  const progressClock = useSharedNow(clockActive
+    && turn.status === 'inProgress'
+    && Boolean(turn.startedAt || liveToolActivity?.lastActivityAt))
   const collaborationEvents = useMemo(
     () => acpCollaborationEvents(resolvedProcessItems),
     [resolvedProcessItems],
@@ -2718,34 +2752,34 @@ function AgentTranscriptTurnView({
       : turnProcessLabel(mainProcessTurn, copy, processSummaryWorkingLabel, planLabel)
   const recentActivity = source === 'acp' && !liveToolActivity?.label && !planLabel && !thoughtLabel
     ? acpRecentToolActivity(mainProcessItems) : null
+  const hasSpecificActivity = Boolean(liveToolActivity?.label || planLabel || thoughtLabel || recentActivity)
   const liveActivityLabel = liveToolActivity?.label || planLabel || thoughtLabel
     || (recentActivity ? copy.agentTranscriptLastActivity(recentActivity.title)
-      : turn.autonomous && progressDuration
-        ? copy.agentTranscriptBackgroundWorkingFor(progressDuration)
-        : turn.autonomous ? copy.agentTranscriptBackgroundWorking : workingLabel)
+      : turn.autonomous ? copy.agentTranscriptBackgroundWorking : workingLabel)
+  const liveAutonomousDuration = !hasSpecificActivity && turn.autonomous && progressDuration ? progressDuration : ''
   const liveActivityRecency = turn.status === 'inProgress'
     ? activityRecencyLabel(liveToolActivity?.lastActivityAt || recentActivity?.lastActivityAt, copy, progressClock)
     : ''
   const waitingCount = backgroundCommands ?? (awaitedTasks?.length || undefined)
   const foregroundActivity = waitingCount !== undefined ? copy.backgroundCommandActivity(waitingCount)
     : liveActivityRecency ? `${liveActivityLabel} · ${liveActivityRecency}` : liveActivityLabel
-  const earliestWakeAt = scheduledTaskList.reduce<number | null>((best, task) => (
+  const detailEarliestWakeAt = scheduledTaskList.reduce<number | null>((best, task) => (
     typeof task.wakeAt === 'number' && Number.isFinite(task.wakeAt)
       ? (best === null ? task.wakeAt : Math.min(best, task.wakeAt))
       : best
   ), null)
-  const scheduledActivity = scheduledTaskList.length > 0
-    ? formatScheduledWakeSummary(scheduledTaskList.length, earliestWakeAt, progressClock, copy)
-    : ''
+  const effectiveNextWakeAt = typeof nextWakeAt === 'number' && Number.isFinite(nextWakeAt) && nextWakeAt > 0
+    ? nextWakeAt
+    : detailEarliestWakeAt
   const independentActivity = detachedCommands ? copy.detachedCommandActivity(detachedCommands) : ''
   const syncingActivity = syncingLiveTurn && !showLiveActivity ? copy.agentTranscriptSyncingLive : ''
-  const liveActivityText = [
+  const staticActivityParts = [
     showLiveActivity && foregroundActivity,
     syncingActivity,
-    scheduledActivity,
     independentActivity,
-  ].filter(Boolean).join(' · ')
-  const liveActivityKind: AcpActivityKind | 'scheduled' = !showLiveActivity && !syncingLiveTurn && scheduledTaskList.length > 0 && !detachedCommands
+  ].filter(Boolean) as string[]
+  const staticActivityText = staticActivityParts.join(' · ')
+  const liveActivityKind: AcpActivityKind | 'scheduled' = !showLiveActivity && !syncingLiveTurn && effectiveScheduledCount > 0 && !detachedCommands
     ? 'scheduled'
     : liveToolActivity?.kind
       || (planLabel ? 'plan' : thoughtLabel ? 'thinking' : acpActivityKind(activityTurn.processItems))
@@ -2764,7 +2798,7 @@ function AgentTranscriptTurnView({
     const observer = new ResizeObserver(syncDuration)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [liveActivityKind, liveActivityText, showLiveActivity])
+  }, [liveActivityKind, liveAutonomousDuration, showLiveActivity, staticActivityText])
   const loadFullProcessDetail = useCallback(async (item: AgentTranscriptProcessItem, force = false) => {
     if ((!item.detailTruncated && !item.terminalIds?.length && !item.subagentSessionId) || !onLoadProcessItemDetail) {
       return { detail: item.detail || '', terminals: item.terminals, subagentTranscript: item.subagentTranscript }
@@ -3062,6 +3096,14 @@ function AgentTranscriptTurnView({
       ) : null}
 
       {!settledResult && !effectiveProcessOpen ? <AgentTranscriptPeerReceipts items={receipts} copy={copy} /> : null}
+      {turn.autonomous && !hasDisclosure && turn.status !== 'inProgress' ? (
+        <div
+          className="code-agent-transcript-autonomous-heading"
+          data-testid="code-agent-transcript-autonomous-heading"
+        >
+          {turnProcessLabel(mainProcessTurn, copy, processSummaryWorkingLabel, planLabel)}
+        </div>
+      ) : null}
       {hasDisclosure || (source === 'acp' && turn.status === 'missingFinalReply') ? (
         <div className={`code-agent-transcript-process ${effectiveProcessOpen ? 'expanded' : ''}`}>
           {hasDisclosure ? (
@@ -3352,26 +3394,36 @@ function AgentTranscriptTurnView({
         </div>
       ) : null}
 
-      {awaitedTasks?.length || detachedTasks?.length || scheduledTaskList.length ? (
+      {awaitedTasks?.length || detachedTasks?.length || effectiveScheduledCount > 0 ? (
         <details className="code-agent-transcript-subagent-action code-agent-transcript-background-work" data-testid="code-background-task-details">
           <summary data-testid="code-agent-transcript-live-activity">
             <AgentTranscriptLiveActivityIcon kind={liveActivityKind} />
-            <span aria-live="polite">{liveActivityText || copy.backgroundTaskDetails}</span><ChevronRightGlyph />
+            <span aria-live="polite">
+              {staticActivityParts.join(' · ')}
+              {effectiveScheduledCount > 0 ? (
+                <>
+                  {staticActivityParts.length > 0 ? ' · ' : ''}
+                  <ScheduledCountdownSummary count={effectiveScheduledCount} wakeAt={effectiveNextWakeAt} enabled={clockActive} copy={copy} />
+                </>
+              ) : null}
+              {!staticActivityParts.length && effectiveScheduledCount === 0 ? copy.backgroundTaskDetails : null}
+            </span>
+            {liveAutonomousDuration ? <span aria-hidden="true">{` · ${liveAutonomousDuration}`}</span> : null}
+            <ChevronRightGlyph />
           </summary>
           <ul className="code-agent-transcript-background-list">
             {[...(awaitedTasks || []), ...scheduledTaskList, ...(detachedTasks || [])].map(task => {
               const isScheduled = scheduledTaskList.includes(task)
               const isDetached = detachedTasks?.includes(task)
               const activeCategoryCount = Number(Boolean(awaitedTasks?.length))
-                + Number(Boolean(scheduledTaskList.length))
+                + Number(effectiveScheduledCount > 0)
                 + Number(Boolean(detachedTasks?.length))
-              const scheduleTiming = isScheduled
-                ? (formatScheduledWakeCountdown(task.wakeAt, progressClock, copy) || task.cronExpression || '')
-                : ''
               return (
                 <li key={task.id}>
                   <code>{task.command || task.title}</code>
-                  {scheduleTiming && <span>{scheduleTiming}</span>}
+                  {isScheduled && (
+                    <ScheduledTaskTiming wakeAt={task.wakeAt} cronExpression={task.cronExpression} enabled={clockActive} copy={copy} />
+                  )}
                   {task.taskReference && <span>{task.taskReference}</span>}
                   {activeCategoryCount > 1 && (
                     <span>{isScheduled ? copy.scheduledTaskLabel : isDetached ? copy.independentTask : copy.awaitedCommand}</span>
@@ -3381,31 +3433,33 @@ function AgentTranscriptTurnView({
                     <button type="button" className="code-agent-transcript-terminal-stop" disabled={Boolean(stoppingBackgroundTask)}
                       aria-label={(task.stopMode === 'agent' ? copy.requestBackgroundTaskStop(`${task.title} (${task.taskReference})`) : copy.stopBackgroundTask(task.title))}
                       title={(task.stopMode === 'agent' ? copy.requestBackgroundTaskStop(`${task.title} (${task.taskReference})`) : copy.stopBackgroundTask(task.title))}
-                      onClick={() => {
-                        setStoppingBackgroundTask(task.id)
-                        setBackgroundStopError('')
-                        void onStopBackgroundTask(task.id).catch((error: unknown) => setBackgroundStopError(String(error)))
-                          .finally(() => setStoppingBackgroundTask(''))
-                      }}>
+                      onClick={() => { void onStopBackgroundTask(task.id) }}>
                       {stoppingBackgroundTask === task.id ? <span className="code-permission-switching-spinner" /> : <CircleStopGlyph />}
                     </button>
                   )}
                 </li>
               )
             })}
+            {effectiveScheduledCount > scheduledTaskList.length && (
+              <li className="code-agent-transcript-background-truncated">
+                <span>{copy.scheduledTasksTruncated(scheduledTaskList.length, effectiveScheduledCount)}</span>
+              </li>
+            )}
           </ul>
           {Boolean(awaitedTasks?.some(task => !task.canStop && task.stopMode !== 'agent')) && (
             <p className="code-agent-transcript-background-stop-scope">{copy.backgroundTurnStopScope}
               {onInterruptTurn && <button type="button" onClick={onInterruptTurn}>{copy.stopCurrentTurn}</button>}
             </p>
           )}
-          {backgroundStopError && <div role="alert">{backgroundStopError}</div>}
         </details>
       ) : showLiveActivity || syncingLiveTurn || detachedCommands ? (
         <div className={`code-agent-transcript-live-activity kind-${liveActivityKind}`}
-          data-testid="code-agent-transcript-live-activity" role="status" aria-live="polite">
+          data-testid="code-agent-transcript-live-activity" role="status">
           <AgentTranscriptLiveActivityIcon kind={liveActivityKind} />
-          <span ref={liveActivityTextRef}>{liveActivityText}</span>
+          <span ref={liveActivityTextRef}>
+            <span aria-live="polite">{staticActivityParts.join(' · ')}</span>
+            {liveAutonomousDuration ? <span aria-hidden="true">{` · ${liveAutonomousDuration}`}</span> : null}
+          </span>
         </div>
       ) : null}
     </article>
@@ -4814,12 +4868,33 @@ export function AgentTranscriptPane({
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Failed to resize terminal')
   }, [agentId])
+  const [backgroundStopState, setBackgroundStopState] = useState<{ epoch: string; stoppingId: string; error: string }>({
+    epoch: '',
+    stoppingId: '',
+    error: '',
+  })
   const stopBackgroundTask = useCallback(async (id: string) => {
-    const response = await fetch(appPath(
-      `/api/agents/${encodeURIComponent(agentId)}/acp-background-tasks/${encodeURIComponent(id)}/cancel?runtimeEpoch=${encodeURIComponent(transcript?.runtimeEpoch || '')}`,
-    ), { method: 'POST' })
-    if (!response.ok) throw new Error((await response.json()).error || response.statusText)
+    const epoch = transcript?.runtimeEpoch || ''
+    setBackgroundStopState({ epoch, stoppingId: id, error: '' })
+    try {
+      const response = await fetch(appPath(
+        `/api/agents/${encodeURIComponent(agentId)}/acp-background-tasks/${encodeURIComponent(id)}/cancel?runtimeEpoch=${encodeURIComponent(epoch)}`,
+      ), { method: 'POST' })
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null
+        throw new Error(body?.error || response.statusText)
+      }
+      setBackgroundStopState(current => current.epoch === epoch && current.stoppingId === id
+        ? { epoch, stoppingId: '', error: '' }
+        : current)
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught)
+      setBackgroundStopState(current => current.epoch === epoch
+        ? { epoch, stoppingId: '', error: message }
+        : current)
+    }
   }, [agentId, transcript?.runtimeEpoch])
+  const activeBackgroundStopState = backgroundStopState.epoch === (transcript?.runtimeEpoch || '') ? backgroundStopState : null
   const handleStopSubagent = useCallback(async (sessionId: string) => {
     const response = await fetch(appPath(
       `/api/agents/${encodeURIComponent(agentId)}/acp-subagents/${encodeURIComponent(sessionId)}/cancel`,
@@ -5225,6 +5300,9 @@ export function AgentTranscriptPane({
                       onInterruptTurn={active && transcript?.state === 'working' && transcript.canCancel ? onInterruptTurn : undefined}
                       detachedTasks={index === turns.length - 1 ? transcript?.detachedTasks : undefined}
                       scheduledTasks={index === turns.length - 1 ? transcript?.scheduledTasks : undefined}
+                      scheduledTaskCount={index === turns.length - 1 ? transcript?.scheduledTaskCount : undefined}
+                      nextWakeAt={index === turns.length - 1 ? transcript?.nextWakeAt : undefined}
+                      stoppingBackgroundTask={index === turns.length - 1 ? activeBackgroundStopState?.stoppingId || '' : ''}
                       onStopBackgroundTask={!readOnly && liveAcp && transcript?.runtimeEpoch ? stopBackgroundTask : undefined}
                       detachedCommands={index === turns.length - 1 ? transcript?.detachedCommands : undefined}
                       backgroundCommands={index === turns.length - 1 ? transcript?.backgroundCommands : undefined}
@@ -5257,6 +5335,11 @@ export function AgentTranscriptPane({
               </Fragment>
             )
           })}
+          {activeBackgroundStopState?.error ? (
+            <div className="code-agent-transcript-background-stop-error" role="alert" data-testid="code-background-stop-error">
+              {activeBackgroundStopState.error}
+            </div>
+          ) : null}
           {pendingMessages}
         </div>
       )}

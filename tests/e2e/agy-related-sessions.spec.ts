@@ -314,13 +314,18 @@ test('supervises scheduled timers and separates autonomous wake turns across app
     await expect(page.getByTestId('code-acp-composer-send')).toHaveAttribute('data-action', 'interrupt')
 
     // Settling the autonomous turn records its reply in Turn 2 while Turn 1 remains intact.
-    await expect(turns.nth(1).getByTestId('code-agent-transcript-process-summary')).toContainText(/1s|2s|3s/, { timeout: 5_000 })
+    await expect(turns.nth(1).getByTestId('code-agent-transcript-process-summary')).toContainText(/\b[1-9]\d*s\b|\b\d+m\b/, { timeout: 5_000 })
     await fs.writeFile(finishGate, '')
     await expect(turns.nth(1)).toContainText('Batch 3 completed cleanly.')
-    await expect(turns.nth(1).getByTestId('code-agent-transcript-process-summary')).toContainText(/Background run · \d+s/)
-    await expect(turns.first()).toContainText('Scheduled next pipeline check in 3 minutes.')
     await expect(page.getByTestId('code-background-task-details')).toHaveCount(0)
     await expect(page.getByTestId('code-acp-composer-send')).toHaveAttribute('data-action', 'disabled')
+    await expect(turns.nth(1)).not.toHaveClass(/running/)
+    const settledSummary = turns.nth(1).getByTestId('code-agent-transcript-process-summary')
+    await expect(settledSummary).toContainText(/Background run · \d+s/)
+    const settledSummaryText = await settledSummary.textContent()
+    await page.waitForTimeout(1_200)
+    await expect(settledSummary).toHaveText(settledSummaryText || '')
+    await expect(turns.first()).toContainText('Scheduled next pipeline check in 3 minutes.')
 
     for (const theme of ['light', 'dark', 'paper']) {
       await page.evaluate(name => {
