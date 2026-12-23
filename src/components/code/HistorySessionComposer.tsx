@@ -1,0 +1,167 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { appPath } from '@/lib/base-path'
+import { historyControls, applyComposerSelection, selectForDraft, type ComposerDefaults } from './history-composer-controls'
+import type { AgentSessionHistoryItem, CodexModelOption } from './types'
+import { requestComposerModels } from './useComposerProviderCatalog'
+import { AcpComposer, type AcpComposerProps } from './acp/AcpComposer'
+import type { Agent } from '@/types/agent'
+import { agentForComposerInput, submitAcpDraft } from './acp/acp-composer-behavior'
+import { acpComposerStateKeyForAgent, acpComposerStateKeyForSession } from './acp/acp-composer-state'
+import { providerComposerStateKey, type AgentComposerState } from './composer-state'
+import type { CodeCopy } from './copy'
+import type { HistorySessionPreviewTarget } from './HistorySessionPreviewPane'
+import { agentSessionId } from './model'
+import { useAgentOpeningController } from './useAgentOpeningController'
+import type { ResumeAgentSessionController } from './useResumeAgentSessionController'
+
+export function HistorySessionComposer({ target, agents, history, sessions, composer, draftState, update, onOpen, copy, language }: {
+  target: HistorySessionPreviewTarget
+  agents: readonly Agent[]
+  history: readonly AgentSessionHistoryItem[]
+  sessions: ResumeAgentSessionController
+  composer: Omit<AcpComposerProps, 'copy'>
+  draftState: AgentComposerState
+  update: (key: string, change: (state: AgentComposerState) => AgentComposerState) => void
+  onOpen: (id: string) => void
+  copy: CodeCopy
+  language: string
+}) {
+  const handle = agentSessionId({ ...target, id: target.sessionId })
+  const pending = useRef<{ draft: AgentComposerState; defaults: ComposerDefaults | null } | null>(null)
+  const [error, setError] = useState('')
+  const zh = language.startsWith('zh')
+  const [defaults, setDefaults] = useState<ComposerDefaults | null>(null)
+  const [models, setModels] = useState<CodexModelOption[]>([])
+  const modelRequest = useRef(0)
+  const [defaultsError, setDefaultsError] = useState('')
+  const [catalogError, setCatalogError] = useState('')
+  const [applying, setApplying] = useState(false)
+  const applyingRef = useRef<AbortController | null>(null)
+  const latestAgents = useRef(agents)
+  latestAgents.current = agents
+  const homeId = target.providerHomeId || 'default'
+  useEffect(() => {
+    const abort = new AbortController()
+    const params = new URLSearchParams({ provider: target.provider, homeId })
+    void fetch(appPath('/api/history-composer?' + params), {
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(8000)]),
+    }).then(async response => {
+      const data = await response.json()
+      if (!response.ok || !Array.isArray(data.modes)) throw new Error(data.error || 'Could not read Agent settings')
+      if (!abort.signal.aborted) setDefaults(data)
+    }).catch(error => { if (!abort.signal.aborted) setDefaultsError(error.message) })
+    return () => abort.abort()
+  }, [target.provider, homeId])
+  const draftControls: NonNullable<AcpComposerProps['draftControls']> = {
+    controls: historyControls(handle, target, defaults, draftState.selection, models, history, agents, zh),
+    select: changes => {
+      setError('')
+      update(acpComposerStateKeyForSession(handle), current => ({
+        ...current, selection: selectForDraft(current.selection, changes, defaults),
+      }))
+    },
+    loadModels: () => {
+      setCatalogError('')
+      const request = ++modelRequest.current
+      void requestComposerModels(target.provider, homeId).then(catalog => {
+        if (request === modelRequest.current) setModels(catalog)
+      }).catch(error => {
+        if (request === modelRequest.current) setCatalogError(error.message)
+      })
+    },
+  }
+  const { state, controller } = useAgentOpeningController({
+    resume: identity => sessions.resume(identity, 'chat'),
+    reconcile: identity => sessions.reconcile(identity),
+    getAgents: () => agents.map(agent => ({ ...agent, workspace: agent.cwd || '' })),
+    activate: async id => {
+      // A status check can clear uncertainty, but is never a send gesture.
+      const request = pending.current
+      pending.current = null
+      if (!request) return
+      const submitted = request.draft
+      let agent = agentForComposerInput(agents.find(item => item.id === id) ?? null)
+      if (!agent || providerComposerStateKey(agent) !== handle) {
+        setError(zh ? '无法确认原会话，消息未发送。' : 'Could not verify the original session. Message not sent.')
+        return
+      }
+      if (agent.runtimeBinding.kind !== 'acp') {
+        setError(zh ? '该会话已在终端中打开，请在终端中继续。' : 'This session is open in a terminal. Continue there.')
+        return
+      }
+      const selection = submitted.selection || {}
+      if (selection.model || selection.effort || selection.mode || request.defaults?.mode) {
+        const abort = new AbortController()
+        applyingRef.current = abort
+        setApplying(true)
+        try {
+          const result = await applyComposerSelection(id, target.sessionId, selection,
+            AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]), zh, request.defaults ?? undefined)
+          if (abort.signal.aborted) return
+          if (result?.changedMode) {
+            setDefaults(current => current && { ...current, mode: result.changedMode })
+            setError(zh ? '原会话的权限与默认值不同。请核对下方权限后重新发送。'
+              : 'This session has different permissions. Check the mode below and send again.')
+            return
+          }
+          agent = agentForComposerInput(latestAgents.current.find(item => item.id === id) ?? null)
+          if (!agent || providerComposerStateKey(agent) !== handle || agent.runtimeBinding.kind !== 'acp') {
+            throw new Error(zh ? '会话已切换，消息未发送。' : 'Session changed. Message not sent.')
+          }
+        } catch (error) {
+          if (!abort.signal.aborted) setError(error instanceof Error ? error.message : String(error))
+          return
+        } finally {
+          applyingRef.current = null
+          if (!abort.signal.aborted) setApplying(false)
+        }
+      }
+      let staged = false
+      submitAcpDraft({
+        agent, composerKey: acpComposerStateKeyForAgent(agent),
+        draft: submitted.draft, draftDocument: submitted.draftDocument,
+        attachments: submitted.attachments, contextReferences: submitted.contextReferences,
+        composerMode: submitted.mode,
+        turnActive: agent.chatTurn?.status === 'active',
+        updateComposerState: (destination, stage) => update(destination, current => {
+          const next = stage(current)
+          staged = next !== current
+          return staged ? { ...next, selection: undefined } : next
+        }),
+      })
+      if (!staged) {
+        setError(zh ? '消息未加入发送队列，请稍后重试。' : 'Message could not be queued. Try again shortly.')
+        return
+      }
+      onOpen(id)
+    },
+  })
+  useEffect(() => { controller.observeAgents() }, [agents, controller])
+  useLayoutEffect(() => () => { pending.current = null; applyingRef.current?.abort() }, [])
+  const failure = state?.phase === 'failed' ? state : null
+  const busy = applying || (!!state && !failure)
+  const issue = failure?.info?.sessionIssue
+  const occupied = issue === 'session_external_writer' || issue === 'session_local_owner'
+  const message = error || (failure?.uncertain ? copy.agentOpeningUncertain : issue ? copy.agentOpeningIssues[issue].title : failure?.message) || defaultsError || catalogError
+  const submit = (text?: string) => {
+    if (busy || applyingRef.current || failure?.uncertain || composer.submitAction !== 'send') return false
+    setError('')
+    pending.current = { draft: { ...draftState, draft: text ?? draftState.draft }, defaults }
+    controller.open({ source: 'history', identity: target, title: target.title || target.sessionId, workspace: target.workspace || '' })
+    return true
+  }
+  const feedback = message && <div className={`code-acp-feedback ${occupied ? 'warning' : 'error'}`} role="alert"
+      data-testid={occupied ? 'code-history-occupied' : 'code-history-send-error'}>
+      <p>{message}{occupied && (zh ? '，释放后可重新发送。' : '. Send again once it is released.')}</p>
+      {failure?.uncertain && <button type="button" className="code-feedback-action"
+        onClick={() => { pending.current = null; controller.check() }}>{copy.agentOpeningCheck}</button>}
+    </div>
+  return <div className="code-composer-shell">
+    <AcpComposer draftControls={draftControls} feedback={feedback} {...composer} copy={copy} active agentId="" runtimeState="" runtimeError=""
+      sessionRevision={0} sessionUpdatedAt="" contextWindow={null}
+      permissions={[]} elicitations={[]} activeElicitations={[]}
+      pendingFollowUp={null} submissions={[]} awaitingTranscript={[]}
+      submitAction={busy || failure?.uncertain ? 'disabled' : composer.submitAction}
+      preparing={busy} onSubmit={submit} />
+  </div>
+}

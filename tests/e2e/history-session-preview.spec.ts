@@ -81,19 +81,26 @@ test('transferred session tags and note persist, filter History, and render in o
     expect(commitResp.ok(), await commitResp.text()).toBeTruthy()
     await openFarming(page)
 
-    // 2. Open History and verify pushed session appears and opens in read-only preview
+    // 2. A transferred session can be read and drafted against without resuming.
     await page.getByTestId('code-nav-history').click()
     const card = page.locator(`[data-testid="code-session-history-card"][data-session-handle*="${sessionId}"]`)
+    const revealProject = async () => {
+      const project = page.locator('.code-history-project-heading').filter({ hasText: demoWorkspace })
+      await expect(project).toBeVisible()
+      if (await project.getAttribute('aria-expanded') === 'false') await project.click()
+    }
+    await revealProject()
     await expect(card).toBeVisible({ timeout: 15_000 })
-    await card.getByTestId('code-session-history-preview').click()
+    await card.getByTestId('code-session-history-primary').click()
 
     const preview = page.getByTestId('code-history-session-preview')
     await expect(preview).toBeVisible({ timeout: 15_000 })
-    await expect(preview.getByTestId('code-history-preview-readonly-badge')).toHaveText('只读预览')
+    await expect(preview.getByTestId('code-history-preview-readonly-badge')).toHaveCount(0)
     await expect(preview).toContainText('Check cross-machine session transfer preview')
     await expect(preview).toContainText('Offline read-only preview renders cleanly without launching an agent process.')
-    await expect(preview.getByTestId('code-history-preview-resume')).toBeVisible()
+    await expect(preview.getByTestId('code-acp-composer-input')).toBeEditable()
 
+    await preview.getByTestId('code-session-details').click()
     await preview.getByTestId('code-session-add-tag').click()
     await preview.getByTestId('code-session-tag-input').fill('Review Case')
     await preview.getByTestId('code-session-tag-input').press('Enter')
@@ -146,8 +153,10 @@ test('transferred session tags and note persist, filter History, and render in o
 
     await page.reload()
     await page.getByTestId('code-nav-history').click()
+    await revealProject()
     await expect(card.getByTestId('code-history-note-excerpt')).toHaveAttribute('title', note)
-    await card.getByTestId('code-session-history-preview').click()
+    await card.getByTestId('code-session-history-primary').click()
+    await preview.getByTestId('code-session-details').click()
     await expect(preview).toContainText(note)
 
     const previewPillMetrics = new Map<string, ReturnType<typeof pillMetrics>>()
@@ -165,13 +174,14 @@ test('transferred session tags and note persist, filter History, and render in o
       expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1280, 800])
     }
 
-    // 4. Direct deep link (?ftarget=session&provider=codex&session=<id>) lands directly in read-only preview
+    // 4. A session link opens the stored conversation without starting a runtime.
     await page.goto(`/farming/?ftarget=session&provider=codex&session=${encodeURIComponent(sessionId)}&home=${homeId}`)
     await expect(page.getByTestId('code-history-session-preview')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('code-history-session-preview')).toContainText('Offline read-only preview renders cleanly')
 
     // 5. Back returns cleanly to History list
     await page.getByTestId('code-history-preview-back').click()
+    await revealProject()
     await expect(card).toBeVisible()
     await expect(card.getByTestId('code-session-tags')).toContainText('review-case')
     await expect(card.getByTestId('code-history-note-excerpt')).toHaveAttribute('title', note)
@@ -204,6 +214,9 @@ test('transferred session tags and note persist, filter History, and render in o
         const guest = await recipient.newPage()
         await guest.goto(readOnlyUrl)
         const sharedPreview = guest.getByTestId('code-history-session-preview')
+        await expect(sharedPreview.getByTestId('code-history-preview-readonly-badge')).toBeVisible()
+        await expect(sharedPreview.getByTestId('code-acp-composer-input')).toHaveCount(0)
+        await sharedPreview.getByTestId('code-session-details').click()
         await expect(sharedPreview).toContainText(note)
         const transcriptResponse = await guest.request.get(transcriptPath)
         expect(transcriptResponse.ok(), await transcriptResponse.text()).toBeTruthy()
@@ -223,6 +236,7 @@ test('transferred session tags and note persist, filter History, and render in o
           expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1280, 800])
         }
         await guest.goto(readOnlyUrl)
+        await sharedPreview.getByTestId('code-session-details').click()
         await expect(sharedPreview).toContainText(note)
         await expect(sharedPreview.getByTestId('code-session-note-edit')).toHaveCount(0)
       } finally { await recipient.close() }

@@ -15,7 +15,7 @@
   background: var(--code-row-surface);
 }
 
-:is(.code-search-result, .code-file-search-result, .code-history-card, .code-language-server-node) {
+:is(.code-search-result, .code-file-search-result, .code-history-card, .code-history-project-heading, .code-history-more, .code-language-server-node) {
   --code-row-surface: transparent;
   background: var(--code-row-surface);
 }
@@ -46,6 +46,7 @@
   .code-files-title, .code-open-editors-title, .code-file-change-group-toggle,
   .code-git-history-title, .code-git-history-commit, .code-git-history-change,
   .code-search-result, .code-file-search-result, .code-language-server-node,
+  .code-history-project-heading, .code-history-more,
   .code-file-tree-row-frame
 ):focus-visible:not(:disabled, [aria-disabled='true']),
 .code-project-heading:has(> .code-project-title:focus-visible),
@@ -70,7 +71,8 @@
   .code-sidebar-resource-row, .code-sidebar-resource-section-toggle,
   .code-files-title, .code-open-editors-title, .code-file-change-group-toggle,
   .code-git-history-title, .code-git-history-commit, .code-git-history-change,
-  .code-search-result, .code-file-search-result, .code-file-tree-row-frame
+  .code-search-result, .code-file-search-result, .code-file-tree-row-frame,
+  .code-history-project-heading, .code-history-more
 ):active:not(:disabled, [aria-disabled='true']):not(:has(button:active)),
 .code-project-heading:has(> .code-project-title:active:not(:disabled)),
 .code-open-editor-row:has(> .code-open-editor-main:active:not(:disabled)),
@@ -91,6 +93,7 @@
     .code-git-history-title, .code-git-history-commit, .code-git-history-change,
     .code-open-editor-row, .code-file-change-row, .code-file-tree-row-frame,
     .code-search-result, .code-file-search-result, .code-history-card,
+    .code-history-project-heading, .code-history-more,
     .code-language-server-node
   ):hover:not(:disabled, [aria-disabled='true']):not(:has(:is(
     .code-agent-row-actions, .code-agent-row-more, .code-project-title-actions,

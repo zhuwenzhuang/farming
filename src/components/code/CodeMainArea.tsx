@@ -365,9 +365,10 @@ interface CodeMainAreaProps {
   onBackToProjects: () => void
   onLoadMoreHistoryAgentSessions: () => boolean | Promise<boolean>
   onSearchHistoryAgentSessions: (query: string, signal: AbortSignal) => Promise<AgentSessionHistoryItem[]>
-  onResumeHistorySession: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
+  renderHistoryComposer: (props: AcpComposerProps) => ReactNode
   previewedHistorySession?: HistorySessionPreviewTarget | null
-  onPreviewHistorySession?: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
+  historyDetailsTrigger: RefObject<HTMLButtonElement | null>
+  onPreviewHistorySession: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
   onCloseHistorySessionPreview?: () => void
   onContinueArchivedRun: (entry: TaskHistoryEntry) => void
   onOpenArchivedAgent: (agentId: string) => void
@@ -704,8 +705,9 @@ export function CodeMainArea({
   onBackToProjects,
   onLoadMoreHistoryAgentSessions,
   onSearchHistoryAgentSessions,
-  onResumeHistorySession,
+  renderHistoryComposer,
   previewedHistorySession = null,
+  historyDetailsTrigger,
   onPreviewHistorySession,
   onCloseHistorySessionPreview,
   onContinueArchivedRun,
@@ -834,6 +836,15 @@ export function CodeMainArea({
     ? openAgents.find(agent => agent.id === activeTerminalId) || null
     : null
   const openingBusy = agentOpening !== null
+  const historyReturn = useRef<{ panel: HTMLElement; scroll: number; focus: HTMLElement | null } | null>(null)
+  useLayoutEffect(() => {
+    if (previewedHistorySession || !historyReturn.current) return
+    const { panel, scroll, focus } = historyReturn.current
+    historyReturn.current = null
+    if (activeView !== 'history' || !panel.isConnected) return
+    panel.scrollTop = scroll
+    focus?.focus({ preventScroll: true })
+  }, [activeView, previewedHistorySession])
   const sideView = activeView !== 'projects' ? activeView : agentOpening?.target.source === 'search' || agentOpening?.target.source === 'history' ? agentOpening.target.source : null
   const browserWorkspaceVisible = !openingBusy && activeView === 'projects' && activeBrowserResource !== null
   const computerWorkspaceVisible = !openingBusy && activeView === 'projects' && activeComputerResource !== null
@@ -1222,7 +1233,7 @@ export function CodeMainArea({
       {sideView ? (
         <section
           hidden={activeView === 'projects'}
-          className={`code-side-view-panel ${sideView === 'search' ? 'code-search-view' : ''} ${sideView === 'history' ? 'code-history-view' : ''} ${sideView === 'plugins' ? 'code-plugins-view' : ''}`}
+          className={`code-side-view-panel ${sideView === 'search' ? 'code-search-view' : ''} ${sideView === 'history' ? previewedHistorySession ? 'code-history-chat' : 'code-history-view' : ''} ${sideView === 'plugins' ? 'code-plugins-view' : ''}`}
           data-testid="code-side-view-panel"
         >
           {sideView === 'search' ? (
@@ -1262,51 +1273,53 @@ export function CodeMainArea({
               <KanbanPage zh={language === 'zh'} openAgent={openKanbanAgent} readOnly={readOnly} />
             </Suspense>
           ) : sideView === 'history' ? (
-            previewedHistorySession ? (
-              <div className="code-history-view">
+            <>
+              {previewedHistorySession && (
                 <HistorySessionPreviewPane
                   key={`${previewedHistorySession.provider}:${previewedHistorySession.providerHomeId || 'default'}:${previewedHistorySession.sessionId}`}
                   availableTags={historyAvailableTags}
                   onCurationChange={curation => onHistoryCurationChange?.(previewedHistorySession, curation)}
                   target={previewedHistorySession}
+                  detailsTrigger={historyDetailsTrigger}
                   readOnly={readOnly}
                   language={language}
                   onBack={() => onCloseHistorySessionPreview?.()}
-                  onResumeSession={(provider, sessionId, providerHomeId, session) => {
-                    onCloseHistorySessionPreview?.()
-                    onResumeHistorySession(provider, sessionId, providerHomeId, session)
-                  }}
+                  composer={activeView === 'history' ? renderHistoryComposer(acpComposerProps) : null}
+                  stickyTurnPromptEnabled={stickyTurnPromptEnabled}
                   onCopyReadOnlyShareLink={onCopyReadOnlyShareLink}
                   copy={copy}
                 />
+              )}
+              <div className="code-history-browser" hidden={Boolean(previewedHistorySession)}>
+                <HistoryPanel
+                  availableTags={historyAvailableTags}
+                  selectedTag={historySelectedTag}
+                  onSelectTag={onHistorySelectTag}
+                  archivedRuns={archivedRuns}
+                  archivedAgents={archivedAgents}
+                  agentSessions={historyAgentSessions}
+                  openSessionKeys={openHistorySessionKeys}
+                  loading={historyAgentSessionsLoading}
+                  error={historyAgentSessionsError}
+                  providerSessionTotal={providerSessionTotal}
+                  revealSession={historySessionRevealRequest}
+                  now={now}
+                  onPreviewSession={(...args) => {
+                    const panel = mainAreaRef.current?.querySelector<HTMLElement>('.code-history-view')
+                    if (panel) historyReturn.current = { panel, scroll: panel.scrollTop, focus: document.activeElement instanceof HTMLElement ? document.activeElement : null }
+                    onPreviewHistorySession(...args)
+                  }}
+                  onContinueRun={onContinueArchivedRun}
+                  onOpenArchivedAgent={onOpenArchivedAgent}
+                  onRestoreArchivedAgent={onRestoreArchivedAgent}
+                  searchAgentSessions={onSearchHistoryAgentSessions}
+                  canLoadMoreAgentSessions={canLoadMoreHistoryAgentSessions}
+                  onLoadMoreAgentSessions={onLoadMoreHistoryAgentSessions}
+                  onBack={onBackToProjects}
+                  copy={copy}
+                />
               </div>
-            ) : (
-              <HistoryPanel
-                availableTags={historyAvailableTags}
-                selectedTag={historySelectedTag}
-                onSelectTag={onHistorySelectTag}
-                archivedRuns={archivedRuns}
-                archivedAgents={archivedAgents}
-                agentSessions={historyAgentSessions}
-                openSessionKeys={openHistorySessionKeys}
-                loading={historyAgentSessionsLoading}
-                error={historyAgentSessionsError}
-                providerSessionTotal={providerSessionTotal}
-                revealSession={historySessionRevealRequest}
-                now={now}
-                readOnly={readOnly}
-                onResumeSession={onResumeHistorySession}
-                onPreviewSession={onPreviewHistorySession}
-                onContinueRun={onContinueArchivedRun}
-                onOpenArchivedAgent={onOpenArchivedAgent}
-                onRestoreArchivedAgent={onRestoreArchivedAgent}
-                searchAgentSessions={onSearchHistoryAgentSessions}
-                canLoadMoreAgentSessions={canLoadMoreHistoryAgentSessions}
-                onLoadMoreAgentSessions={onLoadMoreHistoryAgentSessions}
-                onBack={onBackToProjects}
-                copy={copy}
-              />
-            )
+            </>
           ) : sideView === 'plugins' ? (
             <PluginsPanel
               capability={browserController.capability}

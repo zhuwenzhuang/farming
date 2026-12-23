@@ -21,6 +21,12 @@ description: 全局搜索项目、运行中的 Agent 与代码文件，并在 Hi
 
 ## History
 
+打开 History 后，记录按项目分组，最近活跃的项目排在前面。默认展开前两个项目，各显示最近三条记录。点击「显示更多」可以展开更早的记录。数量后的 + 表示还有历史尚未加载。
+
+点击会话标题进入聊天，直接阅读消息、编辑草稿。可在输入框里选择模型、推理强度和权限。可选项取决于 Agent，修改后在发送时生效。右上角的「…」可以查看会话详情、编辑标签和备注或分享会话。只读分享链接仅支持查看。
+
+首次发送时，Farming 才会尝试恢复原会话。如果其他客户端仍占用会话，输入框上方会提示占用，草稿会保留。等对方释放会话后，再点发送即可。
+
 History 可以按标题、Resume ID、命令、Provider、Workspace 或已索引的对话正文查找历史任务。完整 Resume ID 命中排在最前，其次是标题包含全部搜索词的记录，再往后是其余匹配。每组内按最近更新时间排序。
 
 <ThemeImage light="/cn/assets/history.png" dark="/cn/assets/history-dark.png" paper="/cn/assets/history-paper.png" alt="搜索 History" />

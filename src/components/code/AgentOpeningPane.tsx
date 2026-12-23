@@ -22,6 +22,7 @@ export function AgentOpeningPane({ state, copy, language, readOnly, onBack, onRe
   const info = failed && !state.uncertain ? state.info : undefined
   const issue = info && copy.agentOpeningIssues[info.sessionIssue]
   const occupied = info?.sessionIssue === 'session_external_writer' || info?.sessionIssue === 'session_local_owner'
+  const showOccupiedHistory = state.target.source === 'history' && occupied && info?.canPreview && Boolean(identity)
   const retry = (!readOnly || state.uncertain) && (
     <button type="button" onClick={state.uncertain ? onCheck : onRetry} className="code-feedback-action">
       {state.uncertain ? copy.agentOpeningCheck : occupied ? copy.reconnect : copy.retry}
@@ -30,14 +31,15 @@ export function AgentOpeningPane({ state, copy, language, readOnly, onBack, onRe
   const closePreview = () => setPreview(false)
   useInteractionLayer({ enabled: true, elements: () => [surface.current], onDismiss: preview ? closePreview : onBack, dismissOnPointerOutside: false })
   useLayoutEffect(() => {
-    const focus = preview ? surface.current?.querySelector('button') : heading.current
+    const focus = preview || showOccupiedHistory ? surface.current?.querySelector('button') : heading.current
     focus?.focus({ preventScroll: true })
-  }, [state.intent, preview])
-  if (preview && info?.canPreview && identity) {
+  }, [state.intent, preview, showOccupiedHistory])
+  if ((preview || showOccupiedHistory) && info?.canPreview && identity) {
     return <section ref={surface} className="code-agent-opening code-history-view">
       <HistorySessionPreviewPane
         target={{ ...identity, title: state.target.title, workspace: state.target.workspace }}
-        copy={copy} language={language} readOnly onBack={closePreview}
+        copy={copy} language={language} readOnly onBack={showOccupiedHistory ? onBack : closePreview}
+        occupiedIssue={occupied ? issue : undefined}
         onReconnect={readOnly ? undefined : onRetry}
       />
     </section>

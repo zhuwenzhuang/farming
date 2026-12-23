@@ -69,6 +69,15 @@ export function agentWorkPaneModeStorageIdentity(agent: Agent) {
   return agent.restartedFromAgentIds?.[0] || agent.id
 }
 
+export function ChatWidthToggle({ copy }: { copy: CodeCopy }) {
+  const wideLayout = useChatWideLayout()
+  const label = wideLayout ? copy.chatStandardWidth : copy.chatWideWidth
+  return <button type="button" className={`code-chat-width-toggle ${wideLayout ? 'active' : ''}`} data-testid="code-chat-width-toggle"
+    aria-pressed={wideLayout} aria-label={label} title={label} onClick={toggleChatWideLayout}>
+    <HorizontalExpandGlyph />
+  </button>
+}
+
 export const AgentWorkPane = memo(function AgentWorkPane({
   origin,
   outbox,
@@ -115,7 +124,6 @@ export const AgentWorkPane = memo(function AgentWorkPane({
   useLayoutEffect(() => {
     reviewAndCommitRef.current = onReviewAndCommit
   }, [onReviewAndCommit])
-  const wideLayout = useChatWideLayout()
   const acpChat = Boolean(acpRuntime)
   const chatMode = acpChat
   const showRuntimeSwitch = runtimeSwitchVisible && supportsAgentRuntimeSwitch(agent)
@@ -169,9 +177,7 @@ export const AgentWorkPane = memo(function AgentWorkPane({
       {origin}
       {showRuntimeSwitch || showChatWidthToggle ? (
         <div className={`code-terminal-mode-toggle ${!showRuntimeSwitch ? 'chat-width-only' : ''}`} data-testid="code-terminal-mode-toggle" title={runtimeSwitchReason} onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}>
-          {showChatWidthToggle ? <button type="button" className={`code-chat-width-toggle ${wideLayout ? 'active' : ''}`} data-testid="code-chat-width-toggle" aria-pressed={wideLayout} aria-label={wideLayout ? copy.chatStandardWidth : copy.chatWideWidth} title={wideLayout ? copy.chatStandardWidth : copy.chatWideWidth} onClick={toggleChatWideLayout}>
-            <HorizontalExpandGlyph />
-          </button> : null}
+          {showChatWidthToggle ? <ChatWidthToggle copy={copy} /> : null}
           {showRuntimeSwitch ? <>
           <button type="button" className={chatMode ? 'active' : ''} aria-pressed={chatMode} aria-label={copy.transcriptView} title={runtimeSwitchReason || copy.transcriptView} disabled={runtimeSwitchDisabled} onClick={() => !chatMode && onRuntimeModeChange?.(agent.id, 'chat')}>
             <ChatBubblesGlyph />

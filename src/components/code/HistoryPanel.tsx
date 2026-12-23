@@ -7,19 +7,25 @@ import { normalizeTextRanges, type TextRange } from '@/lib/workspace-file-search
 import {
   ArrowLeftGlyph,
   ArrowRightGlyph,
+  ChevronDownGlyph,
   ChevronLeftGlyph,
   ChevronRightGlyph,
   CloseGlyph,
   ExternalLinkGlyph,
+  FolderGlyph,
   SearchGlyph,
   TerminalSquareGlyph,
 } from '@/components/IconGlyphs'
 import {
   agentSessionId,
+  agentSessionProjectId,
+  agentSessionProjectName,
+  agentSessionWorkspace,
   agentSessionUpdatedAt,
   effortLabel,
   formatAgentSessionWorkspace,
   projectWorkspaceForAgent,
+  projectNameForWorkspace,
 } from './model'
 import type { CodeCopy } from './copy'
 import type { AgentSessionHistoryItem } from './types'
@@ -49,9 +55,7 @@ interface HistoryPanelProps {
   providerSessionTotal: number | null
   revealSession: { requestId: number; sessionHandle: string; sessionId: string } | null
   now: number
-  readOnly?: boolean
-  onResumeSession: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
-  onPreviewSession?: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
+  onPreviewSession: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
   onContinueRun: (entry: TaskHistoryEntry) => void
   onOpenArchivedAgent: (agentId: string) => void
   onRestoreArchivedAgent: (agentId: string) => void
@@ -64,6 +68,64 @@ interface HistoryPanelProps {
 
 const HISTORY_SEARCH_DEBOUNCE_MS = 150
 const HISTORY_PAGE_SIZE = 12
+const RECENT_PROJECTS = 2
+const RECENT_SESSIONS = 3
+
+// Input is already deduplicated and sorted newest first. Keep directory identity
+// separate from its label so equally named checkouts never share a group.
+function groupHistory(items: HistoryAgentItem[]) {
+  const groups = new Map<string, { name: string; workspace: string; items: HistoryAgentItem[] }>()
+  for (const item of items) {
+    const workspace = item.kind === 'session' ? agentSessionWorkspace(item.session)
+      : item.kind === 'agent' ? projectWorkspaceForAgent(item.agent) : historyRunWorkspace(item.entry)
+    const key = item.kind === 'session' ? agentSessionProjectId(item.session) : workspace
+    let group = groups.get(key)
+    if (!group) {
+      const name = item.kind === 'session' ? agentSessionProjectName(item.session) : projectNameForWorkspace(workspace)
+      group = { name, workspace, items: [] }
+      groups.set(key, group)
+    }
+    group.items.push(item)
+  }
+  return [...groups]
+}
+
+function HistoryProject({ name, workspace, items, defaultOpen, partial, copy, renderItem }: {
+  name: string
+  workspace: string
+  items: HistoryAgentItem[]
+  defaultOpen: boolean
+  partial: boolean
+  copy: CodeCopy
+  renderItem: (item: HistoryAgentItem) => ReactNode
+}) {
+  const [expanded, setExpanded] = useState<boolean>()
+  const [limit, setLimit] = useState(RECENT_SESSIONS)
+  const open = expanded ?? defaultOpen
+  const more = items.length > limit
+  return (
+    <section className="code-history-project" data-testid="code-history-project">
+      <button type="button" className="code-history-project-heading" aria-expanded={open}
+        onClick={() => setExpanded(!open)} title={workspace || name}>
+        {open ? <ChevronDownGlyph /> : <ChevronRightGlyph />}
+        <FolderGlyph />
+        <strong>{name}</strong>
+        <span className="code-history-project-count">{items.length}{partial ? '+' : ''}</span>
+        {workspace && <span className="code-history-project-path" dir="auto">{formatWorkspaceForDisplay(workspace)}</span>}
+      </button>
+      {open && <div className="code-history-project-items">
+        {items.slice(0, limit).map(renderItem)}
+        {items.length > RECENT_SESSIONS && (
+          <button type="button" className="code-history-more" data-testid="code-history-project-more"
+            onClick={() => setLimit(more ? limit + HISTORY_PAGE_SIZE : RECENT_SESSIONS)}>
+            {more ? copy.showMore : copy.showLess}
+          </button>
+        )}
+      </div>}
+    </section>
+  )
+}
+
 function historyRunIconName(entry: TaskHistoryEntry) {
   return agentIconName(resumedAgentSessionSourceIdentity(entry.source)?.provider)
     || agentIconNameFromCommand(entry.command)
@@ -158,12 +220,12 @@ function historyAgentMeta(agent: Agent) {
   )
 }
 
-function historySessionMeta(session: AgentSessionHistoryItem) {
+function historySessionMeta(session: AgentSessionHistoryItem, includeWorkspace = true) {
   return historyMeta(
     session.providerName || session.provider,
     session.model,
     session.effort ? effortLabel(session.effort) : '',
-    formatAgentSessionWorkspace(session)
+    includeWorkspace ? formatAgentSessionWorkspace(session) : ''
   )
 }
 
@@ -403,8 +465,6 @@ export function HistoryPanel({
   providerSessionTotal,
   revealSession,
   now,
-  readOnly = false,
-  onResumeSession,
   onPreviewSession,
   onContinueRun,
   onOpenArchivedAgent,
@@ -450,6 +510,7 @@ export function HistoryPanel({
   const handledRevealRequestRef = useRef(0)
   const normalizedQuery = query.trim()
   const hasQuery = Boolean(normalizedQuery)
+  const grouped = !hasQuery && !selectedTag
   const [searchState, setSearchState] = useState<{
     query: string
     sessions: AgentSessionHistoryItem[]
@@ -532,7 +593,7 @@ export function HistoryPanel({
 
   const showNextPage = async () => {
     const nextPage = historyPage.page + 1
-    if (nextPage < historyPage.totalPages) {
+    if (!grouped && nextPage < historyPage.totalPages) {
       setPage(nextPage)
       return
     }
@@ -540,10 +601,153 @@ export function HistoryPanel({
 
     setLoadingNextPage(true)
     try {
-      if (await onLoadMoreAgentSessions()) setPage(nextPage)
+      if (await onLoadMoreAgentSessions() && !grouped) setPage(nextPage)
     } finally {
       setLoadingNextPage(false)
     }
+  }
+
+  const renderItem = (item: HistoryAgentItem) => {
+    const openOnMainPage = openSessionKeys.has(historyItemSessionKey(item))
+    if (item.kind === 'run') {
+      const { entry } = item
+      return (
+        <article
+          key={item.historyKey}
+          className="code-history-card archived"
+          data-testid="code-archived-run-card"
+        >
+          <button
+            type="button"
+            className="code-history-card-primary"
+            data-testid="code-archived-run-primary"
+            aria-label={`${copy.continueRun}: ${historyRunTitle(entry)}`}
+            onClick={() => onContinueRun(entry)}
+          >
+            <span className="code-history-card-copy">
+              <span className="code-history-card-title">{historyRunTitle(entry)}</span>
+              <HistoryMeta
+                iconName={historyRunIconName(entry)}
+                resumeId={historyItemSourceSession(item)?.sessionId}
+                openOnMainPage={openOnMainPage}
+                openOnMainPageLabel={copy.openOnMainPage}
+              >
+                {historyRunMeta(entry)}
+              </HistoryMeta>
+            </span>
+          </button>
+          <div className="code-history-actions">
+            <span>{formatRelativeAge(item.updatedAt, now)}</span>
+            <button
+              type="button"
+              data-testid="code-archived-run-continue"
+              onClick={() => onContinueRun(entry)}
+              aria-label={copy.continueRun}
+              title={copy.continueRun}
+            >
+              <ArrowRightGlyph />
+            </button>
+          </div>
+        </article>
+      )
+    }
+
+    if (item.kind === 'agent') {
+      const { agent } = item
+      return (
+        <article
+          key={item.historyKey}
+          className="code-history-card archived"
+          data-testid="code-archived-agent-card"
+        >
+          <button
+            type="button"
+            className="code-history-card-primary"
+            data-testid="code-archived-agent-primary"
+            aria-label={`${copy.open}: ${agentTitle(agent)}`}
+            onClick={() => onOpenArchivedAgent(agent.id)}
+          >
+            <span className="code-history-card-copy">
+              <span className="code-history-card-title">{agentTitle(agent)}</span>
+              <HistoryMeta
+                iconName={historyArchivedAgentIconName(agent)}
+                resumeId={historyItemSourceSession(item)?.sessionId}
+                openOnMainPage={openOnMainPage}
+                openOnMainPageLabel={copy.openOnMainPage}
+              >
+                {historyAgentMeta(agent)}
+              </HistoryMeta>
+            </span>
+          </button>
+          <div className="code-history-actions">
+            <span>{formatRelativeAge(item.updatedAt, now)}</span>
+            <button
+              type="button"
+              data-testid="code-archived-agent-open"
+              onClick={() => onOpenArchivedAgent(agent.id)}
+              aria-label={copy.open}
+              title={copy.open}
+            >
+              <ExternalLinkGlyph />
+            </button>
+            <button
+              type="button"
+              data-testid="code-archived-agent-restore"
+              onClick={() => onRestoreArchivedAgent(agent.id)}
+              aria-label={copy.restore}
+              title={copy.restore}
+            >
+              <ArrowRightGlyph />
+            </button>
+          </div>
+        </article>
+      )
+    }
+
+    const { session } = item
+    const sessionTitle = session.title || copy.sessionFallbackTitle(session.providerName)
+    return (
+      <article
+        key={item.historyKey}
+        className={`code-history-card code-session${session.archived ? ' archived' : ''}`}
+        data-testid="code-session-history-card"
+        data-session-handle={item.historyKey}
+      >
+        <button
+          type="button"
+          className="code-history-card-primary"
+          data-testid="code-session-history-primary"
+          title={`Resume ID: ${session.id}`}
+          aria-label={`${copy.open} ${sessionTitle}`}
+          onClick={() => onPreviewSession(session.provider, session.id, session.providerHomeId, session)}
+        >
+          <span className="code-history-card-copy">
+            <span className="code-history-card-title">{sessionTitle}</span>
+            <HistoryMeta
+              iconName={agentIconName(session.provider)}
+              resumeId={grouped ? undefined : session.id}
+              openOnMainPage={openOnMainPage}
+              openOnMainPageLabel={copy.openOnMainPage}
+            >
+              {historySessionMeta(session, !grouped)}
+            </HistoryMeta>
+            <SessionTags tags={session.tags || []} limit={3} />
+            {session.note ? <span className="code-history-note-excerpt" data-testid="code-history-note-excerpt" title={session.note}>{session.note}</span> : null}
+            {hasQuery && session.searchSnippet ? (
+              <span
+                className="code-history-session-snippet"
+                data-testid="code-history-session-snippet"
+              >
+                {renderHighlightedHistoryText(session.searchSnippet, session.searchSnippetRanges)}
+              </span>
+            ) : null}
+          </span>
+        </button>
+        <div className="code-history-actions">
+          <span>{formatRelativeAge(item.updatedAt, now)}</span>
+        </div>
+      </article>
+    )
   }
 
   return (
@@ -605,7 +809,7 @@ export function HistoryPanel({
         <div className="code-empty-workspace" data-testid="code-history-error" role="alert">
           <h2>{error}</h2>
         </div>
-      ) : totalHistoryItems === 0 ? (
+      ) : totalHistoryItems === 0 && !canLoadMore ? (
         <div className="code-empty-workspace">
           <h2>{copy.noHistoryYet}</h2>
           <p>{copy.noHistoryDescription}</p>
@@ -622,177 +826,19 @@ export function HistoryPanel({
         <div className="code-history-list">
           {error ? <div className="code-history-refresh-error" data-testid="code-history-refresh-error" role="status">{error}</div> : null}
           <section className="code-history-section" data-testid="code-history-agents">
-            {historyPage.items.map(item => {
-              const openOnMainPage = openSessionKeys.has(historyItemSessionKey(item))
-              if (item.kind === 'run') {
-                const { entry } = item
-                return (
-                  <article
-                    key={item.historyKey}
-                    className="code-history-card archived"
-                    data-testid="code-archived-run-card"
-                  >
-                    <button
-                      type="button"
-                      className="code-history-card-primary"
-                      data-testid="code-archived-run-primary"
-                      aria-label={`${copy.continueRun}: ${historyRunTitle(entry)}`}
-                      onClick={() => onContinueRun(entry)}
-                    >
-                      <span className="code-history-card-copy">
-                        <span className="code-history-card-title">{historyRunTitle(entry)}</span>
-                        <HistoryMeta
-                          iconName={historyRunIconName(entry)}
-                          resumeId={historyItemSourceSession(item)?.sessionId}
-                          openOnMainPage={openOnMainPage}
-                          openOnMainPageLabel={copy.openOnMainPage}
-                        >
-                          {historyRunMeta(entry)}
-                        </HistoryMeta>
-                      </span>
-                    </button>
-                    <div className="code-history-actions">
-                      <span>{formatRelativeAge(item.updatedAt, now)}</span>
-                      <button
-                        type="button"
-                        data-testid="code-archived-run-continue"
-                        onClick={() => onContinueRun(entry)}
-                        aria-label={copy.continueRun}
-                        title={copy.continueRun}
-                      >
-                        <ArrowRightGlyph />
-                      </button>
-                    </div>
-                  </article>
-                )
-              }
-
-              if (item.kind === 'agent') {
-                const { agent } = item
-                return (
-                  <article
-                    key={item.historyKey}
-                    className="code-history-card archived"
-                    data-testid="code-archived-agent-card"
-                  >
-                    <button
-                      type="button"
-                      className="code-history-card-primary"
-                      data-testid="code-archived-agent-primary"
-                      aria-label={`${copy.open}: ${agentTitle(agent)}`}
-                      onClick={() => onOpenArchivedAgent(agent.id)}
-                    >
-                      <span className="code-history-card-copy">
-                        <span className="code-history-card-title">{agentTitle(agent)}</span>
-                        <HistoryMeta
-                          iconName={historyArchivedAgentIconName(agent)}
-                          resumeId={historyItemSourceSession(item)?.sessionId}
-                          openOnMainPage={openOnMainPage}
-                          openOnMainPageLabel={copy.openOnMainPage}
-                        >
-                          {historyAgentMeta(agent)}
-                        </HistoryMeta>
-                      </span>
-                    </button>
-                    <div className="code-history-actions">
-                      <span>{formatRelativeAge(item.updatedAt, now)}</span>
-                      <button
-                        type="button"
-                        data-testid="code-archived-agent-open"
-                        onClick={() => onOpenArchivedAgent(agent.id)}
-                        aria-label={copy.open}
-                        title={copy.open}
-                      >
-                        <ExternalLinkGlyph />
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="code-archived-agent-restore"
-                        onClick={() => onRestoreArchivedAgent(agent.id)}
-                        aria-label={copy.restore}
-                        title={copy.restore}
-                      >
-                        <ArrowRightGlyph />
-                      </button>
-                    </div>
-                  </article>
-                )
-              }
-
-              const { session } = item
-              const sessionTitle = session.title || copy.sessionFallbackTitle(session.providerName)
-              const openPrimary = () => {
-                if (readOnly && onPreviewSession) {
-                  onPreviewSession(session.provider, session.id, session.providerHomeId, session)
-                  return
-                }
-                onResumeSession(session.provider, session.id, session.providerHomeId, session)
-              }
-              return (
-                <article
-                  key={item.historyKey}
-                  className={`code-history-card code-session${session.archived ? ' archived' : ''}`}
-                  data-testid="code-session-history-card"
-                  data-session-handle={item.historyKey}
-                >
-                  <button
-                    type="button"
-                    className="code-history-card-primary"
-                    data-testid="code-session-history-primary"
-                    aria-label={readOnly ? `${copy.open} ${sessionTitle}` : copy.resumeSessionAria(sessionTitle)}
-                    onClick={openPrimary}
-                  >
-                    <span className="code-history-card-copy">
-                      <span className="code-history-card-title">{sessionTitle}</span>
-                      <HistoryMeta
-                        iconName={agentIconName(session.provider)}
-                        resumeId={session.id}
-                        openOnMainPage={openOnMainPage}
-                        openOnMainPageLabel={copy.openOnMainPage}
-                      >
-                        {historySessionMeta(session)}
-                      </HistoryMeta>
-                      <SessionTags tags={session.tags || []} limit={3} />
-                      {session.note ? <span className="code-history-note-excerpt" data-testid="code-history-note-excerpt" title={session.note}>{session.note}</span> : null}
-                      {hasQuery && session.searchSnippet ? (
-                        <span
-                          className="code-history-session-snippet"
-                          data-testid="code-history-session-snippet"
-                        >
-                          {renderHighlightedHistoryText(session.searchSnippet, session.searchSnippetRanges)}
-                        </span>
-                      ) : null}
-                    </span>
-                  </button>
-                  <div className="code-history-actions">
-                    <span>{formatRelativeAge(item.updatedAt, now)}</span>
-                    {onPreviewSession ? (
-                      <button
-                        type="button"
-                        data-testid="code-session-history-preview"
-                        aria-label={`${copy.open} ${sessionTitle}`}
-                        title={copy.open}
-                        onClick={() => onPreviewSession(session.provider, session.id, session.providerHomeId, session)}
-                      >
-                        <ExternalLinkGlyph />
-                      </button>
-                    ) : null}
-                    {!readOnly ? (
-                      <button
-                        type="button"
-                        aria-label={copy.resumeSessionAria(sessionTitle)}
-                        title={copy.restore}
-                        onClick={() => onResumeSession(session.provider, session.id, session.providerHomeId, session)}
-                      >
-                        <ArrowRightGlyph />
-                      </button>
-                    ) : null}
-                  </div>
-                </article>
-              )
-            })}
+            {!grouped ? historyPage.items.map(renderItem) :
+              groupHistory(displayedHistoryAgents).map(([key, group], index) => (
+                <HistoryProject key={key} {...group} defaultOpen={index < RECENT_PROJECTS}
+                  partial={canLoadMore} copy={copy} renderItem={renderItem} />
+              ))}
           </section>
-          <nav className="code-history-pagination" data-testid="code-history-pagination" aria-label={copy.historyPagination}>
+          {grouped ? (
+            canLoadMore && <button type="button" className="code-history-more"
+              disabled={loadingNextPage} onClick={() => void showNextPage()}>
+              {loadingNextPage ? copy.loading : copy.loadMoreChanges}
+              {providerSessionTotal !== null && ` · ${copy.historyProviderSessionTotal(providerSessionTotal)}`}
+            </button>
+          ) : <nav className="code-history-pagination" data-testid="code-history-pagination" aria-label={copy.historyPagination}>
             <button
               type="button"
               onClick={() => setPage(current => Math.max(0, current - 1))}
@@ -822,7 +868,7 @@ export function HistoryPanel({
             >
               <ChevronRightGlyph />
             </button>
-          </nav>
+          </nav>}
         </div>
       )}
     </div>

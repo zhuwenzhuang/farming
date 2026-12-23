@@ -253,7 +253,7 @@ import { rejectReadOnlyClientMutation } from './read-only-access.cjs';
 import { getLocalIPs, getPrimaryLocalIP } from './network.cjs';
 import { listAvailableAgentsAsync, resolveTerminalExecutableAsync } from './executable-discovery.cjs';
 import { getEnvValueCaseInsensitive } from './windows-command.cjs';
-import { getAgentLaunchMetadata } from './cli-agents.cjs';
+import { getAgentLaunchMetadata, resolveLaunchCommand } from './cli-agents.cjs';
 import { listClaudeModelOptions } from './claude-models.cjs';
 import { listCodexModelOptions } from './codex-models.cjs';
 import { readProviderHomeConfiguration } from './provider-home-configuration.cjs';
@@ -261,6 +261,8 @@ import {
   applyProviderHomeEnvironment,
   getProviderAdapter,
   listProviderDescriptors,
+  providerAcpRuntimeProfile,
+  providerLaunchCommandOptions,
   providerCapabilities,
   type ProviderId,
 } from './provider-adapters.cjs';
@@ -1432,6 +1434,31 @@ app.post(
   createAttachmentUploadHandler({ kind: 'resource', store: attachmentUploadStore })
 );
 
+// Resolve the same Home and permission policy as launch without acquiring a Session.
+app.get(routePath(BASE_PATH, '/api/history-composer'), (req, res) => {
+  const provider = getProviderAdapter(req.query.provider);
+  if (!provider) return res.status(400).json({ error: 'Unknown Agent provider' });
+  const requested = requestedProviderHome(provider.id, req.query.homeId);
+  if (!requested.home) return res.status(requested.status).json({ error: requested.error });
+  const profile = configManager.getAgentLaunchProfileForHome(provider.id, requested.home.id);
+  const skip = configManager.getDangerouslySkipAgentPermissionsByDefault();
+  const launch = resolveLaunchCommand(provider.commands[0], {
+    agentLaunchProfiles: { [provider.id]: profile },
+    dangerouslySkipPermissions: skip,
+    ...providerLaunchCommandOptions(provider.id, {}, profile, skip),
+  });
+  const policy = provider.acp.config;
+  const modes = policy?.approvalModes || {};
+  const { model, reasoningEffort } = providerAcpRuntimeProfile(provider.id, profile);
+  return res.json({
+    model: model === 'config' ? '' : model,
+    effort: reasoningEffort === 'config' ? '' : reasoningEffort,
+    mode: modes[launch.permissionMode || 'approve'] || modes.default || '',
+    modeConfigId: policy?.approvalConfigId,
+    modes: [...new Set(Object.values(modes))],
+  });
+});
+
 app.use(routePath(BASE_PATH, '/api'), createProviderCatalogRouter({
   loadCodexModels: homePath => codexModelOptionsCache.get(homePath, { force: true }),
   loadClaudeModels: homePath => listClaudeModelOptions({ env: applyProviderHomeEnvironment({ ...process.env }, 'claude', homePath) }),
@@ -1979,12 +2006,17 @@ app.post(routePath(BASE_PATH, '/api/agents/:agentId/acp-session/close'), async (
 
 app.patch(routePath(BASE_PATH, '/api/agents/:agentId/acp-session'), express.json(), async (req, res) => {
   try {
+    const expectedSessionId = req.body?.expectedSessionId;
+    if (expectedSessionId !== undefined && (typeof expectedSessionId !== 'string' || !expectedSessionId.trim())) {
+      res.status(400).json({ error: 'Invalid ACP session id' });
+      return;
+    }
     if (typeof req.body?.modeId === 'string') {
-      res.json(await agentManager.setAcpSessionMode(req.params.agentId, req.body.modeId));
+      res.json(await agentManager.setAcpSessionMode(req.params.agentId, req.body.modeId, expectedSessionId));
       return;
     }
     if (Array.isArray(req.body?.configOptions)) {
-      res.json(await agentManager.setAcpSessionConfigOptions(req.params.agentId, req.body.configOptions));
+      res.json(await agentManager.setAcpSessionConfigOptions(req.params.agentId, req.body.configOptions, expectedSessionId));
       return;
     }
     if (
@@ -1995,7 +2027,8 @@ app.patch(routePath(BASE_PATH, '/api/agents/:agentId/acp-session'), express.json
       res.json(await agentManager.setAcpSessionConfigOption(
         req.params.agentId,
         req.body.configId,
-        req.body.value
+        req.body.value,
+        expectedSessionId
       ));
       return;
     }

@@ -13,7 +13,10 @@ import { isQuantumElementCatalog } from '../ModelMatrixQuantumScope'
 
 export type AcpComposerMenu = 'commands' | 'mode' | 'model' | null
 
-function selectOptions(option: AcpSessionConfigSelect) {
+export type ComposerControls = Pick<AcpSessionSnapshot,
+  'sessionId' | 'configOptions' | 'currentModeId' | 'modes' | 'deferredConfigOptions' | 'state'>
+
+export function selectOptions(option: AcpSessionConfigSelect) {
   return option.options.flatMap(candidate => (
     'options' in candidate ? candidate.options : [candidate]
   ))
@@ -76,7 +79,7 @@ function optionMatches(option: AcpSessionConfigOption, pattern: RegExp) {
   return pattern.test(`${option.id} ${option.name} ${option.category || ''}`)
 }
 
-function findSelectOptionIn(options: AcpSessionConfigOption[], pattern: RegExp) {
+export function findSelectOptionIn(options: AcpSessionConfigOption[], pattern: RegExp) {
   return options.find((option): option is AcpSessionConfigSelect => (
     option.type === 'select' && optionMatches(option, pattern)
   ))
@@ -88,11 +91,11 @@ function findBooleanOptionIn(options: AcpSessionConfigOption[], pattern: RegExp)
   ))
 }
 
-function findSelectOption(session: AcpSessionSnapshot, pattern: RegExp) {
+function findSelectOption(session: ComposerControls, pattern: RegExp) {
   return findSelectOptionIn(session.configOptions, pattern)
 }
 
-function findBooleanOption(session: AcpSessionSnapshot, pattern: RegExp) {
+function findBooleanOption(session: ComposerControls, pattern: RegExp) {
   return findBooleanOptionIn(session.configOptions, pattern)
 }
 
@@ -142,7 +145,7 @@ function modeColor(modeId: string) {
   return 'muted'
 }
 
-function sessionModeConfig(session: AcpSessionSnapshot) {
+function sessionModeConfig(session: ComposerControls) {
   return session.configOptions.find((option): option is AcpSessionConfigSelect => (
     option.type === 'select' && (option.id === 'mode' || option.category === 'mode')
   ))
@@ -193,7 +196,7 @@ export function AcpModeControl({
 }: {
   anchorRef?: RefObject<HTMLDivElement | null>
   triggerRef?: RefObject<HTMLButtonElement | null>
-  session: AcpSessionSnapshot
+  session: ComposerControls
   updatingId: string
   disabled: boolean
   copy: CodeCopy
@@ -229,7 +232,7 @@ export function AcpModeControl({
         aria-label={copy.agentPermissionMode}
         aria-haspopup="menu"
         aria-expanded={open}
-        disabled={disabled || Boolean(updatingId)}
+        disabled={disabled || Boolean(updatingId) || (modes.length === 1 && session.state === 'draft')}
         onClick={onToggle}
       >
         <span className="code-tool-icon" aria-hidden="true"><ModeIcon modeId={currentModeId} /></span>
@@ -287,7 +290,7 @@ export function AcpModelControl({
 }: {
   anchorRef?: RefObject<HTMLDivElement | null>
   triggerRef?: RefObject<HTMLButtonElement | null>
-  session: AcpSessionSnapshot
+  session: ComposerControls
   confirmedConfigOptions?: AcpSessionSnapshot['configOptions'] | null
   pendingConfigChanges?: Array<{ configId: string; value: string | boolean }>
   updatingId: string
@@ -313,7 +316,7 @@ export function AcpModelControl({
   // Only server-confirmed snapshots may update the capability cache. Optimistic
   // and deferred overlays combine a target model with the previous model's
   // options and must never overwrite observed per-model capabilities.
-  if (confirmedModel?.currentValue) {
+  if (session.state !== 'draft' && confirmedModel?.currentValue) {
     if (confirmedReasoning) {
       const currentOptions = selectOptions(confirmedReasoning)
       observed.reasoningId = confirmedReasoning.id

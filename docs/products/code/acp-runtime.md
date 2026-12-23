@@ -20,10 +20,21 @@ conflicting local owner. Only the provider adapter can identify an external
 writer from a rejection for that exact session. Missing history and internal
 errors have separate outcomes. A generic rejection proves no ownership.
 
-After a confirmed failure, Code can read supported history through the bounded
-offline transcript endpoint. Preview never resumes a session or releases a
-writer. Back, a new target or an explicit retry cancels the preview. A retry
-rechecks ownership. An uncertain start requires a status check before retry.
+History keeps explicit model, reasoning and mode selections with the draft,
+scoped to Provider, Home and Session. It shows the recorded model and effort,
+the launch permission default and available Provider choices without starting
+a runtime. Only explicit changes are applied on Send. The exact live Session
+must confirm them before queue admission. If a restored permission differs from
+the displayed default, the Composer shows the actual mode and keeps the draft
+until the user sends again. Rejection, timeout or leaving the view prevents
+admission and preserves the draft for an explicit retry.
+
+History uses the bounded offline transcript endpoint. Reading and drafting
+leave the writer untouched. Send requests Chat and stages the message only
+after the exact session appears in the live Agent inventory. Leaving History
+before admission cancels the pending send. A confirmed conflict keeps the
+draft editable for explicit retry. An uncertain start requires a status check
+before retry. Checking status alone never submits a message.
 The failure reason travels with the failed create result for reconciliation.
 
 ## Upstream Integration References

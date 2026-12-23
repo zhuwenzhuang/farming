@@ -3,9 +3,13 @@ import { composerStateAliasKeysForAgent, composerStateKeyForAgent } from '../com
 
 const ACP_COMPOSER_STATE_PREFIX = 'acp:'
 
+export function acpComposerStateKeyForSession(handle: string) {
+  return handle ? `${ACP_COMPOSER_STATE_PREFIX}${handle}` : ''
+}
+
 export function acpComposerStateKeyForAgent(agent: Agent | null | undefined) {
   const key = composerStateKeyForAgent(agent)
-  return key ? `${ACP_COMPOSER_STATE_PREFIX}${key}` : ''
+  return acpComposerStateKeyForSession(key)
 }
 
 export function acpComposerStateAliasKeysForAgent(agent: Agent) {

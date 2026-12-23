@@ -606,6 +606,7 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'POST /api/attachments/image',
   'POST /api/attachments/audio',
   'POST /api/attachments/resource',
+  'GET /api/history-composer',
   'GET /api/codex/models',
   'GET /api/claude/models',
   'GET /api/usage',

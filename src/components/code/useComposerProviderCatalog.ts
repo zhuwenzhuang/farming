@@ -8,7 +8,7 @@ import {
 } from './composer-profile'
 import { normalizeModelCatalog } from './model'
 import { LatestRequestFence } from './latest-request-fence'
-import { useCodexModelCatalog } from './useCodexModelCatalog'
+import { requestCodexModelCatalog, useCodexModelCatalog } from './useCodexModelCatalog'
 
 export type SlashCatalogStatus = 'disabled' | 'loading' | 'ready' | 'error'
 
@@ -183,4 +183,10 @@ export function useComposerProviderCatalog({
     slashCatalogTargetKey,
     modelOptions,
   }
+}
+
+export async function requestComposerModels(provider: string, homeId: string) {
+  const adapter = COMPOSER_PROVIDER_CATALOG_ADAPTERS[provider]
+  if (adapter?.codexModelCatalog) return requestCodexModelCatalog(homeId)
+  return (await adapter?.loadSettings?.(homeId))?.modelOptions ?? []
 }

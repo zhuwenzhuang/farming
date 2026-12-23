@@ -35,6 +35,21 @@ function failed(outcome: ResumeAgentSessionOutcome, uncertain: boolean, message?
   if (message) assert.match(outcome.message, message)
 }
 
+test('History send requests Chat, shares matching admission and preserves the exact Home', async () => {
+  const pending = deferred<ReturnType<typeof response>>()
+  const requests: unknown[] = []
+  const subject = fixture({ request: async (_, init) => {
+    requests.push(JSON.parse(init.body))
+    return pending.promise
+  } })
+  const first = subject.controller.resume(identity, 'chat')
+  assert.equal(first, subject.controller.resume(identity, 'chat'))
+  failed(await subject.controller.resume(identity), false, /another mode/)
+  assert.deepEqual(requests, [{ providerHomeId: 'work', unarchiveArchived: true, customTitle: 'Keep title', acpHistoryMode: 'load', agentRuntimeMode: 'chat' }])
+  pending.resolve(response({ agentId: 'resumed' }))
+  assert.equal((await first).status, 'succeeded')
+})
+
 test('only confirmed session failures expose a preview and explicit reconnect', async () => {
   const info = { sessionIssue: 'session_external_writer', canPreview: true }
   const error = { error: 'Rejected', ...info }

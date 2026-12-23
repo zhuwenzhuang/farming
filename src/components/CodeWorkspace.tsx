@@ -112,6 +112,7 @@ import {
 import { isOverlayShortcutTarget, isTerminalShortcutTarget, isTextEditingShortcutTarget } from '@/hooks/useKeyboard'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
 import type { HistorySessionPreviewTarget } from './code/HistorySessionPreviewPane'
+import { HistorySessionComposer } from './code/HistorySessionComposer'
 import { CodeMainArea } from './code/CodeMainArea'
 import {
   agentForComposerInput,
@@ -122,7 +123,7 @@ import {
   resolveAcpFollowUpBehavior,
   submitAcpDraft as submitAcpComposerDraft,
 } from './code/acp/acp-composer-behavior'
-import { acpComposerStateAliasKeysForAgent, acpComposerStateKeyForAgent } from './code/acp/acp-composer-state'
+import { acpComposerStateAliasKeysForAgent, acpComposerStateKeyForAgent, acpComposerStateKeyForSession } from './code/acp/acp-composer-state'
 import { discardAcpTranscriptSession } from './code/acp/acp-transcript-session-pool'
 import { discardAcpSessionState } from './code/acp/acp-session-state-pool'
 import { MobileShareSheet } from './code/MobileShareSheet'
@@ -954,6 +955,7 @@ export function CodeWorkspace({
     sessionLabel: string
   } | null>(null)
   const [previewedHistorySession, setPreviewedHistorySession] = useState<HistorySessionPreviewTarget | null>(null)
+  const historyDetailsTrigger = useRef<HTMLButtonElement>(null)
   const [historySessionRevealRequest, setHistorySessionRevealRequest] = useState<{
     requestId: number
     sessionHandle: string
@@ -1511,18 +1513,20 @@ export function CodeWorkspace({
     activeAgent && codexTerminalProfileApplyingAgentIds.has(activeAgent.id)
   )
   const activeAgentContextWindow = activeAgent ? contextWindowByAgentId[activeAgent.id] ?? null : null
-  const activeComposerKey = activeAcpRuntime
-    ? acpComposerStateKeyForAgent(activeAgent)
-    : activeAgent
-      ? composerStateKeyForAgent(activeAgent)
-      : ''
+  const historyChat = activeView === 'history' && !readOnly ? previewedHistorySession : null
+  const composerWorkspace = historyChat ? historyChat.session?.cwd || historyChat.workspace || '' : activeAgent?.cwd || ''
+  const activeComposerKey = historyChat
+    ? acpComposerStateKeyForSession(agentSessionId({ ...historyChat, id: historyChat.sessionId }))
+    : activeAcpRuntime
+      ? acpComposerStateKeyForAgent(activeAgent)
+      : composerStateKeyForAgent(activeAgent)
   const activeAgentCapabilities = useMemo(
     () => capabilitiesForAgent(activeAgent),
     [activeAgent]
   )
   const activeComposerState = activeComposerKey
     ? composerByAgentKey[activeComposerKey]
-      ?? (activeAgent
+      ?? (!historyChat && activeAgent
         ? (activeAcpRuntime
           ? acpComposerStateAliasKeysForAgent(activeAgent)
           : composerStateAliasKeysForAgent(activeAgent))
@@ -1544,7 +1548,7 @@ export function CodeWorkspace({
   const reportCodexModelCatalogError = useCallback((message: string) => {
     setCopyNotice({ id: Date.now(), kind: 'error', message })
   }, [])
-  const composerProviderId = providerIdForAgent(activeAgent, composerAgentKind)
+  const composerProviderId = historyChat?.provider || providerIdForAgent(activeAgent, composerAgentKind)
   const {
     claudeSettings,
     discoveredSlashCommands,
@@ -1553,9 +1557,9 @@ export function CodeWorkspace({
     modelOptions: codexModelOptions,
   } = useComposerProviderCatalog({
     providerKind: composerProviderId,
-    homeId: activeProviderHomeId,
-    workspace: activeAgent?.cwd,
-    slashCommandDiscovery: activeAgent?.providerCapabilities?.slashCommandDiscovery === true,
+    homeId: historyChat ? historyChat.providerHomeId || 'default' : activeProviderHomeId,
+    workspace: composerWorkspace,
+    slashCommandDiscovery: historyChat ? true : activeAgent?.providerCapabilities?.slashCommandDiscovery === true,
     modelCatalogOpen: modelMenuOpen,
     onModelCatalogError: reportCodexModelCatalogError,
   })
@@ -2040,10 +2044,11 @@ export function CodeWorkspace({
     permissionModeOptions,
   } = composerControlState
   const browserHost = mobileServerLabel()
+  const mobileSession = activeView === 'history' ? previewedHistorySession : null
   const mobileHeaderTitle = agentOpeningBusy ? agentOpening.state?.target.title || copy.codex : searchOpen || activeView === 'search'
     ? copy.search
     : activeView === 'history'
-      ? copy.history
+      ? mobileSession?.title || mobileSession?.session?.providerName || mobileSession?.provider || copy.history
       : activeView === 'kanban' ? copy.kanban
       : activeView === 'plugins'
         ? copy.plugins
@@ -2057,7 +2062,7 @@ export function CodeWorkspace({
   const mobileHeaderWorkspace = activeAgent?.isMain
     ? 'farming'
     : mobileWorkspaceLabel(activeAgent ? projectWorkspaceForAgent(activeAgent) : undefined)
-  const mobileHeaderSubtitle = activeAgent
+  const mobileHeaderSubtitle = mobileSession ? mobileWorkspaceLabel(mobileSession.workspace) : activeAgent
     ? `${mobileHeaderWorkspace} · ${browserHost}`
     : browserHost
   const mobileBackAgentId = showFileEditor && openWorkspaceFile
@@ -2207,16 +2212,16 @@ export function CodeWorkspace({
   }, [focusComposerTextarea, updateActiveComposerState])
 
   const addComposerContextReference = useCallback((reference: Omit<ComposerContextReference, 'id'>) => {
-    if (!activeAgent || !activeComposerKey) return
+    if (!activeComposerKey) return
     if (reference.kind !== 'skill' && (
-      reference.workspace !== activeAgent.cwd
-      || reference.rootId !== projectFilesWorkspaceId(activeAgent.cwd)
+      !composerWorkspace || reference.workspace !== composerWorkspace
+      || reference.rootId !== projectFilesWorkspaceId(composerWorkspace)
     )) return
     const item = { ...reference, id: composerContextReferenceId(reference) }
     updateComposerStateForKey(activeComposerKey, state => state.contextReferences?.some(existing => existing.id === item.id)
       ? state
       : { ...state, contextReferences: [...(state.contextReferences || []), item] })
-  }, [activeAgent, activeComposerKey, updateComposerStateForKey])
+  }, [composerWorkspace, activeComposerKey, updateComposerStateForKey])
 
   const removeComposerContextReference = useCallback((referenceId: string) => {
     cancelComposerIntake(referenceId)
@@ -2393,7 +2398,7 @@ export function CodeWorkspace({
     direction: ComposerHistoryDirection,
     input: ComposerHistoryNavigationInput
   ) => {
-    if (!activeAgent || !activeComposerKey) return null
+    if (!activeComposerKey) return null
     if (!canUseComposerHistoryNavigation(input)) return null
 
     const result = navigateComposerHistory(activeComposerState.history, direction, input.value, { draftDocument: activeComposerState.draftDocument, attachments: activeComposerState.attachments, contextReferences: activeComposerState.contextReferences || [] })
@@ -2406,7 +2411,7 @@ export function CodeWorkspace({
       history: result.history,
     }))
     return result.value
-  }, [activeAgent, activeComposerKey, activeComposerState, updateComposerStateForKey])
+  }, [activeComposerKey, activeComposerState, updateComposerStateForKey])
 
   const applyCodexTerminalProfile = useCallback(async (
     agent: Agent,
@@ -2586,7 +2591,7 @@ export function CodeWorkspace({
   const composerFollowUps = useComposerFollowUpController({
     ownership: composerFollowUpOwnership,
     agents: activeAgents,
-    activeAgent,
+    activeAgent: historyChat ? null : activeAgent,
     activeComposerKey,
     composerByAgentKey,
     terminalCanInterrupt: activeTerminalCanInterrupt,
@@ -2613,10 +2618,10 @@ export function CodeWorkspace({
   const unavailableContextReferenceIds = composerContextReferences.filter(reference => reference.kind === 'document' ? reference.status !== 'ready' || !reference.text : (reference.kind === 'quote' || reference.kind === 'pasted-text') ? false : reference.kind === 'skill'
     ? slashCatalogStatus !== 'ready' || !discoveredSlashCommands.some(command => command.source === 'skill'
       && command.command === reference.command && command.scope === reference.source && Boolean(reference.path) && command.skillPath === reference.path)
-    : !activeAgent || reference.workspace !== activeAgent.cwd
-      || reference.rootId !== projectFilesWorkspaceId(activeAgent.cwd)
+    : !composerWorkspace || reference.workspace !== composerWorkspace
+      || reference.rootId !== projectFilesWorkspaceId(composerWorkspace)
       || !reference.path).map(reference => reference.id)
-  const composerContextSendable = Boolean(activeAgent) && unavailableContextReferenceIds.length === 0
+  const composerContextSendable = Boolean(historyChat || activeAgent) && unavailableContextReferenceIds.length === 0
   const composerSubmitAction = activeCodexTerminalProfileApplying
     ? 'disabled'
     : activeAgent && composerAttachmentsSendable && composerContextSendable && (draft.trim() || composerHasAttachmentMessage || composerContextReferences.length > 0)
@@ -2624,7 +2629,9 @@ export function CodeWorkspace({
       : activeAgentCanInterrupt
         ? 'interrupt'
         : 'disabled'
-  const acpComposerSubmitAction = isAcpComposerAvailable(activeAgent)
+  const acpComposerSubmitAction = historyChat
+    ? composerAttachmentsSendable && composerContextSendable && (draft.trim() || composerHasAttachmentMessage || composerContextReferences.length > 0) ? 'send' : 'disabled'
+    : isAcpComposerAvailable(activeAgent)
     ? composerSubmitAction
     : 'disabled'
 
@@ -6254,13 +6261,14 @@ export function CodeWorkspace({
         className="code-mobile-topbar"
         data-testid="code-mobile-topbar"
       >
-        {showMobileBackButton ? (
+        {mobileSession || showMobileBackButton ? (
           <button
             type="button"
             className="code-mobile-topbar-button back"
             data-testid="code-mobile-back"
-            aria-label={copy.backToAgent}
+            aria-label={mobileSession ? copy.back : copy.backToAgent}
             onClick={() => {
+              if (mobileSession) { setPreviewedHistorySession(null); return }
               if (mobileBackAgentId) backToAgentFromFile(mobileBackAgentId)
             }}
           >
@@ -6293,9 +6301,9 @@ export function CodeWorkspace({
           className="code-mobile-topbar-button more"
           data-testid="code-mobile-more"
           aria-label={copy.openOptions}
-          aria-haspopup="menu"
-          aria-expanded={Boolean(optionsMenu)}
-          onClick={openOptionsMenu}
+          aria-haspopup={mobileSession ? undefined : 'menu'}
+          aria-expanded={mobileSession ? undefined : Boolean(optionsMenu)}
+          onClick={mobileSession ? () => historyDetailsTrigger.current?.click() : openOptionsMenu}
         >
           <MoreHorizontalGlyph />
         </button>
@@ -6405,7 +6413,7 @@ export function CodeWorkspace({
           onAddContextReference: addComposerContextReference,
           onRemoveContextReference: removeComposerContextReference,
           onRestorePastedText: restoreComposerPastedText,
-          workspace: activeAgent?.cwd || '',
+          workspace: composerWorkspace,
           composerMode,
           contextWindow: activeAgentContextWindow,
           pendingFollowUp: activePendingFollowUp ?? null,
@@ -6625,8 +6633,17 @@ export function CodeWorkspace({
         onBackToProjects={() => openWorkspaceView('projects')}
         onLoadMoreHistoryAgentSessions={loadMoreAgentSessions}
         onSearchHistoryAgentSessions={searchHistoryAgentSessions}
-        onResumeHistorySession={(provider, id, home, session) => resumeAgentSession(provider, id, home, '', session)}
+        renderHistoryComposer={props => historyChat && <HistorySessionComposer
+          key={activeComposerKey} history={agentSessions} target={historyChat} agents={agents} sessions={sessionResumeController} composer={props}
+          draftState={activeComposerState} update={updateComposerStateForKey} copy={copy} language={uiPreferences.language}
+          onOpen={id => {
+            setPreviewedHistorySession(null)
+            setMainPaneMode('terminal')
+            onActivateTerminal(id, { focusTerminal: !isTouchInputViewport() })
+          }}
+        />}
         previewedHistorySession={previewedHistorySession}
+        historyDetailsTrigger={historyDetailsTrigger}
         onPreviewHistorySession={(provider, id, home, session) => {
           setPreviewedHistorySession({
             provider,

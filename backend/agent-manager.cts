@@ -7711,9 +7711,18 @@ class AgentManager extends EventEmitter {
     return this.acpRuntime.closeSession(agentId);
   }
 
-  async setAcpSessionMode(agentId: AgentId, modeId: string) {
+  // Reconnection may replace the binding. Check identity immediately before
+  // applying the mutation and never hydrate a full transcript for this check.
+  private assertExpectedAcpSession(agentId: AgentId, expectedSessionId?: string) {
+    if (expectedSessionId === undefined) return;
+    const session = this.getAcpSession(agentId, { includeEntries: false });
+    if (session.sessionId !== expectedSessionId) throw new Error('ACP session changed before configuration');
+  }
+
+  async setAcpSessionMode(agentId: AgentId, modeId: string, expectedSessionId?: string) {
     this.assertAgentOperationAdmission();
     await this.reconnectAcpAgent(agentId);
+    this.assertExpectedAcpSession(agentId, expectedSessionId);
     return this.acpRuntime.setSessionMode(agentId, modeId);
   }
 
@@ -7732,9 +7741,10 @@ class AgentManager extends EventEmitter {
     }
   }
 
-  async setAcpSessionConfigOption(agentId: AgentId, configId: string, value: AcpConfigValue) {
+  async setAcpSessionConfigOption(agentId: AgentId, configId: string, value: AcpConfigValue, expectedSessionId?: string) {
     this.assertAgentOperationAdmission();
     await this.reconnectAcpAgent(agentId);
+    this.assertExpectedAcpSession(agentId, expectedSessionId);
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error('Agent not found');
     const response = await this.acpRuntime.setSessionConfigOption(agentId, configId, value);
@@ -7755,9 +7765,10 @@ class AgentManager extends EventEmitter {
     return response;
   }
 
-  async setAcpSessionConfigOptions(agentId: AgentId, changes: AcpConfigChange[]) {
+  async setAcpSessionConfigOptions(agentId: AgentId, changes: AcpConfigChange[], expectedSessionId?: string) {
     this.assertAgentOperationAdmission();
     await this.reconnectAcpAgent(agentId);
+    this.assertExpectedAcpSession(agentId, expectedSessionId);
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error('Agent not found');
     const response = await this.acpRuntime.setSessionConfigOptions(agentId, changes);

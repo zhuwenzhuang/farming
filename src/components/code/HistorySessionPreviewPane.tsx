@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { appPath } from '@/lib/base-path'
-import { agentIconName } from '@/lib/agent-presentation'
+import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import { formatWorkspaceForDisplay } from '@/lib/workspace-options'
 import type { WorkspaceShareTarget } from '@/lib/workspace-share-target'
 import {
   ArrowLeftGlyph,
-  ArrowRightGlyph,
+  MoreHorizontalGlyph,
   ShareGlyph,
 } from '@/components/IconGlyphs'
-import { AgentLaunchIcon } from './AgentLaunchIcon'
-import { AgentTranscriptReadOnly } from './AgentTranscriptPane'
+import { ChatWidthToggle } from './AgentWorkPane'
+import { AcpTranscriptPane } from './acp/AcpTranscriptPane'
+import { agentSessionId } from './model'
 import { projectAcpTranscript, type AgentTranscript, type AgentTranscriptTurn } from './acp/acp-entry-projection'
 import type { CodeCopy } from './copy'
 import { shareNoticeAnchor, type ShareNoticeAnchor } from './share-notice'
@@ -93,7 +94,10 @@ interface HistorySessionPreviewPaneProps {
   language: string
   onBack: () => void
   onReconnect?: () => void
-  onResumeSession?: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
+  occupiedIssue?: { title: string; help: string }
+  composer?: ReactNode
+  stickyTurnPromptEnabled?: boolean
+  detailsTrigger?: React.RefObject<HTMLButtonElement | null>
   onCopyReadOnlyShareLink?: (target: WorkspaceShareTarget | null, anchor: ShareNoticeAnchor) => Promise<void> | void
   copy: CodeCopy
 }
@@ -104,7 +108,10 @@ export function HistorySessionPreviewPane({
   language,
   onBack,
   onReconnect,
-  onResumeSession,
+  occupiedIssue,
+  composer,
+  stickyTurnPromptEnabled,
+  detailsTrigger,
   onCopyReadOnlyShareLink,
   copy,
   availableTags,
@@ -129,6 +136,16 @@ export function HistorySessionPreviewPane({
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [error, setError] = useState('')
   const abortRef = useRef<AbortController | null>(null)
+  const surface = useRef<HTMLDivElement>(null)
+  useInteractionLayer({ enabled: !!composer, elements: () => [surface.current], onDismiss: onBack, dismissOnPointerOutside: false })
+  const [details, setDetails] = useState(false)
+  const localTrigger = useRef<HTMLButtonElement>(null)
+  const detailsButton = detailsTrigger || localTrigger
+  const detailsPanel = useRef<HTMLDivElement>(null)
+  useInteractionLayer({
+    enabled: details, elements: () => [detailsPanel.current, detailsButton.current, document.querySelector('.code-mobile-topbar-button.more')],
+    onDismiss: () => setDetails(false), returnFocus: () => detailsButton.current,
+  })
   const zh = language === 'zh' || language === 'zh-CN'
 
   const fetchPage = useCallback(async (cursor: string | null, prepend: boolean) => {
@@ -158,7 +175,7 @@ export function HistorySessionPreviewPane({
         || !(payload.format === 'acp' && payload.session || payload.format === 'turns' && Array.isArray(payload.transcript?.turns))) {
         throw new Error((!response.ok && payload?.error) || (zh ? '无法读取历史会话记录' : 'Failed to load session transcript'))
       }
-      const projected = projectOfflinePage(payload)
+      const projected = { ...projectOfflinePage(payload), hasMoreBefore: false }
       if (!prepend) setCuration({ tags: payload.tags || target.session?.tags || [], note: payload.note ?? target.session?.note ?? '' })
       setMeta({
         title: target.title || payload.title || `${payload.providerName} ${payload.sessionId.slice(0, 8)}`,
@@ -198,122 +215,68 @@ export function HistorySessionPreviewPane({
     ...(target.providerHomeId && target.providerHomeId !== 'default' ? { providerHomeId: target.providerHomeId } : {}),
   }
 
+  const detailsLabel = zh ? '会话详情' : 'Session details'
+  const earlier = <>
+    {error && transcript && <div className="code-history-preview-inline-error" role="alert" data-testid="code-history-preview-inline-error">{error}</div>}
+    {hasMore && nextCursor && <div className="code-history-preview-load-more">
+      <button type="button" className="code-feedback-action" data-testid="code-history-preview-load-more"
+        disabled={loadingOlder} onClick={() => void fetchPage(nextCursor, true)}>
+        {loadingOlder ? copy.loading : error ? copy.retry : zh ? '加载更早轮次' : 'Load earlier turns'}
+      </button>
+    </div>}
+  </>
   return (
-    <div className="code-history-preview" data-testid="code-history-session-preview">
-      <header className="code-history-preview-header">
-        <div className="code-history-preview-title-group">
-          <button
-            type="button"
-            className="code-history-preview-back"
-            data-testid="code-history-preview-back"
-            onClick={onBack}
-            aria-label={copy.back}
-            title={copy.back}
-          >
-            <ArrowLeftGlyph />
-          </button>
-          <AgentLaunchIcon name={agentIconName(target.provider) || target.provider} className="code-history-provider-icon" />
-          <div className="code-history-preview-heading">
-            <div className="code-history-preview-title-row">
-              <strong title={meta.title}>{meta.title}</strong>
-              <span className="code-history-preview-badge" data-testid="code-history-preview-readonly-badge">
-                {zh ? '只读预览' : 'Read-only'}
-              </span>
-            </div>
-            <div className="code-history-preview-subtitle">
-              <span>{meta.providerName}</span>
-              <span>·</span>
-              <code>{target.sessionId.slice(0, 12)}</code>
-              {meta.workspace ? (
-                <>
-                  <span>·</span>
-                  <span title={meta.workspace}>{formatWorkspaceForDisplay(meta.workspace)}</span>
-                </>
-              ) : null}
-            </div>
-          </div>
-        </div>
-        <div className="code-history-preview-actions">
-          {onReconnect && <button type="button" className="code-history-preview-btn primary" onClick={onReconnect}>
-            <ArrowRightGlyph />
-            <span>{copy.reconnect}</span>
-          </button>}
-          {onCopyReadOnlyShareLink ? (
-            <button
-              type="button"
-              className="code-history-preview-btn"
-              data-testid="code-history-preview-share"
-              onClick={event => void onCopyReadOnlyShareLink(shareTarget, shareNoticeAnchor(event))}
-            >
-              <ShareGlyph />
-              <span>{zh ? '分享只读链接' : 'Share'}</span>
+    <div ref={surface} className="code-session-chat" data-testid="code-history-session-preview">
+      <div className="code-terminal-grid panes-1">
+        <section className="code-agent-work-pane active runtime-switchable has-chat-width-toggle" data-testid="code-agent-work-pane"
+          aria-label={meta.title}>
+          <div className="code-terminal-mode-toggle" data-testid="code-terminal-mode-toggle">
+            <button type="button" data-testid="code-history-preview-back" onClick={onBack} aria-label={copy.back} title={copy.back}>
+              <ArrowLeftGlyph />
             </button>
-          ) : null}
-          {!readOnly && onResumeSession ? (
-            <button
-              type="button"
-              className="code-history-preview-btn primary"
-              data-testid="code-history-preview-resume"
-              onClick={() => onResumeSession(target.provider, target.sessionId, target.providerHomeId, target.session)}
-            >
-              <ArrowRightGlyph />
-              <span>{zh ? '继续对话' : 'Resume'}</span>
-            </button>
-          ) : null}
-        </div>
-      </header>
-      {curation ? <SessionCurationBar
-        provider={target.provider} sessionId={target.sessionId} providerHomeId={target.providerHomeId}
-        initial={curation} availableTags={availableTags} readOnly={readOnly} zh={zh} onChange={onCurationChange}
-      /> : null}
-      <div className="code-history-preview-body">
-        {loading && !transcript ? (
-          <div className="code-history-preview-status" role="status">
-            {zh ? '正在读取会话记录…' : 'Loading session transcript…'}
-          </div>
-        ) : error && !transcript ? (
-          <div className="code-history-preview-status error" role="alert">
-            <span>{error}</span>
-            <button type="button" className="code-history-preview-btn" onClick={() => void fetchPage(null, false)}>
-              {zh ? '重试' : 'Retry'}
+            <ChatWidthToggle copy={copy} />
+            <button type="button" ref={detailsButton} aria-label={detailsLabel} title={detailsLabel}
+              data-testid="code-session-details" aria-expanded={details} onClick={() => setDetails(value => !value)}>
+              <MoreHorizontalGlyph />
             </button>
           </div>
-        ) : transcript ? (
-          <>
-            {error ? (
-              <div className="code-history-preview-inline-error" role="alert" data-testid="code-history-preview-inline-error">
+          {details && <div className="code-menu-surface code-session-details" ref={detailsPanel} role="group" aria-label={detailsLabel}>
+            <strong>{meta.title}</strong>
+            <span>{meta.providerName} · {target.sessionId}</span>
+            {meta.workspace && <span>{formatWorkspaceForDisplay(meta.workspace)}</span>}
+            {curation && <SessionCurationBar
+              provider={target.provider} sessionId={target.sessionId} providerHomeId={target.providerHomeId}
+              initial={curation} availableTags={availableTags} readOnly={readOnly} zh={zh} onChange={onCurationChange}
+            />}
+            {onCopyReadOnlyShareLink && <button type="button" className="code-content-toolbar-text"
+              data-testid="code-history-preview-share" onClick={event => void onCopyReadOnlyShareLink(shareTarget, shareNoticeAnchor(event))}>
+              <ShareGlyph />{zh ? '分享' : 'Share'}
+            </button>}
+          </div>}
+          <div className="code-agent-work-view transcript active" data-testid="code-agent-chat-view">
+            {transcript ? <>
+              {!transcript.turns.length && earlier}
+              <AcpTranscriptPane active agentId="" readingIdentity={agentSessionId({ ...target, id: target.sessionId })}
+                storedTranscript={transcript} beforeTurns={earlier} stickyTurnPromptEnabled={stickyTurnPromptEnabled}
+                readOnly={readOnly} copy={copy} onCopyReadOnlyShareLink={onCopyReadOnlyShareLink
+                  ? (_, anchor) => onCopyReadOnlyShareLink(shareTarget, anchor) : undefined} />
+            </> : loading ? (
+              <div className="code-agent-transcript-state subtle" role="status">{copy.agentTranscriptSyncing}</div>
+            ) : (
+              <div className="code-agent-transcript-state code-agent-transcript-load-error" role="alert">
                 <span>{error}</span>
-                {hasMore && nextCursor ? (
-                  <button
-                    type="button"
-                    className="code-history-preview-btn"
-                    disabled={loadingOlder}
-                    onClick={() => void fetchPage(nextCursor, true)}
-                  >
-                    {zh ? '重试' : 'Retry'}
-                  </button>
-                ) : null}
+                <button type="button" onClick={() => void fetchPage(null, false)}>{copy.retry}</button>
               </div>
-            ) : null}
-            {hasMore && nextCursor ? (
-              <div className="code-history-preview-load-more">
-                <button
-                  type="button"
-                  className="code-history-preview-btn"
-                  data-testid="code-history-preview-load-more"
-                  disabled={loadingOlder}
-                  onClick={() => void fetchPage(nextCursor, true)}
-                >
-                  {loadingOlder
-                    ? (zh ? '加载更早轮次…' : 'Loading earlier turns…')
-                    : (zh ? '加载更早轮次' : 'Load earlier turns')}
-                </button>
-              </div>
-            ) : null}
-            <AgentTranscriptReadOnly transcript={transcript} copy={copy} />
-          </>
-        ) : null}
+            )}
+          </div>
+        </section>
       </div>
+      {!readOnly && composer}
+      {readOnly && <footer className="code-history-preview-footer">
+        <span data-testid="code-history-preview-readonly-badge">{zh ? '只读预览' : 'Read-only'}</span>
+        {occupiedIssue && <span data-testid="code-history-occupied">{occupiedIssue.title} · {occupiedIssue.help}</span>}
+        {onReconnect && <button type="button" className="code-feedback-action" onClick={onReconnect}>{copy.reconnect}</button>}
+      </footer>}
     </div>
   )
 }

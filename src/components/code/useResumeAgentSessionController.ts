@@ -67,6 +67,7 @@ export type ResumeAgentSessionOutcome =
   | { status: 'stale' }
 
 type ResumeOperation = {
+  runtime?: 'chat'
   abortController: AbortController
   customTitle: string
   finalize: (outcome: ResumeAgentSessionOutcome) => void
@@ -119,14 +120,15 @@ export class ResumeAgentSessionController {
 
   constructor(private readonly ports: ResumeAgentSessionPorts) {}
 
-  resume(identity: ResumeAgentSessionIdentity): Promise<ResumeAgentSessionOutcome> {
+  resume(identity: ResumeAgentSessionIdentity, runtime?: 'chat'): Promise<ResumeAgentSessionOutcome> {
     if (this.disposed) return Promise.resolve({ status: 'stale' })
     const key = identityKey(identity)
     if (this.uncertain.has(key)) return Promise.resolve({ status: 'failed', uncertain: true, message: 'The resume outcome is uncertain. Check its status before continuing.' })
     const customTitle = identity.customTitle || ''
     const existing = this.inFlight.get(key)
     if (existing) {
-      if (existing.customTitle === customTitle) return existing.promise
+      if (existing.customTitle === customTitle && existing.runtime === runtime) return existing.promise
+      if (existing.runtime !== runtime) return Promise.resolve({ status: 'failed', uncertain: false, message: 'This session is already opening in another mode.' })
       return Promise.resolve({ status: 'failed', uncertain: false, message: 'This Agent session is already resuming with a different title' })
     }
 
@@ -145,6 +147,7 @@ export class ResumeAgentSessionController {
     }
     const setTimer = this.ports.setTimer || ((callback: () => void, delay: number) => setTimeout(callback, delay))
     Object.assign(operation, {
+      runtime,
       abortController,
       customTitle,
       finalize,
@@ -157,7 +160,7 @@ export class ResumeAgentSessionController {
     })
     this.inFlight.set(key, operation)
     const active = () => !this.disposed && this.inFlight.get(key) === operation
-    void this.run(identityParts(identity), customTitle, abortController.signal, active)
+    void this.run(identityParts(identity), customTitle, abortController.signal, active, runtime)
       .then(finalize, error => finalize(this.fail(error, active, true)))
     return promise
   }
@@ -186,6 +189,7 @@ export class ResumeAgentSessionController {
     customTitle: string,
     signal: AbortSignal,
     active: () => boolean,
+    runtime?: 'chat',
   ) {
     const sessionHandle = agentSessionId({
       provider: identity.provider,
@@ -222,6 +226,7 @@ export class ResumeAgentSessionController {
             unarchiveArchived: true,
             providerHomeId: identity.providerHomeId,
             acpHistoryMode: 'load',
+            ...(runtime ? { agentRuntimeMode: runtime } : {}),
             ...(customTitle ? { customTitle } : {}),
           }),
         },

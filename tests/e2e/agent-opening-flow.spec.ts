@@ -22,6 +22,10 @@ async function setup(page: Page, workspaceRoot: string, count = 30, provider = '
   }))
   await page.route(/\/api\/agent-sessions\?(.*)$/, route => route.fulfill({ json: { sessions, total: sessions.length } }))
   await page.route(/\/api\/agent-sessions\/search(?:\?.*)?$/, route => route.fulfill({ json: { sessions } }))
+  await page.route(/\/api\/agent-sessions\/codex\/opening-session-\d+\/transcript\?/, route => route.fulfill({ json: {
+    provider, providerHomeId: 'default', sessionId: new URL(route.request().url()).pathname.split('/').at(-2),
+    format: 'turns', transcript: { turns: [{ id: '1', userMessage: 'Saved question', finalMessage: 'Saved answer' }] },
+  } }))
   const agents: string[] = []
   const createAgent = async (command = 'bash', chat = false) => {
     const response = await page.request.post('/farming/api/control/agents', { data: { command, workspace: root, ...(chat ? { agentRuntimeMode: 'chat' } : {}) } })
@@ -64,10 +68,10 @@ async function assertSource(page: Page, entry: Entry) {
   else await expect(page.getByTestId('code-history-page-status')).toContainText('2 / 3')
 }
 
-test('Codex writer rejection reaches Chinese History, offline preview and reconnect through the server', async ({ page, workspaceRoot }, testInfo) => {
+test('Codex writer rejection in History preserves the draft and sends once after release through the server', async ({ page }, testInfo) => {
   test.skip(process.env.FARMING_E2E_REAL_CODEX === '1' || process.env.FARMING_E2E_REAL_AGY === '1', 'Requires the test ACP adapter')
   const sessionId = randomUUID()
-  const home = path.join(workspaceRoot, 'writer-home')
+  const home = testInfo.outputPath('writer-home')
   const cwd = testInfo.outputPath('example-project')
   const marker = path.join(cwd, '.fake-acp-active-writer')
   const homeId = 'writer-test'
@@ -78,10 +82,18 @@ test('Codex writer rejection reaches Chinese History, offline preview and reconn
   try {
     fs.mkdirSync(cwd, { recursive: true })
     fs.writeFileSync(marker, '')
+    fs.writeFileSync(path.join(cwd, '.fake-acp-permission-modes'), '')
+    fs.writeFileSync(path.join(cwd, '.fake-acp-model-matrix'), '')
+    const reasoningLevels = ['medium', 'high'].map(value => ({ value, label: value }))
+    await page.route(/\/api\/codex\/models\?/, route => route.fulfill({ json: { catalog: [
+      { value: 'gpt-5.5', label: 'GPT-5.5', reasoningLevels },
+      { value: 'gpt-5.6-luna', label: 'GPT-5.6 Luna', reasoningLevels },
+    ] } }))
     fs.mkdirSync(path.join(home, 'sessions'), { recursive: true })
     const timestamp = new Date().toISOString()
     fs.writeFileSync(path.join(home, 'sessions', `rollout-${sessionId}.jsonl`), [
       { type: 'session_meta', payload: { id: sessionId, cwd, timestamp } },
+      { type: 'turn_context', payload: { model: 'gpt-5.5', effort: 'high' } },
       { type: 'event_msg', payload: { type: 'user_message', message: '检查历史会话' } },
       { type: 'event_msg', payload: { type: 'agent_message', message: '上次保存的回答' } },
     ].map(row => JSON.stringify({ timestamp, ...row })).join('\n') + '\n')
@@ -89,29 +101,81 @@ test('Codex writer rejection reaches Chinese History, offline preview and reconn
       language: 'zh', agentHomes: { ...agentHomes, codex: [...agentHomes.codex, { id: homeId, path: home }] },
     } })
     expect(configured.ok(), await configured.text()).toBeTruthy()
+    const prompts: Array<{ agentId: string; message: string }> = []
+    page.on('websocket', socket => socket.on('framesent', frame => {
+      const data = JSON.parse(String(frame.payload))
+      if (data.type === 'composer-input') prompts.push(data)
+    }))
+    let attempts = 0
+    page.on('request', request => { if (request.url().endsWith(url + '/resume')) attempts++ })
     await openFarming(page)
     await page.getByTestId('code-nav-history').click()
+    const project = page.locator('.code-history-project-heading').filter({ hasText: 'example-project' }).filter({ hasText: path.basename(testInfo.outputDir) })
+    await expect(project).toBeVisible()
+    if (await project.getAttribute('aria-expanded') === 'false') await project.click()
     const card = page.locator(`[data-testid="code-session-history-card"][data-session-handle*="${sessionId}"]`)
     await card.getByTestId('code-session-history-primary').click({ timeout: 10000 })
-    const opening = page.getByTestId('code-agent-opening')
-    await expect(opening.getByRole('alert')).toContainText('其他客户端正在使用此会话')
+    const preview = page.getByTestId('code-history-session-preview')
+    await expect(preview).toContainText('上次保存的回答')
+    const input = preview.getByTestId('code-acp-composer-input')
+    const send = preview.getByTestId('code-acp-composer-send')
+    const mode = preview.getByTestId('code-acp-mode')
+    const model = preview.getByTestId('code-acp-model-picker')
+    await expect(mode).toHaveAttribute('data-acp-value', 'agent')
+    await mode.click()
+    await preview.getByTestId('code-acp-mode-menu').getByText('只读', { exact: true }).click()
+    await model.click()
+    await preview.getByTestId('code-model-matrix-cell-luna-medium').click()
+    await input.fill('请继续检查')
+    expect(attempts).toBe(0)
+    await input.press('Enter')
+    await expect(preview.getByTestId('code-history-occupied')).toContainText('其他客户端正在使用此会话')
+    await expect(input).toContainText('请继续检查')
+    await expect(mode).toHaveAttribute('data-acp-value', 'read-only')
+    await expect(model).toHaveAttribute('data-agent-model-preset', 'gpt-5.6-luna:medium')
+    expect(prompts).toHaveLength(0)
+    await input.fill('继续检查移动端')
     const status = await page.request.get(`${url}/resume-status?providerHomeId=${homeId}`)
     expect(await status.json()).toMatchObject({ state: 'failed', sessionIssue: 'session_external_writer', canPreview: true })
-    await opening.getByRole('button', { name: '只读查看历史' }).click()
-    const preview = page.getByTestId('code-history-session-preview')
     await expect(preview).toContainText('上次保存的回答')
     fs.unlinkSync(marker)
     const [resumed] = await Promise.all([
       page.waitForResponse(response => response.url().endsWith(url + '/resume')),
-      preview.getByRole('button', { name: '重新连接' }).click(),
+      send.click(),
     ])
     expect(resumed.ok(), await resumed.text()).toBeTruthy()
     agentId = (await resumed.json()).agentId
     expect(agentId).toBeTruthy()
     await expect(page.getByTestId('code-acp-composer-input')).toBeVisible()
+    await expect(preview).toHaveCount(0)
+    await expect(page.getByTestId('code-acp-mode')).toHaveAttribute('data-acp-value', 'read-only')
+    await expect(page.getByTestId('code-acp-model-picker')).toHaveAttribute('data-agent-model-preset', 'gpt-5.6-luna:medium')
+    await expect(page.getByTestId('code-acp-permission-request')).toHaveCount(0)
+    await expect(page.getByText('ACP reply', { exact: true })).toBeVisible()
+    await expect.poll(() => prompts.length).toBe(1)
+    expect(prompts[0]).toMatchObject({ agentId, message: '继续检查移动端' })
+    expect(attempts).toBe(2)
+
+    // The running Session is read-only even though new Agents default to Workspace.
+    await page.getByTestId('code-nav-history').click()
+    await expect(project).toBeVisible()
+    if (await project.getAttribute('aria-expanded') === 'false') await project.click()
+    await card.getByTestId('code-session-history-primary').click({ timeout: 10000 })
+    await expect(mode).toHaveAttribute('data-acp-value', 'agent')
+    await input.fill('再次检查')
+    await send.click()
+    await expect(preview.getByTestId('code-history-send-error')).toContainText('权限与默认值不同')
+    await expect(mode).toHaveAttribute('data-acp-value', 'read-only')
+    await expect(input).toContainText('再次检查')
+    expect(prompts).toHaveLength(1)
+    await send.click()
+    await expect.poll(() => prompts.length).toBe(2)
+    expect(prompts[1]).toMatchObject({ agentId, message: '再次检查' })
+    expect(attempts).toBe(2)
   } finally {
     if (agentId) await page.request.delete(`/farming/api/control/agents/${encodeURIComponent(agentId)}`)
     await page.request.post('/farming/api/settings', { data: { language, agentHomes } })
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 })
   }
 })
 
@@ -169,7 +233,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       late.resolve()
       await expect(preview).not.toContainText('Late read')
       await expect(preview.getByTestId('code-history-preview-readonly-badge')).toBeVisible()
-      await expect(preview.getByTestId('code-history-preview-resume')).toHaveCount(0)
+      await expect(preview.getByTestId('code-acp-composer-input')).toHaveCount(0)
       expect(posts).toBe(1)
       await preview.getByRole('button', { name: 'Reconnect' }).click()
       await expect(page.locator(`[data-testid="code-terminal-pane"][data-agent-id="${agentId}"]`)).toBeVisible()
@@ -200,11 +264,41 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
         const index = entry === 'search' ? 18 : 8
         const selected = row(page, entry, index)
         await selected.scrollIntoViewIfNeeded()
-        const title = await selected.locator(entry === 'search' ? 'strong' : '.code-history-card-title').textContent()
+        const title = entry === 'search' ? await selected.locator('strong').textContent()
+          : await page.getByTestId('code-session-history-card').nth(index).locator('.code-history-card-title').textContent()
         const scroll = await page.getByTestId('code-side-view-panel').evaluate(element => element.scrollTop)
         // Search Enter uses the combobox selection; History Enter activates its native button.
-        if (entry === 'history') { await selected.focus(); await selected.press('Enter') }
-        else await selected.click()
+        if (entry === 'history') {
+          await selected.focus()
+          await selected.press('Enter')
+          const preview = page.getByTestId('code-history-session-preview')
+          await expect(preview.getByTestId('code-agent-work-pane')).toHaveAttribute('aria-label', title || '')
+          await expect(preview).toContainText('Saved answer')
+          const draft = preview.getByTestId('code-acp-composer-input')
+          const send = preview.getByTestId('code-acp-composer-send')
+          await draft.fill('Continue work')
+          expect(requests).toBe(0)
+          await send.click()
+          await expect(send).toBeDisabled()
+          await expect.poll(() => requests).toBe(1)
+          await expect(page.getByTestId('code-file-editor')).toBeHidden()
+          await expect(page.getByTestId('code-terminal-grid')).toBeHidden()
+          await test.info().attach(`history-resuming-${appearance}`, { body: await preview.screenshot(), contentType: 'image/png' })
+          await preview.getByTestId('code-history-preview-back').click()
+          await assertSource(page, entry)
+          await expect.poll(() => page.getByTestId('code-side-view-panel').evaluate(element => element.scrollTop)).toBe(scroll)
+          await selected.click()
+          await expect(draft).toContainText('Continue work')
+          await send.click()
+          await expect(send).toBeDisabled()
+          gate.resolve()
+          // The unrelated Bash Agent in this response must never receive the draft.
+          await expect(preview.getByRole('alert')).toContainText('Could not verify the original session')
+          await expect(draft).toContainText('Continue work')
+          expect(requests).toBe(1)
+          return
+        }
+        await selected.click()
         const opening = page.getByTestId('code-agent-opening')
         await expect(opening).toHaveAttribute('data-phase', 'resuming')
         await expect(opening).toContainText(title || '')
@@ -372,9 +466,14 @@ for (const entry of ['search', 'history'] as const) {
     try {
       await openSource(page, entry)
       await row(page, entry, 1).click()
-      await expect(page.getByTestId('code-agent-opening')).toHaveAttribute('data-phase', 'resuming')
-      await expect(page.getByTestId('code-agent-opening-back')).toBeInViewport()
-      await page.getByTestId('code-agent-opening-back').click()
+      if (entry === 'history') {
+        await page.getByTestId('code-acp-composer-input').fill('Continue')
+        await page.getByTestId('code-acp-composer-send').click()
+        await expect(page.getByTestId('code-acp-composer-send')).toBeDisabled()
+      } else await expect(page.getByTestId('code-agent-opening')).toHaveAttribute('data-phase', 'resuming')
+      const back = page.getByTestId(entry === 'history' ? 'code-history-preview-back' : 'code-agent-opening-back')
+      await expect(back).toBeInViewport()
+      await back.click()
       await assertSource(page, entry)
     } finally { gate.resolve(); await f.cleanup() }
   })
@@ -398,6 +497,39 @@ test('running Agent opens from Search with mouse or Enter without a resume mutat
   } finally { await f.cleanup() }
 })
 
+test('History checks an uncertain resume without replaying a draft or reporting a writer', async ({ page, workspaceRoot }) => {
+  const f = await setup(page, workspaceRoot)
+  const agentId = await f.createAgent()
+  let posts = 0
+  let checks = 0
+  await page.route(/\/api\/agent-sessions\/codex\/[^/]+\/resume$/, route => {
+    posts++
+    return route.abort('connectionreset')
+  })
+  await page.route(/\/api\/agent-sessions\/codex\/[^/]+\/resume-status\?/, route => {
+    checks++
+    return route.fulfill({ json: { state: 'ready', agentId, projectWorkspaces: [f.root] } })
+  })
+  try {
+    await openSource(page, 'history')
+    await row(page, 'history', 2).click()
+    const input = page.getByTestId('code-acp-composer-input')
+    const send = page.getByTestId('code-acp-composer-send')
+    await input.fill('Wait for confirmation')
+    await send.click()
+    const notice = page.getByTestId('code-history-send-error')
+    await expect(notice).toBeVisible()
+    await expect(page.getByTestId('code-history-occupied')).toHaveCount(0)
+    await expect(send).toBeDisabled()
+    await input.fill('Edited while uncertain')
+    await notice.getByRole('button').click()
+    await expect(notice).toHaveCount(0)
+    await expect(send).toBeEnabled()
+    await expect(input).toContainText('Edited while uncertain')
+    expect({ posts, checks }).toEqual({ posts: 1, checks: 1 })
+  } finally { await f.cleanup() }
+})
+
 test('Escape returns from pending History and late completion cannot steal focus', async ({ page, workspaceRoot }) => {
   const f = await setup(page, workspaceRoot)
   const agentId = await f.createAgent()
@@ -408,7 +540,9 @@ test('Escape returns from pending History and late completion cannot steal focus
     const selected = row(page, 'history', 3)
     await selected.focus()
     await selected.press('Enter')
-    await expect(page.getByTestId('code-agent-opening')).toHaveAttribute('data-phase', 'resuming')
+    await page.getByTestId('code-acp-composer-input').fill('Do not submit after leaving')
+    await page.getByTestId('code-acp-composer-send').click()
+    await expect(page.getByTestId('code-acp-composer-send')).toBeDisabled()
     await page.keyboard.press('Escape')
     await assertSource(page, 'history')
     await expect(selected).toBeFocused()

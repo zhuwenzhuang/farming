@@ -237,6 +237,20 @@ function usesModelMatrix() {
     || fs.existsSync(path.join(process.cwd(), '.fake-acp-model-matrix'));
 }
 
+function loadPermissionFixture(sessionId: string) {
+  const permissionFixture = path.join(process.cwd(), '.fake-acp-permission-modes');
+  if (fs.existsSync(permissionFixture)) {
+    const contents = fs.readFileSync(permissionFixture, 'utf8').trim();
+    sessionPermissionModes.set(sessionId, contents ? { ...JSON.parse(contents), configOption: true } : {
+      currentModeId: 'agent', configOption: false,
+      availableModes: [
+        { id: 'read-only', name: 'Read only' }, { id: 'agent', name: 'Workspace' },
+        { id: 'agent-full-access', name: 'Full access' },
+      ],
+    });
+  }
+}
+
 function sessionConfigOptions(id: string): SessionConfigOption[] {
   const state = sessionConfigState(id);
   const modelMatrix = usesModelMatrix();
@@ -355,17 +369,7 @@ class FakeAgent {
       sessionId = deterministicE2eSessionId(environment.FARMING_AGENT_ID);
     }
     bindSessionEnvironment(sessionId, params);
-    const permissionFixture = path.join(process.cwd(), '.fake-acp-permission-modes');
-    if (fs.existsSync(permissionFixture)) {
-      const contents = fs.readFileSync(permissionFixture, 'utf8').trim();
-      sessionPermissionModes.set(sessionId, contents ? { ...JSON.parse(contents), configOption: true } : {
-        currentModeId: 'agent', configOption: false,
-        availableModes: [
-          { id: 'read-only', name: 'Read only' }, { id: 'agent', name: 'Workspace' },
-          { id: 'agent-full-access', name: 'Full access' },
-        ],
-      });
-    }
+    loadPermissionFixture(sessionId);
     return {
       sessionId,
       configOptions: sessionConfigOptions(sessionId),
@@ -463,7 +467,11 @@ class FakeAgent {
         content: { type: 'text', text: 'historical answer' },
       },
     });
-    return { configOptions: sessionConfigOptions(sessionId) };
+    loadPermissionFixture(sessionId);
+    return {
+      configOptions: sessionConfigOptions(sessionId),
+      ...(sessionPermissionModes.has(sessionId) ? { modes: sessionPermissionModes.get(sessionId) } : {}),
+    };
   }
 
   async resumeSession(params) {

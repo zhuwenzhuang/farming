@@ -630,7 +630,7 @@ test.describe('display-backed agent flows', () => {
     await expect(historyInput).toBeFocused()
   })
 
-  test('pages History and keeps the first page reachable after refresh', async ({ page, workspaceRoot }) => {
+  test('groups History after refresh and pages flat search results', async ({ page, workspaceRoot }) => {
     const historyTimelineStart = Date.UTC(2100, 0, 1)
     await mockCodexSessions(page, Array.from({ length: 25 }, (_, index) => ({
       id: `history-page-session-${index}`,
@@ -645,6 +645,10 @@ test.describe('display-backed agent flows', () => {
 
     await openFarming(page)
     await page.getByTestId('code-nav-history').click()
+    await expect(page.getByTestId('code-session-history-card')).toHaveCount(3)
+    await page.getByTestId('code-history-project-more').first().click()
+    await expect(page.getByTestId('code-session-history-card')).toHaveCount(15)
+    await page.getByTestId('code-history-search-box').getByRole('searchbox').fill('History page item')
     await expect(page.getByTestId('code-session-history-card')).toHaveCount(12)
     const pageStatus = page.getByTestId('code-history-page-status')
     await expect(pageStatus).toHaveText(/^1 \/ \d+ · \d+ loaded · \d+ provider sessions found$/)
@@ -659,8 +663,8 @@ test.describe('display-backed agent flows', () => {
 
     await page.reload()
     await expect(page.getByTestId('code-history-panel')).toBeVisible()
-    await expect(pageStatus).toHaveText(firstPageStatus)
-    await expect(page.getByTestId('code-session-history-card')).toHaveCount(12)
+    await expect(pageStatus).toHaveCount(0)
+    await expect(page.getByTestId('code-session-history-card')).toHaveCount(3)
     await expect(page.getByTestId('code-session-history-card').filter({ hasText: 'History page item 00' })).toHaveCount(1)
     const historyLayout = await page.getByTestId('code-side-view-panel').evaluate(element => {
       const header = element.querySelector('.code-history-panel-header')
@@ -971,7 +975,7 @@ test.describe('display-backed agent flows', () => {
 
   })
 
-  test('resumes History from the compact empty workspace row body', async ({ page, workspaceRoot }) => {
+  test('compact History resumes only when sending a message', async ({ page, workspaceRoot }) => {
     const { resume, sessionId } = await prepareEmptyWorkspaceHistory(page, workspaceRoot)
     const emptyWorkspace = page.getByTestId('code-empty-workspace')
 
@@ -985,9 +989,7 @@ test.describe('display-backed agent flows', () => {
     await expect(historyRow).toBeVisible()
     const historyPrimary = historyRow.getByTestId('code-session-history-primary')
     await expect(historyPrimary).toBeVisible()
-    const resumeId = historyRow.getByTestId('code-history-resume-id')
-    await expect(resumeId).toHaveText(`Resume ${sessionId}`)
-    await expect(resumeId).toHaveAttribute('title', `Resume ID: ${sessionId}`)
+    await expect(historyPrimary).toHaveAttribute('title', `Resume ID: ${sessionId}`)
     await expect(historyRow.locator('[role="link"]')).toHaveCount(0)
     const historyIcon = historyRow.locator('.code-history-agent-icon .agent-launch-icon-codex')
     await expect(historyIcon).toBeVisible()
@@ -995,6 +997,9 @@ test.describe('display-backed agent flows', () => {
     await expect(historyIcon).toHaveCSS('width', '13px')
     await expect(historyIcon).toHaveCSS('height', '13px')
     await historyPrimary.click()
+    await page.getByTestId('code-acp-composer-input').fill('Continue where we left off')
+    expect(resume.requests).toBe(0)
+    await page.getByTestId('code-acp-composer-send').click()
     await expect.poll(() => resume.requests).toBe(1)
     await expect(page.getByTestId('code-history-panel')).toBeHidden()
   })
@@ -3449,8 +3454,9 @@ test.describe('display-backed agent flows', () => {
     await expect(historyHeader.getByTestId('code-history-search-box')).toBeVisible()
     const archivedCodexSessionCard = page.getByTestId('code-session-history-card').filter({ hasText: 'Archived Codex Session' })
     await expect(archivedCodexSessionCard).toHaveCount(1)
-    await expect(archivedCodexSessionCard.first()).toContainText(childWorkspaceDisplay)
-    await expect(archivedCodexSessionCard.first()).not.toContainText(deepCodexCwdDisplay)
+    const historyGroup = page.getByTestId('code-history-project').filter({ has: archivedCodexSessionCard })
+    await expect(historyGroup).toContainText(childWorkspaceDisplay)
+    await expect(historyGroup).not.toContainText(deepCodexCwdDisplay)
     await expect(archivedCodexSessionCard.first()).not.toContainText('resume codex:019f00...000100')
     await expect(page.getByTestId('code-session-history-card').filter({ hasText: 'Deep Codex Session' })).toHaveCount(0)
     await expect(page.getByTestId('code-session-history-card').filter({ hasText: 'Plain Codex Session' })).toHaveCount(0)

@@ -40,12 +40,14 @@ Rename/delete affect all stored records, including orphaned ones.
 
 ## Interaction And Verification
 
-History and Preview share one compact metadata-pill recipe. Filters use the
-content-toolbar action family; inline inputs use shared form fields. No unused
-filter bar appears. Notes wrap in Preview and truncate only in History, whose
+History opens the regular Chat transcript and Composer. Session details in the
+overflow menu hold tags, notes and sharing. History and Session details share
+one compact metadata-pill recipe. Filters use the content-toolbar action family.
+Inline inputs use shared form fields. No unused filter bar appears.
+Notes wrap in Session details and truncate only in History, whose
 full note remains accessible. Light, Dark and Paper share geometry and behavior.
 
-Owner Preview projects one admitted edit immediately; conflicting edits are
+The owner's Session details reflect one admitted edit immediately. Conflicting edits are
 disabled until it settles. States are idle, saving, reconciling and settled.
 A definite rejection restores authoritative metadata and retains the draft.
 Transport ambiguity performs one bounded transcript read, never repeats a write;
@@ -57,4 +59,4 @@ Read-only shares render no editing controls and hide empty metadata surfaces.
 Acceptance covers normalization and rejection, exact Home isolation, lifecycle
 preservation, filtered pagination/counts, search, owner authorization, maintenance,
 incremental/idempotent transfer and fork/pull policies. Composed browser scenarios
-edit, reload, filter and share Sessions and capture History/Preview in all themes.
+edit, reload, filter and share Sessions and capture History and Session details in all themes.

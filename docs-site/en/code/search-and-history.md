@@ -25,6 +25,12 @@ an explicit incomplete or failed state with Retry instead of loading forever.
 
 ## History
 
+History groups entries by project, most recently active first. The first two projects show their three most recent entries. Select **Show more** to see older entries. A + after a count means more history is available to load.
+
+Select a Session title to open Chat and draft a reply. The Composer shows the model, reasoning and permission choices available for that Agent. Changes take effect when you send. Use **…** in the upper right to view Session details, edit tags and notes, or share the conversation. Read-only share links only allow viewing.
+
+Farming tries to resume the original Session when you send your first message. If another client holds the Session, a notice appears above the Composer and your draft stays editable. Send again when the other client releases the Session.
+
 Search earlier work by title, Resume ID, command, Provider, Workspace, or indexed conversation text. An exact Resume ID comes first, followed by titles containing all search terms. Other matches follow. Within each group, the most recently updated items appear first.
 
 <ThemeImage light="/cn/assets/history.png" dark="/cn/assets/history-dark.png" paper="/cn/assets/history-paper.png" alt="Search History" />

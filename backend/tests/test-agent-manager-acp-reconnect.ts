@@ -17,6 +17,10 @@ async function run() {
     manager.acpRuntime = {
       initialize: async () => {},
       hasBinding: () => bound,
+      getSession: (_id: string, options: { includeEntries?: boolean }) => {
+        assert.equal(options.includeEntries, false);
+        return { sessionId: 'replacement' };
+      },
       reconnectAgent: async () => { assert(bound); return { reconnected: true }; },
       setSessionMode: async () => ({ mode: 'code' }),
     };
@@ -25,6 +29,11 @@ async function run() {
     assert.equal(recoveries, 1, 'configuration mutations must reach missing-binding recovery');
     await manager.reconnectAcpAgent('agent');
     assert.equal(recoveries, 1, 'a healthy binding must not trigger recovery');
+    bound = false;
+    await assert.rejects(manager.setAcpSessionMode('agent', 'code', 'original'), /session changed/);
+    assert.equal(recoveries, 2);
+    await assert.rejects(manager.setAcpSessionConfigOptions('agent', [], 'original'), /session changed/);
+    await assert.rejects(manager.setAcpSessionConfigOption('agent', 'model', 'm', 'original'), /session changed/);
     bound = false;
     manager.recoverAcpSessions = async () => { agent.runtimeBinding.error = 'Process exit cannot be proven'; };
     await assert.rejects(manager.reconnectAcpAgent('agent'), { code: 'ACP_RUNTIME_UNAVAILABLE', message: 'Process exit cannot be proven' });

@@ -286,6 +286,8 @@ const TRANSCRIPT_REMARK_PLUGINS = [remarkGfm, remarkChineseStrong, remarkMath, r
 const EMPTY_SUBAGENT_STATES: AgentTranscriptSubagentState[] = []
 
 export interface AgentTranscriptPaneProps {
+  storedTranscript?: AgentTranscript
+  beforeTurns?: ReactNode
   outbox?: TranscriptOutboxProps
   agentId: string
   onInterruptTurn?: () => void
@@ -3402,6 +3404,8 @@ function transcriptTurnResetKey(turn: AgentTranscriptTurn) {
 }
 
 export function AgentTranscriptPane({
+  storedTranscript,
+  beforeTurns,
   outbox,
   agentId,
   onInterruptTurn,
@@ -3436,7 +3440,8 @@ export function AgentTranscriptPane({
 }: AgentTranscriptPaneProps) {
   const unavailableCopyRef = useRef(copy.agentTranscriptUnavailable)
   unavailableCopyRef.current = copy.agentTranscriptUnavailable
-  useAcpRevisionInterest(agentId, active && source === 'acp')
+  const liveAcp = source === 'acp' && Boolean(agentId)
+  useAcpRevisionInterest(agentId, active && liveAcp)
   const questionPresentation = useQuestionPresentation(agentId)
   const questionNavigation = useRef<{ reveal: number; requestId: string; done: boolean }>({ reveal: 0, requestId: '', done: true })
   const readingAnchorAgentId = readingIdentity || agentId
@@ -3869,7 +3874,15 @@ export function AgentTranscriptPane({
   }, [active, finishUserScrollGesture])
 
   useEffect(() => {
-    if (source !== 'acp') return undefined
+    if (!storedTranscript) return
+    transcriptRef.current = storedTranscript
+    setTranscript(storedTranscript)
+    setLoading(false)
+    revealInitialTranscript()
+  }, [storedTranscript, revealInitialTranscript])
+
+  useEffect(() => {
+    if (!liveAcp) return undefined
     const syncSnapshot = () => {
       const snapshot = getAcpTranscriptSessionSnapshot(agentId)
       transcriptRef.current = snapshot.transcript
@@ -3898,12 +3911,12 @@ export function AgentTranscriptPane({
       unsubscribe()
       release()
     }
-  }, [agentId, revealInitialTranscript, scheduleInitialTranscriptReveal, source])
+  }, [agentId, revealInitialTranscript, scheduleInitialTranscriptReveal, liveAcp])
 
   useEffect(() => {
-    if (source !== 'acp') return
+    if (!liveAcp) return
     setAcpTranscriptTurnLimit(agentId, turnLimit)
-  }, [agentId, source, turnLimit])
+  }, [agentId, liveAcp, turnLimit])
 
   useEffect(() => {
     if (source === 'acp') return undefined
@@ -5101,6 +5114,7 @@ export function AgentTranscriptPane({
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchEnd}
         >
+          {beforeTurns}
           {forkOriginNote && (!transcript?.forkOrigin || transcript.forkOrigin.status !== 'ready'
             || !transcript.forkOrigin.afterTurnId) ? forkOriginNote : null}
           {modelChangeNotes('')}
@@ -5147,22 +5161,22 @@ export function AgentTranscriptPane({
                       groupProcessActions={groupProcessActions}
                       source={source}
                       onToggleProcess={handleToggleProcess}
-                      onLoadProcessItemDetail={source === 'acp' ? handleLoadProcessItemDetail : undefined}
-                      onLoadPatchChanges={source === 'acp' ? handleLoadPatchChanges : undefined}
+                      onLoadProcessItemDetail={liveAcp ? handleLoadProcessItemDetail : undefined}
+                      onLoadPatchChanges={liveAcp ? handleLoadPatchChanges : undefined}
                       onReviewAndCommit={source === 'acp' ? onReviewAndCommit : undefined}
                       gitDiffTarget={turn.processItems.some(isPatchResultItem) ? gitDiffTarget : unavailableTranscriptGitDiffTarget}
                       uncommittedPaths={turn.processItems.some(isPatchResultItem) ? uncommittedPaths : null}
-                      onStopTerminal={source === 'acp' ? handleStopTerminal : undefined}
-                      onInputTerminal={source === 'acp' ? handleInputTerminal : undefined}
-                      onResizeTerminal={source === 'acp' ? handleResizeTerminal : undefined}
-                      onStopSubagent={source === 'acp' ? handleStopSubagent : undefined}
+                      onStopTerminal={liveAcp ? handleStopTerminal : undefined}
+                      onInputTerminal={liveAcp ? handleInputTerminal : undefined}
+                      onResizeTerminal={liveAcp ? handleResizeTerminal : undefined}
+                      onStopSubagent={liveAcp ? handleStopSubagent : undefined}
                       subagentStates={transcript?.codexSubagents?.agents ?? EMPTY_SUBAGENT_STATES}
                       openCollaborationActivityIds={openCollaborationActivityIds}
                       setOpenCollaborationActivityIds={setOpenCollaborationActivityIds}
                       awaitedTasks={index === turns.length - 1 ? transcript?.awaitedTasks : undefined}
                       onInterruptTurn={active && transcript?.state === 'working' && transcript.canCancel ? onInterruptTurn : undefined}
                       detachedTasks={index === turns.length - 1 ? transcript?.detachedTasks : undefined}
-                      onStopBackgroundTask={!readOnly && source === 'acp' && transcript?.runtimeEpoch ? stopBackgroundTask : undefined}
+                      onStopBackgroundTask={!readOnly && liveAcp && transcript?.runtimeEpoch ? stopBackgroundTask : undefined}
                       detachedCommands={index === turns.length - 1 ? transcript?.detachedCommands : undefined}
                       backgroundCommands={index === turns.length - 1 ? transcript?.backgroundCommands : undefined}
                       showLiveActivity={

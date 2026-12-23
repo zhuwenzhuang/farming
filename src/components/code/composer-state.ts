@@ -59,7 +59,15 @@ export interface AgentComposerUiState {
   modelPickerPane: CodeModelPickerPane
 }
 
+export interface ComposerSelection {
+  model?: string
+  effort?: string
+  mode?: string
+  modeConfigId?: string
+}
+
 export interface AgentComposerState {
+  selection?: ComposerSelection
   draftDocument?: ComposerDocument
   draft: string
   attachments: ComposerAttachment[]
@@ -211,6 +219,7 @@ export function mergeAgentComposerStates(primary: AgentComposerState, incoming: 
   const awaitingTranscript = mergeComposerMessages(incoming.awaitingTranscript, primary.awaitingTranscript).slice(-MAX_COMPOSER_SUBMISSIONS)
   return {
     ...primary,
+    selection: primary.selection ?? incoming.selection,
     draft: primary.draft || incoming.draft,
     draftDocument: primary.draft ? primary.draftDocument : incoming.draftDocument,
     attachments: [...incoming.attachments, ...primary.attachments],

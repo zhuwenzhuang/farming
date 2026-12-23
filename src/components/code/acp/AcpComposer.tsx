@@ -42,6 +42,7 @@ import {
   AcpModeControl,
   AcpModelControl,
   type AcpComposerMenu,
+  type ComposerControls,
 } from './AcpSessionControls'
 import { acpContextUsage } from './acp-usage'
 import { useAcpSession } from './useAcpSession'
@@ -69,6 +70,13 @@ function isReconnectableAcpFailure(runtimeState: string, retryableReconnect: boo
 
 
 export interface AcpComposerProps extends TranscriptOutboxProps {
+  draftControls?: {
+    controls: ComposerControls
+    select: (changes: Array<{ configId: string; value: string | boolean }>) => void
+    loadModels: () => void
+  }
+  feedback?: React.ReactNode
+  preparing?: boolean
   active: boolean
   agentId: string
   runtimeState: string
@@ -116,6 +124,9 @@ export interface AcpComposerProps extends TranscriptOutboxProps {
 }
 
 export function AcpComposer({
+  feedback,
+  draftControls,
+  preparing = false,
   active,
   agentId,
   runtimeState,
@@ -194,15 +205,22 @@ export function AcpComposer({
     configDeferred,
     configOptionsDeferred,
     modeDeferred,
-    setMode,
-    setConfigOption,
-    setConfigOptions,
+    setMode: saveMode,
+    setConfigOption: saveConfigOption,
+    setConfigOptions: saveConfigOptions,
     authenticate,
   } = useAcpSession(
     agentId,
-    active,
+    active && Boolean(agentId),
     `${runtimeState}:${sessionRevision || 0}:${sessionUpdatedAt || ''}`,
   )
+  const controls = draftControls?.controls ?? session
+  const controlsDisabled = draftControls ? preparing : !sessionAuthoritative
+  const setMode = draftControls
+    ? (value: string) => draftControls.select([{ configId: 'mode', value }]) : saveMode
+  const setConfigOption = draftControls
+    ? (configId: string, value: string | boolean) => draftControls.select([{ configId, value }]) : saveConfigOption
+  const setConfigOptions = draftControls?.select ?? saveConfigOptions
   latestDraftRef.current = draft
   const contextCompletion = useComposerContextCompletion({ agentId, workspace, draft, selectionStart, active, focused })
   const interrupting = submitAction === 'interrupt'
@@ -538,6 +556,7 @@ export function AcpComposer({
     agentId, textareaRef, composerRef, stageLocally: true,
     enabled: compactComposerViewport && active && !hasAcpRequest && !speechListening,
   })
+  const submitting = preparing || editor.submitting
   useMobileComposerHeight(composerRef, `${draft}:${editor.expanded}`)
   const transferError = useComposerTransfer({ active, agentId, workspace, textareaRef, composerRef, onAddReference: onAddContextReference })
   const hasQuotes = contextReferences.some(reference => (reference.kind === 'quote' || reference.kind === 'pasted-text' || reference.kind === 'document'))
@@ -558,8 +577,9 @@ export function AcpComposer({
       ref={composerRef}
       className={`code-acp-composer-stack${editor.expanded ? 'editor-expanded' : ''}`}
       data-testid="code-acp-composer-stack"
-      aria-busy={active && !sessionAuthoritative}
+      aria-busy={preparing || (active && Boolean(agentId) && !sessionAuthoritative)}
     >
+      {feedback}
       {transferError ? <div role="alert" className="code-related-session-error">{transferError}</div> : null}
       {active && sessionAuthoritative && session ? <AcpSessionNotices
         notices={session.notices} agentId={agentId} sessionId={session.sessionId} copy={copy}
@@ -672,7 +692,7 @@ export function AcpComposer({
                   : visiblePromptSuggestion?.text || copy.askFollowUpChanges
             )
             : copy.openAgentTerminalFirst}
-          disabled={!active}
+          disabled={!active || preparing}
           onFocus={event => {
             setFocused(true)
             setSelectionStart(event.currentTarget.selectionStart)
@@ -724,7 +744,7 @@ export function AcpComposer({
               aria-label={copy.addContext}
               aria-haspopup="menu"
               aria-expanded={openMenu === 'commands'}
-              disabled={!active}
+              disabled={!active || preparing}
               onClick={() => toggleMenu('commands')}
             >
               <PlusGlyph />
@@ -760,13 +780,13 @@ export function AcpComposer({
               <span aria-hidden="true"><CloseGlyph /></span>
             </button>
           ) : null}
-          {session ? (
+          {controls ? (
             <AcpModeControl
               anchorRef={modeAnchorRef}
               triggerRef={modeTriggerRef}
-              session={session}
+              session={controls}
               updatingId={updatingId}
-              disabled={!sessionAuthoritative}
+              disabled={controlsDisabled}
               copy={copy}
               open={openMenu === 'mode'}
               onToggle={() => toggleMenu('mode')}
@@ -793,19 +813,22 @@ export function AcpComposer({
                 {acpUsage?.costLabel ? <strong>{acpUsage.costLabel}</strong> : null}
             </ComposerContextWindow>
           ) : null}
-          {session ? (
+          {controls ? (
             <AcpModelControl
               anchorRef={modelAnchorRef}
               triggerRef={modelTriggerRef}
-              session={session}
+              session={controls}
               confirmedConfigOptions={confirmedConfigOptions}
               pendingConfigChanges={pendingConfigChanges}
               updatingId={updatingId}
-              disabled={!sessionAuthoritative}
+              disabled={controlsDisabled}
               copy={copy}
               open={openMenu === 'model'}
               pane={modelPane}
-              onToggle={() => toggleMenu('model')}
+              onToggle={() => {
+                if (openMenu !== 'model') draftControls?.loadModels()
+                toggleMenu('model')
+              }}
               onSetPane={setModelPane}
               onSetConfigOption={(configId, value) => {
                 setOpenMenu(null)
@@ -834,7 +857,7 @@ export function AcpComposer({
               aria-label={speechListening ? copy.stopDictation : copy.startDictation}
               aria-pressed={speechListening}
               onClick={onToggleSpeechInput}
-              disabled={!active}
+              disabled={!active || preparing}
               title={speechListening ? copy.stopDictation : copy.startDictation}
             >
               <ComposerMicIcon listening={speechListening} />
@@ -845,17 +868,17 @@ export function AcpComposer({
             className={`code-composer-send ${interrupting ? 'interrupt' : ''}`}
             data-testid="code-acp-composer-send"
             data-action={submitAction}
-            aria-busy={editor.submitting && !interrupting}
-            aria-label={interrupting ? copy.interruptAgent : editor.submitting ? (editor.submissionPhase ? copy.submissionPhases[editor.submissionPhase] : copy.sendingMessage) : copy.sendMessage}
-            title={editor.submitting && !interrupting ? copy.sendingMessage : undefined}
+            aria-busy={submitting && !interrupting}
+            aria-label={interrupting ? copy.interruptAgent : submitting ? (editor.submissionPhase ? copy.submissionPhases[editor.submissionPhase] : copy.sendingMessage) : copy.sendMessage}
+            title={submitting && !interrupting ? copy.sendingMessage : undefined}
             onClick={interrupting ? onInterrupt : () => editor.submit(() => onSubmit(latestDraftRef.current))}
-            disabled={disabled || (editor.submitting && !interrupting)}
+            disabled={disabled || (submitting && !interrupting)}
           >
-            {interrupting ? <span className="code-composer-stop-icon" aria-hidden="true" /> : editor.submitting ? <LoadingGlyph className="code-composer-sending-icon" /> : <ArrowUpGlyph />}
+            {interrupting ? <span className="code-composer-stop-icon" aria-hidden="true" /> : submitting ? <LoadingGlyph className="code-composer-sending-icon" /> : <ArrowUpGlyph />}
           </button>
         </div>
       </div>
-        {editor.submitting && editor.submissionPhase ? <div className="code-composer-submission-status" role="status">{copy.submissionPhases[editor.submissionPhase]}</div> : null}
+        {submitting && editor.submissionPhase ? <div className="code-composer-submission-status" role="status">{copy.submissionPhases[editor.submissionPhase]}</div> : null}
       </footer>
     </div>
   )
