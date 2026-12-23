@@ -2,7 +2,7 @@ import type { ComposerInputElement } from '../../src/components/code/composer-in
 import { expectValue, selectText, selection } from './composer-test-input'
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, openFarming, test } from './fixtures'
+import { expect, openFarming, terminalRows, test } from './fixtures'
 
 const longDraft = `你来做一个长任务
 1.先clone velox到本地reference目录下，然后和我们runtime的实现比对优劣。注意这个比对必须是用实际测试比对的，有针对实际数据处理的性能数字并且和cpu与内存细化等硬件细化指标做量化分析。
@@ -11,6 +11,48 @@ const longDraft = `你来做一个长任务
 8:57`
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+test('mobile Terminal sends committed IME candidates once even without a final input event', async ({ page, workspaceRoot }) => {
+  const response = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'bash', workspace: workspaceRoot, agentRuntimeMode: 'terminal' },
+  })
+  expect(response.ok()).toBeTruthy()
+  const { agentId } = await response.json() as { agentId: string }
+  await openFarming(page)
+  await page.getByTestId('code-mobile-menu').tap()
+  await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).tap()
+  await page.waitForFunction(id => window.__farmingTerminalTest?.isReady(id), agentId)
+  const input = page.getByTestId('code-composer-input')
+  const send = page.getByTestId('code-composer-send')
+  const prefix = "printf 'IME:%s\\n' "
+  for (const scenario of [
+    { initial: '', spelling: '', committed: prefix + '选词', finalInput: false },
+    { initial: prefix, spelling: 'tihuan', committed: '替换', finalInput: false },
+    { initial: prefix, spelling: '', committed: '中文', finalInput: true },
+  ]) {
+    await input.tap()
+    if (scenario.initial) await page.keyboard.insertText(scenario.initial)
+    await input.evaluate((element, { spelling, committed, finalInput }) => {
+      const textarea = element as HTMLTextAreaElement
+      const start = textarea.selectionStart
+      textarea.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      if (spelling) {
+        textarea.setRangeText(spelling, start, start, 'end')
+        textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', isComposing: true }))
+      }
+      textarea.setRangeText(committed, start, textarea.selectionEnd, 'end')
+      textarea.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: committed }))
+      if (finalInput) textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: committed }))
+    }, scenario)
+    const command = scenario.initial + scenario.committed
+    await expect(send).toHaveAttribute('data-action', 'send')
+    await expect(input).toHaveValue(command)
+    await send.tap()
+    await expect(input).toHaveValue('')
+    const output = 'IME:' + command.slice(prefix.length)
+    await expect.poll(async () => (await terminalRows(page, agentId, 30)).filter(row => row.trim() === output)).toHaveLength(1)
+  }
+})
 
 for (const appearance of ['light', 'dark', 'paper']) {
   test(`mobile Chat recovers a native caret at the non-editable input boundary (${appearance})`, async ({ page, workspaceRoot }, testInfo) => {

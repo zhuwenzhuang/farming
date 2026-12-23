@@ -185,6 +185,9 @@ of any screen checkpoint already in flight or being installed.
 
 IME composition completes in the terminal input surface before committed text
 is sent. Fallback handling must not duplicate ordinary ASCII input.
+In the Code Terminal composer, confirming a candidate updates the whole draft
+even when no further input event follows. Send uses that same draft. Choosing
+a candidate alone never submits it.
 
 Touch gesture state belongs to the interaction owner for its terminal host.
 That owner installs and removes the exact pointer listeners and delegates the

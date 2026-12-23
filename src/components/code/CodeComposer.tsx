@@ -515,6 +515,16 @@ export function CodeComposer({
     setTextareaSelectionStart(textarea.selectionStart ?? draft.length)
   }
 
+  function syncTextareaDraft(textarea: HTMLTextAreaElement) {
+    const value = textarea.value
+    if (value !== latestDraftRef.current) {
+      latestDraftRef.current = value
+      onDraftChange(value)
+      setDismissedSlashTriggerId(null)
+    }
+    updateSelectionFromTextarea(textarea)
+  }
+
   function insertSlashCommand(command: SlashCommandOption) {
     if (!slashTrigger) return
 
@@ -708,15 +718,10 @@ export function CodeComposer({
           onCompositionEnd={event => {
             compositionActiveRef.current = false
             lastCompositionEndAtRef.current = Date.now()
-            latestDraftRef.current = event.currentTarget.value
-            updateSelectionFromTextarea(event.currentTarget)
+            // A mobile IME can commit a candidate without a final input event.
+            syncTextareaDraft(event.currentTarget)
           }}
-          onChange={event => {
-            latestDraftRef.current = event.target.value
-            onDraftChange(event.target.value)
-            setDismissedSlashTriggerId(null)
-            updateSelectionFromTextarea(event.currentTarget)
-          }}
+          onChange={event => syncTextareaDraft(event.currentTarget)}
           onPaste={onPasteAttachment}
           onKeyDown={event => {
             const compositionActive = compositionActiveRef.current

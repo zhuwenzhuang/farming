@@ -139,6 +139,8 @@ Code 和 CRT 收到当前已连接 Terminal 的写入结果不确定或 Fence Ac
 
 IME Composition 在 Terminal Input Surface 内完整结束后再发送 Committed Text。Fallback 处理
 不能重复发送普通 ASCII Input。
+在 Code 的 Terminal 底部输入框中，即使选词后没有后续输入事件，确认候选词也会更新完整草稿。
+发送按钮使用同一份草稿。选词本身不会触发发送。
 
 Touch Gesture State 归对应 Terminal Host 的 Interaction Owner。该 Owner 精确安装和移除
 Pointer Listener，并委托拥有 Long-press、Momentum、Edge Feedback、Timer、Animation Frame
