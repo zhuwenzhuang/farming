@@ -127,7 +127,7 @@ export class AgyBackgroundTaskControl {
       close = () => reject(new Error('Session closed before the stop was confirmed'));
       timer = setTimeout(() => reject(new Error('Antigravity did not confirm the selected task stopped; outcome unknown')), timeoutMs);
       observe = update => {
-        if (update === entry) {
+        if (update === entry || (update.type === 'tool' && String(update.id) === callId)) {
           if (update.status === 'completed') reject(new Error('The command finished before its stop was confirmed'));
           exited ||= update.status === 'failed' || update.status === 'cancelled';
         } else {

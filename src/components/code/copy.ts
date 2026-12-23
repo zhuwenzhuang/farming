@@ -106,6 +106,7 @@ export interface CodeCopy {
   agentTranscriptProcess: string
   independentTask: string
   awaitedCommand: string
+  scheduledTaskLabel: string
   stopCurrentTurn: string
   stopSubagent: string
   stopSubagentFailed: string
@@ -116,6 +117,14 @@ export interface CodeCopy {
   stopBackgroundTask: (name: string) => string
   detachedCommandActivity: (count: number) => string
   backgroundCommandActivity: (count: number) => string
+  scheduledWakeCountdownMinutes: (minutes: number) => string
+  scheduledWakeCountdownSoon: string
+  scheduledWakeActivity: (count: number, countdown?: string) => string
+  agentTranscriptBackgroundWorking: string
+  agentTranscriptBackgroundRun: string
+  agentTranscriptBackgroundWorkingFor: (duration: string) => string
+  agentTranscriptBackgroundWorkedFor: (duration: string) => string
+  agentTranscriptSyncingLive: string
   agentTranscriptWorking: string
   agentTranscriptLastActivity: (title: string) => string
   agentTranscriptThinking: string
@@ -956,6 +965,7 @@ const EN_COPY: CodeCopy = {
   agentTranscriptProcess: 'Process',
   independentTask: 'Independent',
   awaitedCommand: 'Awaited by this turn',
+  scheduledTaskLabel: 'Scheduled',
   stopCurrentTurn: 'Stop current turn',
   stopSubagent: 'Stop subagent',
   stopSubagentFailed: 'Failed to stop subagent',
@@ -966,6 +976,16 @@ const EN_COPY: CodeCopy = {
   stopBackgroundTask: name => `Stop ${name}`,
   detachedCommandActivity: count => `${count} independent background task${count === 1 ? '' : 's'} running`,
   backgroundCommandActivity: count => count ? `Waiting for ${count} background command${count === 1 ? '' : 's'}` : 'Waiting for the agent’s follow-up',
+  scheduledWakeCountdownMinutes: minutes => `Resumes in ~${minutes}m`,
+  scheduledWakeCountdownSoon: 'Resumes soon',
+  scheduledWakeActivity: (count, countdown) => countdown
+    ? (count > 1 ? `${count} scheduled · ${countdown}` : `Scheduled · ${countdown}`)
+    : `${count} scheduled wake${count === 1 ? '' : 's'}`,
+  agentTranscriptBackgroundWorking: 'Background run',
+  agentTranscriptBackgroundRun: 'Background run',
+  agentTranscriptBackgroundWorkingFor: duration => `Background run · ${duration}`,
+  agentTranscriptBackgroundWorkedFor: duration => `Background run · ${duration}`,
+  agentTranscriptSyncingLive: 'Background run active',
   agentTranscriptWorking: 'Processing',
   agentTranscriptLastActivity: title => `Last activity: ${title}`,
   agentTranscriptThinking: 'Thinking',
@@ -1855,6 +1875,7 @@ const ZH_COPY: CodeCopy = {
   agentTranscriptProcess: '执行过程',
   independentTask: '独立任务',
   awaitedCommand: '本轮等待',
+  scheduledTaskLabel: '定时唤醒',
   stopCurrentTurn: '停止当前轮次',
   stopSubagent: '终止子 Agent',
   stopSubagentFailed: '无法终止子 Agent',
@@ -1865,6 +1886,16 @@ const ZH_COPY: CodeCopy = {
   stopBackgroundTask: name => `终止 ${name}`,
   detachedCommandActivity: count => `${count} 个独立后台任务运行中`,
   backgroundCommandActivity: count => count ? `等待 ${count} 个后台命令` : '等待 Agent 继续回复',
+  scheduledWakeCountdownMinutes: minutes => `约 ${minutes} 分钟后继续`,
+  scheduledWakeCountdownSoon: '即将继续',
+  scheduledWakeActivity: (count, countdown) => countdown
+    ? (count > 1 ? `${count} 个定时唤醒 · ${countdown}` : `定时等待 · ${countdown}`)
+    : `${count} 个定时唤醒`,
+  agentTranscriptBackgroundWorking: '后台执行中',
+  agentTranscriptBackgroundRun: '后台执行',
+  agentTranscriptBackgroundWorkingFor: duration => `后台执行中 · ${duration}`,
+  agentTranscriptBackgroundWorkedFor: duration => `后台执行 · 用时 ${duration}`,
+  agentTranscriptSyncingLive: '后台执行中',
   agentTranscriptWorking: '处理中',
   agentTranscriptLastActivity: title => `最近活动：${title}`,
   agentTranscriptThinking: '思考中',

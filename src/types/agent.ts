@@ -196,6 +196,8 @@ export interface TerminalRuntimeBinding {
 
 export interface AcpRuntimeBinding {
   detachedCommands?: number
+  scheduledTasks?: number
+  nextWakeAt?: number
   kind: 'acp'
   state: string
   error: string

@@ -71,7 +71,8 @@ function readNativeAgyTaskIds({ home, sessionId, toolCallIds }: AgyBackgroundTas
       const name = call && readField(call, 2);
       const task = readField(row.task_details, 1);
       if (!id || !name || !task) return new Map();
-      if (Buffer.from(name).toString() !== 'run_command') continue;
+      const toolName = Buffer.from(name).toString();
+      if (toolName !== 'run_command' && toolName !== 'schedule' && toolName !== 'run_workflow') continue;
       const callId = Buffer.from(id).toString();
       const taskId = Buffer.from(task).toString();
       const prefix = `${sessionId}/`;

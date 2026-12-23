@@ -9,6 +9,7 @@ import {
   hasAgyActiveWork,
   hasAgyPendingWake,
   readAgyBackgroundTaskIds,
+  readAgyLiveScheduledTasks,
 } from '../agy-conversation-store.cjs';
 
 const live = 'live-native-session';
@@ -18,6 +19,21 @@ function field(tag: number, value: Buffer | string): Buffer {
   const bytes = Buffer.from(value);
   assert.ok(bytes.length < 128);
   return Buffer.concat([Buffer.from([tag, bytes.length]), bytes]);
+}
+
+function encodeVarint(value: number): Buffer {
+  const out: number[] = [];
+  let remaining = value;
+  while (remaining >= 0x80) {
+    out.push((remaining & 0x7f) | 0x80);
+    remaining = Math.floor(remaining / 128);
+  }
+  out.push(remaining);
+  return Buffer.from(out);
+}
+
+function timestampField(seconds: number): Buffer {
+  return field(0x0a, Buffer.concat([Buffer.from([0x08]), encodeVarint(seconds)]));
 }
 
 function fixture(t: TestContext, sessionId = live) {
@@ -113,4 +129,64 @@ test('hasAgyActiveWork detects live commands and generating planner steps while 
   db.exec('UPDATE steps SET status = 3 WHERE idx = 4');
   assert.equal(await hasAgyActiveWork(home, live, new Set(['call_daemon'])), false);
   assert.equal(await hasAgyPendingWake(home, live), false);
+});
+
+test('readAgyBackgroundTaskIds resolves schedule and run_workflow handles alongside run_command', async t => {
+  const { home, insert } = fixture(t);
+  insert(2, 'call_cmd', `${live}/task-2`, 2, 'run_command');
+  insert(3, 'call_sched', `${live}/task-3`, 2, 'schedule');
+  insert(4, 'call_wf', `${live}/task-4`, 2, 'run_workflow');
+  insert(5, 'call_read', `${live}/task-5`, 2, 'read_file');
+  assert.deepEqual(
+    await readAgyBackgroundTaskIds(home, live, ['call_cmd', 'call_sched', 'call_wf', 'call_read']),
+    new Map([
+      ['call_cmd', `${live}/task-2`],
+      ['call_sched', `${live}/task-3`],
+      ['call_wf', `${live}/task-4`],
+    ]),
+  );
+});
+
+test('readAgyLiveScheduledTasks decodes live schedule steps and distinguishes missing from empty databases', async t => {
+  const missingHome = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-agy-missing-sched-'));
+  t.after(() => fs.rmSync(missingHome, { force: true, recursive: true }));
+  assert.equal(await readAgyLiveScheduledTasks(missingHome, live), null);
+
+  const { home, db } = fixture(t);
+  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), []);
+
+  const createdSec = 1_798_000_000;
+  const insertSchedule = (idx: number, call: string, args: Record<string, unknown>, taskId: string, status = 2, name = 'schedule') => {
+    const metadata = Buffer.concat([
+      timestampField(createdSec),
+      field(0x22, Buffer.concat([field(0x0a, call), field(0x12, name), field(0x1a, JSON.stringify(args))])),
+    ]);
+    db.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (?, 132, ?, ?, ?)')
+      .run(idx, status, metadata, field(0x0a, taskId));
+  };
+  insertSchedule(2, 'call_timer', { DurationSeconds: 180, Prompt: 'Poll job status', TimerCondition: 'never' }, `${live}/task-7`, 2);
+  insertSchedule(3, 'call_cron', { CronExpression: '*/5 * * * *', Prompt: 'Check cluster', IsDaemon: true }, `${live}/task-8`, 1);
+  insertSchedule(4, 'call_done', { DurationSeconds: 60, Prompt: 'Already fired' }, `${live}/task-9`, 3);
+  insertSchedule(5, 'call_cmd', { CommandLine: 'sleep 10' }, `${live}/task-10`, 2, 'run_command');
+
+  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), [
+    {
+      callId: 'call_timer',
+      taskId: `${live}/task-7`,
+      createdAtMs: createdSec * 1000,
+      wakeAt: (createdSec + 180) * 1000,
+      prompt: 'Poll job status',
+    },
+    {
+      callId: 'call_cron',
+      taskId: `${live}/task-8`,
+      createdAtMs: createdSec * 1000,
+      cronExpression: '*/5 * * * *',
+      prompt: 'Check cluster',
+      isDaemon: true,
+    },
+  ]);
+
+  db.exec('UPDATE steps SET status = 3 WHERE idx IN (2, 3)');
+  assert.deepEqual(await readAgyLiveScheduledTasks(home, live), []);
 });

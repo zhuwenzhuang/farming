@@ -13,6 +13,8 @@ export interface TerminalRuntimeBinding {
 
 export interface AcpRuntimeBinding {
   detachedCommands?: number;
+  scheduledTasks?: number;
+  nextWakeAt?: number;
   activeElicitations: unknown[];
   error: string;
   kind: 'acp';

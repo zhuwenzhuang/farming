@@ -740,6 +740,10 @@ button.code-agent-transcript-message-source {
   color: var(--code-accent);
 }
 
+.code-agent-transcript-live-activity-icon.kind-scheduled {
+  color: var(--code-text-subtle);
+}
+
 .code-agent-transcript-live-activity-icon.kind-processing > svg {
   animation: code-agent-transcript-live-activity-spin 1s linear infinite;
 }

@@ -112,6 +112,30 @@ function agentCommandTitle(agent: Agent, turnActive: boolean, now: number) {
   return details ? `Last command: ${lastCommand} (${details})` : `Last command: ${lastCommand}`
 }
 
+import type { CodeCopy } from './copy'
+
+export function formatScheduledWakeCountdown(
+  wakeAt: number | null | undefined,
+  now: number,
+  copy: Pick<CodeCopy, 'scheduledWakeCountdownMinutes' | 'scheduledWakeCountdownSoon'>,
+): string {
+  if (typeof wakeAt !== 'number' || !Number.isFinite(wakeAt) || wakeAt <= 0) return ''
+  const remainingMs = wakeAt - now
+  if (remainingMs <= 45_000) return copy.scheduledWakeCountdownSoon
+  return copy.scheduledWakeCountdownMinutes(Math.max(1, Math.round(remainingMs / 60_000)))
+}
+
+export function formatScheduledWakeSummary(
+  count: number,
+  wakeAt: number | null | undefined,
+  now: number,
+  copy: Pick<CodeCopy, 'scheduledWakeActivity' | 'scheduledWakeCountdownMinutes' | 'scheduledWakeCountdownSoon'>,
+): string {
+  if (!Number.isSafeInteger(count) || count <= 0) return ''
+  const countdown = formatScheduledWakeCountdown(wakeAt, now, copy)
+  return copy.scheduledWakeActivity(count, countdown || undefined)
+}
+
 function agentRowStateFromAgent(
   agent: Agent,
   now: number,
@@ -133,11 +157,23 @@ function agentRowStateFromAgent(
     agent.codexTerminalProfile?.reasoningEffort,
   ])
   const detailLabel = commandTitle || (profileLabel.toLowerCase() === title.toLowerCase() ? '' : profileLabel)
+  const scheduledCount = agent.status === 'running' && agent.runtimeBinding.kind === 'acp'
+    ? Math.max(0, Number(agent.runtimeBinding.scheduledTasks || 0))
+    : 0
+  const nextWakeAt = agent.status === 'running' && agent.runtimeBinding.kind === 'acp'
+    ? finiteTimestamp(agent.runtimeBinding.nextWakeAt)
+    : null
+  const liveScheduled = !turnActive && scheduledCount > 0
+  const scheduleTitle = liveScheduled
+    ? (nextWakeAt !== null
+      ? (nextWakeAt - now <= 45_000 ? 'Resumes soon' : `Resumes in ~${Math.max(1, Math.round((nextWakeAt - now) / 60_000))}m`)
+      : `${scheduledCount} scheduled wake${scheduledCount === 1 ? '' : 's'}`)
+    : ''
   const ageLabel = formatRelativeAge(ageTimestamp, now)
   return {
     kind: 'agent',
     title,
-    rowTitle: [title, failureMessage, commandTitle, agent.cwd].filter(Boolean).join(' · '),
+    rowTitle: [title, failureMessage, commandTitle, scheduleTitle, agent.cwd].filter(Boolean).join(' · '),
     commandTitle,
     detailLabel,
     lifecycleStatus: agent.status,
@@ -153,8 +189,8 @@ function agentRowStateFromAgent(
     unread: agent.unread === true,
     forkedToNewWorktree: isNewWorktreeForkAgent(agent),
     requiresResume: false,
-    scheduled: false,
-    scheduleTitle: '',
+    scheduled: liveScheduled,
+    scheduleTitle,
     ageLabel,
     ageVisible: (options.forceAgeVisible === true || !turnActive) && Boolean(ageLabel),
     ageTitle: timestampTitle(ageTimestamp),

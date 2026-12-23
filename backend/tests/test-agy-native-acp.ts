@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { AcpRuntime } from '../acp-runtime.cjs';
+import { ensureAgyConversationDatabase } from '../agy-conversation-store.cjs';
 
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-agy-native-'));
@@ -49,6 +51,16 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
    setTimeout(()=>{
     send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Historical thought'}}}});
     send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Historical final reply'}}}});
+   },30);
+  }
+  if(req.method==='session/load' && fs.existsSync(path.join(home,'post-load-wake'))) {
+   setTimeout(()=>{
+    send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Recovered autonomous update'}}}});
+    const finish=setInterval(()=>{
+     if(!fs.existsSync(path.join(home,'post-load-wake-done'))) return;
+     clearInterval(finish);
+     send({method:'session/update',params:{sessionId:id,update:{sessionUpdate:'usage_update',used:150,size:1000}}});
+    },10);
    },30);
   }
   result={sessionId:id,configOptions:config(state),modes:{currentModeId:state.mode,availableModes:modeOptions.map(x=>({id:x.value,name:x.name}))}};
@@ -161,6 +173,55 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
      update({sessionUpdate:'usage_update',used:130,size:1000});
     }
    },10);
+   return;
+  }
+  if(p.prompt[0].text==='scheduled workflow') {
+   const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
+   update({sessionUpdate:'tool_call',toolCallId:'sched-1',title:'schedule',kind:'other',status:'in_progress',
+     rawInput:{DurationSeconds:180,Prompt:'Check pipeline status',TimerCondition:'never'}});
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Timer armed for 3 minutes.'}});
+   send({id:req.id,result:{stopReason:'end_turn'}});
+   const flags=['sched-fire','sched-done','chunk-wake'];
+   const timer=setInterval(()=>{
+    const flag=flags[0]; if(!fs.existsSync(path.join(home,flag))) return;
+    flags.shift();
+    if(flag==='sched-fire') {
+     update({sessionUpdate:'tool_call_update',toolCallId:'sched-1',status:'completed'});
+     update({sessionUpdate:'tool_call',toolCallId:'poll-1',title:'Run command',kind:'execute',status:'in_progress',rawInput:{CommandLine:'check-pipeline'}});
+    } else if(flag==='sched-done') {
+     update({sessionUpdate:'tool_call_update',toolCallId:'poll-1',status:'completed'});
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Pipeline still running, waiting again.'}});
+     update({sessionUpdate:'usage_update',used:140,size:1000});
+    } else {
+     clearInterval(timer);
+     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Direct autonomous update.'}});
+     update({sessionUpdate:'usage_update',used:145,size:1000});
+    }
+   },10);
+   return;
+  }
+  if(p.prompt[0].text==='workflow background') {
+   const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
+   update({sessionUpdate:'tool_call',toolCallId:'wf-1',title:'run_workflow',kind:'other',status:'in_progress',rawInput:{Script:'print(1)'}});
+   send({id:req.id,result:{stopReason:'end_turn'}});
+   const timer=setInterval(()=>{
+    if(!fs.existsSync(path.join(home,'workflow-done'))) return;
+    clearInterval(timer);
+    update({sessionUpdate:'tool_call_update',toolCallId:'wf-1',status:'completed'});
+    update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Workflow finished.'}});
+    update({sessionUpdate:'usage_update',used:148,size:1000});
+   },10);
+   return;
+  }
+  if(p.prompt[0].text.includes('manage_task') && p.prompt[0].text.includes('task-7')) {
+   const update = u => send({method:'session/update',params:{sessionId:p.sessionId,update:u}});
+   update({sessionUpdate:'tool_call',toolCallId:'kill-sched',title:'manage_task',kind:'other',status:'in_progress',
+     rawInput:{Action:'kill',TaskId:p.sessionId+'/task-7'}});
+   update({sessionUpdate:'tool_call_update',toolCallId:'sched-hydrated',status:'failed'});
+   update({sessionUpdate:'tool_call_update',toolCallId:'kill-sched',status:'completed'});
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Schedule cancelled.'}});
+   update({sessionUpdate:'usage_update',used:149,size:1000});
+   send({id:req.id,result:{stopReason:'end_turn'}});
    return;
   }
   if(p.prompt[0].text==='wait') {pending.set(p.sessionId,req.id);send({method:'session/update',params:{sessionId:p.sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'waiting'}}}});return;}
@@ -396,11 +457,131 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     await runtime.unregisterAgentAndWait('agy-0');
     await runtime.prepareAgent({ agentId: 'agy-0', provider: 'agy', executable, providerHomePath: homes[0], cwd: root,
       configDir: path.join(root, 'config'), approvalMode: 'approve', farmingSystemPrompt: 'native bootstrap',
-      sessionId: sessions[0].sessionId, historyMode: 'load' });
+      sessionId: sessions[0].sessionId, historyMode: 'load', capabilityRuntimeEpoch: 'epoch-sched-stop' });
     await waitFor(() => JSON.stringify(runtime.getSession('agy-0').entries).includes('Historical final reply'));
     assert.equal(runtime.getSession('agy-0').state, 'idle', 'late history replay must not activate a live turn');
     assert.equal(runtime.getSession('agy-0').providerTurnId || '', '');
     fs.unlinkSync(path.join(homes[0], 'late-replay'));
+
+    // Scheduled timers stay observable while idle and open isolated autonomous turns when they wake.
+    await runtime.prompt('agy-0', [{ type: 'text', text: 'scheduled workflow' }]);
+    const scheduledTasksOf = (agent: string) => {
+      const list = runtime.getSession(agent).scheduledTasks;
+      return Array.isArray(list)
+        ? list as Array<{ id: string; command?: string; taskReference?: string; stopMode?: string; canStop?: boolean }>
+        : [];
+    };
+    const armedSession = runtime.getSession('agy-0');
+    assert.equal(armedSession.state, 'idle', 'active schedule timer must not keep the foreground turn spinning');
+    assert.equal(armedSession.scheduledTaskCount, 1);
+    assert.equal(scheduledTasksOf('agy-0').length, 1);
+    assert.equal(scheduledTasksOf('agy-0')[0]?.command, 'Check pipeline status');
+    assert.ok(typeof armedSession.nextWakeAt === 'number' && armedSession.nextWakeAt > Date.now());
+    const userTurnBeforeWake = [...armedSession.entries].reverse().find(entry => entry.type === 'message' && entry.role === 'user');
+    assert.ok(userTurnBeforeWake);
+    const userTurnCompletedAt = userTurnBeforeWake.turnCompletedAt;
+    assert.equal(userTurnBeforeWake.turnStopReason, 'end_turn');
+
+    fs.writeFileSync(path.join(homes[0], 'sched-fire'), '');
+    await waitFor(() => runtime.getSession('agy-0').state === 'working' && runtime.getSession('agy-0').scheduledTaskCount === 0);
+    const wakingEntries = runtime.getSession('agy-0').entries;
+    const autoTurnIndex = wakingEntries.findIndex(entry => entry.type === 'autonomous_turn' && entry.trigger === 'schedule');
+    const pollToolIndex = wakingEntries.findIndex(entry => entry.type === 'tool' && entry.id === 'poll-1');
+    const armedReplyIndex = wakingEntries.findIndex(entry => entry.type === 'message' && entry.role === 'assistant'
+      && JSON.stringify(entry.content).includes('Timer armed for 3 minutes.'));
+    assert.ok(autoTurnIndex > armedReplyIndex, 'autonomous wake anchor must follow the previous settled reply');
+    assert.ok(pollToolIndex > autoTurnIndex, 'autonomous wake anchor must precede the waking tool call');
+
+    fs.writeFileSync(path.join(homes[0], 'sched-done'), '');
+    await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);
+    const settledAutoEntries = runtime.getSession('agy-0').entries;
+    const settledAutoTurn = settledAutoEntries[autoTurnIndex];
+    assert.equal(settledAutoTurn.turnStopReason, 'end_turn');
+    assert.ok(typeof settledAutoTurn.turnCompletedAt === 'number');
+    assert.equal(userTurnBeforeWake.turnCompletedAt, userTurnCompletedAt, 'settling an autonomous wake must not overwrite the prior user turn');
+
+    // A chunk-initiated autonomous wake without a preceding tool call opens its own turn instead of merging text.
+    fs.writeFileSync(path.join(homes[0], 'chunk-wake'), '');
+    await waitFor(() => runtime.getSession('agy-0').entries.some(entry => entry.type === 'message' && entry.role === 'assistant'
+      && JSON.stringify(entry.content).includes('Direct autonomous update.')));
+    await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);
+    const afterChunkWake = runtime.getSession('agy-0').entries;
+    const autonomousAnchors = afterChunkWake.filter(entry => entry.type === 'autonomous_turn');
+    assert.equal(autonomousAnchors.length, 2, 'chunk-initiated wake must open a separate autonomous turn');
+    const priorWakeReply = afterChunkWake.find(entry => entry.type === 'message' && entry.role === 'assistant'
+      && JSON.stringify(entry.content).includes('Pipeline still running, waiting again.'));
+    assert.ok(priorWakeReply);
+    assert.ok(!JSON.stringify(priorWakeReply.content).includes('Direct autonomous update.'),
+      'chunk-initiated wake must not merge into the previous settled answer');
+
+    // run_workflow holds the foreground turn active until it completes and replies.
+    const wfPrompt = runtime.prompt('agy-0', [{ type: 'text', text: 'workflow background' }]);
+    await waitFor(() => {
+      const turn = runtime.getSession('agy-0').chatTurn;
+      return isChatTurnState(turn) && turn.status === 'active' && turn.backgroundCommands === 1;
+    });
+    assert.equal(runtime.getSession('agy-0').state, 'working');
+    fs.writeFileSync(path.join(homes[0], 'workflow-done'), '');
+    await wfPrompt;
+    assert.equal(runtime.getSession('agy-0').state, 'idle');
+
+    // Post-reconnect SQLite hydration restores live schedules with Stop handles and authenticates live post-load wakes.
+    assert.equal(ensureAgyConversationDatabase(homes[0], sessions[0].sessionId), true);
+    const nativeDb = new DatabaseSync(path.join(homes[0], 'conversations', `${sessions[0].sessionId}.db`));
+    const pbField = (tag: number, value: Buffer | string) => {
+      const bytes = Buffer.from(value);
+      return Buffer.concat([Buffer.from([tag, bytes.length]), bytes]);
+    };
+    const pbVarint = (num: number) => {
+      const out: number[] = [];
+      let rem = num;
+      while (rem >= 0x80) { out.push((rem & 0x7f) | 0x80); rem = Math.floor(rem / 128); }
+      out.push(rem);
+      return Buffer.from(out);
+    };
+    const nowSec = Math.floor(Date.now() / 1000);
+    const schedMeta = Buffer.concat([
+      pbField(0x0a, Buffer.concat([Buffer.from([0x08]), pbVarint(nowSec)])),
+      pbField(0x22, Buffer.concat([
+        pbField(0x0a, 'sched-hydrated'),
+        pbField(0x12, 'schedule'),
+        pbField(0x1a, JSON.stringify({ DurationSeconds: 240, Prompt: 'Hydrated check' })),
+      ])),
+    ]);
+    nativeDb.prepare('INSERT INTO steps (idx, step_type, status, metadata, task_details) VALUES (1, 132, 2, ?, ?)')
+      .run(schedMeta, pbField(0x0a, `${sessions[0].sessionId}/task-7`));
+
+    await runtime.unregisterAgentAndWait('agy-0');
+    await runtime.prepareAgent({ agentId: 'agy-0', provider: 'agy', executable, providerHomePath: homes[0], cwd: root,
+      configDir: path.join(root, 'config'), approvalMode: 'approve', farmingSystemPrompt: 'native bootstrap',
+      sessionId: sessions[0].sessionId, historyMode: 'load', capabilityRuntimeEpoch: 'epoch-sched-stop' });
+    await waitFor(() => runtime.getSession('agy-0').scheduledTaskCount === 1
+      && scheduledTasksOf('agy-0')[0]?.canStop === true);
+    const hydrated = scheduledTasksOf('agy-0')[0];
+    assert.equal(hydrated?.command, 'Hydrated check');
+    assert.equal(hydrated?.taskReference, 'task-7');
+    assert.equal(hydrated?.stopMode, 'agent');
+    const stopResult = await runtime.cancelBackgroundTask('agy-0', hydrated!.id, runtime.bindingEpoch('agy-0'));
+    assert.deepEqual(stopResult, { stopped: true });
+    assert.equal(runtime.getSession('agy-0').scheduledTaskCount, 0);
+    nativeDb.exec('UPDATE steps SET status = 3 WHERE idx = 1');
+
+    // Genuine live wake after session/load (verified by live planner step in SQLite) activates even when stopReason is ''.
+    nativeDb.prepare('INSERT INTO steps (idx, step_type, status) VALUES (2, 15, 8)').run();
+    fs.writeFileSync(path.join(homes[0], 'post-load-wake'), '');
+    await runtime.unregisterAgentAndWait('agy-0');
+    await runtime.prepareAgent({ agentId: 'agy-0', provider: 'agy', executable, providerHomePath: homes[0], cwd: root,
+      configDir: path.join(root, 'config'), approvalMode: 'approve', farmingSystemPrompt: 'native bootstrap',
+      sessionId: sessions[0].sessionId, historyMode: 'load', capabilityRuntimeEpoch: 'epoch-sched-stop' });
+    await waitFor(() => runtime.getSession('agy-0').state === 'working'
+      && runtime.getSession('agy-0').entries.some(entry => entry.type === 'autonomous_turn'));
+    nativeDb.exec('UPDATE steps SET status = 3 WHERE idx = 2');
+    fs.writeFileSync(path.join(homes[0], 'post-load-wake-done'), '');
+    await waitFor(() => runtime.getSession('agy-0').state === 'idle', 8000);
+    nativeDb.close();
+    fs.unlinkSync(path.join(homes[0], 'post-load-wake'));
+    fs.unlinkSync(path.join(homes[0], 'post-load-wake-done'));
+
     fs.writeFileSync(path.join(homes[1], 'omit-default'), '');
     await assert.rejects(prepare('unsupported', homes[1]), /did not advertise permission mode bypassPermissions/);
     console.log('Native Antigravity ACP lifecycle and dynamic catalog tests passed');

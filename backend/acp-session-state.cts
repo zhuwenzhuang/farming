@@ -740,6 +740,38 @@ class AcpSessionState {
     return entry;
   }
 
+  beginAutonomousTurn(
+    turnId: string,
+    trigger: string = 'background',
+    options: { insertBeforeEntry?: AcpEntry | null; startedAt?: number } = {},
+  ): AcpEntry {
+    this.promptSuggestion = null;
+    this.activePlanEntry = null;
+    this.plan = null;
+    const startedAt = Number.isFinite(Number(options.startedAt)) ? Number(options.startedAt) : Date.now();
+    const entry: AcpEntry = {
+      id: this.nextEntryId('autonomous'),
+      type: 'autonomous_turn',
+      turnId: String(turnId || ''),
+      trigger: String(trigger || 'background'),
+      turnStartedAt: startedAt,
+      turnCompletedAt: null,
+      turnDurationMs: null,
+    };
+    const anchorTarget = options.insertBeforeEntry;
+    const anchorIndex = anchorTarget ? this.entries.lastIndexOf(anchorTarget) : -1;
+    // When a newly appended wake chunk/tool triggered this autonomous turn,
+    // place the boundary directly before it so the waking item belongs to the new turn.
+    if (anchorIndex >= 0 && anchorIndex === this.entries.length - 1) {
+      this.entryIds.add(String(entry.id));
+      this.touchEntry(entry);
+      this.entries.splice(anchorIndex, 0, entry);
+      this.touchEntry(this.entries[anchorIndex + 1]);
+      return entry;
+    }
+    return this.pushEntry(entry);
+  }
+
   recordAcceptedSteer(prompt: unknown, options: AcceptedSteerOptions = {}): boolean {
     const messageId = String(options.messageId || '');
     if (!messageId) return false;
@@ -816,7 +848,7 @@ class AcpSessionState {
     // existing entry so delta readers can refresh that turn without inventing
     // a protocol entry boundary.
     const userEntry = this.entries[start];
-    if (userEntry) {
+    if (userEntry && userEntry.type === 'message' && userEntry.role === 'user') {
       if (!interrupted) this.confirmPromptInput(userEntry);
       this.promptNoticeIds.delete(userEntry);
     }

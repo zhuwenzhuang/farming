@@ -16,6 +16,7 @@ function record(value: unknown): DataRecord {
 }
 
 function transcriptTurnStart(entry: DataRecord): boolean {
+  if (entry.type === 'autonomous_turn') return true
   if (entry.type !== 'message' || entry.role !== 'user' || entry.internalScope === 'entry') return false
   if (isUnavailableAcpPeerReceipt(entry)) return false
   const meta = record(entry._meta)

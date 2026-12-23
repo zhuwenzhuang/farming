@@ -2009,7 +2009,7 @@ class AgentManager extends EventEmitter {
     this.acpRuntime.on('submission-phase', (event: { agentId: string; clientPromptId: string; phase: ComposerSubmissionPhase }) => {
       this.composerAdmissionCoordinator.phase(event.agentId, event.clientPromptId, event.phase);
     });
-    this.acpRuntime.on('agent-runtime', ({ agentId, state, error, sessionId, stopReason, supportsSteer, canSteer, supportsFork, supportsBinaryPromptResources, pendingPermission, pendingPermissions, pendingElicitation, pendingElicitations, activeElicitations, updatedAt, lastSettledTurnHandle, lastSettledTurnSummary, lastSettledTurnStopReason, chatTurn, detachedCommands }: AcpRuntimeEvent) => {
+    this.acpRuntime.on('agent-runtime', ({ agentId, state, error, sessionId, stopReason, supportsSteer, canSteer, supportsFork, supportsBinaryPromptResources, pendingPermission, pendingPermissions, pendingElicitation, pendingElicitations, activeElicitations, updatedAt, lastSettledTurnHandle, lastSettledTurnSummary, lastSettledTurnStopReason, chatTurn, detachedCommands, scheduledTaskCount, scheduledTasks, nextWakeAt }: AcpRuntimeEvent) => {
       const agent = this.agents.get(agentId);
       if (!agent) return;
       const runtime = runtimeBindingOf(agent, 'acp');
@@ -2035,6 +2035,14 @@ class AgentManager extends EventEmitter {
       runtime.canSteer = canSteer === true;
       if (typeof detachedCommands === 'number' && Number.isSafeInteger(detachedCommands) && detachedCommands > 0) runtime.detachedCommands = detachedCommands;
       else delete runtime.detachedCommands;
+      const resolvedScheduledCount = typeof scheduledTaskCount === 'number' && Number.isSafeInteger(scheduledTaskCount)
+        ? scheduledTaskCount
+        : Array.isArray(scheduledTasks) ? scheduledTasks.length
+          : typeof scheduledTasks === 'number' && Number.isSafeInteger(scheduledTasks) ? scheduledTasks : 0;
+      if (resolvedScheduledCount > 0) runtime.scheduledTasks = resolvedScheduledCount;
+      else delete runtime.scheduledTasks;
+      if (resolvedScheduledCount > 0 && typeof nextWakeAt === 'number' && Number.isFinite(nextWakeAt) && nextWakeAt > 0) runtime.nextWakeAt = nextWakeAt;
+      else delete runtime.nextWakeAt;
       runtime.supportsFork = supportsFork === true;
       runtime.supportsBinaryPromptResources = supportsBinaryPromptResources === true;
       runtime.pendingPermission = pendingPermission || null;

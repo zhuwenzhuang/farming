@@ -1,4 +1,9 @@
-import { hasAgyActiveWork, hasAgyPendingWake } from './agy-conversation-store.cjs';
+import {
+  hasAgyActiveWork,
+  hasAgyPendingWake,
+  readAgyLiveScheduledTasks,
+  type AgyNativeScheduledTask,
+} from './agy-conversation-store.cjs';
 import { isUnavailableAcpPeerReceipt } from '../shared/acp-peer-message';
 import { composerDocumentFromContent } from '../shared/composer-document.js';
 import { visibleUserMessageText } from './codex-transcript.cjs';
@@ -13,9 +18,18 @@ import type { AcpEntry, AcpUpdate } from './acp-session-state.cjs';
 
 type InternalUserScope = 'entry' | 'turn' | null;
 
+export interface ScheduledToolDescriptor {
+  durationSeconds?: number;
+  cronExpression?: string;
+  prompt?: string;
+  isDaemon?: boolean;
+}
+
 interface AcpSessionProviderPolicy {
   toolReviewDetail?(metadata: unknown): string;
   commandOwnership: (entry: AcpEntry) => 'awaited' | 'detached' | null;
+  scheduleTool?: (entry: AcpEntry) => ScheduledToolDescriptor | null;
+  liveScheduledTasks?: (home: string, sessionId: string) => Promise<AgyNativeScheduledTask[] | null>;
   backgroundReplyEndsWithUsage?: boolean;
   cancelStopsDetachedCommands?: boolean;
   hasPendingWake?: (home: string, sessionId: string) => Promise<boolean>;
@@ -63,6 +77,7 @@ function isSteerMessage(entry: AcpEntry | null | undefined): boolean {
 }
 
 function genericTranscriptTurnStart(entry: AcpEntry | null | undefined): boolean {
+  if (entry?.type === 'autonomous_turn') return true;
   return entry?.type === 'message'
     && entry.role === 'user'
     && !isSteerMessage(entry)
@@ -491,6 +506,52 @@ function normalizeOpenCodeUpdate(update: AcpUpdate): AcpUpdate {
   return update;
 }
 
+function agyScheduleTool(entry: AcpEntry): ScheduledToolDescriptor | null {
+  if (entry.kind === 'execute' || entry._meta?.is_mcp_tool_call === true
+    || entry._meta?.subagent_session_info || entry._meta?.farming?.nativeSubagent) return null;
+  const input = dataRecord(entry.rawInput);
+  const rawDuration = input?.DurationSeconds !== undefined ? Number(input.DurationSeconds) : NaN;
+  const durationSeconds = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : undefined;
+  const cronExpression = typeof input?.CronExpression === 'string' && input.CronExpression.trim()
+    ? input.CronExpression.trim().slice(0, 128)
+    : undefined;
+  const title = String(entry.title || '').trim();
+  const isSchedule = durationSeconds !== undefined || cronExpression !== undefined
+    || title === 'Run schedule' || String(entry.name || '').trim() === 'schedule';
+  if (!isSchedule) return null;
+  const prompt = typeof input?.Prompt === 'string' && input.Prompt.trim()
+    ? input.Prompt.trim().slice(0, 512)
+    : undefined;
+  const isDaemon = input?.IsDaemon === true ? true : undefined;
+  return {
+    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    ...(cronExpression !== undefined ? { cronExpression } : {}),
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(isDaemon ? { isDaemon } : {}),
+  };
+}
+
+function agyCommandOwnership(entry: AcpEntry): 'awaited' | 'detached' | null {
+  if (entry._meta?.is_mcp_tool_call === true || entry._meta?.subagent_session_info || entry._meta?.farming?.nativeSubagent) {
+    return null;
+  }
+  const input = dataRecord(entry.rawInput);
+  if (entry.kind === 'execute') {
+    return input?.IsDaemon === true ? 'detached' : commandOwnership(entry);
+  }
+  const title = String(entry.title || '').trim();
+  const name = String(entry.name || '').trim();
+  if (name === 'run_workflow' || title === 'Run workflow'
+    || (input && (typeof input.Script === 'string' || typeof input.ScriptPath === 'string'))) {
+    return 'awaited';
+  }
+  if (name === 'invoke_subagent' || title === 'Invoke subagent'
+    || (input && typeof input.TypeName === 'string' && typeof input.Role === 'string')) {
+    return 'detached';
+  }
+  return null;
+}
+
 const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderPolicy>> = {
   opencode: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, normalizeUpdate: normalizeOpenCodeUpdate },
   agy: {
@@ -505,8 +566,9 @@ const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderP
     agentTaskControl: true,
     hasPendingWake: hasAgyPendingWake,
     hasActiveWork: hasAgyActiveWork,
-    commandOwnership: entry => entry._meta?.is_mcp_tool_call === true ? null
-      : entry.kind === 'execute' && dataRecord(entry.rawInput)?.IsDaemon === true ? 'detached' : commandOwnership(entry),
+    scheduleTool: agyScheduleTool,
+    liveScheduledTasks: readAgyLiveScheduledTasks,
+    commandOwnership: agyCommandOwnership,
   },
   qwen: {
     ...DEFAULT_ACP_SESSION_PROVIDER_POLICY,

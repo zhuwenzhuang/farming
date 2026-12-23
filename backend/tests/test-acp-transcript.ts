@@ -1147,4 +1147,92 @@ assert.match(
 );
 assert.strictEqual(projectedExplicitOutputTranscript.turns[0].processItems[0].images, undefined);
 
+const autonomousWakeTranscript = acpSessionTranscript({
+  state: 'idle',
+  scheduledTaskCount: 1,
+  nextWakeAt: 1_798_000_180_000,
+  scheduledTasks: [{
+    id: 'sched-1',
+    kind: 'schedule',
+    title: 'schedule',
+    command: 'Check pipeline batch 3',
+    wakeAt: 1_798_000_180_000,
+    canStop: false,
+  }],
+  entries: [
+    {
+      id: 'user-sched',
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'text', text: 'Watch the pipeline' }],
+      turnStartedAt: 1_798_000_000_000,
+      turnCompletedAt: 1_798_000_012_000,
+      turnDurationMs: 12_000,
+      turnStopReason: 'end_turn',
+    },
+    {
+      id: 'answer-sched',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Timer armed for 3 minutes.' }],
+    },
+    {
+      id: 'auto-turn-1',
+      type: 'autonomous_turn',
+      trigger: 'schedule',
+      turnStartedAt: 1_798_000_180_000,
+      turnCompletedAt: 1_798_000_188_000,
+      turnDurationMs: 8_000,
+      turnStopReason: 'end_turn',
+    },
+    {
+      id: 'auto-tool-1',
+      type: 'tool',
+      kind: 'execute',
+      title: 'Check pipeline',
+      status: 'completed',
+      rawInput: { CommandLine: 'check-pipeline' },
+    },
+    {
+      id: 'auto-answer-1',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Batch 3 completed.' }],
+    },
+  ],
+});
+assert.strictEqual(autonomousWakeTranscript.turns.length, 2, 'autonomous_turn must split a separate turn from the prior user turn');
+assert.strictEqual(autonomousWakeTranscript.turns[0].autonomous, undefined);
+assert.strictEqual(autonomousWakeTranscript.turns[0].finalMessage, 'Timer armed for 3 minutes.');
+assert.strictEqual(autonomousWakeTranscript.turns[0].durationMs, 12_000);
+assert.strictEqual(autonomousWakeTranscript.turns[1].autonomous, true);
+assert.strictEqual(autonomousWakeTranscript.turns[1].autonomousTrigger, 'schedule');
+assert.strictEqual(autonomousWakeTranscript.turns[1].finalMessage, 'Batch 3 completed.');
+assert.strictEqual(autonomousWakeTranscript.turns[1].durationMs, 8_000);
+assert.strictEqual(autonomousWakeTranscript.turns[1].processItems.length, 1);
+assert.strictEqual(autonomousWakeTranscript.scheduledTaskCount, 1);
+assert.strictEqual(autonomousWakeTranscript.nextWakeAt, 1_798_000_180_000);
+assert.strictEqual(autonomousWakeTranscript.scheduledTasks?.length, 1);
+assert.strictEqual(autonomousWakeTranscript.scheduledTasks?.[0]?.command, 'Check pipeline batch 3');
+
+const liveEmptyAutonomousWake = acpSessionTranscript({
+  state: 'working',
+  entries: [
+    {
+      id: 'user-prior',
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'text', text: 'Watch it' }],
+      turnCompletedAt: 1_798_000_010_000,
+      turnDurationMs: 10_000,
+      turnStopReason: 'end_turn',
+    },
+    { id: 'answer-prior', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'Armed.' }] },
+    { id: 'auto-live', type: 'autonomous_turn', trigger: 'schedule', turnStartedAt: 1_798_000_190_000 },
+  ],
+});
+assert.strictEqual(liveEmptyAutonomousWake.turns.length, 2, 'a live autonomous turn must remain visible before its first tool or chunk');
+assert.strictEqual(liveEmptyAutonomousWake.turns[1].autonomous, true);
+assert.strictEqual(liveEmptyAutonomousWake.turns[1].status, 'inProgress');
+
 console.log('ACP transcript tests passed');

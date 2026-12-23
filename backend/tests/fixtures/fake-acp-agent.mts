@@ -816,6 +816,48 @@ class FakeAgent {
       });
       return { stopReason: 'end_turn' };
     }
+    if (params.prompt.some(block => block.type === 'text' && block.text === 'Verify scheduled wake lifecycle')) {
+      const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });
+      await update({
+        sessionUpdate: 'tool_call',
+        kind: 'other',
+        title: 'schedule',
+        toolCallId: 'sched-wake-1',
+        status: 'in_progress',
+        rawInput: { DurationSeconds: 180, Prompt: 'Check pipeline batch 3', TimerCondition: 'never' },
+      });
+      await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Scheduled next pipeline check in 3 minutes.' } });
+      let wakeFired = false;
+      let wakeFinished = false;
+      const watcher = fs.watch(process.cwd(), async (_event, filename) => {
+        if (filename === '.fire-scheduled-wake' && !wakeFired && fs.existsSync('.fire-scheduled-wake')) {
+          wakeFired = true;
+          await update({ sessionUpdate: 'tool_call_update', toolCallId: 'sched-wake-1', status: 'completed' });
+          await update({
+            sessionUpdate: 'tool_call',
+            kind: 'execute',
+            title: 'Check pipeline batch 3',
+            toolCallId: 'wake-check-1',
+            status: 'in_progress',
+            rawInput: { CommandLine: 'check-pipeline --batch 3' },
+          });
+        } else if (filename === '.finish-scheduled-wake' && wakeFired && !wakeFinished && fs.existsSync('.finish-scheduled-wake')) {
+          wakeFinished = true;
+          watcher.close();
+          cancelledSessions.delete(params.sessionId);
+          await update({ sessionUpdate: 'tool_call_update', toolCallId: 'wake-check-1', status: 'completed' });
+          await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Batch 3 completed cleanly.' } });
+          await update({ sessionUpdate: 'usage_update', used: 64, size: 1000 });
+        }
+      });
+      cancelledSessions.set(params.sessionId, () => {
+        watcher.close();
+        if (!wakeFired) void update({ sessionUpdate: 'tool_call_update', toolCallId: 'sched-wake-1', status: 'failed' });
+        if (wakeFired && !wakeFinished) void update({ sessionUpdate: 'tool_call_update', toolCallId: 'wake-check-1', status: 'failed' });
+        cancelledSessions.delete(params.sessionId);
+      });
+      return { stopReason: 'end_turn' };
+    }
     if (params.prompt.length === 1 && params.prompt[0].type === 'text'
       && params.prompt[0].text === 'Inspect delayed prompt echo') {
       const update = (value: Record<string, unknown>) => client.notify('session/update', { sessionId: params.sessionId, update: value });

@@ -125,6 +125,8 @@ export interface AgentTranscriptSubagentState {
 export interface AgentTranscriptTurn {
   composerRequestId?: string
   id: string
+  autonomous?: boolean
+  autonomousTrigger?: string
   userDocument?: ComposerDocument
   userMessage: string
   userSource?: AcpPeerMessage
@@ -153,10 +155,13 @@ export interface NativeAgentReference {
   state: string
 }
 
-interface AgentBackgroundTask {
+export interface AgentBackgroundTask {
   id: string
   title: string
   command: string
+  kind?: 'command' | 'schedule' | 'workflow' | 'subagent'
+  wakeAt?: number
+  cronExpression?: string
   canStop: boolean
   stopMode?: 'agent'
   taskReference?: string
@@ -167,6 +172,9 @@ export interface AgentTranscript {
   awaitedTasks?: AgentBackgroundTask[]
   detachedTasks?: AgentBackgroundTask[]
   detachedCommands?: number
+  scheduledTasks?: AgentBackgroundTask[]
+  scheduledTaskCount?: number
+  nextWakeAt?: number | null
   nativeAgentReferences?: NativeAgentReference[]
   parentRuntimeEpoch?: string
   entrySnapshot?: { session: Record<string, unknown>; entries: Record<string, unknown>[]; order: string[] }
@@ -931,14 +939,29 @@ function finishTurn(turn: MutableTurn | null, keepTailAsProgress: boolean, parti
     || finished.userAudios.length > 0 || finished.userFiles.length > 0
     || finished.resultImages.length > 0 || finished.resultAudios.length > 0 || finished.resultFiles.length > 0
     || finished.processItems.length > 0 || Boolean(finished.completedGoals?.length)
+    || (finished.autonomous === true && keepTailAsProgress)
     ? finished
     : null
 }
 
-function projectBackgroundTasks(value: unknown) {
+function projectBackgroundTasks(value: unknown): AgentBackgroundTask[] {
   return list(value).map(record).filter(task => typeof task.id === 'string' && typeof task.title === 'string')
-    .map(task => ({ id: stringValue(task.id), title: stringValue(task.title), command: stringValue(task.command), canStop: task.canStop === true,
-      ...(task.stopMode === 'agent' ? { stopMode: 'agent' as const, taskReference: stringValue(task.taskReference) } : {}) }))
+    .map(task => {
+      const wakeAt = Number(task.wakeAt)
+      const kind = task.kind === 'schedule' || task.kind === 'command' || task.kind === 'workflow' || task.kind === 'subagent'
+        ? task.kind
+        : undefined
+      return {
+        id: stringValue(task.id),
+        title: stringValue(task.title),
+        command: stringValue(task.command),
+        canStop: task.canStop === true,
+        ...(kind ? { kind } : {}),
+        ...(Number.isFinite(wakeAt) && wakeAt > 0 ? { wakeAt } : {}),
+        ...(typeof task.cronExpression === 'string' && task.cronExpression ? { cronExpression: task.cronExpression } : {}),
+        ...(task.stopMode === 'agent' ? { stopMode: 'agent' as const, taskReference: stringValue(task.taskReference) } : {}),
+      }
+    })
 }
 
 export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?: number } = {}): AgentTranscript {
@@ -980,6 +1003,18 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
         id: `acp-receipt-${entryId}`, type: 'peer-receipt', title: 'Agent message received',
         peerReceipt: normalizeAcpPeerMessage(record(entry._meta).peerMessage) || undefined,
       })
+      continue
+    }
+    if (entry.type === 'autonomous_turn') {
+      flush()
+      const entryId = stringValue(entry.id) || String(++sequence)
+      current = emptyTurn(`acp-turn-${entryId}`, false)
+      current.autonomous = true
+      current.autonomousTrigger = stringValue(entry.trigger) || 'background'
+      current.startedAt = entry.turnStartedAt == null ? null : Number(entry.turnStartedAt)
+      current.stopReason = stringValue(entry.turnStopReason)
+      current.completedAt = entry.turnCompletedAt == null ? null : Number(entry.turnCompletedAt)
+      current.durationMs = Number.isFinite(Number(entry.turnDurationMs)) ? Number(entry.turnDurationMs) : null
       continue
     }
     if (entry.type === 'message' && entry.role === 'user') {
@@ -1150,6 +1185,10 @@ export function projectAcpTranscript(sessionValue: unknown, options: { maxTurns?
     awaitedTasks: projectBackgroundTasks(session.awaitedTasks),
     detachedTasks: projectBackgroundTasks(session.detachedTasks),
     detachedCommands: Number.isSafeInteger(session.detachedCommands) ? Number(session.detachedCommands) : undefined,
+    scheduledTasks: projectBackgroundTasks(session.scheduledTasks),
+    scheduledTaskCount: Number.isSafeInteger(session.scheduledTaskCount) ? Number(session.scheduledTaskCount) : undefined,
+    nextWakeAt: typeof session.nextWakeAt === 'number' && Number.isFinite(session.nextWakeAt) && session.nextWakeAt > 0
+      ? session.nextWakeAt : null,
     backgroundCommands: isChatTurnState(session.chatTurn) && session.chatTurn.status === 'active'
       ? session.chatTurn.backgroundCommands : undefined,
     goal: normalizeAgentGoal(session.goal),

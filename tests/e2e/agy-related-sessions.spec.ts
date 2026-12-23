@@ -261,3 +261,78 @@ test('interrupts the agy turn from the list of background commands', async ({ pa
     await page.request.delete(`/farming/api/control/agents/${agentId}`)
   }
 })
+
+test('supervises scheduled timers and separates autonomous wake turns across appearances', async ({ page, workspaceRoot }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const response = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'agy', workspace: workspaceRoot, agentRuntimeMode: 'chat' },
+  })
+  expect(response.ok()).toBeTruthy()
+  const { agentId } = await response.json() as { agentId: string }
+  const fireGate = path.join(workspaceRoot, '.fire-scheduled-wake')
+  const finishGate = path.join(workspaceRoot, '.finish-scheduled-wake')
+  try {
+    await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+    await openFarming(page)
+    const row = page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`)
+    await row.locator('.code-agent-name').click()
+    await page.getByTestId('code-acp-composer-input').fill('Verify scheduled wake lifecycle')
+    await page.getByTestId('code-acp-composer-send').click()
+
+    // While waiting on the schedule timer, the foreground turn is settled and the schedule is visible without spinning.
+    const turns = page.locator('.code-agent-transcript-turn')
+    await expect(turns).toHaveCount(1)
+    await expect(turns.first()).toContainText('Scheduled next pipeline check in 3 minutes.')
+    await expect(page.getByTestId('code-acp-composer-send')).toHaveAttribute('data-action', 'disabled')
+    await expect(row.getByTestId('code-agent-schedule-clock')).toBeVisible()
+    await expect(row.getByTestId('code-agent-row-detail')).toContainText('Resumes in ~3m')
+
+    const details = page.getByTestId('code-background-task-details')
+    await expect(details.locator('summary')).toContainText('Scheduled · Resumes in ~3m')
+    await expect(details.getByTestId('code-agent-transcript-live-activity-icon')).toHaveAttribute('data-kind', 'scheduled')
+    await details.locator('summary').click()
+    await expect(details.locator('code')).toHaveText(['Check pipeline batch 3'])
+    await expect(details).toContainText('Resumes in ~3m')
+
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.evaluate(name => {
+        document.body.dataset.appearance = name
+        document.documentElement.dataset.appearance = name
+      }, theme)
+      const capture = await page.screenshot({ path: info.outputPath(`scheduled-waiting-${theme}.png`), animations: 'disabled' })
+      expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1440, 900])
+    }
+
+    // Firing the schedule opens a separate autonomous turn without overwriting Turn 1.
+    await fs.writeFile(fireGate, '')
+    await expect(turns).toHaveCount(2)
+    await expect(turns.first()).toContainText('Scheduled next pipeline check in 3 minutes.')
+    await expect(turns.nth(1)).toHaveClass(/running/)
+    await expect(turns.nth(1).locator('.code-agent-transcript-user')).toHaveCount(0)
+    await expect(turns.nth(1).getByTestId('code-agent-transcript-process-summary')).toContainText(/Background run|Check pipeline batch 3/)
+    await expect(row.getByTestId('code-agent-schedule-clock')).toHaveCount(0)
+    await expect(page.getByTestId('code-acp-composer-send')).toHaveAttribute('data-action', 'interrupt')
+
+    // Settling the autonomous turn records its reply in Turn 2 while Turn 1 remains intact.
+    await expect(turns.nth(1).getByTestId('code-agent-transcript-process-summary')).toContainText(/1s|2s|3s/, { timeout: 5_000 })
+    await fs.writeFile(finishGate, '')
+    await expect(turns.nth(1)).toContainText('Batch 3 completed cleanly.')
+    await expect(turns.nth(1).getByTestId('code-agent-transcript-process-summary')).toContainText(/Background run · \d+s/)
+    await expect(turns.first()).toContainText('Scheduled next pipeline check in 3 minutes.')
+    await expect(page.getByTestId('code-background-task-details')).toHaveCount(0)
+    await expect(page.getByTestId('code-acp-composer-send')).toHaveAttribute('data-action', 'disabled')
+
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.evaluate(name => {
+        document.body.dataset.appearance = name
+        document.documentElement.dataset.appearance = name
+      }, theme)
+      const capture = await page.screenshot({ path: info.outputPath(`autonomous-settled-${theme}.png`), animations: 'disabled' })
+      expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1440, 900])
+    }
+  } finally {
+    await page.request.delete(`/farming/api/control/agents/${agentId}?recordHistory=0`)
+    await fs.rm(fireGate, { force: true })
+    await fs.rm(finishGate, { force: true })
+  }
+})

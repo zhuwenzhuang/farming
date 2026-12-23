@@ -51,8 +51,11 @@ function run() {
   const {
     agentRowKey,
     buildAgentRowDisplayState,
+    formatScheduledWakeCountdown,
+    formatScheduledWakeSummary,
     isNewWorktreeForkAgent,
   } = importTsModule('src/components/code/agent-row-state.ts');
+  const { codeCopyForLanguage } = importTsModule('src/components/code/copy.ts');
   const {
     DYNAMIC_PIN_ACTIVITY_WINDOW_MS,
     dynamicPinActivityAt,
@@ -335,6 +338,42 @@ function run() {
     },
     'agent row state should treat resume as an activation state, not a separate row concept'
   );
+
+  const scheduledLive = buildAgentRowDisplayState({ kind: 'agent', agent: agent({
+    command: 'agy',
+    agentRuntimeMode: 'acp',
+    runtimeBinding: { kind: 'acp', state: 'idle', scheduledTasks: 1, nextWakeAt: now + 180_000 },
+  }) }, now);
+  assert.strictEqual(scheduledLive.turnActive, false, 'scheduled wait must not mark the foreground turn active');
+  assert.strictEqual(scheduledLive.statusIndicatorVisible, false, 'scheduled wait must not show a spinner');
+  assert.strictEqual(scheduledLive.scheduled, true);
+  assert.strictEqual(scheduledLive.scheduleTitle, 'Resumes in ~3m');
+
+  const scheduledSoon = buildAgentRowDisplayState({ kind: 'agent', agent: agent({
+    command: 'agy',
+    agentRuntimeMode: 'acp',
+    runtimeBinding: { kind: 'acp', state: 'idle', scheduledTasks: 1, nextWakeAt: now + 20_000 },
+  }) }, now);
+  assert.strictEqual(scheduledSoon.scheduleTitle, 'Resumes soon');
+
+  const scheduledWhileWorking = buildAgentRowDisplayState({ kind: 'agent', agent: agent({
+    command: 'agy',
+    agentRuntimeMode: 'acp',
+    runtimeBinding: { kind: 'acp', state: 'working', scheduledTasks: 1, nextWakeAt: now + 180_000 },
+  }) }, now);
+  assert.strictEqual(scheduledWhileWorking.turnActive, true);
+  assert.strictEqual(scheduledWhileWorking.scheduled, false, 'active foreground turn supersedes passive schedule badge');
+
+  const enCopy = codeCopyForLanguage('en');
+  const zhCopy = codeCopyForLanguage('zh');
+  assert.strictEqual(formatScheduledWakeCountdown(now + 180_000, now, enCopy), 'Resumes in ~3m');
+  assert.strictEqual(formatScheduledWakeCountdown(now + 15_000, now, enCopy), 'Resumes soon');
+  assert.strictEqual(formatScheduledWakeSummary(1, now + 180_000, now, enCopy), 'Scheduled · Resumes in ~3m');
+  assert.strictEqual(formatScheduledWakeSummary(2, now + 180_000, now, enCopy), '2 scheduled · Resumes in ~3m');
+  assert.strictEqual(formatScheduledWakeCountdown(now + 180_000, now, zhCopy), '约 3 分钟后继续');
+  assert.strictEqual(formatScheduledWakeCountdown(now + 15_000, now, zhCopy), '即将继续');
+  assert.strictEqual(formatScheduledWakeSummary(1, now + 180_000, now, zhCopy), '定时等待 · 约 3 分钟后继续');
+  assert.strictEqual(formatScheduledWakeSummary(2, now + 180_000, now, zhCopy), '2 个定时唤醒 · 约 3 分钟后继续');
 
   console.log('test-code-agent-row-state passed');
 }

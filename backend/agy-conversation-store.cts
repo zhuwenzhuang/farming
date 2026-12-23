@@ -108,6 +108,144 @@ function readProtobufLengthDelimitedField(value: Uint8Array, field: number): Uin
   return found;
 }
 
+function readProtobufVarintField(value: Uint8Array, field: number): number | null {
+  let cursor = 0;
+  let found: number | null = null;
+  function varint(maxBytes: number): number {
+    let result = 0;
+    for (let offset = 0; cursor < value.length && offset < maxBytes; offset++) {
+      const byte = value[cursor++];
+      result += (byte & 0x7f) * 2 ** (7 * offset);
+      if ((byte & 0x80) === 0) return result;
+    }
+    throw new Error('Invalid protobuf varint');
+  }
+  while (cursor < value.length) {
+    const tag = varint(5);
+    const number = tag >>> 3;
+    const wire = tag & 7;
+    if (!number || tag > 0xffffffff) throw new Error('Invalid protobuf tag');
+    if (wire === 0) {
+      const parsed = varint(10);
+      if (number === field) {
+        if (found !== null) throw new Error('Ambiguous protobuf field');
+        found = parsed;
+      }
+      continue;
+    }
+    if (number === field) throw new Error('Unexpected protobuf wire type');
+    const size = wire === 2 ? varint(5) : wire === 1 ? 8 : wire === 5 ? 4 : -1;
+    const end = cursor + size;
+    if (size < 0 || end > value.length) throw new Error('Invalid protobuf field');
+    cursor = end;
+  }
+  return found;
+}
+
+export interface AgyNativeScheduledTask {
+  callId: string;
+  taskId?: string;
+  createdAtMs?: number;
+  wakeAt?: number;
+  cronExpression?: string;
+  prompt?: string;
+  isDaemon?: boolean;
+}
+
+/** Read currently live Antigravity schedule steps (status PENDING/RUNNING) from native SQLite.
+ *  Returns null when the native database is unavailable so callers do not drop ACP-observed state. */
+export async function readAgyLiveScheduledTasks(
+  home: string,
+  sessionId: string,
+): Promise<AgyNativeScheduledTask[] | null> {
+  if (!home || !isSafeAgyConversationId(sessionId)) return null;
+  const sqlite = loadNodeSqlite();
+  if (!sqlite) return null;
+  let db: SqliteDatabaseSync | null = null;
+  try {
+    const root = await fs.promises.realpath(home);
+    const dbPath = path.join(root, 'conversations', `${sessionId}.db`);
+    if (!fs.existsSync(dbPath) || fs.realpathSync(dbPath) !== dbPath || !fs.lstatSync(dbPath).isFile()) return null;
+    db = new sqlite.DatabaseSync(dbPath, { readOnly: true, timeout: 200 });
+    db.exec('PRAGMA query_only = ON; BEGIN');
+    if (db.prepare('SELECT cascade_id FROM trajectory_meta WHERE cascade_id = ? LIMIT 1').get(sessionId)?.cascade_id !== sessionId) {
+      return null;
+    }
+    const rows = db.prepare(`
+      SELECT CASE WHEN length(metadata) <= 32768 THEN metadata END AS metadata,
+             CASE WHEN length(task_details) <= 4096 THEN task_details END AS task_details
+      FROM steps
+      WHERE step_type = 132 AND status IN (1, 2)
+      LIMIT 129
+    `).all();
+    if (rows.length > 128) return null;
+    const schedules: AgyNativeScheduledTask[] = [];
+    for (const row of rows) {
+      if (!(row.metadata instanceof Uint8Array)) continue;
+      try {
+        const call = readProtobufLengthDelimitedField(row.metadata, 4);
+        const id = call && readProtobufLengthDelimitedField(call, 1);
+        const name = call && readProtobufLengthDelimitedField(call, 2);
+        if (!id || !name || Buffer.from(name).toString() !== 'schedule') continue;
+        const callId = Buffer.from(id).toString().trim();
+        if (!callId) continue;
+        const created = readProtobufLengthDelimitedField(row.metadata, 1);
+        const createdSeconds = created ? readProtobufVarintField(created, 1) : null;
+        const createdAtMs = typeof createdSeconds === 'number' && Number.isFinite(createdSeconds) && createdSeconds > 0
+          ? createdSeconds * 1000
+          : undefined;
+        const rawArgs = call && readProtobufLengthDelimitedField(call, 3);
+        let durationSeconds: number | undefined;
+        let cronExpression: string | undefined;
+        let prompt: string | undefined;
+        let isDaemon: boolean | undefined;
+        if (rawArgs) {
+          try {
+            const parsed = JSON.parse(Buffer.from(rawArgs).toString('utf8')) as Record<string, unknown>;
+            const rawDuration = Number(parsed?.DurationSeconds);
+            if (Number.isFinite(rawDuration) && rawDuration > 0) durationSeconds = rawDuration;
+            if (typeof parsed?.CronExpression === 'string' && parsed.CronExpression.trim()) {
+              cronExpression = parsed.CronExpression.trim().slice(0, 128);
+            }
+            if (typeof parsed?.Prompt === 'string' && parsed.Prompt.trim()) {
+              prompt = parsed.Prompt.trim().slice(0, 512);
+            }
+            if (parsed?.IsDaemon === true) isDaemon = true;
+          } catch {
+            // Malformed tool arguments should not hide a live schedule step.
+          }
+        }
+        let taskId: string | undefined;
+        if (row.task_details instanceof Uint8Array) {
+          const task = readProtobufLengthDelimitedField(row.task_details, 1);
+          const candidate = task ? Buffer.from(task).toString() : '';
+          const prefix = `${sessionId}/`;
+          if (candidate.startsWith(prefix) && /^task-[0-9]+$/.test(candidate.slice(prefix.length))) {
+            taskId = candidate;
+          }
+        }
+        const wakeAt = createdAtMs && durationSeconds ? createdAtMs + Math.round(durationSeconds * 1000) : undefined;
+        schedules.push({
+          callId,
+          ...(taskId ? { taskId } : {}),
+          ...(createdAtMs ? { createdAtMs } : {}),
+          ...(wakeAt ? { wakeAt } : {}),
+          ...(cronExpression ? { cronExpression } : {}),
+          ...(prompt ? { prompt } : {}),
+          ...(isDaemon ? { isDaemon } : {}),
+        });
+      } catch {
+        // Ignore malformed metadata rows.
+      }
+    }
+    return schedules;
+  } catch {
+    return null;
+  } finally {
+    try { db?.close(); } catch { /* Ignore close errors. */ }
+  }
+}
+
 function readAgyNativeActiveState(
   root: string,
   sessionId: string,

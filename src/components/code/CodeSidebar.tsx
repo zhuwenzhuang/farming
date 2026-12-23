@@ -65,6 +65,8 @@ import type { WorkspaceShareTarget } from '@/lib/workspace-share-target'
 import {
   agentRowKey,
   buildAgentRowDisplayState,
+  formatScheduledWakeCountdown,
+  formatScheduledWakeSummary,
   type AgentRowBacking,
 } from './agent-row-state'
 import type { CodeCopy } from './copy'
@@ -3101,9 +3103,21 @@ function AgentRow({
   const requiresResume = rowState.requiresResume
   const runtime = liveAgent?.runtimeBinding
   const waitingCommands = liveAgent?.chatTurn?.status === 'active' ? liveAgent.chatTurn.backgroundCommands : undefined
-  const detailLabel = waitingCommands !== undefined ? copy.backgroundCommandActivity(waitingCommands)
-    : runtime?.kind === 'acp' && runtime.detachedCommands ? copy.detachedCommandActivity(runtime.detachedCommands)
-      : rowState.detailLabel
+  const scheduledCount = liveAgent?.status === 'running' && runtime?.kind === 'acp'
+    ? Math.max(0, Number(runtime.scheduledTasks || 0))
+    : 0
+  const scheduledDetail = !rowState.turnActive && scheduledCount > 0
+    ? (scheduledCount === 1 && runtime?.kind === 'acp' && runtime.nextWakeAt
+      ? formatScheduledWakeCountdown(runtime.nextWakeAt, now, copy)
+      : formatScheduledWakeSummary(scheduledCount, runtime?.kind === 'acp' ? runtime.nextWakeAt : null, now, copy))
+    : ''
+  const detachedDetail = runtime?.kind === 'acp' && runtime.detachedCommands
+    ? copy.detachedCommandActivity(runtime.detachedCommands)
+    : ''
+  const detailLabel = waitingCommands !== undefined
+    ? copy.backgroundCommandActivity(waitingCommands)
+    : [scheduledDetail, detachedDetail].filter(Boolean).join(' · ') || rowState.detailLabel
+  const scheduleTooltip = scheduledDetail || rowState.scheduleTitle || copy.scheduledTask
   const liveAgentId = liveAgent?.id ?? ''
   const sessionProvider = session?.provider ?? ''
   const sessionId = session?.id ?? ''
@@ -3288,8 +3302,8 @@ function AgentRow({
           <span
             className="code-agent-schedule-clock"
             data-testid="code-agent-schedule-clock"
-            title={rowState.scheduleTitle}
-            aria-label={rowState.scheduleTitle || copy.scheduledTask}
+            title={scheduleTooltip}
+            aria-label={scheduleTooltip}
           />
         )}
         {liveAgent?.followUp === true && (
