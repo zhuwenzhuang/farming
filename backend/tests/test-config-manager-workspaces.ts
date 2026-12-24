@@ -855,6 +855,142 @@ function run() {
     assert.strictEqual(capManager.getSettings().projectWorkspaces.includes(durable200[199]), true);
     assert.strictEqual(capManager.isEphemeralProjectWorkspace(extraEphemeral), false);
 
+    // Ephemeral admission at 200 capacity must never evict an actively running ephemeral Project,
+    // preferring an idle ephemeral Project instead.
+    const activeEphemeral = path.join(tmpRoot, 'active-ephemeral-at-cap');
+    const idleEphemeral = path.join(tmpRoot, 'idle-ephemeral-at-cap');
+    fs.mkdirSync(activeEphemeral, { recursive: true });
+    fs.mkdirSync(idleEphemeral, { recursive: true });
+    fs.writeFileSync(path.join(capDir, 'settings.json'), JSON.stringify({
+      projectWorkspaces: [...durable200.slice(0, 198), idleEphemeral, activeEphemeral],
+      pinnedProjectWorkspaces: [],
+      ephemeralProjectWorkspaces: [idleEphemeral, activeEphemeral],
+    }));
+    const activeCapManager = new ConfigManager();
+    activeCapManager.init();
+    activeCapManager.mountProjectWorkspace(extraEphemeral, {
+      ephemeral: true,
+      activeWorkspaces: new Set([activeEphemeral]),
+    });
+    assert.strictEqual(activeCapManager.getSettings().projectWorkspaces.length, 200);
+    assert.strictEqual(activeCapManager.getSettings().projectWorkspaces.includes(activeEphemeral), true, 'active ephemeral workspace must not be evicted');
+    assert.strictEqual(activeCapManager.getSettings().projectWorkspaces.includes(idleEphemeral), false, 'idle ephemeral workspace should be evicted');
+    assert.strictEqual(activeCapManager.getSettings().projectWorkspaces.includes(extraEphemeral), true);
+
+    // When all ephemeral Projects at the 200 cap are active, decline eviction instead of dropping an active Project.
+    const secondExtra = path.join(tmpRoot, 'second-extra-ephemeral-at-cap');
+    fs.mkdirSync(secondExtra, { recursive: true });
+    activeCapManager.mountProjectWorkspace(secondExtra, {
+      ephemeral: true,
+      activeWorkspaces: new Set([activeEphemeral, extraEphemeral]),
+    });
+    assert.strictEqual(activeCapManager.getSettings().projectWorkspaces.includes(activeEphemeral), true);
+    assert.strictEqual(activeCapManager.getSettings().projectWorkspaces.includes(extraEphemeral), true);
+    assert.strictEqual(activeCapManager.getSettings().projectWorkspaces.includes(secondExtra), false);
+
+    // Symlink rename on an active ephemeral Project at the 200 cap must still prevent eviction.
+    const symlinkActiveA = path.join(tmpRoot, 'active-symlink-a');
+    const symlinkActiveB = path.join(tmpRoot, 'active-symlink-b');
+    fs.mkdirSync(symlinkActiveA, { recursive: true });
+    fs.writeFileSync(path.join(capDir, 'settings.json'), JSON.stringify({
+      projectWorkspaces: [...durable200.slice(0, 199), symlinkActiveA],
+      pinnedProjectWorkspaces: [],
+      ephemeralProjectWorkspaces: [symlinkActiveA],
+    }));
+    const symlinkCapManager = new ConfigManager();
+    symlinkCapManager.init();
+    fs.renameSync(symlinkActiveA, symlinkActiveB);
+    fs.symlinkSync(symlinkActiveB, symlinkActiveA);
+    symlinkCapManager.mountProjectWorkspace(secondExtra, {
+      ephemeral: true,
+      activeWorkspaces: new Set([symlinkActiveB]),
+    });
+    assert.strictEqual(symlinkCapManager.getSettings().projectWorkspaces.includes(symlinkActiveA), true, 'symlinked active ephemeral workspace must not be evicted');
+    assert.strictEqual(symlinkCapManager.getSettings().projectWorkspaces.includes(secondExtra), false);
+
+    // Removing one mounted Project after it was replaced by a symlink to a pinned Project
+    // must remove ONLY the requested entry and never delete the pinned target.
+    const removeTargetA = path.join(tmpRoot, 'remove-symlink-a');
+    const pinnedTargetB = path.join(tmpRoot, 'remove-pinned-b');
+    fs.mkdirSync(removeTargetA, { recursive: true });
+    fs.mkdirSync(pinnedTargetB, { recursive: true });
+    fs.writeFileSync(path.join(capDir, 'settings.json'), JSON.stringify({
+      projectWorkspaces: [removeTargetA, pinnedTargetB],
+      pinnedProjectWorkspaces: [pinnedTargetB],
+      ephemeralProjectWorkspaces: [],
+    }));
+    const removeSymlinkManager = new ConfigManager();
+    removeSymlinkManager.init();
+    fs.rmSync(removeTargetA, { recursive: true, force: true });
+    fs.symlinkSync(pinnedTargetB, removeTargetA);
+    const removal = removeSymlinkManager.removeProjectWorkspace(removeTargetA);
+    assert.strictEqual(removal.removed, true);
+    assert.strictEqual(removal.workspace, removeTargetA);
+    assert.deepStrictEqual(removeSymlinkManager.getSettings().projectWorkspaces, [pinnedTargetB]);
+    assert.deepStrictEqual(removeSymlinkManager.getSettings().pinnedProjectWorkspaces, [pinnedTargetB]);
+
+    // Removing the symlink destination B when ephemeral A was replaced with a symlink to B
+    // must actually remove B (never re-resolving A back into B as ephemeral!).
+    const symEphA = path.join(tmpRoot, 'sym-dest-eph-a');
+    const symDurableB = path.join(tmpRoot, 'sym-dest-durable-b');
+    fs.mkdirSync(symEphA, { recursive: true });
+    fs.mkdirSync(symDurableB, { recursive: true });
+    fs.writeFileSync(path.join(capDir, 'settings.json'), JSON.stringify({
+      projectWorkspaces: [symEphA, symDurableB],
+      pinnedProjectWorkspaces: [],
+      ephemeralProjectWorkspaces: [symEphA],
+    }));
+    const removeDestManager = new ConfigManager();
+    removeDestManager.init();
+    fs.rmSync(symEphA, { recursive: true, force: true });
+    fs.symlinkSync(symDurableB, symEphA);
+    const destRemoval = removeDestManager.removeProjectWorkspace(symDurableB);
+    assert.strictEqual(destRemoval.removed, true);
+    assert.strictEqual(destRemoval.workspace, symDurableB);
+    assert.deepStrictEqual(removeDestManager.getSettings().projectWorkspaces, [symEphA]);
+    assert.strictEqual(removeDestManager.getSettings().projectWorkspaces.includes(symDurableB), false);
+
+    // Unrelated updateSettings must NOT re-canonicalize A back into removed B.
+    removeDestManager.updateSettings({ instanceName: 'Unrelated Setting Update' });
+    assert.deepStrictEqual(removeDestManager.getSettings().projectWorkspaces, [symEphA]);
+    assert.strictEqual(removeDestManager.getSettings().projectWorkspaces.includes(symDurableB), false);
+
+    // Symlinking durable A to ephemeral B must NOT make durable A report as ephemeral.
+    const durableSymA = path.join(tmpRoot, 'durable-sym-a');
+    const ephemeralSymB = path.join(tmpRoot, 'ephemeral-sym-b');
+    fs.mkdirSync(durableSymA, { recursive: true });
+    fs.mkdirSync(ephemeralSymB, { recursive: true });
+    fs.writeFileSync(path.join(capDir, 'settings.json'), JSON.stringify({
+      projectWorkspaces: [durableSymA, ephemeralSymB],
+      pinnedProjectWorkspaces: [],
+      ephemeralProjectWorkspaces: [ephemeralSymB],
+    }));
+    const durSymManager = new ConfigManager();
+    durSymManager.init();
+    fs.rmSync(durableSymA, { recursive: true, force: true });
+    fs.symlinkSync(ephemeralSymB, durableSymA);
+    assert.strictEqual(durSymManager.isEphemeralProjectWorkspace(durableSymA), false, 'durable mounted Project must not inherit ephemeral status via symlink');
+    assert.strictEqual(durSymManager.isEphemeralProjectWorkspace(ephemeralSymB), true);
+
+    // Durable admission at 200 capacity must NOT evict an active pinned tail Project.
+    fs.writeFileSync(path.join(capDir, 'settings.json'), JSON.stringify({
+      projectWorkspaces: durable200,
+      pinnedProjectWorkspaces: [durable200[199]],
+      ephemeralProjectWorkspaces: [],
+    }));
+    const durableCapManager = new ConfigManager();
+    durableCapManager.init();
+    const newDurableOverCap = path.join(tmpRoot, 'new-durable-over-cap');
+    fs.mkdirSync(newDurableOverCap, { recursive: true });
+    durableCapManager.mountProjectWorkspace(newDurableOverCap, {
+      activeWorkspaces: new Set([durable200[199]]),
+    });
+    assert.strictEqual(durableCapManager.getSettings().projectWorkspaces.length, 200);
+    assert.strictEqual(durableCapManager.getSettings().projectWorkspaces.includes(newDurableOverCap), true);
+    assert.strictEqual(durableCapManager.getSettings().projectWorkspaces.includes(durable200[199]), true, 'pinned active Project at tail must survive durable admission');
+    assert.strictEqual(durableCapManager.getSettings().pinnedProjectWorkspaces.includes(durable200[199]), true);
+    assert.strictEqual(durableCapManager.getSettings().projectWorkspaces.includes(durable200[198]), false, 'oldest idle unpinned Project should be evicted instead');
+
     console.log('test-config-manager-workspaces passed');
   } finally {
     if (previousTimeZone === undefined) delete process.env.TZ;

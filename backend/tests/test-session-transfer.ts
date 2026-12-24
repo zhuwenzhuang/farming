@@ -941,3 +941,44 @@ test('Security & correctness regressions: symlink containment, competing create,
     await fsp.rm(root, { recursive: true, force: true });
   }
 });
+
+test('large (>1 MiB) Codex rollout recovers session_meta.cwd from header on page 1', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'farming-large-codex-cwd-'));
+  try {
+    const sid = '01999999-aaaa-7bbb-8ccc-111122223333';
+    const sessionDir = path.join(root, 'sessions', '2026', '12', '24');
+    await fsp.mkdir(sessionDir, { recursive: true });
+    const rolloutPath = path.join(sessionDir, `rollout-2026-12-24T00-00-00-${sid}.jsonl`);
+    const fillerLine = JSON.stringify({
+      type: 'event_msg',
+      payload: { type: 'agent_reasoning', text: 'x'.repeat(4096) },
+    });
+    const lines = [
+      JSON.stringify({
+        type: 'session_meta',
+        payload: { id: sid, cwd: '/repo/large-codex-pkg', base_instructions: 'z'.repeat(80_000) },
+      }),
+      ...Array.from({ length: 300 }, () => fillerLine),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'user_message', turn_id: 'turn-latest', message: 'Check latest turn' },
+      }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'agent_message', turn_id: 'turn-latest', message: 'Latest answer', phase: 'final_answer' },
+      }),
+    ];
+    await fsp.writeFile(rolloutPath, `${lines.join('\n')}\n`, 'utf8');
+    const result = await readOfflineSessionTranscript({
+      provider: 'codex',
+      sessionId: sid,
+      providerHomeId: 'default',
+      providerHomePath: root,
+    });
+    assert.equal(result.workspace, '/repo/large-codex-pkg');
+    assert.equal(result.hasMore, true);
+    assert.ok(result.transcript?.turns.some((t: unknown) => (t as { id?: string })?.id === 'turn-latest'));
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});

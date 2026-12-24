@@ -2561,14 +2561,39 @@ export function CodeWorkspace({
     }))
     window.requestAnimationFrame(focusComposerTextarea)
   }, [activeComposerKey, copy.quoteContextLabel, focusComposerTextarea, historyChat, updateComposerStateForKey])
+  const resolveHistoryWorkspaceRoot = useCallback((workspace: string) => {
+    const normalize = (value: string) => {
+      const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
+      return normalized || (value.startsWith('/') ? '/' : '')
+    }
+    const target = normalize(workspace)
+    if (!target) return undefined
+    let bestMatch = ''
+    let bestNormalized = ''
+    for (const candidate of projectWorkspaces) {
+      const normalized = normalize(candidate)
+      if (!normalized) continue
+      const matches = target === normalized
+        || (normalized === '/' ? target.startsWith('/') : target.startsWith(`${normalized}/`))
+      if (matches && normalized.length > bestNormalized.length) {
+        bestMatch = candidate
+        bestNormalized = normalized
+      }
+    }
+    if (!bestMatch) return undefined
+    const subpath = target === bestNormalized
+      ? ''
+      : (bestNormalized === '/' ? target.slice(1) : target.slice(bestNormalized.length + 1))
+    return {
+      workspaceRoot: workspace,
+      workspaceRootId: projectFilesWorkspaceId(bestMatch),
+      ...(subpath ? { workspaceRootSubpath: subpath } : {}),
+    }
+  }, [projectWorkspaces])
   const previewedHistoryWorkspaceRootId = useMemo(() => {
     const workspace = previewedHistorySession?.session?.cwd || previewedHistorySession?.workspace || ''
-    if (!workspace) return undefined
-    const mounted = projectWorkspaces.find(candidate => (
-      workspace === candidate || workspace.startsWith(`${candidate}/`)
-    ))
-    return mounted ? projectFilesWorkspaceId(mounted) : undefined
-  }, [previewedHistorySession?.session?.cwd, previewedHistorySession?.workspace, projectWorkspaces])
+    return resolveHistoryWorkspaceRoot(workspace)?.workspaceRootId
+  }, [previewedHistorySession?.session?.cwd, previewedHistorySession?.workspace, resolveHistoryWorkspaceRoot])
   const quoteSelectionInSubagent = useCallback((parentAgentId: string, text: string) => {
     const quote = quotedSelectionReference(text, copy.quoteContextLabel)
     if (quote) openSubagent(parentAgentId, quote)
@@ -6697,6 +6722,7 @@ export function CodeWorkspace({
         />}
         previewedHistorySession={previewedHistorySession}
         previewedHistoryWorkspaceRootId={previewedHistoryWorkspaceRootId}
+        resolveHistoryWorkspaceRoot={resolveHistoryWorkspaceRoot}
         onQuoteHistorySelection={quoteSelectionForHistory}
         onOpenHistoryUrlInFarming={openHistoryUrlInFarming}
         onOpenLiveHistorySession={sessionKey => {

@@ -707,7 +707,7 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
     }
     const result = await request<{ workspace?: string; removed?: boolean }>('/api/projects/remove', {
       method: 'POST',
-      body: { workspace: targetWorkspace },
+      body: { workspace: targetWorkspace, requireIdle: true },
     });
     if (parsed.options.json) {
       io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

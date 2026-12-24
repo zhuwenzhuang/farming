@@ -1620,9 +1620,49 @@ function appendResponseItem(
   return true;
 }
 
-function newTurn(id: unknown = ''): TranscriptTurn {
+const PENDING_SYNTHETIC_TURN_PREFIX = 'turn-synth-pending-';
+
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function finalizeDeterministicSyntheticTurnIds(turns: TranscriptTurn[]): TranscriptTurn[] {
+  const seenHashes = new Map<string, number>();
+  return turns.map(turn => {
+    if (!turn.id.startsWith(PENDING_SYNTHETIC_TURN_PREFIX)) return turn;
+    const previousId = turn.id;
+    const seed = [
+      turn.userMessage,
+      turn.finalMessage,
+      String(turn.startedAt ?? ''),
+      String(turn.completedAt ?? ''),
+      String(turn.userImages.length),
+      String(turn.resultImages.length),
+      String(turn.userFiles.length),
+      turn.processItems.map(item => `${item.id}:${item.type}:${item.title}:${item.detail || ''}`).join('\u001f'),
+    ].join('\u001e');
+    const hash = fnv1aHex(seed);
+    const ordinal = (seenHashes.get(hash) || 0) + 1;
+    seenHashes.set(hash, ordinal);
+    const stableId = `turn-synth-${hash}-${ordinal}`;
+    turn.id = stableId;
+    for (const item of turn.processItems) {
+      if (item.id.startsWith(`${previousId}-`)) {
+        item.id = `${stableId}${item.id.slice(previousId.length)}`;
+      }
+    }
+    return turn;
+  });
+}
+
+function newTurn(id: unknown = '', syntheticSeq = 0): TranscriptTurn {
   return {
-    id: String(id || `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`),
+    id: String(id || `${PENDING_SYNTHETIC_TURN_PREFIX}${syntheticSeq || 1}`),
     userMessage: '',
     userImages: [],
     resultImages: [],
@@ -1837,6 +1877,8 @@ function appendProcessDelta(turn: TranscriptTurn, item: DataRecord) {
 function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptions = {}) {
   const turns: TranscriptTurn[] = [];
   let active: TranscriptTurn | null = null;
+  let activeHasSyntheticId = false;
+  let syntheticTurnSeq = 0;
   const functionCalls = new Map<string, { title: string; type: string }>();
 
   // `thread/read` is a full snapshot, but Codex can continue emitting live
@@ -1852,18 +1894,69 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
     return null;
   };
 
-  const ensureActive = (id: unknown = '') => {
-    if (active && (!id || active.id === id)) return active;
+  const adoptTurnId = (turn: TranscriptTurn, id: unknown) => {
+    const explicitId = typeof id === 'string' ? id.trim() : '';
+    if (!explicitId || !activeHasSyntheticId || turn.id === explicitId) return;
+    if (turns.some(existing => existing.id === explicitId)) return;
+    const previousId = turn.id;
+    turn.id = explicitId;
+    activeHasSyntheticId = false;
+    for (const item of turn.processItems) {
+      if (item.id.startsWith(`${previousId}-`)) {
+        item.id = `${explicitId}${item.id.slice(previousId.length)}`;
+      }
+    }
+  };
+
+  const ensureActive = (id: unknown = '', ensureOptions: { adoptSynthetic?: boolean } = {}) => {
+    const explicitId = typeof id === 'string' ? id.trim() : '';
+    const allowAdoptSynthetic = ensureOptions.adoptSynthetic !== false;
+    if (active && (!explicitId || active.id === explicitId)) return active;
+    if (
+      allowAdoptSynthetic
+      && active
+      && activeHasSyntheticId
+      && explicitId
+      && !turns.some(existing => existing.id === explicitId)
+    ) {
+      adoptTurnId(active, explicitId);
+      return active;
+    }
     if (active && !isEmptyTurn(active)) turns.push(active);
-    active = resumeSnapshotTurn(id) || newTurn(id);
+    const resumed = resumeSnapshotTurn(explicitId);
+    if (resumed) {
+      active = resumed;
+      activeHasSyntheticId = false;
+    } else {
+      active = newTurn(explicitId, explicitId ? 0 : ++syntheticTurnSeq);
+      activeHasSyntheticId = !explicitId;
+    }
     return active;
   };
 
   const finishActive = (payload: DataRecord = {}) => {
-    if (!active) return;
+    const completedId = payload.turn_id || payload.turnId || dataRecord(payload.turn).id;
+    const explicitId = typeof completedId === 'string' ? completedId.trim() : '';
+    if (explicitId && (!active || active.id !== explicitId) && turns.some(existing => existing.id === explicitId)) {
+      // Ignore replayed completion for a turn already completed earlier in this stream/snapshot.
+      return;
+    }
+    if (!active) {
+      if (!explicitId && typeof payload.last_agent_message !== 'string') return;
+      const resumed = resumeSnapshotTurn(explicitId);
+      if (resumed) {
+        active = resumed;
+        activeHasSyntheticId = false;
+      } else {
+        active = newTurn(explicitId, explicitId ? 0 : ++syntheticTurnSeq);
+        activeHasSyntheticId = !explicitId;
+      }
+    }
+    if (explicitId) adoptTurnId(active, explicitId);
     completeTurn(active, payload);
     if (!isEmptyTurn(active)) turns.push(active);
     active = null;
+    activeHasSyntheticId = false;
   };
 
   for (const line of lines) {
@@ -1878,7 +1971,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
     if (!payload) continue;
 
     if (eventType === 'turn_context') {
-      const turn = ensureActive(payload.turn_id);
+      const turn = ensureActive(payload.turn_id, { adoptSynthetic: false });
       turn.cwd = typeof payload.cwd === 'string' ? payload.cwd : turn.cwd;
       turn.model = typeof payload.model === 'string' ? payload.model : turn.model;
       turn.effort = typeof payload.effort === 'string' ? payload.effort : turn.effort;
@@ -1898,6 +1991,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
     if (eventType === 'thread/read' && Array.isArray(providerThread.turns)) {
       if (active && !isEmptyTurn(active)) turns.push(active);
       active = null;
+      activeHasSyntheticId = false;
       // A later thread/read replaces the previous snapshot; retaining both
       // makes the same historical session appear twice in the chat.
       turns.length = 0;
@@ -1908,6 +2002,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
     if (eventType === 'thread/items/list' && Array.isArray(payload.data)) {
       if (active && !isEmptyTurn(active)) turns.push(active);
       active = newTurn(payload.turnId || payload.turn_id || 'thread-items-list');
+      activeHasSyntheticId = false;
       active.status = 'completed';
       for (const item of payload.data) {
         if (!isDataRecord(item)) continue;
@@ -1915,6 +2010,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
       if (!isEmptyTurn(active)) turns.push(active);
       active = null;
+      activeHasSyntheticId = false;
       continue;
     }
 
@@ -1924,13 +2020,20 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
 
     if (eventType === 'turn.started' || eventType === 'turn_started' || eventType === 'turn/started') {
       const nestedTurn = dataRecord(payload.turn);
-      const turn = ensureActive(payload.turn_id || payload.turnId || nestedTurn.id);
+      const turn = ensureActive(payload.turn_id || payload.turnId || nestedTurn.id, { adoptSynthetic: false });
       turn.status = 'inProgress';
       if (typeof nestedTurn.startedAt === 'number') turn.startedAt = nestedTurn.startedAt;
       if (typeof nestedTurn.status === 'string') turn.status = nestedTurn.status;
       if (typeof payload.startedAtMs === 'number') turn.startedAt = payload.startedAtMs;
       continue;
     }
+
+    const isUserItemPayload = (item: DataRecord) => {
+      const itemType = String(item.type || '').toLowerCase();
+      return itemType === 'usermessage'
+        || itemType === 'user_message'
+        || (itemType === 'message' && item.role === 'user');
+    };
 
     if (
       eventType === 'item.started' ||
@@ -1940,12 +2043,17 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       eventType === 'item/updated' ||
       eventType === 'item/completed'
     ) {
+      const item = dataRecord(payload.item);
       const status = eventType === 'item.started' || eventType === 'item/started'
         ? 'running'
         : eventType === 'item.updated' || eventType === 'item/updated'
-          ? itemStatus(dataRecord(payload.item), 'running')
-          : itemStatus(dataRecord(payload.item), 'completed');
-      if (appendTurnItem(ensureActive(payload.turn_id || payload.turnId), dataRecord(payload.item), status)) continue;
+          ? itemStatus(item, 'running')
+          : itemStatus(item, 'completed');
+      if (appendTurnItem(
+        ensureActive(payload.turn_id || payload.turnId, { adoptSynthetic: !isUserItemPayload(item) }),
+        item,
+        status,
+      )) continue;
     }
 
     if (eventType === 'turn.completed' || eventType === 'turn_complete' || eventType === 'turn/completed') {
@@ -2186,8 +2294,9 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
     }
 
     if (eventType === 'rawResponseItem/completed') {
-      const turn = ensureActive(payload.turn_id || payload.turnId);
-      if (appendResponseItem(turn, dataRecord(payload.item), functionCalls)) continue;
+      const rawItem = dataRecord(payload.item);
+      const turn = ensureActive(payload.turn_id || payload.turnId, { adoptSynthetic: !isUserItemPayload(rawItem) });
+      if (appendResponseItem(turn, rawItem, functionCalls)) continue;
     }
 
     if (eventType === 'turn.failed' || eventType === 'error') {
@@ -2288,7 +2397,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
 
     if (eventType === 'event_msg') {
       if (payload.type === 'task_started' || payload.type === 'turn_started') {
-        const turn = ensureActive(payload.turn_id);
+        const turn = ensureActive(payload.turn_id, { adoptSynthetic: false });
         if (typeof payload.started_at === 'number') turn.startedAt = payload.started_at;
         turn.status = 'inProgress';
         continue;
@@ -2299,7 +2408,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
         if (previousTurn?.userMessage && (previousTurn.finalMessage || previousTurn.status !== 'inProgress')) {
           finishActive();
         }
-        const turn = ensureActive(payload.turn_id);
+        const turn = ensureActive(payload.turn_id, { adoptSynthetic: false });
         const images = imagesFromUserMessagePayload(payload);
         applyUserMessageToTurn(turn, {
           id: payload.id || payload.call_id,
@@ -2312,7 +2421,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       if (payload.type === 'agent_message') {
         const message = normalizeText(payload.message);
         if (!message) continue;
-        const turn = ensureActive(payload.turn_id);
+        const turn = ensureActive(payload.turn_id, { adoptSynthetic: true });
         if (payload.phase === 'final_answer' || !payload.phase) {
           turn.finalMessage = finalMessageText(message, turn, payload.id || payload.call_id || `${turn.id}-agent-message`, payload.memoryCitation || payload.memory_citation);
         } else {
@@ -2330,7 +2439,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       if (payload.type === 'agent_reasoning' || payload.type === 'agent_reasoning_raw_content') {
         const text = normalizeText(payload.text || payload.message);
         if (text) {
-          appendProcess(ensureActive(payload.turn_id), {
+          appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
             type: 'reasoning',
             title: 'Reasoned',
             detail: text,
@@ -2340,17 +2449,18 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'item_completed' || payload.type === 'item_started' || payload.type === 'item_updated') {
-        const turn = ensureActive(payload.turn_id);
+        const item = dataRecord(payload.item);
+        const turn = ensureActive(payload.turn_id, { adoptSynthetic: !isUserItemPayload(item) });
         const status = payload.type === 'item_started'
           ? 'running'
           : payload.type === 'item_updated'
-            ? itemStatus(dataRecord(payload.item), 'running')
-            : itemStatus(dataRecord(payload.item), 'completed');
-        if (appendTurnItem(turn, dataRecord(payload.item), status)) continue;
+            ? itemStatus(item, 'running')
+            : itemStatus(item, 'completed');
+        if (appendTurnItem(turn, item, status)) continue;
       }
 
       if (payload.type === 'plan_update') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           id: payload.call_id || payload.id || 'plan-update',
           type: 'plan',
           title: 'Updated plan',
@@ -2364,12 +2474,13 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'raw_response_item') {
-        const turn = ensureActive(payload.turn_id);
-        if (appendResponseItem(turn, dataRecord(payload.item), functionCalls)) continue;
+        const rawItem = dataRecord(payload.item);
+        const turn = ensureActive(payload.turn_id, { adoptSynthetic: !isUserItemPayload(rawItem) });
+        if (appendResponseItem(turn, rawItem, functionCalls)) continue;
       }
 
       if (payload.type === 'patch_apply_end') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           id: payload.call_id,
           type: 'patch',
           title: titleForPatch(payload),
@@ -2382,7 +2493,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'exec_command_end') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           id: payload.call_id || payload.process_id,
           type: 'command',
           title: titleForCommandExecution(payload),
@@ -2393,7 +2504,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'mcp_tool_call_end') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           id: payload.call_id,
           type: 'mcp',
           title: titleForMcp(payload),
@@ -2406,7 +2517,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
 
       if (payload.type === 'web_search_end') {
         const query = payload.query || dataRecord(payload.action).query;
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           id: payload.call_id,
           type: 'web-search',
           title: compactInline(query, 'Searched web'),
@@ -2417,7 +2528,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'image_generation_end') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           id: payload.call_id,
           type: 'image-generation',
           title: 'Generated image',
@@ -2429,7 +2540,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'dynamic_tool_call_request' || payload.type === 'dynamic_tool_call_response') {
-        appendProcess(ensureActive(payload.turn_id || payload.turnId), {
+        appendProcess(ensureActive(payload.turn_id || payload.turnId, { adoptSynthetic: true }), {
           id: payload.call_id || payload.callId,
           type: 'tool',
           title: payload.tool ? `Used ${payload.tool}` : 'Used tool',
@@ -2444,7 +2555,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       if (payload.type === 'sub_agent_activity') {
         const kind = compactInline(payload.kind, 'activity');
         const agentPath = compactInline(payload.agent_path || payload.agentPath || payload.agent_thread_id || payload.agentThreadId);
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           id: payload.id || payload.call_id,
           type: 'sub-agent',
           title: agentPath ? `${kind} ${agentPath}` : `Sub-agent ${kind}`,
@@ -2454,7 +2565,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'entered_review_mode' || payload.type === 'exited_review_mode') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           type: 'review',
           title: payload.type === 'entered_review_mode' ? 'Entered review mode' : 'Exited review mode',
           detail: summarizeOutput(payload.user_facing_hint || JSON.stringify(payload.review_output || payload.target || '', null, 2)),
@@ -2463,7 +2574,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'error' || payload.type === 'warning' || payload.type === 'guardian_warning' || payload.type === 'stream_error') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           type: payload.type === 'error' ? 'error' : 'warning',
           title: payload.type === 'error' ? 'Error' : 'Warning',
           detail: payload.message || payload.error || JSON.stringify(payload),
@@ -2478,7 +2589,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'context_compacted') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           type: 'compaction',
           title: 'Compacted context',
         });
@@ -2486,7 +2597,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (payload.type === 'thread_rolled_back') {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           type: 'rollback',
           title: 'Rolled back thread',
           detail: payload.message || payload.rollback_to_item_id || '',
@@ -2495,7 +2606,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
       }
 
       if (!isIgnoredEventType(String(payload.type || ''))) {
-        appendProcess(ensureActive(payload.turn_id), {
+        appendProcess(ensureActive(payload.turn_id, { adoptSynthetic: true }), {
           id: payload.id || payload.call_id,
           type: 'event',
           title: humanizeType(payload.type, 'Codex event'),
@@ -2506,7 +2617,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
     }
 
     if (eventType === 'response_item') {
-      const turn = ensureActive(responseItemTurnId(payload));
+      const turn = ensureActive(responseItemTurnId(payload), { adoptSynthetic: !isUserItemPayload(payload) });
       if (appendResponseItem(turn, payload, functionCalls)) continue;
     }
   }
@@ -2516,10 +2627,12 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
   const maxTurns = Number.isFinite(options.maxTurns)
     ? Math.max(1, Math.floor(options.maxTurns as number))
     : DEFAULT_MAX_TURNS;
-  return turns
-    .map(normalizeTurnForOutput)
-    .filter((turn: TranscriptTurn) => turn && !isEmptyTurn(turn) && !isStandaloneThreadSettingsTurn(turn))
-    .slice(-maxTurns);
+  const normalized = finalizeDeterministicSyntheticTurnIds(
+    turns
+      .map(normalizeTurnForOutput)
+      .filter((turn: TranscriptTurn) => turn && !isEmptyTurn(turn) && !isStandaloneThreadSettingsTurn(turn)),
+  );
+  return normalized.slice(-maxTurns);
 }
 
 function buildTranscriptFromEvents(events: unknown[], options: TranscriptBuildOptions = {}) {

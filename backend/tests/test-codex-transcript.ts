@@ -2475,4 +2475,213 @@ function referenceServerNotificationMethods() {
   assert.strictEqual(items.find(item => item.id === 'auth-auth-recovery').status, 'completed');
   assert.strictEqual(items.find(item => item.id === 'auth-strict-review').status, 'warning');
 }
+
+// Split rollout tail starting with turn-less agent_message + task_complete(turn_id) recovers authoritative turn_id.
+{
+  const turns = buildTranscriptFromLines([
+    event('agent_reasoning', { text: 'checking boundary' }),
+    event('exec_command_end', { turn_id: 'turn-split-42', call_id: 'call-split', command: 'echo hi', exit_code: 0, stdout: 'hi' }),
+    event('agent_message', { message: 'Tail answer after byte window split', phase: 'final_answer' }),
+    event('task_complete', { turn_id: 'turn-split-42', duration_ms: 420 }),
+  ]);
+  assert.strictEqual(turns.length, 1);
+  assert.strictEqual(turns[0].id, 'turn-split-42');
+  assert.strictEqual(turns[0].finalMessage, 'Tail answer after byte window split');
+  assert.strictEqual(turns[0].processItems.length, 2);
+}
+
+// Leading agent_message with no turn_id still adopts authoritative turn_id from task_complete.
+{
+  const turns = buildTranscriptFromLines([
+    event('agent_message', { message: 'Direct tail answer', phase: 'final_answer' }),
+    event('task_complete', { turn_id: 'turn-direct-99' }),
+  ]);
+  assert.strictEqual(turns.length, 1);
+  assert.strictEqual(turns[0].id, 'turn-direct-99');
+  assert.strictEqual(turns[0].finalMessage, 'Direct tail answer');
+}
+
+// A stray untagged event before task_started(newTurn) must NOT merge into the new turn.
+{
+  const turns = buildTranscriptFromLines([
+    event('agent_message', { message: 'Tail of previous turn', phase: 'final_answer' }),
+    event('task_started', { turn_id: 'turn-next-100' }),
+    event('user_message', { message: 'Fresh user prompt' }),
+    event('agent_message', { message: 'Fresh answer', phase: 'final_answer' }),
+    event('task_complete', { turn_id: 'turn-next-100' }),
+  ]);
+  assert.strictEqual(turns.length, 2);
+  assert.notStrictEqual(turns[0].id, 'turn-next-100');
+  assert.strictEqual(turns[1].id, 'turn-next-100');
+  assert.strictEqual(turns[1].userMessage, 'Fresh user prompt');
+}
+
+// Untagged agent_message followed by a response_item user message with a new turn_id must NEVER pair them into one turn.
+{
+  const turns = buildTranscriptFromLines([
+    event('agent_message', { message: 'Previous turn answer', phase: 'final_answer' }),
+    JSON.stringify({
+      type: 'response_item',
+      payload: {
+        type: 'message',
+        role: 'user',
+        turn_id: 'turn-fresh-user',
+        content: [{ type: 'input_text', text: 'Brand new user question' }],
+      },
+    }),
+  ]);
+  assert.strictEqual(turns.length, 2);
+  assert.strictEqual(turns[0].finalMessage, 'Previous turn answer');
+  assert.strictEqual(turns[0].userMessage, '');
+  assert.strictEqual(turns[1].id, 'turn-fresh-user');
+  assert.strictEqual(turns[1].userMessage, 'Brand new user question');
+  assert.strictEqual(turns[1].finalMessage, '');
+}
+
+// A window starting at user_message(no ID) followed by agent_message(turn_id) and task_complete(turn_id)
+// must adopt turn_id into the same turn so maxTurns=1 never discards the user prompt.
+{
+  const turns = buildTranscriptFromLines([
+    event('user_message', { message: 'Must not be dropped by maxTurns' }),
+    event('agent_message', { turn_id: 'turn-keep-prompt', message: 'Paired answer', phase: 'final_answer' }),
+    event('task_complete', { turn_id: 'turn-keep-prompt' }),
+  ], { maxTurns: 1 });
+  assert.strictEqual(turns.length, 1);
+  assert.strictEqual(turns[0].id, 'turn-keep-prompt');
+  assert.strictEqual(turns[0].userMessage, 'Must not be dropped by maxTurns');
+  assert.strictEqual(turns[0].finalMessage, 'Paired answer');
+}
+
+// item_started(userMessage) and raw_response_item(role=user) must never adopt a preceding synthetic answer turn.
+{
+  const turnsA = buildTranscriptFromLines([
+    event('agent_message', { message: 'Prior answer', phase: 'final_answer' }),
+    event('item_started', { turn_id: 'turn-b', item: { type: 'userMessage', content: [{ type: 'text', text: 'Next prompt' }] } }),
+  ]);
+  assert.strictEqual(turnsA.length, 2);
+  assert.strictEqual(turnsA[0].finalMessage, 'Prior answer');
+  assert.strictEqual(turnsA[1].id, 'turn-b');
+  assert.strictEqual(turnsA[1].userMessage, 'Next prompt');
+
+  const turnsB = buildTranscriptFromLines([
+    event('agent_message', { message: 'Prior answer 2', phase: 'final_answer' }),
+    event('raw_response_item', {
+      turn_id: 'turn-c',
+      item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Raw prompt' }] },
+    }),
+  ]);
+  assert.strictEqual(turnsB.length, 2);
+  assert.strictEqual(turnsB[0].finalMessage, 'Prior answer 2');
+  assert.strictEqual(turnsB[1].id, 'turn-c');
+  assert.strictEqual(turnsB[1].userMessage, 'Raw prompt');
+}
+
+// web_search_end, image_generation_end, and warning continuation events adopt turn_id so maxTurns=1 keeps userMessage.
+{
+  for (const midEvent of [
+    event('web_search_end', { turn_id: 'turn-cont', call_id: 'ws-1', query: 'farming' }),
+    event('image_generation_end', { turn_id: 'turn-cont', call_id: 'ig-1', status: 'completed' }),
+    event('warning', { turn_id: 'turn-cont', message: 'rate limit hint' }),
+  ]) {
+    const turns = buildTranscriptFromLines([
+      event('user_message', { message: 'Keep this prompt' }),
+      midEvent,
+      event('agent_message', { turn_id: 'turn-cont', message: 'Done', phase: 'final_answer' }),
+      event('task_complete', { turn_id: 'turn-cont' }),
+    ], { maxTurns: 1 });
+    assert.strictEqual(turns.length, 1);
+    assert.strictEqual(turns[0].id, 'turn-cont');
+    assert.strictEqual(turns[0].userMessage, 'Keep this prompt');
+  }
+}
+
+// App-server item/started(userMessage) without turnId followed by item/agentMessage/delta(t1) + turn/completed(t1)
+// adopts t1 into one turn so maxTurns=1 keeps the prompt.
+{
+  const turns = buildTranscriptFromLines([
+    notification('item/started', { item: { type: 'userMessage', content: [{ type: 'text', text: 'Delta prompt' }] } }),
+    notification('item/agentMessage/delta', { turnId: 'turn-delta-1', delta: 'Delta answer' }),
+    notification('turn/completed', { turnId: 'turn-delta-1' }),
+  ], { maxTurns: 1 });
+  assert.strictEqual(turns.length, 1);
+  assert.strictEqual(turns[0].id, 'turn-delta-1');
+  assert.strictEqual(turns[0].userMessage, 'Delta prompt');
+  assert.strictEqual(turns[0].finalMessage, 'Delta answer');
+}
+
+// Standalone task_complete at the start of a paged window preserves last_agent_message for merging with older prompt.
+{
+  const turns = buildTranscriptFromLines([
+    event('task_complete', { turn_id: 'turn-head-complete', last_agent_message: 'Only answer on newer page' }),
+  ]);
+  assert.strictEqual(turns.length, 1);
+  assert.strictEqual(turns[0].id, 'turn-head-complete');
+  assert.strictEqual(turns[0].finalMessage, 'Only answer on newer page');
+  assert.strictEqual(turns[0].status, 'completed');
+}
+
+// ID-less Codex turns receive deterministic synthetic IDs across re-parses so reading anchors survive reopen.
+{
+  const lines = [
+    event('user_message', { message: 'Stable anchor prompt' }),
+    event('agent_message', { message: 'Stable anchor answer', phase: 'final_answer' }),
+  ];
+  const first = buildTranscriptFromLines(lines);
+  const second = buildTranscriptFromLines(lines);
+  assert.strictEqual(first.length, 1);
+  assert.strictEqual(first[0].id, second[0].id);
+  assert(first[0].id.startsWith('turn-synth-'));
+
+  // Distinct prompts differing only after 512 chars must produce distinct synthetic IDs.
+  const longA = buildTranscriptFromLines([
+    event('user_message', { message: `${'a'.repeat(512)}A` }),
+    event('agent_message', { message: 'Done', phase: 'final_answer' }),
+  ]);
+  const longB = buildTranscriptFromLines([
+    event('user_message', { message: `${'a'.repeat(512)}B` }),
+    event('agent_message', { message: 'Done', phase: 'final_answer' }),
+  ]);
+  assert.notStrictEqual(longA[0].id, longB[0].id);
+
+  // Replayed task_complete after a completed snapshot or completed turn must NOT emit a duplicate turn.
+  const replayed = buildTranscriptFromLines([
+    JSON.stringify({
+      type: 'thread/read',
+      payload: {
+        thread: {
+          turns: [{
+            id: 'turn-done-snap',
+            status: 'completed',
+            items: [
+              { type: 'userMessage', content: [{ type: 'text', text: 'say hello' }] },
+              { type: 'agentMessage', text: 'hello' },
+            ],
+          }],
+        },
+      },
+    }),
+    event('task_complete', { turn_id: 'turn-done-snap', last_agent_message: 'hello' }),
+    event('task_complete', { turn_id: 'turn-done-snap', last_agent_message: 'hello' }),
+  ]);
+  assert.strictEqual(replayed.length, 1);
+  assert.strictEqual(replayed[0].id, 'turn-done-snap');
+
+  // Replayed task_complete for an earlier completed turn while a new turn B is active must NOT corrupt B.
+  const replayDuringActive = buildTranscriptFromLines([
+    event('task_started', { turn_id: 'turn-a' }),
+    event('user_message', { turn_id: 'turn-a', message: 'first' }),
+    event('agent_message', { turn_id: 'turn-a', message: 'Done A', phase: 'final_answer' }),
+    event('task_complete', { turn_id: 'turn-a', last_agent_message: 'Done A' }),
+    event('task_started', { turn_id: 'turn-b' }),
+    event('user_message', { turn_id: 'turn-b', message: 'second' }),
+    event('task_complete', { turn_id: 'turn-a', last_agent_message: 'Done A' }),
+    event('agent_message', { turn_id: 'turn-b', message: 'Done B', phase: 'final_answer' }),
+    event('task_complete', { turn_id: 'turn-b', last_agent_message: 'Done B' }),
+  ]);
+  assert.strictEqual(replayDuringActive.length, 2);
+  assert.strictEqual(replayDuringActive[0].id, 'turn-a');
+  assert.strictEqual(replayDuringActive[1].id, 'turn-b');
+  assert.strictEqual(replayDuringActive[1].userMessage, 'second');
+  assert.strictEqual(replayDuringActive[1].finalMessage, 'Done B');
+}
 console.log('codex transcript tests passed');

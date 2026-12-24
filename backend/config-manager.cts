@@ -702,31 +702,51 @@ class ConfigManager {
     settings: Settings,
     rawSettings: JsonRecord,
     previousMainWorkspace: string,
+    options: { normalizeProjectMembership?: boolean } = {},
   ): void {
     settings.workspace = this.farmingDir;
     settings.lastMainWorkspace = this.normalizeMainWorkspace(settings.lastMainWorkspace, previousMainWorkspace);
     settings.workspaceHistory = this.normalizeWorkspaceHistory(settings.workspaceHistory);
-    const rawMounted = Array.isArray(settings.projectWorkspaces) ? settings.projectWorkspaces : [];
-    const rawEphemeral = Array.isArray(settings.ephemeralProjectWorkspaces) ? settings.ephemeralProjectWorkspaces : [];
-    const rawEphemeralKeys = new Set(
-      rawEphemeral
-        .map(entry => this.expandWorkspacePath(entry))
-        .filter(Boolean)
-        .flatMap(expanded => [expanded, path.resolve(expanded)]),
-    );
-    const permanentEntries = rawMounted.filter(entry => {
-      const expanded = this.expandWorkspacePath(entry);
-      if (!expanded) return false;
-      const resolved = path.resolve(expanded);
-      return !rawEphemeralKeys.has(expanded) && !rawEphemeralKeys.has(resolved);
-    });
-    const permanentCanonicals = new Set(this.normalizeProjectWorkspaces(permanentEntries));
-    settings.projectWorkspaces = this.normalizeProjectWorkspaces(settings.projectWorkspaces);
-    settings.pinnedProjectWorkspaces = this.normalizeProjectWorkspaces(settings.pinnedProjectWorkspaces);
-    const mountedSet = new Set(settings.projectWorkspaces);
-    const pinnedSet = new Set(settings.pinnedProjectWorkspaces);
-    settings.ephemeralProjectWorkspaces = this.normalizeProjectWorkspaces(settings.ephemeralProjectWorkspaces)
-      .filter(entry => mountedSet.has(entry) && !pinnedSet.has(entry) && !permanentCanonicals.has(entry));
+    const shouldNormalizeProjects = options.normalizeProjectMembership !== false;
+    if (shouldNormalizeProjects) {
+      const rawMounted = Array.isArray(settings.projectWorkspaces) ? settings.projectWorkspaces : [];
+      const rawEphemeral = Array.isArray(settings.ephemeralProjectWorkspaces) ? settings.ephemeralProjectWorkspaces : [];
+      const rawEphemeralKeys = new Set(
+        rawEphemeral
+          .map(entry => this.expandWorkspacePath(entry))
+          .filter(Boolean)
+          .flatMap(expanded => [expanded, path.resolve(expanded)]),
+      );
+      const permanentEntries = rawMounted.filter(entry => {
+        const expanded = this.expandWorkspacePath(entry);
+        if (!expanded) return false;
+        const resolved = path.resolve(expanded);
+        return !rawEphemeralKeys.has(expanded) && !rawEphemeralKeys.has(resolved);
+      });
+      const permanentCanonicals = new Set(this.normalizeProjectWorkspaces(permanentEntries));
+      settings.projectWorkspaces = this.normalizeProjectWorkspaces(settings.projectWorkspaces);
+      settings.pinnedProjectWorkspaces = this.normalizeProjectWorkspaces(settings.pinnedProjectWorkspaces);
+      const mountedSet = new Set(settings.projectWorkspaces);
+      const pinnedSet = new Set(settings.pinnedProjectWorkspaces);
+      settings.ephemeralProjectWorkspaces = this.normalizeProjectWorkspaces(settings.ephemeralProjectWorkspaces)
+        .filter(entry => mountedSet.has(entry) && !pinnedSet.has(entry) && !permanentCanonicals.has(entry));
+    } else {
+      const nextProjects = [
+        ...new Set((settings.projectWorkspaces || []).filter((entry): entry is string => typeof entry === 'string' && Boolean(entry.trim()))),
+      ].slice(0, 200);
+      const mountedSet = new Set(nextProjects);
+      const nextPinned = [
+        ...new Set((settings.pinnedProjectWorkspaces || []).filter((entry): entry is string => typeof entry === 'string' && mountedSet.has(entry))),
+      ];
+      const pinnedSet = new Set(nextPinned);
+      settings.projectWorkspaces = nextProjects;
+      settings.pinnedProjectWorkspaces = nextPinned;
+      settings.ephemeralProjectWorkspaces = [
+        ...new Set((settings.ephemeralProjectWorkspaces || []).filter((entry): entry is string => (
+          typeof entry === 'string' && mountedSet.has(entry) && !pinnedSet.has(entry)
+        ))),
+      ];
+    }
     settings.projectNames = this.normalizeProjectNames(settings.projectNames);
     settings.projectOperations = this.normalizeProjectOperations(settings.projectOperations);
     settings.instanceName = this.normalizeInstanceName(settings.instanceName);
@@ -1490,6 +1510,14 @@ class ConfigManager {
     const expanded = this.expandWorkspacePath(workspace);
     if (!expanded) return false;
     const resolved = path.resolve(expanded);
+    const mounted = this.settings.projectWorkspaces || [];
+    // When this exact path is itself mounted, check ONLY its own ephemeral entry
+    // so symlinking a durable Project to an ephemeral Project never turns it ephemeral.
+    if (mounted.includes(expanded) || mounted.includes(resolved)) {
+      return (this.settings.ephemeralProjectWorkspaces || []).some(
+        entry => entry === expanded || entry === resolved,
+      );
+    }
     const candidates = new Set([expanded, resolved]);
     try {
       candidates.add(fs.realpathSync(resolved));
@@ -1501,7 +1529,7 @@ class ConfigManager {
 
   mountProjectWorkspace(
     workspace: unknown,
-    options: { ephemeral?: boolean } = {},
+    options: { ephemeral?: boolean; activeWorkspaces?: ReadonlySet<string> } = {},
   ): {
     workspace: string;
     projectWorkspaces: string[];
@@ -1530,30 +1558,52 @@ class ConfigManager {
     const alreadyMounted = current.includes(canonicalWorkspace);
     const ephemeralRequested = options.ephemeral === true;
     if (!alreadyMounted) {
-      if (ephemeralRequested && current.length >= 200) {
-        // Never evict a durable or pinned Project when admitting an ephemeral workspace.
-        const evictIndex = [...current].reverse().findIndex(
-          entry => currentEphemeral.includes(entry) && !currentPinned.has(entry),
+      const activeWorkspaces = options.activeWorkspaces;
+      const isActiveEntry = (entry: string) => {
+        if (!activeWorkspaces || activeWorkspaces.size === 0) return false;
+        if (activeWorkspaces.has(entry)) return true;
+        try {
+          return activeWorkspaces.has(fs.realpathSync(entry));
+        } catch {
+          return false;
+        }
+      };
+      if (current.length >= 200) {
+        // Prefer evicting the oldest idle unpinned ephemeral Project; for durable admission,
+        // fall back to the oldest idle unpinned durable Project. Never drop a pinned or active Project.
+        const reversed = [...current].reverse();
+        const ephemeralEvictRevIndex = reversed.findIndex(
+          entry => currentEphemeral.includes(entry)
+            && !currentPinned.has(entry)
+            && !isActiveEntry(entry),
         );
-        if (evictIndex < 0) {
+        const evictRevIndex = ephemeralEvictRevIndex >= 0
+          ? ephemeralEvictRevIndex
+          : (ephemeralRequested
+            ? -1
+            : reversed.findIndex(entry => !currentPinned.has(entry) && !isActiveEntry(entry)));
+        if (evictRevIndex < 0) {
+          if (!ephemeralRequested) {
+            throw new Error('Project limit reached; unpin or stop an active Project first');
+          }
           return {
             workspace: canonicalWorkspace,
             projectWorkspaces: [...current],
             pinnedProjectWorkspaces: [...(this.settings.pinnedProjectWorkspaces || [])],
           };
         }
-        const actualIndex = current.length - 1 - evictIndex;
+        const actualIndex = current.length - 1 - evictRevIndex;
         const evicted = current[actualIndex];
         const nextProjects = [
           canonicalWorkspace,
           ...current.filter((_, index) => index !== actualIndex),
         ];
-        const nextEphemeral = [
-          ...currentEphemeral.filter(entry => entry !== evicted && entry !== canonicalWorkspace),
-          canonicalWorkspace,
-        ];
+        const nextEphemeral = ephemeralRequested
+          ? [...currentEphemeral.filter(entry => entry !== evicted && entry !== canonicalWorkspace), canonicalWorkspace]
+          : currentEphemeral.filter(entry => entry !== evicted && entry !== canonicalWorkspace);
         this.commitProjectMembership({ projectWorkspaces: nextProjects }, nextEphemeral);
         this.bumpProjectMembershipGeneration(evicted);
+        if (!ephemeralRequested) this.bumpProjectMembershipGeneration(canonicalWorkspace);
       } else {
         const nextEphemeral = ephemeralRequested
           ? [...currentEphemeral.filter(entry => entry !== canonicalWorkspace), canonicalWorkspace]
@@ -1599,19 +1649,24 @@ class ConfigManager {
     const expanded = this.expandWorkspacePath(workspace);
     if (!expanded) throw new Error('Project workspace is required');
     const resolved = path.resolve(expanded);
-    const candidates = new Set([expanded, resolved]);
-    try {
-      candidates.add(fs.realpathSync(resolved));
-    } catch {
-      // A deleted worktree can still be removed by its last canonical path.
-    }
     const current = this.settings.projectWorkspaces || [];
-    const removedEntries = current.filter(entry => candidates.has(entry));
-    const nextProjects = current.filter(entry => !candidates.has(entry));
+    // Resolve a single mounted target in exact-path precedence order so replacing
+    // one mounted path with a symlink to another Project can never delete both.
+    let targetEntry = current.find(entry => entry === expanded || entry === resolved);
+    if (!targetEntry) {
+      try {
+        const canonical = fs.realpathSync(resolved);
+        targetEntry = current.find(entry => entry === canonical);
+      } catch {
+        // A deleted worktree can still be removed by its last stored path.
+      }
+    }
+    const removedEntries = targetEntry ? [targetEntry] : [];
+    const nextProjects = targetEntry ? current.filter(entry => entry !== targetEntry) : current;
     const currentPinned = this.settings.pinnedProjectWorkspaces || [];
-    const nextPinned = currentPinned.filter(entry => !candidates.has(entry));
+    const nextPinned = targetEntry ? currentPinned.filter(entry => entry !== targetEntry) : currentPinned;
     const currentEphemeral = this.settings.ephemeralProjectWorkspaces || [];
-    const nextEphemeral = currentEphemeral.filter(entry => !candidates.has(entry));
+    const nextEphemeral = targetEntry ? currentEphemeral.filter(entry => entry !== targetEntry) : currentEphemeral;
     if (
       nextProjects.length !== current.length
       || nextPinned.length !== currentPinned.length
@@ -1735,17 +1790,38 @@ class ConfigManager {
   ): void {
     const previousSettings = this.settings;
     try {
-      const patch = { ...(settingsPatch || {}) };
-      const previousMainWorkspace = this.settings.lastMainWorkspace || this.farmingDir;
-      const nextSettings = {
+      const rawProjects = Array.isArray(settingsPatch.projectWorkspaces)
+        ? settingsPatch.projectWorkspaces
+        : (this.settings.projectWorkspaces || []);
+      // Existing mounted entries were already canonicalized on admission. Preserve
+      // untouched entries verbatim instead of re-resolving symlinks across siblings,
+      // so removing or evicting one Project cannot silently rewrite another entry.
+      const nextProjects = [
+        ...new Set(rawProjects.filter((entry): entry is string => typeof entry === 'string' && Boolean(entry.trim()))),
+      ].slice(0, 200);
+      const mountedSet = new Set(nextProjects);
+      const rawPinned = Array.isArray(settingsPatch.pinnedProjectWorkspaces)
+        ? settingsPatch.pinnedProjectWorkspaces
+        : (this.settings.pinnedProjectWorkspaces || []);
+      const nextPinned = [
+        ...new Set(rawPinned.filter((entry): entry is string => typeof entry === 'string' && mountedSet.has(entry))),
+      ];
+      const pinnedSet = new Set(nextPinned);
+      const rawEphemeral = nextEphemeralProjectWorkspaces !== undefined
+        ? nextEphemeralProjectWorkspaces
+        : (this.settings.ephemeralProjectWorkspaces || []);
+      const nextEphemeral = [
+        ...new Set(rawEphemeral.filter((entry): entry is string => (
+          typeof entry === 'string' && mountedSet.has(entry) && !pinnedSet.has(entry)
+        ))),
+      ];
+      const nextSettings: Settings = {
         ...this.settings,
-        ...patch,
-        ...(nextEphemeralProjectWorkspaces !== undefined
-          ? { ephemeralProjectWorkspaces: nextEphemeralProjectWorkspaces }
-          : {}),
+        projectWorkspaces: nextProjects,
+        pinnedProjectWorkspaces: nextPinned,
+        ephemeralProjectWorkspaces: nextEphemeral,
         workspace: this.farmingDir,
-      } as Settings;
-      this.normalizePersistedSettings(nextSettings, patch, previousMainWorkspace);
+      };
       this.writeSettingsFile(nextSettings);
       this.settings = nextSettings;
     } catch (error: unknown) {
@@ -1968,7 +2044,11 @@ class ConfigManager {
     if (incomingTaskHistory !== undefined && this.runHistoryStore) {
       this.runHistoryStore.setEntries(incomingTaskHistory);
     }
-    this.normalizePersistedSettings(nextSettings, settingsPatch, previousMainWorkspace);
+    const touchesProjectMembership = Object.prototype.hasOwnProperty.call(settingsPatch, 'projectWorkspaces')
+      || Object.prototype.hasOwnProperty.call(settingsPatch, 'pinnedProjectWorkspaces');
+    this.normalizePersistedSettings(nextSettings, settingsPatch, previousMainWorkspace, {
+      normalizeProjectMembership: touchesProjectMembership,
+    });
     if (Object.prototype.hasOwnProperty.call(settingsPatch, 'projectNames')) {
       const previousNames = this.settings.projectNames || {};
       const promotedKeys = new Set<string>();

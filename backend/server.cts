@@ -1340,10 +1340,18 @@ function isConfirmedMissingDirectory(workspace: string): boolean {
 
 function activeProjectWorkspaces(): Set<string> {
   const active = new Set<string>();
+  const addWorkspaceForms = (raw: unknown) => {
+    const expanded = configManager.expandWorkspacePath(raw);
+    if (!expanded) return;
+    active.add(expanded);
+    active.add(path.resolve(expanded));
+    const canonical = canonicalWorkspaceIdentity(expanded);
+    if (canonical) active.add(canonical);
+  };
   for (const agent of agentManager.getState().agents) {
     if (agent.archived === true || agent.source === 'deployment-smoke') continue;
-    const workspace = canonicalWorkspaceIdentity(agent.projectWorkspace || agent.cwd);
-    if (workspace) active.add(workspace);
+    addWorkspaceForms(agent.projectWorkspace);
+    if (!agent.projectWorkspace) addWorkspaceForms(agent.cwd);
   }
   return active;
 }
@@ -1417,6 +1425,44 @@ function reconcileOrphanedTemporaryProjects(): void {
   }
 }
 
+function findActiveAgentForWorkspace(workspace: unknown): { id: string } | null {
+  const expanded = configManager.expandWorkspacePath(workspace);
+  if (!expanded) return null;
+  const resolved = path.resolve(expanded);
+  const candidates = new Set<string>([expanded, resolved]);
+  const canonical = canonicalWorkspaceIdentity(expanded);
+  if (canonical) candidates.add(canonical);
+  for (const agent of agentManager.getState().agents) {
+    if (agent.archived === true || agent.source === 'deployment-smoke') continue;
+    const agentRaw = typeof agent.projectWorkspace === 'string' && agent.projectWorkspace
+      ? agent.projectWorkspace
+      : (typeof agent.cwd === 'string' ? agent.cwd : '');
+    if (!agentRaw) continue;
+    const agentCanonical = canonicalWorkspaceIdentity(agentRaw);
+    if (
+      candidates.has(agentRaw)
+      || candidates.has(path.resolve(agentRaw))
+      || (agentCanonical && candidates.has(agentCanonical))
+    ) {
+      return { id: String(agent.id || '') };
+    }
+  }
+  return null;
+}
+
+function safeReconcileRemovedAgentProject(
+  workspace: unknown,
+  options: { explicitRemoveProject: boolean; expectedGeneration?: number },
+  context: string,
+): boolean {
+  try {
+    return reconcileRemovedAgentProject(workspace, options);
+  } catch (error) {
+    console.warn(`Failed to reconcile Project ${context}:`, workspace, caughtError(error).message || error);
+    return false;
+  }
+}
+
 function agentProjectWorkspaceForId(agentId: string): string {
   const agent = agentManager.getState().agents.find(candidate => candidate.id === agentId);
   if (!agent) return '';
@@ -1430,7 +1476,10 @@ app.use(routePath(BASE_PATH, '/api/control'), createControlRouter(
   {
   notifyUpdate: broadcastState,
   mountProjectWorkspace: (workspace, mountOptions) => {
-    const result = configManager.mountProjectWorkspace(workspace, mountOptions);
+    const result = configManager.mountProjectWorkspace(workspace, {
+      ...mountOptions,
+      activeWorkspaces: activeProjectWorkspaces(),
+    });
     stateBroadcastScheduler.queueMetadata(currentAgentListMetadata());
     return result;
   },
@@ -2193,7 +2242,7 @@ app.use(routePath(BASE_PATH, '/api/agents'), createAgentMutationRouter({
     const targetWorkspace = agentProjectWorkspaceForId(agentId);
     const result = await agentManager.archiveAgent(agentId, options) as AgentMutationRecord;
     if (result && !result.error && targetWorkspace) {
-      reconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false });
+      safeReconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false }, 'after archiving Agent');
     }
     return result;
   },
@@ -2268,7 +2317,9 @@ app.post(routePath(BASE_PATH, '/api/agents/:agentId/fork'), express.json(), asyn
   }
 
   try {
-    const membership = configManager.mountProjectWorkspace(result.workspace);
+    const membership = configManager.mountProjectWorkspace(result.workspace, {
+      activeWorkspaces: activeProjectWorkspaces(),
+    });
     result.projectWorkspaces = membership.projectWorkspaces;
     result.pinnedProjectWorkspaces = membership.pinnedProjectWorkspaces;
   } catch (caught) {
@@ -2318,8 +2369,11 @@ app.post(routePath(BASE_PATH, '/api/projects/reveal'), express.json(), async (re
 
 app.use(routePath(BASE_PATH, '/api/projects'), createProjectMutationRouter({
   canonicalWorkspace: workspace => canonicalProjectWorkspace(workspace),
+  findActiveAgentForWorkspace,
   gitWorkspaceForFile: filePath => gitProjectWorkspaceForFile(filePath),
-  mountWorkspace: workspace => configManager.mountProjectWorkspace(workspace),
+  mountWorkspace: workspace => configManager.mountProjectWorkspace(workspace, {
+    activeWorkspaces: activeProjectWorkspaces(),
+  }),
   removeWorkspace: workspace => configManager.removeProjectWorkspace(workspace),
   setWorkspacePinned: (workspace, pinned) => configManager.setProjectWorkspacePinned(workspace, pinned),
   reorderWorkspace: (workspace, position) => configManager.reorderProjectWorkspace(workspace, position),
@@ -2503,7 +2557,9 @@ const agentSessionResumeCoordinator = new AgentSessionResumeCoordinator({
     );
   },
   getSettings: () => configManager.getSettings(),
-  mountProjectWorkspace: workspace => configManager.mountProjectWorkspace(workspace),
+  mountProjectWorkspace: workspace => configManager.mountProjectWorkspace(workspace, {
+    activeWorkspaces: activeProjectWorkspaces(),
+  }),
   publishAgentState: () => {
     stateBroadcastScheduler.queueMetadata(currentAgentListMetadata());
     broadcastState();
@@ -2947,12 +3003,14 @@ const websocketAgentLifecycleHandlers = createWebSocketAgentLifecycleHandlers<We
   openState: WebSocket.OPEN,
   canonicalProjectWorkspace,
   startAgent: startObservedAgent,
-  mountProjectWorkspace: workspace => configManager.mountProjectWorkspace(workspace),
+  mountProjectWorkspace: workspace => configManager.mountProjectWorkspace(workspace, {
+    activeWorkspaces: activeProjectWorkspaces(),
+  }),
   archiveAgent: async (agentId, options = {}) => {
     const targetWorkspace = agentProjectWorkspaceForId(agentId);
     const result = await agentManager.archiveAgent(agentId, options);
     if (result && !result.error && targetWorkspace) {
-      reconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false });
+      safeReconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false }, 'after archiving Agent');
     }
     return result;
   },
@@ -2962,7 +3020,7 @@ const websocketAgentLifecycleHandlers = createWebSocketAgentLifecycleHandlers<We
     const targetWorkspace = agentProjectWorkspaceForId(agentId);
     const result = await agentManager.killAgent(agentId);
     if (result && !result.error && targetWorkspace) {
-      reconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false });
+      safeReconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false }, 'after killing Agent');
     }
     return result;
   },

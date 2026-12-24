@@ -228,10 +228,19 @@ interface TranscriptFileOpenContextValue {
   fileLinkAccess?: FileLinkAccess
   active?: boolean
   workspaceRootId?: string
+  workspaceRootSubpath?: string
   agentId?: string
   workspaceRoot?: string
   allowGlobalExternal?: boolean
   onOpenFile?: (filePath: string, target?: WorkspaceFileOpenTarget) => Promise<void> | void
+}
+
+function rebaseWorkspaceRelativePath(filePath: string, subpath?: string) {
+  const prefix = (subpath || '').replace(/^\/+|\/+$/g, '')
+  if (!prefix) return filePath
+  const cleaned = filePath.replace(/^\.\/+/, '')
+  if (!cleaned || cleaned === '.') return prefix
+  return `${prefix}/${cleaned}`
 }
 
 const TranscriptFileOpenContext = createContext<TranscriptFileOpenContextValue>({})
@@ -307,6 +316,7 @@ export interface AgentTranscriptPaneProps {
   onInterruptTurn?: () => void
   readOnly?: boolean
   workspaceRootId?: string
+  workspaceRootSubpath?: string
   readingIdentity?: string
   workspaceRoot?: string
   active: boolean
@@ -516,13 +526,13 @@ const TranscriptMarkdownTable: Components['table'] = ({ children }) => (
 )
 
 function useCompactTranscriptMarkdownComponents(copy: CodeCopy): Components {
-  const { agentId, workspaceRoot, workspaceRootId, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
+  const { agentId, workspaceRoot, workspaceRootId, workspaceRootSubpath, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
   const fileOwnerId = workspaceRootId || agentId
   return useMemo(() => ({
     table: TranscriptMarkdownTable,
     img: ({ src, alt }) => {
       const source = typeof src === 'string' ? src : ''
-      const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal) || source
+      const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath) || source
       return <AgentTranscriptMarkdownImage url={url} label={alt || 'Image'} />
     },
     a: ({ href, children, onClick, ...props }) => {
@@ -532,7 +542,7 @@ function useCompactTranscriptMarkdownComponents(copy: CodeCopy): Components {
       return <a {...props} href={href} target="_blank" rel="noreferrer" onClick={onClick}>{children}</a>
     },
     pre: props => <MarkdownCodeBlock {...props} copy={copy} />,
-  }), [allowGlobalExternal, copy, fileOwnerId, workspaceRoot])
+  }), [allowGlobalExternal, copy, fileOwnerId, workspaceRoot, workspaceRootSubpath])
 }
 
 function AgentTranscriptReasoningMarkdown({ text, copy }: { text: string; copy: CodeCopy }) {
@@ -807,6 +817,7 @@ function transcriptLocalImageUrl(
   workspaceRoot?: string,
   rootId?: string,
   allowGlobalExternal = true,
+  workspaceRootSubpath?: string,
 ) {
   const target = transcriptFileTargetFromHref(href, rootId ? workspaceRoot : (allowGlobalExternal ? undefined : workspaceRoot))
   if (!target || target.target.lineNumber || !transcriptImageFilePath(target.filePath)) return ''
@@ -814,9 +825,10 @@ function transcriptLocalImageUrl(
   if (exactExternal && !allowGlobalExternal) return ''
   const effectiveRootId = exactExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : rootId
   if (!effectiveRootId) return ''
+  const resolvedPath = exactExternal ? target.filePath : rebaseWorkspaceRelativePath(target.filePath, workspaceRootSubpath)
   return rawWorkspaceFileUrl(
     effectiveRootId,
-    target.filePath,
+    resolvedPath,
     undefined,
     { exactExternal },
   )
@@ -864,7 +876,7 @@ function safeResourceHref(uri?: string) {
 }
 
 function AgentTranscriptUserFiles({ files }: { files: AgentTranscriptUserFile[] }) {
-  const { agentId, workspaceRoot, workspaceRootId, allowGlobalExternal, onOpenFile } = useContext(TranscriptFileOpenContext)
+  const { agentId, workspaceRoot, workspaceRootId, workspaceRootSubpath, allowGlobalExternal, onOpenFile } = useContext(TranscriptFileOpenContext)
   const fileOwnerId = workspaceRootId || agentId
   if (files.length <= 0) return null
   return (
@@ -886,7 +898,9 @@ function AgentTranscriptUserFiles({ files }: { files: AgentTranscriptUserFile[] 
                 label={fileReferenceDisplayText(file.name)}
                 url={rawWorkspaceFileUrl(
                   effectiveRootId,
-                  workspaceResource.filePath,
+                  exactExternal
+                    ? workspaceResource.filePath
+                    : rebaseWorkspaceRelativePath(workspaceResource.filePath, workspaceRootSubpath),
                   undefined,
                   { exactExternal },
                 )}
@@ -2722,7 +2736,7 @@ function AgentTranscriptTurnView({
   recordPerformanceTestRender(turn.status === 'inProgress'
     ? 'liveTranscriptTurn'
     : 'completedTranscriptTurn')
-  const { agentId, workspaceRootId, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
+  const { agentId, workspaceRootId, workspaceRootSubpath, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
   const fileOwnerId = workspaceRootId || agentId
   const turnRef = useRef<HTMLElement | null>(null)
   const liveActivityTextRef = useRef<HTMLSpanElement | null>(null)
@@ -3110,7 +3124,7 @@ function AgentTranscriptTurnView({
           child.type === 'element'
           && child.tagName === 'a'
           && typeof child.properties?.href === 'string'
-          && Boolean(transcriptLocalImageUrl(child.properties.href, workspaceRoot, fileOwnerId, allowGlobalExternal))
+          && Boolean(transcriptLocalImageUrl(child.properties.href, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath))
         ) {
           imageCount += 1
         } else {
@@ -3124,14 +3138,14 @@ function AgentTranscriptTurnView({
     },
     img: ({ src, alt }) => {
       const source = typeof src === 'string' ? src : ''
-      const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal) || source
+      const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath) || source
       return <AgentTranscriptMarkdownImage url={url} label={alt || 'Image'} />
     },
     a: ({ href, children, onClick, node, ...props }) => {
       const id = node?.properties['data-agent-reference']
       if (typeof id === 'string') return <TranscriptAgentLink sessionId={id}>{children}</TranscriptAgentLink>
       const target = href ? transcriptFileTargetFromHref(href, workspaceRoot) : null
-      const imageUrl = href ? transcriptLocalImageUrl(href, workspaceRoot, fileOwnerId, allowGlobalExternal) : ''
+      const imageUrl = href ? transcriptLocalImageUrl(href, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath) : ''
       const external = href ? isExternalTranscriptHref(href) : false
       const normalizedHref = href ? normalizeTranscriptHref(href) : href
       const browserUrl = external && normalizedHref && /^https?:/i.test(normalizedHref)
@@ -3216,7 +3230,7 @@ function AgentTranscriptTurnView({
       }
       return <MarkdownCodeBlock {...props} copy={copy} streaming={codeBlockPending(children) === 'streaming'}>{children}</MarkdownCodeBlock>
     },
-  }), [allowGlobalExternal, copy, fileOwnerId, onOpenFile, turn.id, workspaceRoot])
+  }), [allowGlobalExternal, copy, fileOwnerId, onOpenFile, turn.id, workspaceRoot, workspaceRootSubpath])
 
   const renderProcessItem = (item: AgentTranscriptProcessItem) => (
     <SafeAgentTranscriptProcessItemView key={item.id} item={item} copy={copy}
@@ -3667,6 +3681,7 @@ export function AgentTranscriptPane({
   onInterruptTurn,
   readOnly,
   workspaceRootId,
+  workspaceRootSubpath,
   readingIdentity,
   workspaceRoot,
   active,
@@ -3878,7 +3893,10 @@ export function AgentTranscriptPane({
     anchor: ReadingAnchor | null
     transcript: AgentTranscript | null
   } | null>(null)
-  const followBottomRef = useRef(true)
+  const initialHasReadingAnchor = Boolean(
+    readReadingAnchor(readingAnchorAgentKey(readingAnchorAgentId, 'chat')),
+  )
+  const followBottomRef = useRef(!initialHasReadingAnchor)
   const handledFollowLatestSignalRef = useRef(followLatestSignal)
   const stationaryScrollTopRef = useRef<number | null>(null)
   const stickyJumpAnchorRef = useRef<{ turnId: string; expiresAt: number } | null>(null)
@@ -3922,7 +3940,11 @@ export function AgentTranscriptPane({
   const previousViewportLayoutKeyRef = useRef(viewportLayoutKey)
   // Restore saved anchors on navigation; live updates retain the stationary
   // viewport while the user is reading away from the bottom.
-  const [readingAnchorRestorePending, setReadingAnchorRestorePending] = useState(false)
+  const [readingAnchorRestorePending, setReadingAnchorRestorePending] = useState(initialHasReadingAnchor)
+  const storedAnchorRestoreHopsRef = useRef(0)
+  const storedAnchorPendingLoadRef = useRef<{ transcript: AgentTranscript | null; sawLoading: boolean } | null>(null)
+  const prevLoadingEarlierTurnsRef = useRef(loadingEarlierTurns)
+  const initializedIdentityRef = useRef(`${agentId}\0${readingAnchorAgentId}\0${source}`)
   const pendingReadingAnchorWriteRef = useRef<{ agentId: string; anchor: ReadingAnchor | null } | null>(null)
   const readingAnchorWriteTimerRef = useRef<number | null>(null)
   const initialRevealReadyRef = useRef(false)
@@ -4049,7 +4071,10 @@ export function AgentTranscriptPane({
     onReadLatest?.()
   }, [active, onReadLatest, readingAnchorAgentId, viewportLayoutKey])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const nextIdentity = `${agentId}\0${readingAnchorAgentId}\0${source}`
+    if (initializedIdentityRef.current === nextIdentity) return
+    initializedIdentityRef.current = nextIdentity
     if (initialRevealTimerRef.current !== null) {
       window.clearTimeout(initialRevealTimerRef.current)
       initialRevealTimerRef.current = null
@@ -4058,14 +4083,14 @@ export function AgentTranscriptPane({
     setTranscript(null)
     transcriptRef.current = null
     setError('')
-    setLoading(true)
-    initialRevealReadyRef.current = false
+    setLoading(!storedTranscript)
+    initialRevealReadyRef.current = Boolean(storedTranscript)
     initialRevealStartedAtRef.current = null
     progressArrivalRef.current = { transcript: null, ready: false, ids: new Set() }
     turnRunwayArrivalRef.current = { sessionId: '', latestTurnId: '', ready: false }
     setFocusRunwayTurnId('')
     scrollRef.current?.style.removeProperty('--code-transcript-runway-height')
-    setInitialRevealReady(false)
+    setInitialRevealReady(Boolean(storedTranscript))
     setLoadingOlder(false)
     setTurnLimit(initialTranscriptTurnLimit(source))
     setOpenProcessTurnIds(new Set())
@@ -4074,12 +4099,14 @@ export function AgentTranscriptPane({
     const hasReadingAnchor = Boolean(readReadingAnchor(readingAnchorAgentKey(readingAnchorAgentId, 'chat')))
     followBottomRef.current = !hasReadingAnchor
     stationaryScrollTopRef.current = null
+    storedAnchorRestoreHopsRef.current = 0
+    storedAnchorPendingLoadRef.current = null
     setReadingAnchorRestorePending(hasReadingAnchor)
     textSelectionGestureRef.current = false
     textSelectionHadRangeRef.current = false
     pendingPrependAnchorRef.current = null
     handledRefreshSignalRef.current = latestRefreshSignalRef.current
-  }, [agentId, cancelRunwayPushAnimations, readingAnchorAgentId, source])
+  }, [agentId, cancelRunwayPushAnimations, readingAnchorAgentId, source, storedTranscript])
 
   useEffect(() => () => {
     if (initialRevealTimerRef.current !== null) {
@@ -4607,6 +4634,29 @@ export function AgentTranscriptPane({
   }, [error, initialRevealReady, loading, readingAnchorRestorePending, stickyTurnPromptEnabled, turns])
 
   useLayoutEffect(() => {
+    const wasLoading = prevLoadingEarlierTurnsRef.current
+    prevLoadingEarlierTurnsRef.current = loadingEarlierTurns
+    if (
+      !storedTranscript
+      || !loadingEarlierTurns
+      || wasLoading
+      || pendingPrependAnchorRef.current
+      || readingAnchorRestorePending
+      || followBottomRef.current
+    ) {
+      return
+    }
+    const element = scrollRef.current
+    if (!element || !transcript) return
+    pendingPrependAnchorRef.current = {
+      scrollTop: element.scrollTop,
+      scrollHeight: element.scrollHeight,
+      anchor: captureTranscriptReadingAnchor(readingAnchorAgentId, element, source === 'acp') || null,
+      transcript,
+    }
+  }, [loadingEarlierTurns, readingAnchorAgentId, readingAnchorRestorePending, source, storedTranscript, transcript])
+
+  useLayoutEffect(() => {
     if (loading || !initialRevealReady || !transcript?.available || turns.length === 0) return
     const element = scrollRef.current
     if (!element) return
@@ -4778,11 +4828,34 @@ export function AgentTranscriptPane({
     }
     const restored = restoreTranscriptReadingAnchor(readingAnchorAgentId, element, savedAnchor)
     if (restored === 'restored') {
+      storedAnchorPendingLoadRef.current = null
       setReadingAnchorRestorePending(false)
       stationaryScrollTopRef.current = element.scrollTop
       setShowJumpToBottom(hasTranscriptContentBelow(element))
       syncStickyTurnPrompt(element)
       return
+    }
+    if (
+      storedTranscript
+      && restored === 'missing'
+      && transcript.hasMoreBefore
+      && onLoadEarlierTurns
+    ) {
+      const pending = storedAnchorPendingLoadRef.current
+      if (pending && pending.transcript === transcript) {
+        if (effectiveLoadingOlder) {
+          pending.sawLoading = true
+          return
+        }
+        if (!pending.sawLoading) return
+        // Earlier-page fetch finished (failed or empty) without changing transcript; exit cleanly.
+        storedAnchorPendingLoadRef.current = null
+      } else if (storedAnchorRestoreHopsRef.current < 4) {
+        storedAnchorRestoreHopsRef.current += 1
+        storedAnchorPendingLoadRef.current = { transcript, sawLoading: effectiveLoadingOlder }
+        if (!effectiveLoadingOlder) onLoadEarlierTurns()
+        return
+      }
     }
     if (
       !storedTranscript
@@ -4799,6 +4872,7 @@ export function AgentTranscriptPane({
       }
       return
     }
+    storedAnchorPendingLoadRef.current = null
     setReadingAnchorRestorePending(false)
     clearReadingAnchor(readingAnchorAgentKey(readingAnchorAgentId, 'chat'))
     followBottomRef.current = true
@@ -4806,7 +4880,7 @@ export function AgentTranscriptPane({
     setShowJumpToBottom(false)
     syncStickyTurnPrompt(element)
     if (active && isPageActive()) onReadLatest?.()
-  }, [active, agentId, awaitingAcpHistory, awaitingInitialReveal, cancelRunwayPushAnimations, effectiveLoadingOlder, error, focusRunwayTurnId, followLatestSignal, initialRevealReady, latestTurn?.id, loading, loadingOlder, onReadLatest, openProcessTurnIds, readingAnchorAgentId, readingAnchorRestorePending, runtimeState, scheduleReadingAnchorSave, source, stickyTurnPromptEnabled, storedTranscript, syncStickyTurnPrompt, transcript, turnLimit, turns])
+  }, [active, agentId, awaitingAcpHistory, awaitingInitialReveal, cancelRunwayPushAnimations, effectiveLoadingOlder, error, focusRunwayTurnId, followLatestSignal, initialRevealReady, latestTurn?.id, loading, loadingOlder, onLoadEarlierTurns, onReadLatest, openProcessTurnIds, readingAnchorAgentId, readingAnchorRestorePending, runtimeState, scheduleReadingAnchorSave, source, stickyTurnPromptEnabled, storedTranscript, syncStickyTurnPrompt, transcript, turnLimit, turns])
 
   useLayoutEffect(() => {
     syncStickyTurnPrompt(scrollRef.current)
@@ -4892,12 +4966,16 @@ export function AgentTranscriptPane({
   }, [loading, onAvailabilityChange, transcript?.available, turns.length])
 
   const handleOpenFile = useCallback((filePath: string, target?: WorkspaceFileOpenTarget) => (
-    openWorkspaceFilePathRef.current?.(workspaceRootId || agentId, filePath, {
-      ...target,
-      revealInTree: true,
-      suppressSearchOnMiss: true,
-    })
-  ), [agentId, workspaceRootId])
+    openWorkspaceFilePathRef.current?.(
+      agentId || workspaceRootId || '',
+      !target?.globalRoot ? rebaseWorkspaceRelativePath(filePath, workspaceRootSubpath) : filePath,
+      {
+        ...target,
+        revealInTree: true,
+        suppressSearchOnMiss: true,
+      },
+    )
+  ), [agentId, workspaceRootId, workspaceRootSubpath])
   const copyTurnShareLink = useCallback((turnId: string, anchor: ShareNoticeAnchor) => {
     if (!onCopyReadOnlyShareLink) return
     const readingAnchor = encodeReadingAnchor({
@@ -4912,21 +4990,44 @@ export function AgentTranscriptPane({
   }, [agentId, onCopyReadOnlyShareLink, readingAnchorAgentId])
   const fileLinkAccess = useMemo(() => {
     const ownerRootId = workspaceRootId || agentId
-    return new FileLinkAccess((rootId, paths, signal) => {
-      if (rootId !== ownerRootId && rootId !== GLOBAL_WORKSPACE_FILES_AGENT_ID) return Promise.resolve({ items: [] })
-      return requestWorkspace({ operation: 'file-link-access', rootId, paths }, { signal, timeoutMs: 2500 })
+    return new FileLinkAccess(async (rootId, paths, signal) => {
+      if (rootId !== ownerRootId && rootId !== GLOBAL_WORKSPACE_FILES_AGENT_ID) return { items: [] }
+      if (rootId !== ownerRootId || !workspaceRootSubpath) {
+        return requestWorkspace({ operation: 'file-link-access', rootId, paths }, { signal, timeoutMs: 2500 })
+      }
+      const originalsByRebased = new Map<string, string[]>()
+      const rebasedPaths: string[] = []
+      for (const original of paths) {
+        const rebased = rebaseWorkspaceRelativePath(original, workspaceRootSubpath)
+        const list = originalsByRebased.get(rebased)
+        if (list) list.push(original)
+        else {
+          originalsByRebased.set(rebased, [original])
+          rebasedPaths.push(rebased)
+        }
+      }
+      const response = await requestWorkspace<{ items: Array<{ path: string; accessible: boolean }> }>(
+        { operation: 'file-link-access', rootId, paths: rebasedPaths },
+        { signal, timeoutMs: 2500 },
+      )
+      return {
+        items: (response.items || []).flatMap(item => (
+          (originalsByRebased.get(item.path) || [item.path]).map(path => ({ ...item, path }))
+        )),
+      }
     })
-  }, [workspaceRootId, agentId])
+  }, [workspaceRootId, workspaceRootSubpath, agentId])
   useEffect(() => () => fileLinkAccess.clear(), [fileLinkAccess])
   const transcriptFileOpenContext = useMemo(() => ({
     fileLinkAccess,
     active,
     workspaceRootId: workspaceRootId || agentId,
+    workspaceRootSubpath,
     agentId,
     workspaceRoot,
     allowGlobalExternal: !readOnly,
     onOpenFile: onOpenWorkspaceFilePath ? handleOpenFile : undefined,
-  }), [agentId, handleOpenFile, onOpenWorkspaceFilePath, readOnly, workspaceRoot, workspaceRootId, fileLinkAccess, active])
+  }), [agentId, handleOpenFile, onOpenWorkspaceFilePath, readOnly, workspaceRoot, workspaceRootId, workspaceRootSubpath, fileLinkAccess, active])
   useEffect(() => {
     if (!active || !workspaceRoot || !hasPatchResults) return undefined
     let cancelled = false
@@ -5083,6 +5184,8 @@ export function AgentTranscriptPane({
   const requestOlderTurns = useCallback((element: HTMLDivElement) => {
     if (storedTranscript) {
       if (!onLoadEarlierTurns || !transcript?.hasMoreBefore || effectiveLoadingOlder) return
+      followBottomRef.current = false
+      stationaryScrollTopRef.current = element.scrollTop
       pendingPrependAnchorRef.current = {
         scrollTop: element.scrollTop,
         scrollHeight: element.scrollHeight,
@@ -5099,6 +5202,8 @@ export function AgentTranscriptPane({
     ) {
       return
     }
+    followBottomRef.current = false
+    stationaryScrollTopRef.current = element.scrollTop
     pendingPrependAnchorRef.current = {
       scrollTop: element.scrollTop,
       scrollHeight: element.scrollHeight,
@@ -5196,6 +5301,18 @@ export function AgentTranscriptPane({
       followBottomRef.current = isTranscriptAtBottom(element)
       shrinkTranscriptTurnRunway(element)
       stationaryScrollTopRef.current = followBottomRef.current ? null : element.scrollTop
+      if (pendingPrependAnchorRef.current) {
+        if (followBottomRef.current) {
+          pendingPrependAnchorRef.current = null
+        } else {
+          pendingPrependAnchorRef.current = {
+            ...pendingPrependAnchorRef.current,
+            scrollTop: element.scrollTop,
+            scrollHeight: element.scrollHeight,
+            anchor: captureTranscriptReadingAnchor(readingAnchorAgentId, element, source === 'acp') || null,
+          }
+        }
+      }
     }
     if (followBottomRef.current) clearReadingAnchor(readingAnchorAgentKey(readingAnchorAgentId, 'chat'))
     else {
@@ -5208,7 +5325,7 @@ export function AgentTranscriptPane({
     // Returning to latest or resizing can put a short page near its top.
     // Only a user scroll may navigate back into history from that position.
     if (userScrollGestureRef.current && element.scrollTop <= TRANSCRIPT_LOAD_MORE_THRESHOLD) requestOlderTurns(element)
-  }, [active, onReadLatest, readingAnchorAgentId, readingAnchorRestorePending, requestOlderTurns, scheduleReadingAnchorSave, syncStickyTurnPrompt])
+  }, [active, onReadLatest, readingAnchorAgentId, readingAnchorRestorePending, requestOlderTurns, scheduleReadingAnchorSave, source, syncStickyTurnPrompt])
   const handleWheel = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
     markUserScrollGesture()
     finishUserScrollGesture()
@@ -5216,6 +5333,24 @@ export function AgentTranscriptPane({
     const element = scrollRef.current
     if (!element || element.scrollTop > TRANSCRIPT_LOAD_MORE_THRESHOLD) return
     requestOlderTurns(element)
+  }, [finishUserScrollGesture, markUserScrollGesture, requestOlderTurns])
+  const handleTranscriptKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+    const isScrollKey = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
+    if (!isScrollKey) return
+    const target = event.target
+    if (target instanceof Element) {
+      if (target.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (event.key === ' ' && target.closest('button, summary, a, [role="button"]')) return
+    }
+    markUserScrollGesture()
+    finishUserScrollGesture()
+    if (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home') {
+      const element = scrollRef.current
+      if (element && element.scrollTop <= TRANSCRIPT_LOAD_MORE_THRESHOLD) {
+        requestOlderTurns(element)
+      }
+    }
   }, [finishUserScrollGesture, markUserScrollGesture, requestOlderTurns])
   const handleDisclosureActivation = useCallback((target: EventTarget | null) => {
     const element = scrollRef.current
@@ -5433,6 +5568,7 @@ export function AgentTranscriptPane({
           onClickCapture={event => handleDisclosureActivation(event.target)}
           onKeyDownCapture={event => {
             if (event.key === 'Enter' || event.key === ' ') handleDisclosureActivation(event.target)
+            handleTranscriptKeyDown(event)
           }}
           onPointerDown={handleTranscriptPointerDown}
           onScroll={handleScroll}

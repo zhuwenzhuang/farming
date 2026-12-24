@@ -371,6 +371,7 @@ interface CodeMainAreaProps {
   renderHistoryComposer: (props: AcpComposerProps) => ReactNode
   previewedHistorySession?: HistorySessionPreviewTarget | null
   previewedHistoryWorkspaceRootId?: string
+  resolveHistoryWorkspaceRoot?: (workspace: string) => { workspaceRoot: string; workspaceRootId: string; workspaceRootSubpath?: string } | undefined
   onQuoteHistorySelection?: (text: string) => void
   onOpenHistoryUrlInFarming?: (url: string) => void
   onOpenLiveHistorySession?: (sessionKey: string) => boolean
@@ -717,6 +718,7 @@ export function CodeMainArea({
   renderHistoryComposer,
   previewedHistorySession = null,
   previewedHistoryWorkspaceRootId,
+  resolveHistoryWorkspaceRoot,
   onQuoteHistorySelection,
   onOpenHistoryUrlInFarming,
   onOpenLiveHistorySession,
@@ -1296,6 +1298,7 @@ export function CodeMainArea({
                   composer={activeView === 'history' ? renderHistoryComposer(acpComposerProps) : null}
                   stickyTurnPromptEnabled={stickyTurnPromptEnabled}
                   workspaceRootId={previewedHistoryWorkspaceRootId}
+                  resolveWorkspaceRoot={resolveHistoryWorkspaceRoot}
                   onOpenWorkspaceFilePath={onOpenWorkspaceFilePath}
                   onOpenUrlInFarming={onOpenHistoryUrlInFarming}
                   onQuoteSelection={onQuoteHistorySelection}

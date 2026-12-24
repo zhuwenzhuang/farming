@@ -426,9 +426,49 @@ export async function readOfflineSessionTranscript(options: {
     const turns = buildTranscriptFromLines(sliceRows.map(r => r.line), { maxTurns });
     let workspace = '';
     for (const row of win.rows) {
-      if (row.entry?.type === 'session_meta') {
+      if (row.entry?.type === 'session_meta' || row.entry?.type === 'turn_context') {
         const p = row.entry.payload as Record<string, unknown> | undefined;
-        if (typeof p?.cwd === 'string') { workspace = p.cwd; break; }
+        if (typeof p?.cwd === 'string' && p.cwd.trim()) { workspace = p.cwd; break; }
+      }
+    }
+    if (!workspace && win.start > 0) {
+      // Large rollouts (> 1 MiB) keep session_meta at byte 0 outside the newest window;
+      // perform one bounded 64 KiB header read so direct shares still resolve mounted roots.
+      try {
+        const headerHandle = await fsp.open(rolloutPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          const headerBuf = Buffer.alloc(Math.min(64 * 1024, win.stat.size));
+          const { bytesRead } = await headerHandle.read(headerBuf, 0, headerBuf.length, 0);
+          for (const line of headerBuf.subarray(0, bytesRead).toString('utf8').split('\n')) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+              if (parsed.type === 'session_meta' || parsed.type === 'turn_context') {
+                const p = parsed.payload as Record<string, unknown> | undefined;
+                if (typeof p?.cwd === 'string' && p.cwd.trim()) { workspace = p.cwd; break; }
+              }
+            } catch {
+              // An oversized session_meta line (for example, long base_instructions) can exceed
+              // the bounded header buffer while still containing its top-level "cwd" field early.
+              if (/"type"\s*:\s*"session_meta"/.test(trimmed)) {
+                const cwdMatch = trimmed.match(/"cwd"\s*:\s*("(?:[^"\\]|\\.)*")/);
+                if (cwdMatch?.[1]) {
+                  try {
+                    const decoded = JSON.parse(cwdMatch[1]);
+                    if (typeof decoded === 'string' && decoded.trim()) { workspace = decoded; break; }
+                  } catch {
+                    // ignore malformed string literal
+                  }
+                }
+              }
+            }
+          }
+        } finally {
+          await headerHandle.close();
+        }
+      } catch {
+        // best-effort metadata fallback
       }
     }
     const truncated = offset > 0;

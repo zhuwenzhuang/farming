@@ -530,3 +530,422 @@ test('history ACP preview merges raw entries across pages without colliding synt
   expect(text.indexOf('A 的尾部回答')).toBeLessThan(text.indexOf('问题 B 提示词'))
   expect(text.indexOf('问题 B 提示词')).toBeLessThan(text.indexOf('B 的完整回答'))
 })
+
+test('preserves in-page reading anchor across reopen, merges split tool calls, and shows empty-window errors', async ({ page }) => {
+  const anchorSessionId = 'codex-anchor-and-split-tool'
+  const acpToolSessionId = 'claude-split-tool-call'
+  const errorWindowSessionId = 'codex-empty-window-error'
+  const retryPrependSessionId = 'codex-retry-prepend-anchor'
+  let codexPage2Loaded = false
+  let retryAttempts = 0
+
+  await page.route('**/api/agent-sessions*', route => {
+    if (route.request().url().includes('/transcript')) return route.fallback()
+    return route.fulfill({
+      json: {
+        sessions: [
+          {
+            provider: 'codex', providerName: 'Codex', providerHomeId: 'default', id: anchorSessionId,
+            title: '锚点与拆分工具验证', cwd: '/repo/anchor', updatedAt: new Date().toISOString(),
+            canResume: true,
+          },
+          {
+            provider: 'claude', providerName: 'Claude', providerHomeId: 'default', id: acpToolSessionId,
+            title: 'ACP 拆分工具调用合并', cwd: '/repo/acp-tool', updatedAt: new Date().toISOString(),
+            canResume: true,
+          },
+          {
+            provider: 'codex', providerName: 'Codex', providerHomeId: 'default', id: errorWindowSessionId,
+            title: '空页续传报错恢复', cwd: '/repo/empty-err', updatedAt: new Date().toISOString(),
+            canResume: true,
+          },
+          {
+            provider: 'codex', providerName: 'Codex', providerHomeId: 'default', id: retryPrependSessionId,
+            title: '失败重试保持滚动锚点', cwd: '/repo/retry-anchor', updatedAt: new Date().toISOString(),
+            canResume: true,
+          },
+        ],
+        total: 4,
+      },
+    })
+  })
+
+  await page.route(`**/api/agent-sessions/codex/${anchorSessionId}/transcript*`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor') || ''
+    if (!cursor) {
+      const fillerTurns = Array.from({ length: 12 }, (_, idx) => ({
+        id: `turn-anchor-${idx + 2}`,
+        userMessage: `锚点验证问题 ${idx + 2}`,
+        finalMessage: `锚点验证回答 ${idx + 2}\n\n${'长段落内容用于制造足够高度以验证滚动锚点恢复。'.repeat(12)}`,
+        startedAt: 1000 + idx,
+        completedAt: 1500 + idx,
+        durationMs: 500,
+        status: 'completed',
+        processItems: [],
+      }))
+      return route.fulfill({
+        json: {
+          provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId: anchorSessionId,
+          title: '锚点与拆分工具验证', workspace: '/repo/anchor', updatedAt: new Date().toISOString(),
+          format: 'turns',
+          transcript: {
+            available: true, sessionId: anchorSessionId, state: 'idle', truncated: true,
+            turns: [
+              {
+                id: 'turn-split-tool',
+                userMessage: '',
+                finalMessage: '工具拆分回答完成',
+                startedAt: 900, completedAt: 950, durationMs: 50, status: 'completed',
+                processItems: [
+                  { id: 'call_split_1', type: 'tool', title: 'Used tool', detail: 'RESPONSE_PAYLOAD_OK', status: 'completed' },
+                  { id: 'call_cmd_b', type: 'tool-output', title: 'Tool output', detail: 'OUT_B', status: 'completed' },
+                  { id: 'call_cmd_a', type: 'tool-output', title: 'Tool output', detail: 'OUT_A', status: 'completed' },
+                ],
+              },
+              ...fillerTurns,
+            ],
+          },
+          hasMore: true,
+          nextCursor: 'codex-split-older',
+        },
+      })
+    }
+    codexPage2Loaded = true
+    return route.fulfill({
+      json: {
+        provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId: anchorSessionId,
+        title: '锚点与拆分工具验证', workspace: '/repo/anchor', updatedAt: new Date().toISOString(),
+        format: 'turns',
+        transcript: {
+          available: true, sessionId: anchorSessionId, state: 'idle', truncated: false,
+          turns: [
+            {
+              id: 'turn-split-tool',
+              userMessage: '请调用工具检查配置',
+              finalMessage: '',
+              startedAt: 850, completedAt: null, durationMs: null, status: 'inProgress',
+              processItems: [
+                { id: 'call_split_1', type: 'tool', title: 'Used inspect_config', detail: 'REQUEST_ARGS_42', status: 'running' },
+                { id: 'call_cmd_a', type: 'command', title: 'Ran echo a', detail: 'echo a', status: 'running' },
+                { id: 'call_cmd_b', type: 'command', title: 'Ran echo b', detail: 'echo b', status: 'running' },
+              ],
+            },
+          ],
+        },
+        hasMore: false,
+        nextCursor: null,
+      },
+    })
+  })
+
+  await page.route(`**/api/agent-sessions/claude/${acpToolSessionId}/transcript*`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor') || ''
+    if (!cursor) {
+      return route.fulfill({
+        json: {
+          provider: 'claude', providerName: 'Claude', providerHomeId: 'default', sessionId: acpToolSessionId,
+          title: 'ACP 拆分工具调用合并', workspace: '/repo/acp-tool', updatedAt: new Date().toISOString(),
+          format: 'acp',
+          session: {
+            sessionId: acpToolSessionId, state: 'idle', includesLatest: true, truncated: true,
+            entries: [
+              { id: 'toolu_split_9', type: 'tool', title: '', kind: 'other', status: 'completed', transcriptDetail: 'ACP_TOOL_OUTPUT_OK', content: [] },
+              { id: 'ans-after-tool', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ACP 最终总结' }] },
+            ],
+          },
+          hasMore: true,
+          nextCursor: 'acp-tool-older',
+        },
+      })
+    }
+    return route.fulfill({
+      json: {
+        provider: 'claude', providerName: 'Claude', providerHomeId: 'default', sessionId: acpToolSessionId,
+        title: 'ACP 拆分工具调用合并', workspace: '/repo/acp-tool', updatedAt: new Date().toISOString(),
+        format: 'acp',
+        session: {
+          sessionId: acpToolSessionId, state: 'idle', includesLatest: false, truncated: false,
+          entries: [
+            { id: 'usr-tool-1', type: 'message', role: 'user', content: [{ type: 'text', text: '帮我读 config.json' }] },
+            { id: 'toolu_split_9', type: 'tool', title: 'Bash ls -a', kind: 'execute', status: 'pending', transcriptDetail: 'command: "ls -a"', content: [] },
+          ],
+        },
+        hasMore: false,
+        nextCursor: null,
+      },
+    })
+  })
+
+  await page.route(`**/api/agent-sessions/codex/${errorWindowSessionId}/transcript*`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor') || ''
+    if (cursor === 'empty-hop-5') {
+      return route.fulfill({ status: 409, json: { error: 'Transcript cursor is stale; reload from latest.' } })
+    }
+    const hop = cursor.startsWith('empty-hop-') ? Number(cursor.slice('empty-hop-'.length)) : 0
+    return route.fulfill({
+      json: {
+        provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId: errorWindowSessionId,
+        title: '空页续传报错恢复', workspace: '/repo/empty-err', updatedAt: new Date().toISOString(),
+        format: 'turns',
+        transcript: { available: true, sessionId: errorWindowSessionId, state: 'idle', truncated: true, turns: [] },
+        hasMore: true,
+        nextCursor: `empty-hop-${hop + 1}`,
+      },
+    })
+  })
+
+  await page.route(`**/api/agent-sessions/codex/${retryPrependSessionId}/transcript*`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor') || ''
+    if (!cursor) {
+      return route.fulfill({
+        json: {
+          provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId: retryPrependSessionId,
+          title: '失败重试保持滚动锚点', workspace: '/repo/retry-anchor', updatedAt: new Date().toISOString(),
+          format: 'turns',
+          transcript: {
+            available: true, sessionId: retryPrependSessionId, state: 'idle', truncated: true,
+            turns: Array.from({ length: 10 }, (_, idx) => ({
+              id: `retry-new-${idx + 1}`,
+              userMessage: `当前页提问 ${idx + 1}`,
+              finalMessage: `当前页正文 ${idx + 1}：` + '足够长度用于验证重试后锚点位置不变。'.repeat(14),
+              status: 'completed',
+              processItems: [],
+            })),
+          },
+          hasMore: true,
+          nextCursor: 'retry-page-older',
+        },
+      })
+    }
+    retryAttempts += 1
+    if (retryAttempts === 1) {
+      return route.fulfill({ status: 500, json: { error: 'Temporary read failure' } })
+    }
+    return route.fulfill({
+      json: {
+        provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId: retryPrependSessionId,
+        title: '失败重试保持滚动锚点', workspace: '/repo/retry-anchor', updatedAt: new Date().toISOString(),
+        format: 'turns',
+        transcript: {
+          available: true, sessionId: retryPrependSessionId, state: 'idle', truncated: false,
+          turns: Array.from({ length: 6 }, (_, idx) => ({
+            id: `retry-old-${idx + 1}`,
+            userMessage: `更早重试提问 ${idx + 1}`,
+            finalMessage: `更早重试正文 ${idx + 1}：` + '更早轮次历史正文插入在上方。'.repeat(14),
+            status: 'completed',
+            processItems: [],
+          })),
+        },
+        hasMore: false,
+        nextCursor: null,
+      },
+    })
+  })
+
+  await openFarming(page)
+  await page.getByTestId('code-nav-history').click()
+
+  // 1. Scroll mid-page, leave History preview, reopen -> reading anchor must be restored (not snapped to bottom).
+  await page.getByTestId('code-session-history-primary').filter({ hasText: '锚点与拆分工具验证' }).click()
+  const preview = page.getByTestId('code-history-session-preview')
+  await expect(preview).toContainText('锚点验证回答 13')
+  const scroller = preview.getByTestId('code-agent-transcript-scroll')
+  await scroller.hover()
+  await page.mouse.wheel(0, -1400)
+  await page.waitForTimeout(250)
+  const savedScrollTop = await scroller.evaluate(el => el.scrollTop)
+  const maxScroll = await scroller.evaluate(el => el.scrollHeight - el.clientHeight)
+  expect(savedScrollTop).toBeLessThan(maxScroll - 200)
+
+  await page.getByTestId('code-nav-history').click()
+  await expect(page.getByTestId('code-session-history-primary').filter({ hasText: '锚点与拆分工具验证' })).toBeVisible()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: '锚点与拆分工具验证' }).click()
+  await expect(preview).toContainText('锚点验证回答 13')
+  await expect.poll(async () => scroller.evaluate(el => el.scrollTop)).toBeLessThan(maxScroll - 150)
+
+  // Scroll to top to trigger Codex split dynamic_tool_call merge and verify both request args & response survive.
+  await scroller.evaluate(el => { el.scrollTop = 0 })
+  await scroller.hover()
+  await page.mouse.wheel(0, -180)
+  await expect.poll(() => codexPage2Loaded).toBe(true)
+  await expect(preview).toContainText('请调用工具检查配置')
+  const firstTurn = preview.locator('.code-agent-transcript-turn').first()
+  await firstTurn.locator('.code-agent-transcript-process-summary').click()
+  const codexGroupToggles = firstTurn.getByTestId('code-agent-transcript-process-group-toggle')
+  const codexGroupCount = await codexGroupToggles.count()
+  for (let i = 0; i < codexGroupCount; i += 1) await codexGroupToggles.nth(i).click()
+  await expect(firstTurn).toContainText('Used inspect_config')
+  await expect(firstTurn).toContainText('Ran echo a')
+  await expect(firstTurn).toContainText('Ran echo b')
+  const firstTurnText = await firstTurn.innerText()
+  expect(firstTurnText.indexOf('Ran echo a')).toBeLessThan(firstTurnText.indexOf('Ran echo b'))
+  expect(firstTurnText).not.toContain('Tool output')
+  await firstTurn.getByTestId('code-agent-transcript-process-item-toggle').first().click()
+  await expect(firstTurn).toContainText('REQUEST_ARGS_42')
+  await expect(firstTurn).toContainText('RESPONSE_PAYLOAD_OK')
+
+  // 2. ACP split tool_use + tool_result merge retains real transcriptDetail input and output in one entry.
+  await page.getByTestId('code-nav-history').click()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: 'ACP 拆分工具调用合并' }).click()
+  await expect(preview).toContainText('ACP 最终总结')
+  const acpScroller = preview.getByTestId('code-agent-transcript-scroll')
+  await acpScroller.evaluate(el => { el.scrollTop = 0 })
+  await acpScroller.hover()
+  await page.mouse.wheel(0, -180)
+  await expect(preview).toContainText('帮我读 config.json')
+  const acpFirstTurn = preview.locator('.code-agent-transcript-turn').first()
+  await acpFirstTurn.locator('.code-agent-transcript-process-summary').click()
+  const acpGroupToggle = acpFirstTurn.getByTestId('code-agent-transcript-process-group-toggle')
+  if (await acpGroupToggle.count()) await acpGroupToggle.first().click()
+  await expect(acpFirstTurn).toContainText('Bash ls -a')
+  await acpFirstTurn.getByTestId('code-agent-transcript-process-item-toggle').first().click()
+  await expect(acpFirstTurn).toContainText('command: "ls -a"')
+  await expect(acpFirstTurn).toContainText('ACP_TOOL_OUTPUT_OK')
+
+  // 3. Empty-window continuation branch surfaces 409 stale_cursor inline error with retry & reload-latest actions.
+  await page.getByTestId('code-nav-history').click()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: '空页续传报错恢复' }).click()
+  const continueEarlier = preview.getByTestId('code-history-preview-continue-earlier')
+  await expect(continueEarlier).toBeVisible()
+  await continueEarlier.getByRole('button').click()
+  await expect(continueEarlier.getByTestId('code-history-preview-inline-error')).toContainText('stale')
+
+  // 4. Retrying a failed prepend preserves the reader's visible turn, and reopening restores an older-page anchor.
+  await page.getByTestId('code-nav-history').click()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: '失败重试保持滚动锚点' }).click()
+  await expect(preview).toContainText('当前页正文 10')
+  const retryScroller = preview.getByTestId('code-agent-transcript-scroll')
+  await retryScroller.evaluate(el => { el.scrollTop = 0 })
+  await retryScroller.hover()
+  await page.mouse.wheel(0, -180)
+  const inlineError = preview.getByTestId('code-history-preview-inline-error')
+  await expect(inlineError).toContainText('Temporary read failure')
+  await page.waitForTimeout(500)
+  const retryNew1TopBefore = await retryScroller.locator('[data-turn-id="retry-new-1"]').evaluate(el => el.getBoundingClientRect().top)
+  await inlineError.getByRole('button', { name: /重试|Retry/ }).click()
+  await expect(preview).toContainText('更早重试正文 1')
+  const retryNew1TopAfter = await retryScroller.locator('[data-turn-id="retry-new-1"]').evaluate(el => el.getBoundingClientRect().top)
+  expect(Math.abs(retryNew1TopAfter - retryNew1TopBefore)).toBeLessThanOrEqual(4)
+
+  // Scroll to an older-page turn, leave History preview, reopen -> auto-fetches older page and restores it!
+  await retryScroller.evaluate(el => {
+    const olderTurn = el.querySelector<HTMLElement>('[data-turn-id="retry-old-3"]')
+    if (olderTurn) olderTurn.scrollIntoView({ block: 'start' })
+  })
+  await retryScroller.hover()
+  await page.mouse.wheel(0, -10)
+  await page.waitForTimeout(150)
+  await page.getByTestId('code-nav-history').click()
+  await expect(page.getByTestId('code-session-history-primary').filter({ hasText: '失败重试保持滚动锚点' })).toBeVisible()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: '失败重试保持滚动锚点' }).click()
+  await expect(preview).toContainText('更早重试正文 3')
+  await expect.poll(async () => retryScroller.evaluate(el => {
+    const top = el.getBoundingClientRect().top
+    const node = Array.from(el.querySelectorAll('[data-turn-id]')).find(item => item.getBoundingClientRect().bottom > top + 16)
+    return node?.getAttribute('data-turn-id') || ''
+  })).toBe('retry-old-3')
+})
+
+test('stitches 3-page Codex turn with synthetic middle fragment without dropping prompt', async ({ page }) => {
+  const sid = 'codex-three-page-turn'
+  await page.route('**/api/agent-sessions*', route => {
+    if (route.request().url().includes('/transcript')) return route.fallback()
+    return route.fulfill({
+      json: {
+        sessions: [{
+          provider: 'codex', providerName: 'Codex', providerHomeId: 'default', id: sid,
+          title: '三页拆分轮次缝合', cwd: '/repo/three-page', updatedAt: new Date().toISOString(),
+          canResume: true,
+        }],
+        total: 1,
+      },
+    })
+  })
+  await page.route(`**/api/agent-sessions/codex/${sid}/transcript*`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor') || ''
+    if (!cursor) {
+      return route.fulfill({
+        json: {
+          provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId: sid,
+          title: '三页拆分轮次缝合', workspace: '/repo/three-page', updatedAt: new Date().toISOString(),
+          format: 'turns',
+          transcript: {
+            available: true, sessionId: sid, state: 'idle', truncated: true,
+            turns: [{
+              id: 'turn-triple-42',
+              userMessage: '',
+              finalMessage: '三页轮次最终回答',
+              status: 'completed',
+              processItems: [
+                { id: 'call_mid_1', type: 'tool-output', title: 'Tool output', detail: 'MID_OUTPUT_OK', status: 'completed' },
+              ],
+            }],
+          },
+          hasMore: true,
+          nextCursor: 'page-middle',
+        },
+      })
+    }
+    if (cursor === 'page-middle') {
+      return route.fulfill({
+        json: {
+          provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId: sid,
+          title: '三页拆分轮次缝合', workspace: '/repo/three-page', updatedAt: new Date().toISOString(),
+          format: 'turns',
+          transcript: {
+            available: true, sessionId: sid, state: 'idle', truncated: true,
+            turns: [{
+              id: 'turn-1798090000000-abc123',
+              userMessage: '',
+              finalMessage: '',
+              status: 'inProgress',
+              processItems: [
+                { id: 'call_mid_1', type: 'command', title: 'Ran echo middle', detail: 'echo middle', status: 'running' },
+              ],
+            }],
+          },
+          hasMore: true,
+          nextCursor: 'page-oldest',
+        },
+      })
+    }
+    return route.fulfill({
+      json: {
+        provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId: sid,
+        title: '三页拆分轮次缝合', workspace: '/repo/three-page', updatedAt: new Date().toISOString(),
+        format: 'turns',
+        transcript: {
+          available: true, sessionId: sid, state: 'idle', truncated: false,
+          turns: [{
+            id: 'turn-triple-42',
+            userMessage: '三页轮次最开始的提示词',
+            finalMessage: '',
+            status: 'inProgress',
+            processItems: [],
+          }],
+        },
+        hasMore: false,
+        nextCursor: null,
+      },
+    })
+  })
+
+  await openFarming(page)
+  await page.getByTestId('code-nav-history').click()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: '三页拆分轮次缝合' }).click()
+  const preview = page.getByTestId('code-history-session-preview')
+  await expect(preview).toContainText('三页轮次最终回答')
+  const scroller = preview.getByTestId('code-agent-transcript-scroll')
+  await scroller.hover()
+  await page.mouse.wheel(0, -180)
+  await page.waitForTimeout(200)
+  await page.mouse.wheel(0, -180)
+  await expect(preview).toContainText('三页轮次最开始的提示词')
+  await expect(preview.locator('.code-agent-transcript-turn')).toHaveCount(1)
+  const turn = preview.locator('.code-agent-transcript-turn').first()
+  await turn.locator('.code-agent-transcript-process-summary').click()
+  const groupToggle = turn.getByTestId('code-agent-transcript-process-group-toggle')
+  if (await groupToggle.count()) await groupToggle.first().click()
+  await expect(turn).toContainText('Ran echo middle')
+  expect(await turn.innerText()).not.toContain('Tool output')
+})

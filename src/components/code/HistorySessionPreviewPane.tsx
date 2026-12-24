@@ -65,7 +65,7 @@ function normalizeTurnsTranscript(raw: AgentTranscript | undefined, sessionId: s
 
 function projectOfflinePage(payload: OfflineTranscriptApiResponse): AgentTranscript {
   if (payload.format === 'acp' && payload.session) {
-    return projectAcpTranscript(payload.session, { maxTurns: 1000 })
+    return projectAcpTranscript(payload.session, { maxTurns: Number.MAX_SAFE_INTEGER })
   }
   return normalizeTurnsTranscript(payload.transcript, payload.sessionId)
 }
@@ -109,6 +109,96 @@ function acpEntryStableKey(entry: unknown): string {
   return ''
 }
 
+function mergeDistinctTextBlocks(olderValue: unknown, currentValue: unknown): string {
+  const olderText = typeof olderValue === 'string' ? olderValue.trim() : ''
+  const currentText = typeof currentValue === 'string' ? currentValue.trim() : ''
+  if (olderText && currentText && olderText !== currentText && !currentText.includes(olderText)) {
+    return `${olderText}\n\n${currentText}`
+  }
+  return currentText || olderText
+}
+
+function mergeDistinctUnknownList(
+  olderValue: unknown,
+  currentValue: unknown,
+  keyOf: (item: unknown) => string,
+  preferNewer = false,
+): unknown[] | undefined {
+  const olderList = Array.isArray(olderValue) ? olderValue : []
+  const currentList = Array.isArray(currentValue) ? currentValue : []
+  if (olderList.length === 0 && currentList.length === 0) return undefined
+  const indexByKey = new Map<string, number>()
+  const merged: unknown[] = []
+  for (const item of [...olderList, ...currentList]) {
+    const key = keyOf(item)
+    const existingIndex = key ? indexByKey.get(key) : undefined
+    if (existingIndex !== undefined) {
+      if (preferNewer) merged[existingIndex] = item
+      continue
+    }
+    if (key) indexByKey.set(key, merged.length)
+    merged.push(item)
+  }
+  return merged
+}
+
+function mergeOlderAcpToolEntry(
+  older: Record<string, unknown>,
+  current: Record<string, unknown>,
+): Record<string, unknown> {
+  const newerKind = typeof current.kind === 'string' && current.kind && current.kind !== 'other'
+    ? current.kind
+    : undefined
+  const mergedLocations = mergeDistinctUnknownList(older.locations, current.locations, item => {
+    if (!item || typeof item !== 'object') return String(item)
+    const rec = item as Record<string, unknown>
+    return [
+      String(rec.path || ''),
+      String(rec.line ?? rec.lineNumber ?? ''),
+      String(rec.column ?? ''),
+      String(rec.endLineNumber ?? ''),
+      String(rec.endColumn ?? ''),
+    ].join('\0')
+  })
+  const mergedContent = mergeDistinctUnknownList(older.content, current.content, item => {
+    try { return JSON.stringify(item) } catch { return '' }
+  })
+  const mergedChanges = mergeDistinctUnknownList(older.transcriptChanges, current.transcriptChanges, item => {
+    if (!item || typeof item !== 'object') return ''
+    const rec = item as Record<string, unknown>
+    return `${String(rec.path || '')}\0${String(rec.kind || '')}`
+  }, true)
+  const mergedTranscriptDetail = mergeDistinctTextBlocks(older.transcriptDetail, current.transcriptDetail)
+  const mergedPatchSummary = mergeDistinctTextBlocks(older.transcriptPatchSummary, current.transcriptPatchSummary)
+  return {
+    ...older,
+    ...current,
+    title: (typeof current.title === 'string' && current.title) ? current.title : older.title,
+    name: (typeof current.name === 'string' && current.name) ? current.name : older.name,
+    kind: newerKind ?? older.kind ?? current.kind,
+    status: (typeof current.status === 'string' && current.status) ? current.status : older.status,
+    rawInput: current.rawInput !== undefined ? current.rawInput : older.rawInput,
+    rawOutput: current.rawOutput !== undefined ? current.rawOutput : older.rawOutput,
+    ...(older.transcriptDetail !== undefined || current.transcriptDetail !== undefined
+      ? { transcriptDetail: mergedTranscriptDetail }
+      : {}),
+    ...(older.transcriptDetailTruncated === true || current.transcriptDetailTruncated === true
+      ? { transcriptDetailTruncated: true }
+      : {}),
+    ...(older.transcriptPatchSummary !== undefined || current.transcriptPatchSummary !== undefined
+      ? { transcriptPatchSummary: mergedPatchSummary }
+      : {}),
+    ...(mergedChanges ? { transcriptChanges: mergedChanges } : {}),
+    ...(older.generatedMedia === true || current.generatedMedia === true ? { generatedMedia: true } : {}),
+    ...(older.explicitOutputMedia === true || current.explicitOutputMedia === true ? { explicitOutputMedia: true } : {}),
+    ...(mergedLocations ? { locations: mergedLocations } : {}),
+    ...(mergedContent ? { content: mergedContent } : {}),
+    nativeTerminal: current.nativeTerminal ?? older.nativeTerminal,
+    toolReviewDetail: current.toolReviewDetail ?? older.toolReviewDetail,
+    _meta: current._meta ?? older._meta,
+  }
+}
+
 function mergeOlderAcpSession(
   olderSession: Record<string, unknown>,
   currentSession: Record<string, unknown>,
@@ -116,35 +206,104 @@ function mergeOlderAcpSession(
 ): Record<string, unknown> {
   const olderEntries = Array.isArray(olderSession.entries) ? olderSession.entries : []
   const currentEntries = Array.isArray(currentSession.entries) ? currentSession.entries : []
-  const currentKeys = new Set(currentEntries.map(acpEntryStableKey).filter(Boolean))
-  const prefix = olderEntries.filter(entry => {
+  const currentByKey = new Map<string, { index: number; entry: Record<string, unknown> }>()
+  currentEntries.forEach((entry, index) => {
     const key = acpEntryStableKey(entry)
-    return !key || !currentKeys.has(key)
+    if (key && entry && typeof entry === 'object') {
+      currentByKey.set(key, { index, entry: entry as Record<string, unknown> })
+    }
   })
+  const consumedCurrentIndices = new Set<number>()
+  const prefix: unknown[] = []
+  for (const entry of olderEntries) {
+    const key = acpEntryStableKey(entry)
+    const matched = key ? currentByKey.get(key) : undefined
+    if (!matched) {
+      prefix.push(entry)
+      continue
+    }
+    const olderRec = entry && typeof entry === 'object' ? entry as Record<string, unknown> : null
+    if (olderRec?.type === 'tool' && matched.entry.type === 'tool') {
+      prefix.push(mergeOlderAcpToolEntry(olderRec, matched.entry))
+      consumedCurrentIndices.add(matched.index)
+    }
+  }
+  const remainingCurrent = currentEntries.filter((_, index) => !consumedCurrentIndices.has(index))
   return {
     ...currentSession,
     truncated,
-    entries: [...prefix, ...currentEntries],
+    entries: [...prefix, ...remainingCurrent],
   }
 }
 
 const SYNTHETIC_PROCESS_ID_RE = /-process-\d+$/
 
+function mergeComplementaryProcessItem(
+  older: AgentTranscriptTurn['processItems'][number],
+  current: AgentTranscriptTurn['processItems'][number],
+): AgentTranscriptTurn['processItems'][number] {
+  const genericCurrentTitle = !current.title || current.title === 'Used tool' || current.title === 'Tool output'
+  const title = genericCurrentTitle && older.title ? older.title : (current.title || older.title)
+  const type = current.type && current.type !== 'tool-output' ? current.type : (older.type || current.type)
+  const olderDetail = older.detail || ''
+  const currentDetail = current.detail || ''
+  const detail = olderDetail && currentDetail && olderDetail !== currentDetail && !currentDetail.includes(olderDetail)
+    ? `${olderDetail}\n\n${currentDetail}`
+    : (currentDetail || olderDetail)
+  const olderLocations = Array.isArray(older.locations) ? older.locations : []
+  const currentLocations = Array.isArray(current.locations) ? current.locations : []
+  const locations = olderLocations.length > 0 || currentLocations.length > 0
+    ? [...olderLocations, ...currentLocations].filter((loc, idx, all) => (
+        all.findIndex(other => other.path === loc.path && other.lineNumber === loc.lineNumber && other.column === loc.column) === idx
+      ))
+    : undefined
+  return {
+    ...older,
+    ...current,
+    type,
+    title,
+    detail,
+    status: current.status || older.status,
+    images: mergeTurnItems(older.images, current.images, 'process-image', item => item.url || item.id),
+    audios: mergeTurnItems(older.audios, current.audios, 'process-audio', item => item.url || item.id),
+    files: mergeTurnItems(older.files, current.files, 'process-file', item => item.uri || item.name || item.id),
+    ...(locations ? { locations } : {}),
+  }
+}
+
 function mergeSplitTurn(olderTurn: AgentTranscriptTurn, currentTurn: AgentTranscriptTurn): AgentTranscriptTurn {
-  const currentProcessById = new Map(currentTurn.processItems.map(item => [item.id, item]))
-  const usedIds = new Set(currentTurn.processItems.map(item => item.id))
+  const currentProcessItems = [...currentTurn.processItems]
+  const currentIndexById = new Map(currentProcessItems.map((item, index) => [item.id, index]))
+  const consumedCurrentIndices = new Set<number>()
+  const usedIds = new Set(currentProcessItems.map(item => item.id))
   const olderProcessItems: AgentTranscriptTurn['processItems'] = []
   let syntheticSeq = 1
   for (const item of olderTurn.processItems) {
-    const existing = currentProcessById.get(item.id)
-    if (!existing) {
+    const existingIndex = currentIndexById.get(item.id)
+    const existing = existingIndex !== undefined ? currentProcessItems[existingIndex] : undefined
+    if (existingIndex === undefined || !existing) {
+      // Deduplicate identical citation items extracted from both agent_message and task_complete.last_agent_message.
+      if (
+        item.type === 'citation'
+        && currentProcessItems.some((candidate, idx) => !consumedCurrentIndices.has(idx)
+          && candidate.type === 'citation'
+          && candidate.title === item.title
+          && candidate.detail === item.detail)
+      ) {
+        continue
+      }
       usedIds.add(item.id)
       olderProcessItems.push(item)
       continue
     }
     const isSyntheticCollision = SYNTHETIC_PROCESS_ID_RE.test(item.id)
       && (existing.type !== item.type || existing.title !== item.title || existing.detail !== item.detail)
-    if (!isSyntheticCollision) continue
+    if (!isSyntheticCollision) {
+      // Keep the merged call at its original invocation order from the older page.
+      olderProcessItems.push(mergeComplementaryProcessItem(item, existing))
+      consumedCurrentIndices.add(existingIndex)
+      continue
+    }
     let uniqueId = `${item.id}-earlier-${syntheticSeq}`
     while (usedIds.has(uniqueId)) {
       syntheticSeq += 1
@@ -153,6 +312,7 @@ function mergeSplitTurn(olderTurn: AgentTranscriptTurn, currentTurn: AgentTransc
     usedIds.add(uniqueId)
     olderProcessItems.push({ ...item, id: uniqueId })
   }
+  const remainingCurrentProcessItems = currentProcessItems.filter((_, index) => !consumedCurrentIndices.has(index))
   return {
     ...olderTurn,
     ...currentTurn,
@@ -166,8 +326,52 @@ function mergeSplitTurn(olderTurn: AgentTranscriptTurn, currentTurn: AgentTransc
     resultImages: mergeTurnItems(olderTurn.resultImages, currentTurn.resultImages, 'result-image', item => item.url || item.id),
     userAudios: mergeTurnItems(olderTurn.userAudios, currentTurn.userAudios, 'user-audio', item => item.url || item.id),
     userFiles: mergeTurnItems(olderTurn.userFiles, currentTurn.userFiles, 'user-file', item => item.uri || item.name || item.id),
-    processItems: [...olderProcessItems, ...currentTurn.processItems],
+    processItems: [...olderProcessItems, ...remainingCurrentProcessItems],
   }
+}
+
+const SYNTHETIC_TURN_ID_RE = /^turn-(?:synth-[a-f0-9]+-\d+|\d+-[a-z0-9]+)$/i
+
+function turnHasUserInput(turn: AgentTranscriptTurn): boolean {
+  return Boolean(
+    turn.userMessage
+    || (Array.isArray(turn.userImages) && turn.userImages.length > 0)
+    || (Array.isArray(turn.userAudios) && turn.userAudios.length > 0)
+    || (Array.isArray(turn.userFiles) && turn.userFiles.length > 0),
+  )
+}
+
+function canBridgeSyntheticBoundary(olderTurn: AgentTranscriptTurn, currentTurn: AgentTranscriptTurn): boolean {
+  if (turnHasUserInput(currentTurn)) return false
+  // A split right before task_complete(turn_id, last_agent_message) leaves the older synthetic turn
+  // auto-completed (without completedAt) and the newer page with a headless echo of the same finalMessage
+  // (plus any memory-citation items extracted from last_agent_message).
+  if (
+    SYNTHETIC_TURN_ID_RE.test(olderTurn.id)
+    && olderTurn.completedAt == null
+    && olderTurn.status !== 'interrupted'
+    && currentTurn.processItems.every(item => item.type === 'citation')
+    && Boolean(olderTurn.finalMessage)
+    && olderTurn.finalMessage === currentTurn.finalMessage
+  ) {
+    return true
+  }
+  if (olderTurn.status !== 'inProgress' || olderTurn.completedAt != null) return false
+  if (SYNTHETIC_TURN_ID_RE.test(olderTurn.id) && !olderTurn.finalMessage) {
+    return true
+  }
+  if (SYNTHETIC_TURN_ID_RE.test(currentTurn.id) && !olderTurn.finalMessage) {
+    return true
+  }
+  return false
+}
+
+function mergeSplitTurnWithPreferredId(olderTurn: AgentTranscriptTurn, currentTurn: AgentTranscriptTurn): AgentTranscriptTurn {
+  const merged = mergeSplitTurn(olderTurn, currentTurn)
+  const preferredId = !SYNTHETIC_TURN_ID_RE.test(olderTurn.id) && SYNTHETIC_TURN_ID_RE.test(currentTurn.id)
+    ? olderTurn.id
+    : currentTurn.id
+  return preferredId === merged.id ? merged : { ...merged, id: preferredId }
 }
 
 function mergeOlderTranscript(
@@ -183,23 +387,61 @@ function mergeOlderTranscript(
       truncated: older.truncated,
     }
   }
-  const currentFirst = current.turns[0]
-  const currentTailIds = new Set(current.turns.slice(1).map(t => t.id))
+  const restTurns = [...current.turns]
+  const usedIds = new Set(restTurns.map(turn => turn.id))
   const prefix: AgentTranscriptTurn[] = []
-  let mergedFirst = currentFirst
-  for (const turn of older.turns) {
-    if (mergedFirst && turn.id === mergedFirst.id) {
-      mergedFirst = mergeSplitTurn(turn, mergedFirst)
-    } else if (!currentTailIds.has(turn.id)) {
-      prefix.push(turn)
+  let syntheticDisambigSeq = 1
+  for (let idx = 0; idx < older.turns.length; idx += 1) {
+    const turn = older.turns[idx]
+    if (!turn) continue
+    const isLastOlder = idx === older.turns.length - 1
+    // When the trailing older turn is synthetic and bridges directly into restTurns[0],
+    // resolve that boundary before matching later synthetic IDs in restTurns.
+    if (isLastOlder && SYNTHETIC_TURN_ID_RE.test(turn.id) && restTurns[0] && canBridgeSyntheticBoundary(turn, restTurns[0])) {
+      restTurns[0] = mergeSplitTurnWithPreferredId(turn, restTurns[0])
+      continue
     }
+    const matchIndex = restTurns.findIndex(existing => existing.id === turn.id)
+    if (matchIndex >= 0) {
+      const matchedTurn = restTurns[matchIndex]!
+      // Two distinct ID-less turns on different pages (for example repeated "continue" -> "Done")
+      // can receive the same per-page synthetic ID; keep both instead of collapsing them.
+      if (SYNTHETIC_TURN_ID_RE.test(turn.id) && turnHasUserInput(turn) && turnHasUserInput(matchedTurn)) {
+        let uniqueId = `${turn.id}-p${syntheticDisambigSeq}`
+        while (usedIds.has(uniqueId)) {
+          syntheticDisambigSeq += 1
+          uniqueId = `${turn.id}-p${syntheticDisambigSeq}`
+        }
+        usedIds.add(uniqueId)
+        prefix.push({ ...turn, id: uniqueId })
+        continue
+      }
+      // Stitch any intervening headless synthetic fragments together with the matched turn
+      // so 3+ page Codex turns never discard their prompt or split mid-turn calls.
+      const intervening = restTurns.slice(0, matchIndex)
+      const allHeadlessSynthetic = intervening.every(
+        item => SYNTHETIC_TURN_ID_RE.test(item.id) && !turnHasUserInput(item),
+      )
+      if (matchIndex === 0 || allHeadlessSynthetic) {
+        let stitched = turn
+        for (const middle of intervening) stitched = mergeSplitTurnWithPreferredId(stitched, middle)
+        stitched = mergeSplitTurnWithPreferredId(stitched, matchedTurn)
+        restTurns.splice(0, matchIndex + 1, stitched)
+      }
+      continue
+    }
+    if (isLastOlder && restTurns[0] && canBridgeSyntheticBoundary(turn, restTurns[0])) {
+      restTurns[0] = mergeSplitTurnWithPreferredId(turn, restTurns[0])
+      continue
+    }
+    usedIds.add(turn.id)
+    prefix.push(turn)
   }
-  const rest = mergedFirst ? [mergedFirst, ...current.turns.slice(1)] : current.turns
   return {
     ...current,
     hasMoreBefore,
     truncated: older.truncated,
-    turns: [...prefix, ...rest],
+    turns: [...prefix, ...restTurns],
   }
 }
 
@@ -214,6 +456,7 @@ interface HistorySessionPreviewPaneProps {
   composer?: ReactNode
   stickyTurnPromptEnabled?: boolean
   workspaceRootId?: string
+  resolveWorkspaceRoot?: (workspace: string) => { workspaceRoot: string; workspaceRootId: string; workspaceRootSubpath?: string } | undefined
   onOpenWorkspaceFilePath?: (agentId: string, filePath: string, target?: WorkspaceFileOpenTarget) => Promise<void> | void
   onOpenUrlInFarming?: (url: string) => void
   onQuoteSelection?: (text: string) => void
@@ -232,6 +475,7 @@ export function HistorySessionPreviewPane({
   composer,
   stickyTurnPromptEnabled,
   workspaceRootId,
+  resolveWorkspaceRoot,
   onOpenWorkspaceFilePath,
   onOpenUrlInFarming,
   onQuoteSelection,
@@ -248,7 +492,7 @@ export function HistorySessionPreviewPane({
   }>({
     title: target.title || `${target.provider} ${target.sessionId.slice(0, 8)}`,
     providerName: target.provider,
-    workspace: target.workspace || '',
+    workspace: target.session?.cwd || target.workspace || '',
     updatedAt: '',
   })
   const [hasMore, setHasMore] = useState(false)
@@ -260,12 +504,14 @@ export function HistorySessionPreviewPane({
   const abortRef = useRef<AbortController | null>(null)
   const targetFallbackRef = useRef({
     title: target.title,
+    cwd: target.session?.cwd,
     workspace: target.workspace,
     tags: target.session?.tags,
     note: target.session?.note,
   })
   targetFallbackRef.current = {
     title: target.title,
+    cwd: target.session?.cwd,
     workspace: target.workspace,
     tags: target.session?.tags,
     note: target.session?.note,
@@ -320,7 +566,7 @@ export function HistorySessionPreviewPane({
             ? mergeOlderAcpSession(incomingSession, mergedAcpSession, nextHasMore)
             : incomingSession
           const incomingEntries = Array.isArray(incomingSession.entries) ? incomingSession.entries : []
-          projected = { ...projectAcpTranscript(mergedAcpSession, { maxTurns: 1000 }), hasMoreBefore: nextHasMore }
+          projected = { ...projectAcpTranscript(mergedAcpSession, { maxTurns: Number.MAX_SAFE_INTEGER }), hasMoreBefore: nextHasMore }
           const pageHasContent = prepend ? incomingEntries.length > 0 : projected.turns.length > 0
           if (pageHasContent || !nextHasMore || !payload.nextCursor) break
         } else {
@@ -331,13 +577,20 @@ export function HistorySessionPreviewPane({
       }
       if (!lastPayload || !projected) return
       const fallback = targetFallbackRef.current
-      if (!prepend) setCuration({ tags: lastPayload.tags || fallback.tags || [], note: lastPayload.note ?? fallback.note ?? '' })
-      setMeta({
-        title: fallback.title || lastPayload.title || `${lastPayload.providerName} ${lastPayload.sessionId.slice(0, 8)}`,
-        providerName: lastPayload.providerName || target.provider,
-        workspace: fallback.workspace || lastPayload.workspace || '',
-        updatedAt: lastPayload.updatedAt || '',
-      })
+      if (!prepend) {
+        setCuration({ tags: lastPayload.tags || fallback.tags || [], note: lastPayload.note ?? fallback.note ?? '' })
+        setMeta({
+          title: fallback.title || lastPayload.title || `${lastPayload.providerName} ${lastPayload.sessionId.slice(0, 8)}`,
+          providerName: lastPayload.providerName || target.provider,
+          workspace: fallback.cwd || fallback.workspace || lastPayload.workspace || '',
+          updatedAt: lastPayload.updatedAt || '',
+        })
+      } else {
+        setMeta(prev => ({
+          ...prev,
+          workspace: prev.workspace || fallback.cwd || fallback.workspace || lastPayload.workspace || '',
+        }))
+      }
       setHasMore(nextHasMore)
       setNextCursor(lastPayload.nextCursor || null)
       const resolvedProjected = projected
@@ -371,10 +624,11 @@ export function HistorySessionPreviewPane({
     }
   }, [fetchPage])
 
+  const busy = loading || loadingOlder
   const loadEarlierTurns = useCallback(() => {
-    if (!hasMore || !nextCursor || loadingOlder) return
+    if (!hasMore || !nextCursor || loading || loadingOlder) return
     void fetchPage(nextCursor, true)
-  }, [fetchPage, hasMore, loadingOlder, nextCursor])
+  }, [fetchPage, hasMore, loading, loadingOlder, nextCursor])
 
   const shareTarget: WorkspaceShareTarget = {
     kind: 'session',
@@ -387,13 +641,21 @@ export function HistorySessionPreviewPane({
     <div className="code-history-preview-inline-error" role="alert" data-testid="code-history-preview-inline-error">
       <span>{error}</span>
       {hasMore && nextCursor ? (
-        <button type="button" className="code-feedback-action" disabled={loadingOlder} onClick={loadEarlierTurns}>
+        <button type="button" className="code-feedback-action" disabled={busy} onClick={loadEarlierTurns}>
           {copy.retry}
         </button>
       ) : null}
+      <button type="button" className="code-feedback-action" disabled={busy} onClick={() => void fetchPage(null, false)}>
+        {zh ? '从最新重新加载' : 'Reload latest'}
+      </button>
     </div>
   ) : null
 
+  const preferredWorkspace = target.session?.cwd || meta.workspace || target.workspace || ''
+  const resolvedWorkspace = resolveWorkspaceRoot?.(preferredWorkspace)
+  const effectiveWorkspaceRoot = resolvedWorkspace?.workspaceRoot ?? (preferredWorkspace || undefined)
+  const effectiveWorkspaceRootId = resolvedWorkspace?.workspaceRootId ?? workspaceRootId
+  const effectiveWorkspaceRootSubpath = resolvedWorkspace?.workspaceRootSubpath
   const hasReadOnlyCuration = Boolean(readOnly && curation && (curation.tags.length > 0 || curation.note))
 
   return (
@@ -407,9 +669,10 @@ export function HistorySessionPreviewPane({
           <div className="code-agent-work-view transcript active" data-testid="code-agent-chat-view">
             {transcript && transcript.turns.length === 0 && hasMore && nextCursor ? (
               <div className="code-agent-transcript-state subtle" role="status" data-testid="code-history-preview-continue-earlier">
+                {earlierError}
                 <span>{zh ? '当前页暂无可展示的对话轮次' : 'No displayable turns in the latest slice'}</span>
-                <button type="button" className="code-feedback-action" disabled={loadingOlder} onClick={loadEarlierTurns}>
-                  {loadingOlder ? copy.loading : (zh ? '继续加载更早记录' : 'Load earlier records')}
+                <button type="button" className="code-feedback-action" disabled={busy} onClick={loadEarlierTurns}>
+                  {busy ? copy.loading : (zh ? '继续加载更早记录' : 'Load earlier records')}
                 </button>
               </div>
             ) : transcript ? (
@@ -417,8 +680,9 @@ export function HistorySessionPreviewPane({
                 active
                 agentId=""
                 readingIdentity={agentSessionId({ ...target, id: target.sessionId })}
-                workspaceRoot={meta.workspace || undefined}
-                workspaceRootId={workspaceRootId}
+                workspaceRoot={effectiveWorkspaceRoot}
+                workspaceRootId={effectiveWorkspaceRootId}
+                workspaceRootSubpath={effectiveWorkspaceRootSubpath}
                 storedTranscript={transcript}
                 beforeTurns={earlierError}
                 loadingEarlierTurns={loadingOlder}

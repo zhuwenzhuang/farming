@@ -26,6 +26,7 @@ interface ExpressFactory {
 
 interface ProjectMutationRouterPort {
   canonicalWorkspace(workspace: string): Promise<string>;
+  findActiveAgentForWorkspace?(workspace: unknown): { id: string } | null;
   gitWorkspaceForFile(filePath: string): Promise<string>;
   mountWorkspace(workspace: string): unknown;
   publishMembershipChange(): void;
@@ -95,6 +96,16 @@ function createProjectMutationRouter(port: ProjectMutationRouterPort): ExpressRo
 
   router.post('/remove', expressFactory.json(), (req, res) => {
     try {
+      if (req.body?.requireIdle === true) {
+        const activeAgent = port.findActiveAgentForWorkspace?.(req.body?.workspace);
+        if (activeAgent) {
+          res.status(409).json({
+            error: `Project ${String(req.body?.workspace || '')} still has active Agent ${activeAgent.id || '(unknown)'}; kill or archive its Agents first`,
+            agentId: activeAgent.id,
+          });
+          return;
+        }
+      }
       const membership = port.removeWorkspace(req.body?.workspace);
       port.publishMembershipChange();
       res.json(membership);

@@ -334,7 +334,7 @@ async function test() {
     assert.strictEqual(lastControlRequests[2].path, '/api/control/agents');
     assert.strictEqual(lastControlRequests[3].method, 'POST');
     assert.strictEqual(lastControlRequests[3].path, '/api/projects/remove');
-    assert.deepStrictEqual(lastControlRequests[3].body, { workspace: '/tmp/release-lane' });
+    assert.deepStrictEqual(lastControlRequests[3].body, { workspace: '/tmp/release-lane', requireIdle: true });
     assert(lifecycleOut.includes('Killed (project removed)'));
     assert(lifecycleOut.includes('Removed project /tmp/release-lane'));
 

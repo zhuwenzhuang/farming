@@ -213,6 +213,15 @@ async function run() {
     });
     assert.strictEqual(exp1.response.status, 201);
     assert.strictEqual(exp2.response.status, 201);
+    // Atomic server-side requireIdle check rejects removal while an Agent is active, including via symlink alias.
+    const aliasPath = path.join(testRoot, 'explicit-remove-symlink');
+    fs.symlinkSync(explicitRemoveLane, aliasPath);
+    const busyRemove = await fetchJson(baseUrl, '/api/projects/remove', {
+      method: 'POST',
+      body: JSON.stringify({ workspace: aliasPath, requireIdle: true }),
+    });
+    assert.strictEqual(busyRemove.response.status, 409, `expected 409 for active project removal, got ${busyRemove.response.status}`);
+    assert((await listProjects(baseUrl)).includes(explicitRemoveLane), 'active Project must remain mounted after 409');
     await deleteAgentAndWait(baseUrl, exp1.body.agentId, 'recordHistory=0&removeProject=1');
     assert((await listProjects(baseUrl)).includes(explicitRemoveLane), 'explicit removeProject must not remove while another Agent is active');
     await deleteAgentAndWait(baseUrl, exp2.body.agentId, 'recordHistory=0&removeProject=1');
