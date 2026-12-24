@@ -170,6 +170,7 @@ interface ProviderAcpSessionMetadataOptions {
 }
 
 interface ProviderAcpContract {
+  historyReadMethod?: string;
   resumeIssue?: (sessionId: string, code: number | string | undefined, data: Record<string, unknown>) => SessionIssue | undefined;
   // Native transports that do not advertise the common steering extension.
   // Pull support is enabled only after a request from the owning live session.
@@ -885,6 +886,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     acp: {
       executablePolicy: 'managed',
       packageName: '@agentclientprotocol/codex-acp',
+      historyReadMethod: '_session/read',
       version: '2.17.0',
       resumeIssue(sessionId, code, data) {
         if (code === -32600 && data.reason === 'thread_active_writer' && data.threadId === sessionId) {

@@ -32,6 +32,7 @@ import { createSessionTransferRouter } from '../session-transfer-router.cjs';
 import {
   OfflineTranscriptError,
   readOfflineSessionTranscript,
+  TranscriptUnchanged,
 } from '../session-offline-transcript.cjs';
 import { listAgentSessions } from '../agent-session-history.cjs';
 import { buildAgyTrajectoryMetadataBlob } from '../agy-conversation-store.cjs';
@@ -555,6 +556,13 @@ test('Offline paged transcript: Codex, Agy, Claude, OpenCode SQLite, and 501 for
       cursor: page1.nextCursor,
     });
     assert.equal(page2.hasMore, false);
+    const follow = { provider: 'agy', sessionId: agySid, providerHomeId: 'default', providerHomePath: agyHome,
+      knownRevision: page1.followRevision };
+    await assert.rejects(() => readOfflineSessionTranscript(follow), TranscriptUnchanged);
+    await fsp.appendFile(agyLog, JSON.stringify({ type: 'USER_INPUT', content: '<USER_REQUEST>Next</USER_REQUEST>' }) + '\n');
+    const changed = await readOfflineSessionTranscript(follow);
+    assert.notEqual(changed.followRevision, page1.followRevision);
+    assert.ok(JSON.stringify(changed.session?.entries).includes('Next'));
 
     // 3) OpenCode SQLite offline transcript
     const ocHome = path.join(root, 'opencode');
@@ -619,7 +627,9 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
       readOnlyLinks,
       readOnlyShareHours: () => 24,
     }));
+    let observations = 0;
     app.use('/farming/api', createSessionTransferRouter({
+      observeHistory: async () => { observations++; return null; },
       getSessionCuration: (provider, sessionId, homeId) => sessionCuration(metadata.getRecordForProviderSessionKey(encodeProviderSessionKey(provider, sessionId, homeId))),
       authEnabled: () => true,
       store,
@@ -691,7 +701,8 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
     assert.ok(location.includes(`session=${sid}`), `Expected session=${sid} in redirect: ${location}`);
 
     // 3) Read-only token can GET offline transcript (200) but is BLOCKED (403) from ALL transfer routes including GET pull blob!
-    const roTranscript = await fetch(`${baseUrl}/api/agent-sessions/codex/${sid}/transcript`, {
+    const followUrl = `${baseUrl}/api/agent-sessions/codex/${sid}/transcript?observe=1`;
+    const roTranscript = await fetch(followUrl, {
       headers: { Authorization: bearerAuthorizationHeader(readOnlyToken) },
     });
     assert.equal(roTranscript.status, 200);
@@ -699,6 +710,12 @@ test('HTTP auth + CLI end-to-end: remote add/list, session push/share/pull, and 
     assert.equal(roJson.transcript?.turns?.length, 1);
     assert.ok(roJson.tags.includes('review'));
     assert.equal(roJson.note, 'Transfer note');
+    assert.equal(observations, 0);
+    const headers = { Authorization: bearerAuthorizationHeader(ownerToken) };
+    const { followRevision } = await (await fetch(followUrl, { headers })).json() as { followRevision: string };
+    assert.equal(observations, 1);
+    assert.equal((await fetch(followUrl + '&after=' + encodeURIComponent(followRevision), { headers })).status, 204);
+    assert.equal(observations, 1);
 
     // Owner starts a pull to get a real pullId, then read-only tries GET /pull/:pullId/blob -> MUST BE 403!
     const pullNeg = await fetch(`${baseUrl}/api/agent-sessions/transfer/pull-negotiate`, {

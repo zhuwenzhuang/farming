@@ -502,6 +502,8 @@ function referenceServerNotificationMethods() {
   assert.strictEqual(turns.length, 1);
   assert.strictEqual(turns[0].id, 'turn-1');
   assert.strictEqual(turns[0].userMessage, '看下 cron worker 怎么加新模块');
+  assert.deepStrictEqual(turns[0].processItems.filter(item => item.type === 'progress').map(item => item.detail),
+    ['cron worker 入口找到了，我会继续看 BUILD。']);
   assert.strictEqual(turns[0].finalMessage, '结论：新增模块需要注册 dispatcher 和 BUILD 目标。');
   assert.strictEqual(turns[0].status, 'completed');
   assert.strictEqual(turns[0].durationMs, 3000);
@@ -2188,6 +2190,7 @@ function referenceServerNotificationMethods() {
   assert.strictEqual(turns.length, 1);
   const items = turns[0].processItems;
   assert.strictEqual(items.find(item => item.id === 'msg-commentary').title, '我先看一下结构。');
+  assert.strictEqual(items.find(item => item.id === 'msg-commentary').type, 'progress');
   assert(items.find(item => item.id === 'reason-response').detail.includes('checked protocol variants'));
   assert(items.find(item => item.id === 'reason-response').detail.includes('reasoning detail'));
   assert.strictEqual(items.find(item => item.id === 'tools-response').title, 'Added 2 tools');

@@ -18,6 +18,7 @@ import type {
   AcpProcessIdentity,
   AcpPromptBlock,
   AcpRuntimeContract,
+  AcpHistoryReadOptions,
   AcpSessionListOptions,
   AcpSessionListResult,
   AcpSessionRequestOptions,
@@ -594,6 +595,11 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
   async archiveSession(agentId: string): Promise<boolean> {
     await this.initialize();
     return this.client.request('archiveSession', { agentId });
+  }
+
+  async observeHistory(options: AcpHistoryReadOptions): Promise<UnknownRecord | null> {
+    await this.initialize();
+    return this.client.request('observeHistory', { options });
   }
 
   async listSessions(agentId: string, options: AcpSessionListOptions = {}): Promise<AcpSessionListResult> {

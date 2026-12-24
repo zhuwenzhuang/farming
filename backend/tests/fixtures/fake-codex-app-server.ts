@@ -216,7 +216,9 @@ async function resultFor(method, params) {
       ? [{ turnId: 'child-turn', item: { id: 'child-question', type: 'userMessage', content: [{ type: 'text', text: 'Inspect the parser', text_elements: [] }] } },
         { turnId: 'child-turn', item: { id: 'child-answer', type: 'agentMessage', text: 'Live child history read without resume.', phase: 'final_answer' } }]
       : thread(params.threadId).turns.flatMap(turn => turn.items.map(item => ({ turnId: turn.id, item })));
-    const paginated = process.env.FARMING_TEST_PAGINATED_HISTORY === '1' && !String(params.threadId).endsWith('-child');
+    const appended = process.env.FARMING_TEST_APPENDED_HISTORY_FILE;
+    const paginated = (process.env.FARMING_TEST_PAGINATED_HISTORY === '1' || Boolean(appended && fs.existsSync(appended)))
+      && !String(params.threadId).endsWith('-child');
     const newest = { turnId: 'turn-history-newest', item: { id: 'user-history-newest', type: 'userMessage', content: [{ type: 'text', text: 'Newest paginated turn', text_elements: [] }] } };
     let data;
     let nextCursor: string | null = null;

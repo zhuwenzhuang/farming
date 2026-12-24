@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { appPath } from '@/lib/base-path'
 import { historyControls, applyComposerSelection, selectForDraft, type ComposerDefaults } from './history-composer-controls'
 import type { AgentSessionHistoryItem, CodexModelOption } from './types'
@@ -9,7 +9,7 @@ import { agentForComposerInput, submitAcpDraft } from './acp/acp-composer-behavi
 import { acpComposerStateKeyForAgent, acpComposerStateKeyForSession } from './acp/acp-composer-state'
 import { providerComposerStateKey, type AgentComposerState } from './composer-state'
 import type { CodeCopy } from './copy'
-import type { HistorySessionPreviewTarget } from './HistorySessionPreviewPane'
+import { HistoryWriterContext, type HistorySessionPreviewTarget } from './HistorySessionPreviewPane'
 import { agentSessionId } from './model'
 import { useAgentOpeningController } from './useAgentOpeningController'
 import type { ResumeAgentSessionController } from './useResumeAgentSessionController'
@@ -27,7 +27,9 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
   language: string
 }) {
   const handle = agentSessionId({ ...target, id: target.sessionId })
-  const pending = useRef<{ draft: AgentComposerState; defaults: ComposerDefaults | null } | null>(null)
+  const changeWriter = useContext(HistoryWriterContext)
+  const [waitUntil, setWaitUntil] = useState(0)
+  const pending = useRef<{ draft: AgentComposerState; defaults: ComposerDefaults | null; deadline?: number } | null>(null)
   const [error, setError] = useState('')
   const zh = language.startsWith('zh')
   const [defaults, setDefaults] = useState<ComposerDefaults | null>(null)
@@ -78,7 +80,14 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
       // A status check can clear uncertainty, but is never a send gesture.
       const request = pending.current
       pending.current = null
+      setWaitUntil(0)
       if (!request) return
+      const expired = () => {
+        if (!request.deadline || Date.now() < request.deadline) return false
+        setError(zh ? '等待已超时，消息未发送。' : 'Wait expired. Message not sent.')
+        return true
+      }
+      if (expired()) return
       const submitted = request.draft
       let agent = agentForComposerInput(agents.find(item => item.id === id) ?? null)
       if (!agent || providerComposerStateKey(agent) !== handle) {
@@ -116,6 +125,7 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
           if (!abort.signal.aborted) setApplying(false)
         }
       }
+      if (expired()) return
       let staged = false
       submitAcpDraft({
         agent, composerKey: acpComposerStateKeyForAgent(agent),
@@ -137,22 +147,64 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
     },
   })
   useEffect(() => { controller.observeAgents() }, [agents, controller])
-  useLayoutEffect(() => () => { pending.current = null; applyingRef.current?.abort() }, [])
+  useLayoutEffect(() => () => {
+    pending.current = null
+    applyingRef.current?.abort()
+    changeWriter(null)
+  }, [changeWriter])
   const failure = state?.phase === 'failed' ? state : null
   const busy = applying || (!!state && !failure)
   const issue = failure?.info?.sessionIssue
   const occupied = issue === 'session_external_writer' || issue === 'session_local_owner'
+  const external = issue === 'session_external_writer' && !failure?.uncertain
+  useLayoutEffect(() => {
+    changeWriter(busy && state?.phase !== 'checking' ? pending.current?.draft.draft ?? draftState.draft : null)
+  }, [busy, changeWriter, draftState.draft, state?.phase])
+  // Only a definite rejection of this exact session permits another open.
+  // Never retry prompt admission, or turn a status check into a send.
+  useEffect(() => {
+    if (!waitUntil || busy) return
+    if (!external || !pending.current) {
+      setWaitUntil(0)
+      return
+    }
+    const request = pending.current
+    const remaining = waitUntil - Date.now()
+    const delay = remaining > 110_000 ? 2000 : 10_000
+    const timer = setTimeout(() => {
+      if (pending.current !== request) return
+      if (Date.now() >= waitUntil) {
+        pending.current = null
+        setWaitUntil(0)
+        setError(zh ? '等待已超时，消息未发送。' : 'Wait expired. Message not sent.')
+      } else controller.retry()
+    }, Math.max(0, Math.min(delay, remaining)))
+    return () => clearTimeout(timer)
+  }, [busy, controller, external, waitUntil, zh])
+  const cancelWait = () => {
+    pending.current = null
+    setWaitUntil(0)
+    controller.leave()
+  }
   const message = error || (failure?.uncertain ? copy.agentOpeningUncertain : issue ? copy.agentOpeningIssues[issue].title : failure?.message) || defaultsError || catalogError
   const submit = (text?: string) => {
-    if (busy || applyingRef.current || failure?.uncertain || composer.submitAction !== 'send') return false
+    if (busy || waitUntil || applyingRef.current || failure?.uncertain || composer.submitAction !== 'send') return false
     setError('')
     pending.current = { draft: { ...draftState, draft: text ?? draftState.draft }, defaults }
     controller.open({ source: 'history', identity: target, title: target.title || target.sessionId, workspace: target.workspace || '' })
     return true
   }
-  const feedback = message && <div className={`code-acp-feedback ${occupied ? 'warning' : 'error'}`} role="alert"
+  const feedback = waitUntil ? <div className="code-acp-feedback warning" role="status">
+    <p>{zh ? '正在等待原会话释放，最多两分钟。释放后自动发送。' : 'Waiting up to two minutes to send when the other client releases this session.'}</p>
+    <button type="button" className="code-feedback-action" onClick={cancelWait}>{zh ? '取消等待' : 'Cancel wait'}</button>
+  </div> : message && <div className={`code-acp-feedback ${occupied ? 'warning' : 'error'}`} role="alert"
       data-testid={occupied ? 'code-history-occupied' : 'code-history-send-error'}>
       <p>{message}{occupied && (zh ? '，释放后可重新发送。' : '. Send again once it is released.')}</p>
+      {external && !error && (draftState.draft.trim() || draftState.attachments.length > 0) && <button type="button" className="code-feedback-action" onClick={() => {
+        const deadline = Date.now() + 120_000
+        pending.current = { draft: draftState, defaults, deadline }
+        setWaitUntil(deadline)
+      }}>{zh ? '释放后自动发送' : 'Send when available'}</button>}
       {failure?.uncertain && <button type="button" className="code-feedback-action"
         onClick={() => { pending.current = null; controller.check() }}>{copy.agentOpeningCheck}</button>}
     </div>
@@ -161,7 +213,7 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
       sessionRevision={0} sessionUpdatedAt="" contextWindow={null}
       permissions={[]} elicitations={[]} activeElicitations={[]}
       pendingFollowUp={null} submissions={[]} awaitingTranscript={[]}
-      submitAction={busy || failure?.uncertain ? 'disabled' : composer.submitAction}
-      preparing={busy} onSubmit={submit} />
+      submitAction={busy || waitUntil || failure?.uncertain ? 'disabled' : composer.submitAction}
+      preparing={busy || Boolean(waitUntil)} onSubmit={submit} />
   </div>
 }

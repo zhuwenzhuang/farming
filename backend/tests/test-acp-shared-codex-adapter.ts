@@ -30,7 +30,41 @@ async function waitFor(predicate, message, timeoutMs = 5_000) {
   throw new Error(`Timed out waiting for ${message}`);
 }
 
+async function verifyHistoryHandoff() {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-history-handoff-'));
+  const requestLog = path.join(cwd, 'requests.jsonl');
+  const appended = path.join(cwd, 'appended');
+  const options = {
+    agentId: 'history-writer', provider: 'codex', providerHomePath: cwd, cwd, historyMode: 'load',
+    sessionId: '019f0000-0000-7000-8000-000000000999',
+    env: { ...process.env, CODEX_HOME: cwd, CODEX_PATH: path.join(__dirname, 'fixtures', 'fake-codex-app-server.ts'),
+      FARMING_TEST_REQUEST_LOG_FILE: requestLog, FARMING_TEST_APPENDED_HISTORY_FILE: appended },
+  };
+  const runtime = new AcpRuntime();
+  try {
+    const first = await runtime.observeHistory(options);
+    assert.deepStrictEqual(first.entries.map(entry => entry.id), ['user-history-image', 'client-history-steer']);
+    assert.deepStrictEqual(await runtime.observeHistory(options), first);
+    assert.strictEqual(runtime.bindings.size, 0);
+    const reads = readRequests(requestLog);
+    assert(reads.some(call => call.method === 'thread/read'));
+    assert(!reads.some(call => ['thread/resume', 'thread/start', 'turn/start'].includes(call.method)));
+    // A different client writes a turn after the last cursor and before load.
+    fs.writeFileSync(appended, '');
+    await runtime.prepareAgent(options);
+    const writes = readRequests(requestLog).filter(call => call.method === 'thread/resume');
+    assert.deepStrictEqual(writes.map(call => [call.pid, call.params.threadId]), [[reads[0].pid, options.sessionId]]);
+    assert.deepStrictEqual(runtime.getSession(options.agentId).entries.map(entry => entry.id),
+      ['user-history-image', 'client-history-steer', 'user-history-newest']);
+    assert.strictEqual(await runtime.observeHistory(options), null);
+  } finally {
+    await runtime.dispose();
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 async function run() {
+  await verifyHistoryHandoff();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-shared-codex-adapter-'));
   const codexHome = path.join(root, 'codex-home');
   const requestLog = path.join(root, 'app-server-requests.jsonl');

@@ -3,6 +3,7 @@
 import {
   normalizeOfflineTranscriptProvider,
   OfflineTranscriptError,
+  TranscriptUnchanged,
   readOfflineSessionTranscript,
   type OfflineTranscriptProvider,
 } from './session-offline-transcript.cjs';
@@ -59,6 +60,7 @@ interface ExpressFactory {
 const expressFactory = express as ExpressFactory;
 
 export interface SessionTransferRouterOptions {
+  observeHistory?: (provider: string, homeId: string, home: string, sessionId: string, cwd: string) => Promise<unknown>;
   getSessionCuration?: (provider: OfflineTranscriptProvider, sessionId: string, providerHomeId: string) => { tags: string[]; note: string };
   authEnabled: () => boolean;
   store: SessionTransferStore;
@@ -132,10 +134,21 @@ export function createSessionTransferRouter(options: SessionTransferRouterOption
         providerHomeId: resolved.providerHomeId,
         providerHomePath: resolved.providerHomePath,
         cursor: typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
+        knownRevision: typeof req.query.after === 'string' ? req.query.after : undefined,
         maxTurns: req.query.maxTurns !== undefined ? Number(req.query.maxTurns) : undefined,
       });
-      res.json({ ...result, ...(options.getSessionCuration?.(provider, String(req.params.sessionId).trim(), resolved.providerHomeId) || { tags: [], note: '' }) });
+      const canObserve = req.query.observe === '1' && !req.query.cursor && result.workspace
+        && (!options.authEnabled() || req.authAccessMode === 'owner');
+      const observed = canObserve && options.observeHistory
+        ? await options.observeHistory(provider, resolved.providerHomeId, resolved.providerHomePath,
+          result.sessionId, result.workspace).catch(() => null) : null;
+      res.json({ ...result, ...(observed ? { observed } : {}),
+        ...(options.getSessionCuration?.(provider, String(req.params.sessionId).trim(), resolved.providerHomeId) || { tags: [], note: '' }) });
     } catch (caught) {
+      if (caught instanceof TranscriptUnchanged) {
+        res.status(204).end();
+        return;
+      }
       if (caught instanceof OfflineTranscriptError) {
         res.status(caught.status).json({ error: caught.message, code: caught.code });
         return;

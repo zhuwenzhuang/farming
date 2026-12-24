@@ -68,13 +68,19 @@ async function assertSource(page: Page, entry: Entry) {
   else await expect(page.getByTestId('code-history-page-status')).toContainText('2 / 3')
 }
 
-test('Codex writer rejection in History preserves the draft and sends once after release through the server', async ({ page }, testInfo) => {
+for (const automatic of [false, true]) {
+  test(`Codex writer rejection in History preserves the draft and sends once after release through the server (${automatic ? 'wait' : 'manual'})`, async ({ page }, testInfo) => {
+    await verifyWriterRelease(page, testInfo.outputPath(), automatic)
+  })
+}
+
+async function verifyWriterRelease(page: Page, output: string, automatic: boolean) {
   test.skip(process.env.FARMING_E2E_REAL_CODEX === '1' || process.env.FARMING_E2E_REAL_AGY === '1', 'Requires the test ACP adapter')
   const sessionId = randomUUID()
-  const home = testInfo.outputPath('writer-home')
-  const cwd = testInfo.outputPath('example-project')
+  const home = path.join(output, 'writer-home')
+  const cwd = path.join(output, 'example-project')
   const marker = path.join(cwd, '.fake-acp-active-writer')
-  const homeId = 'writer-test'
+  const homeId = automatic ? 'writer-wait' : 'writer-test'
   const url = `/farming/api/agent-sessions/codex/${sessionId}`
   const { settings } = await (await page.request.get('/farming/api/settings')).json()
   const { language, agentHomes } = settings
@@ -101,6 +107,12 @@ test('Codex writer rejection in History preserves the draft and sends once after
       language: 'zh', agentHomes: { ...agentHomes, codex: [...agentHomes.codex, { id: homeId, path: home }] },
     } })
     expect(configured.ok(), await configured.text()).toBeTruthy()
+    // The inventory refresh is asynchronous across Home changes. Pin only the
+    // listing for the second case. Reads, resume and sends use the real server.
+    if (automatic) await page.route(/\/api\/agent-sessions\?/, route => route.fulfill({ json: {
+      sessions: [{ provider: 'codex', providerName: 'Codex', providerHomeId: homeId, capabilities: ['resume'],
+        id: sessionId, title: '检查历史会话', model: 'gpt-5.5', effort: 'high', cwd, workspace: cwd, updatedAt: timestamp }], total: 1,
+    } }))
     const prompts: Array<{ agentId: string; message: string }> = []
     page.on('websocket', socket => socket.on('framesent', frame => {
       const data = JSON.parse(String(frame.payload))
@@ -123,8 +135,23 @@ test('Codex writer rejection in History preserves the draft and sends once after
     await mode.click()
     await preview.getByTestId('code-acp-mode-menu').getByText('只读', { exact: true }).click()
     await model.click()
-    await preview.getByTestId('code-model-matrix-cell-luna-medium').click()
+    await preview.getByTestId('code-model-matrix-cell-luna-medium').click({ timeout: 5000 })
     await input.fill('请继续检查')
+    if (automatic) {
+      const append = (rows: unknown[]) => fs.appendFileSync(path.join(home, 'sessions', `rollout-${sessionId}.jsonl`),
+        rows.map(payload => JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload })).join('\n') + '\n')
+      append([
+        { type: 'task_complete' },
+        { type: 'task_started', turn_id: 'next' },
+        { type: 'user_message', message: '来自外部的请求' },
+        { type: 'agent_message', phase: 'commentary', message: '外部进度一' },
+      ])
+      await expect(preview.getByText('外部进度一', { exact: true })).toBeVisible()
+      append([{ type: 'agent_message', phase: 'commentary', message: '外部进度二' }])
+      await expect(preview.getByText('外部进度二', { exact: true })).toBeVisible()
+      await expect(preview.getByText('外部进度一', { exact: true })).toHaveCount(1)
+      await expect(input).toContainText('请继续检查')
+    }
     expect(attempts).toBe(0)
     await input.press('Enter')
     await expect(preview.getByTestId('code-history-occupied')).toContainText('其他客户端正在使用此会话')
@@ -136,10 +163,20 @@ test('Codex writer rejection in History preserves the draft and sends once after
     const status = await page.request.get(`${url}/resume-status?providerHomeId=${homeId}`)
     expect(await status.json()).toMatchObject({ state: 'failed', sessionIssue: 'session_external_writer', canPreview: true })
     await expect(preview).toContainText('上次保存的回答')
+    if (automatic) {
+      await preview.getByText('释放后自动发送').click()
+      await preview.getByText('取消等待').click()
+      await expect(input).toContainText('继续检查移动端')
+      await input.press('Enter')
+      await expect(preview.getByTestId('code-history-occupied')).toBeVisible()
+      await preview.getByText('释放后自动发送').click()
+      await expect(preview.getByText('取消等待')).toBeVisible()
+      expect(prompts).toHaveLength(0)
+    }
     fs.unlinkSync(marker)
     const [resumed] = await Promise.all([
       page.waitForResponse(response => response.url().endsWith(url + '/resume')),
-      send.click(),
+      automatic ? Promise.resolve() : send.click(),
     ])
     expect(resumed.ok(), await resumed.text()).toBeTruthy()
     agentId = (await resumed.json()).agentId
@@ -152,7 +189,7 @@ test('Codex writer rejection in History preserves the draft and sends once after
     await expect(page.getByText('ACP reply', { exact: true })).toBeVisible()
     await expect.poll(() => prompts.length).toBe(1)
     expect(prompts[0]).toMatchObject({ agentId, message: '继续检查移动端' })
-    expect(attempts).toBe(2)
+    expect(attempts).toBe(automatic ? 3 : 2)
 
     // Returning to History and clicking the already-open Session jumps directly
     // to the live read-only Agent without opening a stale offline preview.
@@ -165,13 +202,13 @@ test('Codex writer rejection in History preserves the draft and sends once after
     await page.getByTestId('code-acp-composer-send').click()
     await expect.poll(() => prompts.length).toBe(2)
     expect(prompts[1]).toMatchObject({ agentId, message: '再次检查' })
-    expect(attempts).toBe(2)
+    expect(attempts).toBe(automatic ? 3 : 2)
   } finally {
     if (agentId) await page.request.delete(`/farming/api/control/agents/${encodeURIComponent(agentId)}`)
     await page.request.post('/farming/api/settings', { data: { language, agentHomes } })
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 })
   }
-})
+}
 
 for (const appearance of ['light', 'dark', 'paper'] as const) {
   test(`writer conflict offers read-only history and explicit reconnect in ${appearance}`, async ({ page, workspaceRoot }) => {
@@ -200,7 +237,10 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       if (attempt === 1) await late.promise
       await route.fulfill({ json: {
         provider: 'codex', providerHomeId: 'default', sessionId: target.split('/').at(-1),
-        format: 'turns', transcript: { turns: [{ id: '1', userMessage: attempt === 1 ? 'Late read' : 'Saved question', finalMessage: 'Saved answer' }] },
+        followRevision: String(attempt), format: 'turns', transcript: { turns: [{
+          id: '1', userMessage: attempt === 1 ? 'Late read' : 'Saved question',
+          finalMessage: attempt >= 3 ? 'Updated answer' : 'Saved answer',
+        }] },
       } })
     })
     try {
@@ -227,6 +267,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
       late.resolve()
       await expect(preview).not.toContainText('Late read')
       await expect(preview.getByTestId('code-history-preview-readonly-badge')).toBeVisible()
+      await expect(preview).toContainText('Updated answer')
       await expect(preview.getByTestId('code-acp-composer-input')).toHaveCount(0)
       expect(posts).toBe(1)
       await preview.getByRole('button', { name: 'Reconnect' }).click()

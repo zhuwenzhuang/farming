@@ -479,6 +479,7 @@ export interface AcpSessionListResult extends Record<string, unknown> {
 }
 
 export interface AcpRuntimeContract {
+  observeHistory?(options: AcpHistoryReadOptions): Promise<Record<string, unknown> | null>;
   bindings: ReadonlyMap<string, AcpBindingContract>;
   turnCompletionEvents?: boolean;
   initialize?(): Promise<void>;
@@ -592,6 +593,17 @@ export interface AcpRuntimeContract {
   unregisterAgentAndWait(agentId: string): Promise<boolean>;
   dispose(): Promise<void>;
   resumeAfterDisposeAbort(): void;
+}
+
+export interface AcpHistoryReadOptions {
+  farmingSystemPrompt: string;
+  configDir: string;
+  provider: string;
+  providerHomeId: string;
+  providerHomePath: string;
+  sessionId: string;
+  cwd: string;
+  executable: string;
 }
 
 export interface AcpRuntimeConstructorOptions extends Record<string, unknown> {

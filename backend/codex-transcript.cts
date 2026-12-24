@@ -1264,7 +1264,7 @@ function appendTurnItem(turn: TranscriptTurn, item: DataRecord, status: string =
     } else if (text) {
       const extracted = extractMemoryCitationBlock(text);
       appendMemoryCitation(turn, item.id, item.memoryCitation || item.memory_citation, extracted.detail);
-      if (extracted.text) appendProcess(turn, { id: item.id, type: 'message', title: extracted.text.split('\n')[0], detail: extracted.text });
+      if (extracted.text) appendProcess(turn, { id: item.id, type: item.phase === 'commentary' ? 'progress' : 'message', title: extracted.text.split('\n')[0], detail: extracted.text });
     }
     return true;
   }
@@ -1464,7 +1464,7 @@ function appendResponseItem(
       appendMemoryCitation(turn, payload.id, payload.memoryCitation || payload.memory_citation, extracted.detail);
       appendProcess(turn, {
         id: payload.id,
-        type: 'message',
+        type: payload.phase === 'commentary' ? 'progress' : 'message',
         title: (extracted.text || text).split('\n')[0],
         detail: extracted.text || text,
       });
@@ -2428,7 +2428,7 @@ function buildTranscriptFromLines(lines: string[], options: TranscriptBuildOptio
           const extracted = extractMemoryCitationBlock(message);
           appendMemoryCitation(turn, payload.id || payload.call_id || `${turn.id}-agent-message`, payload.memoryCitation || payload.memory_citation, extracted.detail);
           appendProcess(turn, {
-            type: 'message',
+            type: payload.phase === 'commentary' ? 'progress' : 'message',
             title: (extracted.text || message).split('\n')[0],
             detail: extracted.text || message,
           });

@@ -7,6 +7,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'node:url';
 import { StringDecoder } from 'node:string_decoder';
 import { AcpRuntime } from './acp-runtime.cjs';
+import { getProviderAdapter } from './provider-adapters.cjs';
 import { isSessionIssue } from '../shared/session-resume.js';
 import { AcpRuntimeHostService } from './acp-runtime-host-service.cjs';
 import {
@@ -734,6 +735,19 @@ class AcpRuntimeHostProcess {
         return this.runtime.authenticate(String(params.agentId || ''), String(params.methodId || ''));
       case 'logout':
         return this.runtime.logout(String(params.agentId || ''));
+      case 'observeHistory': {
+        const options = params.options as UnknownRecord;
+        const provider = String(options.provider);
+        const homeKey = getProviderAdapter(provider)?.homeEnvKey;
+        if (!homeKey) return null;
+        const read = await this.runtime.observeHistory({
+          provider, providerHomeId: String(options.providerHomeId), providerHomePath: String(options.providerHomePath),
+          sessionId: String(options.sessionId), cwd: String(options.cwd), executable: String(options.executable),
+          farmingSystemPrompt: String(options.farmingSystemPrompt || ''), configDir: String(options.configDir || ''),
+          env: { ...process.env, [homeKey]: String(options.providerHomePath) },
+        });
+        return read && projectTranscriptSessionForTransport(read, {}, 512 * 1024);
+      }
       case 'listSessions':
         return this.runtime.listSessions(String(params.agentId || ''), params.options as UnknownRecord);
       case 'deleteSession':

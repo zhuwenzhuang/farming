@@ -80,7 +80,7 @@ function mutationMethod(method: string): boolean {
     'ping', 'recover', 'getSession', 'getSessionForRead', 'getTranscriptSessionForRead',
     'getSubagentTranscriptSessionForRead', 'getTranscriptEntryForRead', 'getTranscriptMediaChunkForRead',
     'getToolEntryForRead', 'getToolDetailPageForRead', 'getToolReviewChangesPageForRead',
-    'listSessions', 'getSessionRequestOptions', 'resolveControllerCallback',
+    'listSessions', 'observeHistory', 'getSessionRequestOptions', 'resolveControllerCallback',
   ].includes(method);
 }
 

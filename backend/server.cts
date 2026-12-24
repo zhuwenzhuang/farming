@@ -251,8 +251,9 @@ import { createWebSocketWorkspaceRequestHandlers } from './websocket-workspace-r
 import { TokenAuth, authenticatedAccessScopeId } from './auth.cjs';
 import { rejectReadOnlyClientMutation } from './read-only-access.cjs';
 import { getLocalIPs, getPrimaryLocalIP } from './network.cjs';
-import { listAvailableAgentsAsync, resolveTerminalExecutableAsync } from './executable-discovery.cjs';
+import { getFarmingOwnedExecutableCandidates, listAvailableAgentsAsync, resolveFarmingOwnedExecutable, resolveTerminalExecutableAsync } from './executable-discovery.cjs';
 import { getEnvValueCaseInsensitive } from './windows-command.cjs';
+import { renderFarmingAgentSystemPrompt } from './farming-agent-bootstrap.cjs';
 import { getAgentLaunchMetadata, resolveLaunchCommand } from './cli-agents.cjs';
 import { listClaudeModelOptions } from './claude-models.cjs';
 import { listCodexModelOptions } from './codex-models.cjs';
@@ -2720,6 +2721,20 @@ void sessionTransferStore.init().catch((err: unknown) => {
 server.on('close', () => sessionTransferStore.dispose());
 
 app.use(routePath(BASE_PATH, '/api'), createSessionTransferRouter({
+  observeHistory: async (provider, providerHomeId, providerHomePath, sessionId, cwd) => {
+    // A rollout is data, not authority to start a custom executable or mount a directory.
+    if (!getProviderAdapter(provider)?.acp.historyReadMethod || !path.isAbsolute(cwd)
+      || !configManager.getSettings().projectWorkspaces?.includes(cwd)
+      || requestedProviderHome(provider, providerHomeId).home?.acpRuntime?.mode === 'custom') return null;
+    const executable = resolveFarmingOwnedExecutable(provider, {
+      farmingCandidates: getFarmingOwnedExecutableCandidates(provider, { ...process.env, FARMING_CONFIG_DIR: configManager.farmingDir }),
+    });
+    if (!executable) return null;
+    return agentManager.acpRuntime.observeHistory?.({
+      provider, providerHomeId, providerHomePath, sessionId, cwd, executable, configDir: configManager.farmingDir,
+      farmingSystemPrompt: renderFarmingAgentSystemPrompt(sharedConfigService.captureLaunchConfig().instructions || '', false),
+    });
+  },
   getSessionCuration: (provider, sessionId, providerHomeId) => sessionCuration(configManager.getAgentSessionRecordForProviderSessionKey(mainPageAgentSessionKey(provider, sessionId, providerHomeId))),
   authEnabled: () => authEnabled,
   store: sessionTransferStore,

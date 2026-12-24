@@ -5,6 +5,7 @@ import { COMPOSER_ADMISSION_TIMEOUT_MS } from '../shared/chat-capacity.js';
 import { normalizeAgentHandoffContext } from '../shared/agent-handoff-context.js';
 import type { ComposerSubmissionPhase } from '../shared/composer-submission.js';
 import { EventEmitter } from 'events';
+import { createHash } from 'node:crypto';
 import { mergeNativeSubagentAssociation, nativeSessionId, normalizeNativeSubagentNotification } from './acp-native-subagents.cjs';
 import { interruptChatTurn, type ChatTurnState } from '../shared/chat-turn-state.js';
 const fs = require('fs');
@@ -279,6 +280,15 @@ interface AcpProcessOwner {
   child: import('child_process').ChildProcessWithoutNullStreams | null;
 }
 interface AcpRuntimeProcess extends AcpProcessOwner {
+  observer?: {
+    sessionId: string;
+    bytes: number;
+    cursor?: string;
+    state: AcpSessionState;
+    receive?: (notification: UnknownRecord) => void;
+    pending?: Promise<unknown>;
+    expiry?: NodeJS.Timeout;
+  };
   key: string;
   shared: boolean;
   provider: string;
@@ -1496,6 +1506,8 @@ class AcpRuntime extends EventEmitter {
   runtimeKey(binding: AcpBinding) {
     const shared = providerSupportsSharedAcpRuntime(binding.provider)
       && Boolean(binding.providerHomePath);
+    const launchEnv = shared && getProviderAdapter(binding.provider)?.acp.historyReadMethod
+      ? sharedAcpProcessEnvironment(binding.provider, binding.restartOptions) : null;
     return {
       key: JSON.stringify([
         binding.provider,
@@ -1507,6 +1519,9 @@ class AcpRuntime extends EventEmitter {
               binding.launch.args,
               ...(binding.launch.cwd ? [binding.launch.cwd] : []),
               binding.launch.version || '',
+              ...(launchEnv ? [createHash('sha256').update(JSON.stringify([
+                launchEnv.CODEX_PATH, launchEnv.CODEX_CONFIG,
+              ])).digest('hex')] : []),
             ]
           : [`agent:${binding.agentId}`]),
       ]),
@@ -1659,7 +1674,8 @@ class AcpRuntime extends EventEmitter {
           terminal: true,
           subagents: {},
           auth: { terminal: true },
-          session: { configOptions: { boolean: {} }, compaction: {}, notices: {} },
+          session: { configOptions: { boolean: {} }, compaction: {}, notices: {},
+            ...(getProviderAdapter(binding.provider)?.acp.historyReadMethod ? { cursors: {} } : {}) },
           elicitation: { form: {}, url: {} },
           // SDK peers that predate the typed capability negotiate the same
           // native session events through their existing AIR extension.
@@ -1885,7 +1901,7 @@ class AcpRuntime extends EventEmitter {
     }
   }
 
-  async prepareAgent(
+  private makeBinding(
     options: PrepareAgentOptions = {},
     internal: { reconnectReservation?: number; recoveryCheckpoint?: AcpCheckpoint } = {},
   ) {
@@ -2050,6 +2066,113 @@ class AcpRuntime extends EventEmitter {
       retryableReconnect: false,
       updatedAt: new Date().toISOString(),
     };
+    return { binding, requestedSessionId, forkSourceSessionId, forkSourceCheckpoint, forkSourceCheckpointState,
+      revisionBase, configOverrides };
+  }
+
+  private clearObserver(runtime: AcpRuntimeProcess) {
+    clearTimeout(runtime.observer?.expiry);
+    delete runtime.observer;
+  }
+
+  private async releaseReader(runtime: AcpRuntimeProcess) {
+    this.clearObserver(runtime);
+    if (runtime.bindings.size || runtime.exited || runtime.stopping) return;
+    await this.stopEmptyRuntime(runtime);
+  }
+
+  // A reader is never registered in the Agent inventory, never claims a session,
+  // and has no permission, filesystem, terminal or prompt handlers. Keep only a
+  // short-lived, bounded tail for an exact Home / Project / session.
+  async observeHistory(options: PrepareAgentOptions) {
+    const provider = String(options.provider || '');
+    const method = getProviderAdapter(provider)?.acp.historyReadMethod;
+    const sessionId = String(options.sessionId || '');
+    if (!method || !providerSupportsSharedAcpRuntime(provider) || !options.providerHomePath
+      || !isSafeProviderSessionId(sessionId) || !options.cwd || !path.isAbsolute(options.cwd)) return null;
+    const { binding } = this.makeBinding({ ...options, agentId: 'history-reader' });
+    binding.projectPath = await canonicalAcpProjectPath(options, binding.cwd);
+    const { key } = this.runtimeKey(binding);
+    if (this.disposed || this.disposing || this.runtimeStarts.has(key)) return null;
+    let runtime = this.runtimeProcesses.get(key);
+    if (runtime && (runtime.exited || runtime.stopping || runtime.bindings.size || runtime.observer?.pending)) return null;
+    if (!runtime) {
+      if (this.runtimeStarts.size + [...this.runtimeProcesses.values()].filter(r => !r.bindings.size).length >= 3) return null;
+      runtime = await this.acquireRuntimeProcess(binding, options);
+      runtime.bindings.delete(binding.agentId);
+      runtime.handlers.delete(binding.agentId);
+    }
+    if (this.disposed || this.disposing || runtime.bindings.size || runtime.exited || runtime.stopping) {
+      await this.releaseReader(runtime);
+      return null;
+    }
+    const metadata = runtime.initializeResponse._meta;
+    if (recordValue(metadata?.sessionRead).supported !== true || !runtime.connection.extMethod) {
+      await this.releaseReader(runtime);
+      return null;
+    }
+    const previous = runtime.observer;
+    const maxBytes = 8_388_608;
+    // Do not restart a full replay on every file change after an overflow.
+    if (previous?.sessionId === sessionId && previous.bytes > maxBytes) return null;
+    const reader: NonNullable<AcpRuntimeProcess['observer']> =
+      previous?.sessionId === sessionId && previous.cursor && previous.state.cwd === binding.cwd
+        ? previous : { sessionId, bytes: 0, state: new AcpSessionState({ provider, sessionId, cwd: binding.cwd, maxUpdates: 1 }) };
+    this.clearObserver(runtime);
+    runtime.observer = reader;
+    reader.receive = notification => {
+      // The adapter can replay an entire rollout. Bound in-memory retention
+      // independently of the paged UI and fall back to disk on overflow.
+      if (reader.bytes > maxBytes) return;
+      reader.bytes += Buffer.byteLength(JSON.stringify(notification));
+      if (reader.bytes <= maxBytes) reader.state.apply(notification, { receivedAt: null });
+    };
+    const read = runtime.connection.extMethod.bind(runtime.connection);
+    const operation = Promise.resolve().then(() => read(method, {
+      sessionId, cwd: binding.cwd,
+      replayFrom: reader.cursor ? { type: 'cursor', cursorId: reader.cursor } : { type: 'start' },
+    }));
+    const active = runtime;
+    const expire = () => {
+      if (active.observer === reader) void this.releaseReader(active).catch(error => console.warn('History reader cleanup failed', error));
+    };
+    // A slow optional read must not stall the native preview. A writer joining
+    // this process still waits for the actual RPC, even after the UI falls back.
+    const drain = operation.then(() => {}, () => {});
+    reader.pending = drain;
+    void drain.then(() => {
+      if (active.observer !== reader || reader.pending !== drain) return;
+      delete reader.receive;
+      delete reader.pending;
+      clearTimeout(reader.expiry);
+      reader.expiry = setTimeout(expire, 15_000);
+      reader.expiry.unref();
+    });
+    reader.expiry = setTimeout(expire, this.requestTimeoutMs);
+    reader.expiry.unref();
+    try {
+      const result = await withTimeout(operation, Math.min(this.requestTimeoutMs, 1500), 'ACP History read');
+      if (active.observer !== reader || reader.bytes > maxBytes || !result.cursorId || typeof result.cursorId !== 'string') {
+        reader.cursor = undefined;
+        return null;
+      }
+      reader.cursor = result.cursorId;
+      const slice = reader.state.transcriptSlice({ maxTurns: 1, entryPatches: true });
+      return { sessionId, entries: slice.entries, includesLatest: true };
+    } catch {
+      // Never append to a partially replayed or invalidated prefix.
+      reader.cursor = undefined;
+      return null;
+    }
+  }
+
+  async prepareAgent(
+    options: PrepareAgentOptions = {},
+    internal: { reconnectReservation?: number; recoveryCheckpoint?: AcpCheckpoint } = {},
+  ) {
+    const { binding, requestedSessionId, forkSourceSessionId, forkSourceCheckpoint, forkSourceCheckpointState,
+      revisionBase, configOverrides } = this.makeBinding(options, internal);
+    const { agentId, provider, cwd, launch, sessionRequestOptions } = binding;
     // Re-validate immediately before registration: steps between admission
     // and this point may have transferred slot ownership.
     this.assertReconnectSlotOwnership(agentId, internal);
@@ -2104,6 +2227,11 @@ class AcpRuntime extends EventEmitter {
       startupStage = 'spawn';
       const runtime = await this.acquireRuntimeProcess(binding, options);
       startupStage = 'configure';
+      // Drain the detached stream before routing replay to a writable binding.
+      if (runtime.observer) {
+        await withTimeout(runtime.observer.pending ?? Promise.resolve(), this.requestTimeoutMs, 'ACP History read');
+        this.clearObserver(runtime);
+      }
       this.requireOpenBinding(binding);
       binding.initializeResponse = runtime.initializeResponse;
       const connection = binding.connection;
@@ -4010,7 +4138,11 @@ class AcpRuntime extends EventEmitter {
       return target(params);
     };
     return {
-      sessionUpdate: (notification: UnknownRecord) => handler('sessionUpdate', notification)?.(notification),
+      sessionUpdate: (notification: UnknownRecord) => {
+        const reader = runtime.observer;
+        if (reader?.receive && notification.sessionId === reader.sessionId) return reader.receive(notification);
+        return handler('sessionUpdate', notification)?.(notification);
+      },
       extNotification: (method: string, params: UnknownRecord) => {
         const event = normalizeProviderAcpExtensionNotification(runtime.provider, method, params);
         const binding = this.bindingForRuntimeSession(runtime, event?.sessionId ?? String(params?.sessionId || ''));
@@ -7343,6 +7475,7 @@ class AcpRuntime extends EventEmitter {
 
   handleRuntimeExit(runtime: AcpRuntimeProcess, error: unknown) {
     if (!runtime || runtime.exited) return;
+    this.clearObserver(runtime);
     runtime.exited = true;
     if (this.runtimeProcesses.get(runtime.key) === runtime) {
       this.runtimeProcesses.delete(runtime.key);
@@ -7534,8 +7667,16 @@ class AcpRuntime extends EventEmitter {
       return true;
     }
     runtime.stopping = true;
-    this.runtimeStarts.delete(runtime.key);
     if (!this.detachAgentBinding(binding, { retainForCleanup: true })) return false;
+    await this.stopEmptyRuntime(runtime);
+    if (this.bindings.get(agentId) === binding) this.bindings.delete(agentId);
+    return true;
+  }
+
+  private async stopEmptyRuntime(runtime: AcpRuntimeProcess) {
+    this.clearObserver(runtime);
+    runtime.stopping = true;
+    this.runtimeStarts.delete(runtime.key);
     try {
       runtime.connection?.close();
     } catch {
@@ -7556,8 +7697,6 @@ class AcpRuntime extends EventEmitter {
     if (this.runtimeProcesses.get(runtime.key) === runtime) {
       this.runtimeProcesses.delete(runtime.key);
     }
-    if (this.bindings.get(agentId) === binding) this.bindings.delete(agentId);
-    return true;
   }
 
   dispose() {
@@ -7586,6 +7725,12 @@ class AcpRuntime extends EventEmitter {
     }
     if (this.checkpointStore) await this.checkpointStore.flush();
     const failures = [];
+    await Promise.allSettled(this.runtimeStarts.values());
+    for (const runtime of this.runtimeProcesses.values()) {
+      if (runtime.observer) {
+        try { await this.releaseReader(runtime); } catch (error) { failures.push(error); }
+      }
+    }
     for (const agentId of [...this.bindings.keys()]) {
       try {
         await this.unregisterAgentAndWait(agentId);

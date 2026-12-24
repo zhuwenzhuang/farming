@@ -47,6 +47,7 @@ const MAX_OPENCODE_PART_CHARS = 65_536;
 const MAX_OPENCODE_PAGE_BYTES = 2 * 1024 * 1024;
 
 export interface OfflineTranscriptResult {
+  followRevision?: string;
   provider: OfflineTranscriptProvider;
   providerName: string;
   sessionId: string;
@@ -160,6 +161,12 @@ function encodeByteCursor(cursor: ByteWindowCursor): string {
   return Buffer.from(JSON.stringify(cursor)).toString('base64url');
 }
 
+export class TranscriptUnchanged extends Error {}
+
+function fileRevision(stat: fs.Stats) {
+  return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+}
+
 /**
  * Bounded-I/O reverse JSONL window reader (max 1 MiB per page, aligned to newline boundaries).
  */
@@ -169,6 +176,7 @@ async function readBoundedJsonlWindow(
   provider: TransferProvider,
   sessionId: string,
   rawCursor: unknown,
+  knownRevision?: string,
 ): Promise<{
   rows: Array<{ offset: number; line: string; entry: Record<string, unknown> | null }>;
   windowStart: number;
@@ -187,6 +195,7 @@ async function readBoundedJsonlWindow(
     if (!stat.isFile()) {
       throw new OfflineTranscriptError(400, 'invalid_file', 'Transcript path is not a regular file.');
     }
+    if (!rawCursor && knownRevision === fileRevision(stat)) throw new TranscriptUnchanged();
     const end = decodeByteCursor(rawCursor, {
       provider,
       sessionId,
@@ -383,6 +392,7 @@ function isCodexUserTurnStart(entry: Record<string, unknown> | null): boolean {
 }
 
 export async function readOfflineSessionTranscript(options: {
+  knownRevision?: string;
   provider: string;
   sessionId: string;
   providerHomeId: string;
@@ -412,7 +422,7 @@ export async function readOfflineSessionTranscript(options: {
     if (!rolloutPath) {
       throw new OfflineTranscriptError(404, 'session_not_found', `Codex session ${options.sessionId} not found.`);
     }
-    const win = await readBoundedJsonlWindow(options.providerHomePath, rolloutPath, provider, options.sessionId, options.cursor);
+    const win = await readBoundedJsonlWindow(options.providerHomePath, rolloutPath, provider, options.sessionId, options.cursor, options.knownRevision);
     let begin = Math.max(0, win.rows.length - MAX_RECORDS);
     let turnsSeen = 0;
     for (let i = win.rows.length - 1; i >= begin; i--) {
@@ -478,6 +488,7 @@ export async function readOfflineSessionTranscript(options: {
       sessionId: options.sessionId,
       providerHomeId: options.providerHomeId,
       title: `Codex ${options.sessionId.slice(0, 8)}`,
+      followRevision: fileRevision(win.stat),
       workspace,
       updatedAt: new Date(win.stat.mtimeMs).toISOString(),
       format: 'turns',
@@ -541,7 +552,7 @@ export async function readOfflineSessionTranscript(options: {
       }
       throw new OfflineTranscriptError(404, 'session_not_found', `Antigravity session ${options.sessionId} not found.`);
     }
-    const win = await readBoundedJsonlWindow(options.providerHomePath, chosenFile, provider, options.sessionId, options.cursor);
+    const win = await readBoundedJsonlWindow(options.providerHomePath, chosenFile, provider, options.sessionId, options.cursor, options.knownRevision);
     let begin = Math.max(0, win.rows.length - MAX_RECORDS);
     let turnsSeen = 0;
     for (let i = win.rows.length - 1; i >= begin; i--) {
@@ -561,6 +572,7 @@ export async function readOfflineSessionTranscript(options: {
       providerHomeId: options.providerHomeId,
       title: `Antigravity ${options.sessionId.slice(0, 8)}`,
       workspace,
+      followRevision: fileRevision(win.stat),
       updatedAt: new Date(win.stat.mtimeMs).toISOString(),
       format: 'acp',
       session: buildAcpEnvelopeFromUpdates(provider, options.sessionId, workspace, updates, truncated, includesLatest),
@@ -576,7 +588,7 @@ export async function readOfflineSessionTranscript(options: {
     if (!transcriptPath) {
       throw new OfflineTranscriptError(404, 'session_not_found', `Claude session ${options.sessionId} not found.`);
     }
-    const win = await readBoundedJsonlWindow(options.providerHomePath, transcriptPath, provider, options.sessionId, options.cursor);
+    const win = await readBoundedJsonlWindow(options.providerHomePath, transcriptPath, provider, options.sessionId, options.cursor, options.knownRevision);
     let begin = Math.max(0, win.rows.length - MAX_RECORDS);
     let turnsSeen = 0;
     for (let i = win.rows.length - 1; i >= begin; i--) {
@@ -599,6 +611,7 @@ export async function readOfflineSessionTranscript(options: {
       sessionId: options.sessionId,
       providerHomeId: options.providerHomeId,
       title: `Claude ${options.sessionId.slice(0, 8)}`,
+      followRevision: fileRevision(win.stat),
       workspace,
       updatedAt: new Date(win.stat.mtimeMs).toISOString(),
       format: 'acp',
@@ -610,48 +623,29 @@ export async function readOfflineSessionTranscript(options: {
     };
   }
 
-  if (provider === 'dsh') {
-    return readDshOfflineTranscript({
-      sessionId: options.sessionId,
-      providerHomeId: options.providerHomeId,
-      providerHomePath: options.providerHomePath,
-      cursor: options.cursor,
-      maxTurns,
-    });
-  }
-
-  if (provider === 'copilot') {
-    return readCopilotOfflineTranscript({
-      sessionId: options.sessionId,
-      providerHomeId: options.providerHomeId,
-      providerHomePath: options.providerHomePath,
-      cursor: options.cursor,
-      maxTurns,
-    });
-  }
-
-  // OpenCode: bounded read-only SQLite query aligned with Farming's OpenCode data roots
-  return readOpenCodeOfflineTranscript({
-    sessionId: options.sessionId,
-    providerHomeId: options.providerHomeId,
-    providerHomePath: options.providerHomePath,
-    cursor: options.cursor,
-    maxTurns,
-  });
+  const page = { ...options, maxTurns };
+  if (provider === 'dsh') return readDshOfflineTranscript(page);
+  if (provider === 'copilot') return readCopilotOfflineTranscript(page);
+  return readOpenCodeOfflineTranscript(page);
 }
 
-async function readDshOfflineTranscript(options: {
+interface TranscriptPage {
+  knownRevision?: string;
   sessionId: string;
   providerHomeId: string;
   providerHomePath: string;
   cursor?: unknown;
   maxTurns: number;
-}): Promise<OfflineTranscriptResult> {
+}
+
+async function readDshOfflineTranscript(options: TranscriptPage): Promise<OfflineTranscriptResult> {
   const entry = await findDshSessionFileAsync(options.providerHomePath, options.sessionId);
   if (!entry) {
     throw new OfflineTranscriptError(404, 'session_not_found', `DeepSeek Harness session ${options.sessionId} not found.`);
   }
   await assertPathContainedInRoot(options.providerHomePath, entry.filePath);
+  const followRevision = fileRevision(await fsp.lstat(entry.filePath));
+  if (!options.cursor && options.knownRevision === followRevision) throw new TranscriptUnchanged();
   const { metadata, updates } = await readDshSessionReplaySnapshotAsync(entry);
   if (!metadata) {
     throw new OfflineTranscriptError(404, 'session_not_found', `DeepSeek Harness session ${options.sessionId} could not be read.`);
@@ -714,6 +708,7 @@ async function readDshOfflineTranscript(options: {
   return {
     provider: 'dsh',
     providerName: PROVIDER_DISPLAY_NAMES.dsh,
+    followRevision,
     sessionId: options.sessionId,
     providerHomeId: options.providerHomeId,
     title: metadata.title || `DeepSeek Harness ${options.sessionId.slice(0, 8)}`,
@@ -728,18 +723,14 @@ async function readDshOfflineTranscript(options: {
   };
 }
 
-async function readCopilotOfflineTranscript(options: {
-  sessionId: string;
-  providerHomeId: string;
-  providerHomePath: string;
-  cursor?: unknown;
-  maxTurns: number;
-}): Promise<OfflineTranscriptResult> {
+async function readCopilotOfflineTranscript(options: TranscriptPage): Promise<OfflineTranscriptResult> {
   const entry = await findCopilotSessionFileAsync(options.providerHomePath, options.sessionId);
   if (!entry) {
     throw new OfflineTranscriptError(404, 'session_not_found', `GitHub Copilot session ${options.sessionId} not found.`);
   }
   await assertPathContainedInRoot(options.providerHomePath, entry.eventsPath || entry.workspaceYamlPath);
+  const followRevision = fileRevision(await fsp.lstat(entry.eventsPath || entry.workspaceYamlPath));
+  if (!options.cursor && options.knownRevision === followRevision) throw new TranscriptUnchanged();
   const { metadata, updates } = await readCopilotSessionReplaySnapshotAsync(entry);
   if (!metadata) {
     throw new OfflineTranscriptError(404, 'session_not_found', `GitHub Copilot session ${options.sessionId} could not be read.`);
@@ -802,6 +793,7 @@ async function readCopilotOfflineTranscript(options: {
   return {
     provider: 'copilot',
     providerName: PROVIDER_DISPLAY_NAMES.copilot,
+    followRevision,
     sessionId: options.sessionId,
     providerHomeId: options.providerHomeId,
     title: metadata.title || `GitHub Copilot ${options.sessionId.slice(0, 8)}`,
@@ -821,13 +813,7 @@ function truncateTextBound(value: string, maxChars: number): string {
   return `${value.slice(0, maxChars)}\n… [truncated ${value.length - maxChars} chars]`;
 }
 
-function readOpenCodeOfflineTranscript(options: {
-  sessionId: string;
-  providerHomeId: string;
-  providerHomePath: string;
-  cursor?: unknown;
-  maxTurns: number;
-}): OfflineTranscriptResult {
+function readOpenCodeOfflineTranscript(options: TranscriptPage): OfflineTranscriptResult {
   const sqlite = loadNodeSqlite();
   if (!sqlite) {
     throw new OfflineTranscriptError(501, 'sqlite_unavailable', 'node:sqlite is unavailable to read OpenCode sessions.');
@@ -837,6 +823,10 @@ function readOpenCodeOfflineTranscript(options: {
     throw new OfflineTranscriptError(404, 'session_not_found', `OpenCode database not found for session ${options.sessionId}.`);
   }
 
+  // Uncheckpointed SQLite writes only change the WAL.
+  const wal = fs.lstatSync(candidateDb + '-wal', { throwIfNoEntry: false });
+  const followRevision = fileRevision(fs.statSync(candidateDb)) + (wal ? '/' + fileRevision(wal) : '');
+  if (!options.cursor && options.knownRevision === followRevision) throw new TranscriptUnchanged();
   let beforeTime: number | null = null;
   let beforeId = '';
   if (options.cursor && typeof options.cursor === 'string') {
@@ -965,6 +955,7 @@ function readOpenCodeOfflineTranscript(options: {
     return {
       provider: 'opencode',
       providerName: PROVIDER_DISPLAY_NAMES.opencode,
+      followRevision,
       sessionId: options.sessionId,
       providerHomeId: options.providerHomeId,
       title: String(sessionRow.title || `OpenCode ${options.sessionId.slice(0, 8)}`),

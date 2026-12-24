@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { appPath } from '@/lib/base-path'
 import { useInteractionLayer } from '@/hooks/useInteractionLayer'
 import type { WorkspaceFileOpenTarget } from '@/lib/workspace-open-files'
@@ -23,6 +23,8 @@ export interface HistorySessionPreviewTarget {
 }
 
 interface OfflineTranscriptApiResponse {
+  followRevision?: string
+  observed?: { sessionId: string; entries: unknown[]; transcriptTransportTruncatedEntries?: number; transcriptTransportOmittedEntries?: number }
   tags?: string[]
   note?: string
   provider: string
@@ -67,10 +69,31 @@ function projectOfflinePage(payload: OfflineTranscriptApiResponse): AgentTranscr
   if (payload.format === 'acp' && payload.session) {
     return projectAcpTranscript(payload.session, { maxTurns: Number.MAX_SAFE_INTEGER })
   }
-  return normalizeTurnsTranscript(payload.transcript, payload.sessionId)
+  const transcript = normalizeTurnsTranscript(payload.transcript, payload.sessionId)
+  const tail = transcript.turns[transcript.turns.length - 1]
+  const read = payload.observed
+  if (!read || read.sessionId !== payload.sessionId || !tail?.userMessage || tail.status !== 'inProgress'
+    || read.transcriptTransportTruncatedEntries || read.transcriptTransportOmittedEntries) return transcript
+  // The file supplies turn identity, time and terminal state. A detached ACP
+  // replay supplies the same typed actions and progress as the live composer.
+  const active = projectAcpTranscript({ ...read, state: 'working' }, { maxTurns: 1 }).turns[0]
+  if (!active || active.userMessage !== tail.userMessage || active.finalMessage) return transcript
+  const progress = active.processItems.filter(item => item.type === 'progress')
+  const saved = tail.processItems.filter(item => item.type === 'progress')
+  // Short prompts like “继续” repeat. Never replace tools or import another
+  // turn's progress on prompt equality alone.
+  if (!saved.length || !saved.every((item, index) => item.detail && progress[index]?.detail?.startsWith(item.detail))) return transcript
+  let index = 0
+  tail.processItems = tail.processItems.map(item => item.type === 'progress'
+    ? { ...item, detail: progress[index++]?.detail ?? item.detail } : item)
+  tail.processItems.push(...progress.slice(saved.length))
+  return transcript
 }
 
 const MAX_EMPTY_WINDOW_HOPS = 4
+
+// Each History surface owns its own reader, even when multiple tabs show the same session.
+export const HistoryWriterContext = createContext<(pending: string | null) => void>(() => {})
 
 function mergeTurnItems<T extends { id: string }>(
   olderItems: T[] | undefined,
@@ -483,6 +506,8 @@ export function HistorySessionPreviewPane({
   copy,
 }: HistorySessionPreviewPaneProps) {
   const [transcript, setTranscript] = useState<AgentTranscript | null>(null)
+  const visibleTranscript = useRef(transcript)
+  visibleTranscript.current = transcript
   const acpSessionRef = useRef<Record<string, unknown> | null>(null)
   const [meta, setMeta] = useState<{
     title: string
@@ -502,6 +527,15 @@ export function HistorySessionPreviewPane({
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [error, setError] = useState('')
   const abortRef = useRef<AbortController | null>(null)
+  const latest = useRef({ revision: '', depth: 0, observed: false })
+  const firstBoundary = useRef<string | null>(null)
+  const [pendingSend, setPendingSend] = useState<string | null>(null)
+  const [followError, setFollowError] = useState(false)
+  const following = useRef<AbortController | null>(null)
+  const changeWriter = useCallback((pending: string | null) => {
+    if (pending !== null) following.current?.abort()
+    setPendingSend(pending)
+  }, [])
   const targetFallbackRef = useRef({
     title: target.title,
     cwd: target.session?.cwd,
@@ -525,11 +559,13 @@ export function HistorySessionPreviewPane({
   })
   const zh = language === 'zh' || language === 'zh-CN'
 
-  const fetchPage = useCallback(async (cursor: string | null, prepend: boolean) => {
+  const fetchPage = useCallback(async (cursor: string | null, prepend: boolean, refresh = false) => {
+    if (refresh && abortRef.current) return
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
-    if (prepend) setLoadingOlder(true)
+    if (refresh) following.current = controller
+    else if (prepend) setLoadingOlder(true)
     else {
       setLoading(true)
       setError('')
@@ -540,17 +576,32 @@ export function HistorySessionPreviewPane({
       let projected: AgentTranscript | null = null
       let nextHasMore = false
       let mergedAcpSession: Record<string, unknown> | null = prepend ? acpSessionRef.current : null
-      for (let hop = 0; hop <= MAX_EMPTY_WINDOW_HOPS; hop += 1) {
+      let revision = ''
+      let pages = 0
+      let boundary: string | null = null
+      // Rebuild the visible suffix atomically. A moving JSONL boundary can split a
+      // turn at a different tool, so appending overlapping snapshots duplicates it.
+      const depth = refresh ? latest.current.depth : 1
+      for (let hop = 0; hop < depth + MAX_EMPTY_WINDOW_HOPS; hop += 1) {
         const params = new URLSearchParams({ maxTurns: '24' })
         if (target.providerHomeId && target.providerHomeId !== 'default') {
           params.set('providerHomeId', target.providerHomeId)
         }
         if (currentCursor) params.set('cursor', currentCursor)
+        if (refresh && !currentCursor) {
+          if (latest.current.observed) params.set('after', latest.current.revision)
+          params.set('observe', '1')
+        }
         const url = appPath(
           `/api/agent-sessions/${encodeURIComponent(target.provider)}/${encodeURIComponent(target.sessionId)}/transcript?${params.toString()}`,
         )
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
         const response = await fetch(url, { signal })
+        signal.throwIfAborted()
+        if (refresh && response.status === 204) {
+          setFollowError(false)
+          return
+        }
         const payload = await response.json().catch(() => null) as OfflineTranscriptApiResponse | null
         signal.throwIfAborted()
         if (!response.ok || !payload || payload.provider !== target.provider || payload.sessionId !== target.sessionId
@@ -558,6 +609,12 @@ export function HistorySessionPreviewPane({
           || !(payload.format === 'acp' && payload.session || payload.format === 'turns' && Array.isArray(payload.transcript?.turns))) {
           throw new Error((!response.ok && payload?.error) || (zh ? '无法读取历史会话记录' : 'Failed to load session transcript'))
         }
+        if (!lastPayload) {
+          revision = payload.followRevision || ''
+          boundary = payload.nextCursor || null
+        }
+        else if (refresh && payload.followRevision !== revision) return
+        pages++
         lastPayload = payload
         nextHasMore = Boolean(payload.hasMore && payload.nextCursor)
         if (payload.format === 'acp' && payload.session && typeof payload.session === 'object') {
@@ -568,14 +625,36 @@ export function HistorySessionPreviewPane({
           const incomingEntries = Array.isArray(incomingSession.entries) ? incomingSession.entries : []
           projected = { ...projectAcpTranscript(mergedAcpSession, { maxTurns: Number.MAX_SAFE_INTEGER }), hasMoreBefore: nextHasMore }
           const pageHasContent = prepend ? incomingEntries.length > 0 : projected.turns.length > 0
-          if (pageHasContent || !nextHasMore || !payload.nextCursor) break
+          if ((pageHasContent && pages >= depth) || !nextHasMore || !payload.nextCursor) break
         } else {
-          projected = { ...projectOfflinePage(payload), hasMoreBefore: nextHasMore }
-          if (projected.turns.length > 0 || !nextHasMore || !payload.nextCursor) break
+          projected = mergeOlderTranscript(projectOfflinePage(payload), projected, nextHasMore)
+          // A byte cursor identifies the same file and offset. When a complete
+          // turn still begins there, keep previously paged history and its anchor.
+          const head = projected.turns[0]
+          if (refresh && depth > 1 && pages === 1 && boundary && boundary === firstBoundary.current
+            && head?.id && !SYNTHETIC_TURN_ID_RE.test(head.id) && turnHasUserInput(head)) {
+            const previous = visibleTranscript.current
+            const index = previous?.turns.findIndex(turn => turn.id === head.id && turn.userMessage === head.userMessage) ?? -1
+            if (previous && index >= 0) {
+              latest.current.revision = revision
+              latest.current.observed = true
+              setFollowError(false)
+              setTranscript({ ...previous, turns: [...previous.turns.slice(0, index), ...projected.turns] })
+              return
+            }
+          }
+          if ((projected.turns.length > 0 && pages >= depth) || !nextHasMore || !payload.nextCursor) break
         }
         currentCursor = payload.nextCursor
       }
       if (!lastPayload || !projected) return
+      if (refresh && !projected.turns.length && nextHasMore) return
+      if (prepend) latest.current.depth += pages
+      else {
+        latest.current = { revision, depth: pages, observed: refresh }
+        firstBoundary.current = boundary
+      }
+      setFollowError(false)
       const fallback = targetFallbackRef.current
       if (!prepend) {
         setCuration({ tags: lastPayload.tags || fallback.tags || [], note: lastPayload.note ?? fallback.note ?? '' })
@@ -601,12 +680,18 @@ export function HistorySessionPreviewPane({
         acpSessionRef.current = null
         setTranscript(prev => (prepend ? mergeOlderTranscript(resolvedProjected, prev, nextHasMore) : resolvedProjected))
       }
-      setError('')
+      if (!refresh) setError('')
     } catch (caught) {
       if (controller.signal.aborted) return
+      if (refresh) {
+        setFollowError(true)
+        return
+      }
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally {
-      if (!controller.signal.aborted) {
+      if (following.current === controller) following.current = null
+      if (abortRef.current === controller) abortRef.current = null
+      if (!refresh && !controller.signal.aborted) {
         setLoading(false)
         setLoadingOlder(false)
       }
@@ -614,6 +699,8 @@ export function HistorySessionPreviewPane({
   }, [target.provider, target.sessionId, target.providerHomeId, zh])
 
   useEffect(() => {
+    latest.current = { revision: '', depth: 0, observed: false }
+    setFollowError(false)
     acpSessionRef.current = null
     setTranscript(null)
     setHasMore(false)
@@ -623,6 +710,37 @@ export function HistorySessionPreviewPane({
       abortRef.current?.abort()
     }
   }, [fetchPage])
+
+  const follow = Boolean(((!readOnly && composer) || onReconnect) && transcript && latest.current.revision && pendingSend === null)
+  const working = transcript?.turns[transcript.turns.length - 1]?.status === 'inProgress'
+  useEffect(() => {
+    if (!follow) return
+    let timer: ReturnType<typeof setTimeout>
+    let stopped = false
+    let generation = 0
+    const poll = async () => {
+      if (stopped || document.hidden) return
+      const current = ++generation
+      await fetchPage(null, false, true)
+      if (!stopped && current === generation && !document.hidden) {
+        const delay = followError ? 5000 : working ? 1000 : 2500
+        timer = setTimeout(poll, delay * Math.min(10, Math.max(1, latest.current.depth / 2)))
+      }
+    }
+    const visibility = () => {
+      clearTimeout(timer)
+      if (document.hidden) following.current?.abort()
+      else void poll()
+    }
+    timer = setTimeout(poll, 1000)
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      following.current?.abort()
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [follow, fetchPage, working, followError])
 
   const busy = loading || loadingOlder
   const loadEarlierTurns = useCallback(() => {
@@ -707,7 +825,14 @@ export function HistorySessionPreviewPane({
           </div>
         </section>
       </div>
-      {!readOnly && composer}
+      {followError && follow && <div className="code-acp-feedback warning" role="status">
+        {zh ? '更新暂时中断，正在重试。' : 'Updates paused. Retrying…'}
+      </div>}
+      {pendingSend !== null && <div className="code-agent-transcript-outbox-message" role="status">
+        <div className="code-agent-transcript-user">{pendingSend.length > 120 ? pendingSend.slice(0, 120) + '…' : pendingSend}</div>
+        <span>{zh ? '正在连接原会话，消息待发送' : 'Connecting to the original session. Message pending.'}</span>
+      </div>}
+      {!readOnly && <HistoryWriterContext.Provider value={changeWriter}>{composer}</HistoryWriterContext.Provider>}
       {readOnly && (
         <footer className="code-history-preview-footer">
           {showBackAction && (

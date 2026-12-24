@@ -29,11 +29,20 @@ the displayed default, the Composer shows the actual mode and keeps the draft
 until the user sends again. Rejection, timeout or leaving the view prevents
 admission and preserves the draft for an explicit retry.
 
-History uses the bounded offline transcript endpoint. Reading and drafting
-leave the writer untouched. Send requests Chat and stages the message only
+History starts with a bounded transcript. Visible owner previews follow changes
+to the provider's session files or SQLite database and WAL. Unchanged revisions
+return 204. For managed Codex in a mounted project, an idle compatible adapter
+can also read the latest turn with `_session/read` and a cursor. This reader holds
+no writer or Agent slot. A read-only share never starts it. If the adapter lacks
+the capability or the read fails, the file transcript remains available.
+One read per view may run at a time. Paging,
+leaving and changing sessions invalidate older reads. Send pauses observation
+and acquires the writer with authoritative replay because the read cursor
+cannot prove that no records arrived before acquisition. Send stages input only
 after the exact session appears in the live Agent inventory. Leaving History
-before admission cancels the pending send. A confirmed conflict keeps the
-draft editable for explicit retry. An uncertain start requires a status check
+before admission cancels the pending send. Only a confirmed external writer
+allows opting into retries for up to two minutes. Cancelling the wait or leaving
+before admission keeps the draft unsent. An uncertain start requires a status check
 before retry. Checking status alone never submits a message.
 The failure reason travels with the failed create result for reconciliation.
 
