@@ -141,7 +141,7 @@ if [ ! -x "${RIPGREP_BIN}" ] || ! "${RIPGREP_BIN}" --version | grep -q '^ripgrep
   echo "npm package omitted or corrupted Farming managed ripgrep: ${RIPGREP_BIN}" >&2
   exit 1
 fi
-CODEX_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/codex-acp-2.17.0.mjs"
+CODEX_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/codex-acp-2.18.0.mjs"
 CLAUDE_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/claude-agent-acp-0.119.2.mjs"
 PI_ACP_VENDOR="${PACKAGE_ROOT}/dist/acp/pi-acp-0.0.36.mjs"
 for packaged_ui_file in \
@@ -293,7 +293,7 @@ const path = require('path');
 
 const [packageRoot, codexVendorEntry, claudeVendorEntry, piVendorEntry] = process.argv.slice(2);
 const sha256 = filePath => crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-const expectedCodexVendor = '49abb3d0a2a4702b685776babf5a5945a0829dc6f4139cfa1cb1fea4c49655ba';
+const expectedCodexVendor = 'd0dfac461afb0dbb7766fa01e35ec6e3df7fda7c15c1b9c7f88b66154be18a40';
 const expectedClaudeVendor = 'bc4d52eacf6e5a0dfcf8c03cc09a2e72f40ecae626f20d1bed46919c31bb29e1';
 const expectedPiVendor = '75ea0692503b80acd78bbfeb459aa867035affc2d498107fa313a72a3d59c96b';
 if (sha256(codexVendorEntry) !== expectedCodexVendor) {

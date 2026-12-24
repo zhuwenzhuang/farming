@@ -887,7 +887,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
       executablePolicy: 'managed',
       packageName: '@agentclientprotocol/codex-acp',
       historyReadMethod: '_session/read',
-      version: '2.17.0',
+      version: '2.18.0',
       resumeIssue(sessionId, code, data) {
         if (code === -32600 && data.reason === 'thread_active_writer' && data.threadId === sessionId) {
           return 'session_external_writer';

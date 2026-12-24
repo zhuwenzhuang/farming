@@ -4716,6 +4716,7 @@ export function AgentTranscriptPane({
       latestTurnId,
       ready: runwayReady,
     }
+    if (!active || element.clientHeight <= 0 || element.scrollHeight <= 0) return
     if (textSelectionGestureRef.current || hasTextSelection) {
       if (hasTextSelection) {
         followBottomRef.current = false
@@ -5255,13 +5256,13 @@ export function AgentTranscriptPane({
   useEffect(() => { questionNavigation.current = { reveal: 0, requestId: '', done: true } }, [agentId])
   const touchStartYRef = useRef<number | null>(null)
   const handleTouchStart = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
-    touchStartYRef.current = event.touches[0]?.clientY ?? null
+    touchStartYRef.current = event.touches?.[0]?.clientY ?? null
     markUserScrollGesture()
   }, [markUserScrollGesture])
   const handleTouchMove = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
     markUserScrollGesture()
     const startY = touchStartYRef.current
-    const currentY = event.touches[0]?.clientY
+    const currentY = event.touches?.[0]?.clientY
     const element = scrollRef.current
     if (
       startY !== null
@@ -5316,7 +5317,9 @@ export function AgentTranscriptPane({
     }
     if (followBottomRef.current) clearReadingAnchor(readingAnchorAgentKey(readingAnchorAgentId, 'chat'))
     else {
-      stationaryScrollTopRef.current = element.scrollTop
+      if (element.clientHeight > 0 && element.scrollHeight > 0) {
+        stationaryScrollTopRef.current = element.scrollTop
+      }
       scheduleReadingAnchorSave(readingAnchorAgentId, element)
     }
     setShowJumpToBottom(hasTranscriptContentBelow(element))

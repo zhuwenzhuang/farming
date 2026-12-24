@@ -296,6 +296,26 @@ test('capture reports undefined when no turn intersects the visible top', () => 
   assert.equal(captureTranscriptReadingAnchor('agent-a', scroller), undefined)
 })
 
+test('capture reports undefined when the scroller is detached or collapsed', () => {
+  const detached = Object.assign(makeScroller({
+    scrollTop: 100,
+    scrollHeight: 2000,
+    clientHeight: 400,
+    top: 0,
+    turns: [makeTurn({ turnId: 'turn-a', top: 80, height: 200 })],
+  }), { isConnected: false }) as unknown as HTMLDivElement
+  assert.equal(captureTranscriptReadingAnchor('agent-a', detached), undefined)
+
+  const collapsed = asScroller(makeScroller({
+    scrollTop: 100,
+    scrollHeight: 2000,
+    clientHeight: 0,
+    top: 0,
+    turns: [makeTurn({ turnId: 'turn-a', top: 80, height: 200 })],
+  }))
+  assert.equal(captureTranscriptReadingAnchor('agent-a', collapsed), undefined)
+})
+
 test('capture anchors the first visible turn with its pixel offset', () => {
   const scroller = asScroller(makeScroller({
     scrollTop: 100,

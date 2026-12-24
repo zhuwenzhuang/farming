@@ -61,29 +61,29 @@ test('npm restart reconciles source dependencies before stopping Farming', async
   restartAt('2.14.1');
   fs.mkdirSync(file('node_modules/.cache/farming'), { recursive: true });
   write('node_modules/.cache/farming/native', 'verified');
-  await pin('2.17.0');
-  restartAt('2.17.0');
+  await pin('2.18.0');
+  restartAt('2.18.0');
   assert.equal(read('node_modules/.cache/farming/native'), 'verified');
 
   // The warm path must not even run npm install or rewrite npm's hidden lock.
   const hidden = file('node_modules/.package-lock.json');
   fs.utimesSync(hidden, 1, 1);
-  restartAt('2.17.0');
+  restartAt('2.18.0');
   assert.equal(fs.statSync(hidden).mtimeMs, 1000);
   write('node_modules/adapter/package.json', JSON.stringify({ name: 'adapter', version: '2.14.1' }));
-  restartAt('2.17.0');
+  restartAt('2.18.0');
   fs.rmSync(file('node_modules/adapter'), { recursive: true });
-  restartAt('2.17.0');
+  restartAt('2.18.0');
   fs.unlinkSync(file('node_modules/.bin/adapter'));
-  restartAt('2.17.0');
+  restartAt('2.18.0');
   assert.ok(fs.existsSync(file('node_modules/.bin/adapter')));
 
-  await pin('2.18.0');
-  fs.renameSync(file('2.18.0.tgz'), file('unavailable'));
+  await pin('2.19.0');
+  fs.renameSync(file('2.19.0.tgz'), file('unavailable'));
   fs.rmSync(file('cache'), { recursive: true, force: true });
   write('events', '');
   npm(['restart'], false);
   assert.equal(read('events'), '');
-  fs.renameSync(file('unavailable'), file('2.18.0.tgz'));
-  restartAt('2.18.0');
+  fs.renameSync(file('unavailable'), file('2.19.0.tgz'));
+  restartAt('2.19.0');
 });

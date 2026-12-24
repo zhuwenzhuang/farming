@@ -141,7 +141,7 @@ export function selectBrowserScreen(files) {
     if (filename === 'src/components/code/types.ts') select(['search-checkpoints', 'interaction']);
     if (/^src\/(components\/kanban\/|lib\/kanban\/|styles\/kanban\.css$)|^shared\/kanban(?:-guides|-reader-location)?\.(ts|js)$|^backend\/kanban-.*\.cts$|^backend\/data\/kanban\/harness\/|^tests\/e2e\/kanban\.spec\.ts$/.test(filename)) select(['kanban', 'kanban-auth']);
     if (/^(backend\/harness-|shared\/(harness-loop|session-archive)\.|src\/components\/(kanban\/(KanbanGuides|KanbanHarnessEvolution)\.tsx|harness\/)|src\/styles\/harness-workbench\.css$|tests\/e2e\/harness-loop\.spec\.ts$)/.test(filename)) select(['harness']);
-    if (/^shared\/session-curation\.|^src\/components\/code\/(HistorySessionPreviewPane|SessionTags|agent-session-inventory|useAgentSessionInventoryController)\.|^tests\/e2e\/history-session-preview\.spec\.ts$/.test(filename)) select(['session-curation']);
+    if (/^shared\/session-curation\.|^src\/components\/code\/(HistorySessionPreviewPane|SessionCurationBar|SessionTags|agent-session-inventory|useAgentSessionInventoryController)\.|^tests\/e2e\/history-session-preview\.spec\.ts$/.test(filename)) select(['session-curation']);
     if (/^shared\/provider-session-identity\.(ts|js)$|^src\/components\/code\/HistoryPanel\.tsx$|^src\/lib\/shared-now\.ts$|^tests\/e2e\/history-projects\.spec\.ts$/.test(filename)) select(['history-projects']);
     if (/^frontend\/skins\/crt\/billing-controller\.|^src\/components\/code\/(UsagePanel|QuotaStrip)\.tsx$|^src\/lib\/shared-now\.ts$|^tests\/e2e\/usage-statistics\.spec\.ts$/.test(filename)) select(['usage']);
     if (filename === 'src/components/code/agent-row-state.ts') select(['sidebar', 'background-work']);
@@ -149,6 +149,7 @@ export function selectBrowserScreen(files) {
     if (/^tests\/e2e\/review-responsive\.spec\.ts(?:$|-snapshots\/)/.test(filename)) select(['review-responsive']);
     if (['src/App.tsx', 'src/components/IconGlyphs.tsx'].includes(filename)) select(['kanban', 'interaction', 'background-work']);
     if (filename === 'src/components/markdown/MarkdownSurface.tsx') select(['kanban', 'rich-content']);
+    if (filename === 'src/styles/markdown.css') select(['markdown-preview', 'rich-content', 'session-curation']);
     if (['src/styles/tokens.css', 'src/styles/ui-design.css'].includes(filename)) select(['kanban', 'review-responsive']);
     if (/^shared\/chat-turn-state\.(ts|js)$|^backend\/(?:acp-background-commands|agy-background-task-control|agy-background-task-reader)\.cts$|^tests\/e2e\/(?:acp-command-activity|agent-completion-notifications)\.spec\.ts$|^tests\/e2e\/internal\/real-agy-background-stop\.spec\.ts$/.test(filename)) select(['background-work', 'agy-children']);
     if (filename === 'src/types/agent.ts') select(['background-work', 'wire-state']);

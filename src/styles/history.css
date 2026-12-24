@@ -410,14 +410,14 @@ body.code-mode .code-history-agent-icon .agent-launch-icon,
   width: 100%;
 }
 
-.code-session-chat > .code-agent-transcript-outbox-message {
+.code-history-chat .code-session-chat > .code-agent-transcript-outbox-message {
   margin: 4px auto;
   width: min(94%, var(--code-transcript-column-width, 980px));
   font-size: 12px;
   color: var(--code-text-muted);
 }
 
-.code-session-chat > .code-agent-transcript-outbox-message .code-agent-transcript-user {
+.code-history-chat .code-session-chat > .code-agent-transcript-outbox-message .code-agent-transcript-user {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;

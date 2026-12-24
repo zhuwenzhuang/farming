@@ -3,6 +3,15 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { expect, openFarming, test } from './fixtures'
 
+async function openPreviewOwner(page: import('@playwright/test').Page) {
+  if (process.env.FARMING_PLAYWRIGHT_AUTH === '1') {
+    await page.goto('/farming/?token=mobile-auth-owner-fixture-token', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('app-shell')).toBeVisible()
+  } else {
+    await openFarming(page)
+  }
+}
+
 function pillMetrics(element: Element) {
   const style = getComputedStyle(element)
   return { fontFamily: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight, borderRadius: style.borderRadius, backgroundColor: style.backgroundColor, color: style.color }
@@ -20,8 +29,7 @@ const TINY_PNG_DATA_URLS = [
 test('transferred session Agent-authored tags and note render read-only in History and shares while Preview matches regular Chat across Light, Dark, and Paper', async ({ page, browser, workspaceRoot }, testInfo) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1280, height: 800 })
-  if (process.env.FARMING_PLAYWRIGHT_AUTH === '1') await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
-  else await openFarming(page)
+  await openPreviewOwner(page)
   const sessionId = `01999999-aaaa-7bbb-8ccc-${crypto.randomBytes(6).toString('hex')}`
   const demoWorkspace = '/repo/e2e-transfer-demo'
   const homeId = 'curation-demo'
@@ -94,7 +102,7 @@ test('transferred session Agent-authored tags and note render read-only in Histo
       data: { providerHomeId: homeId, addTags: ['Review Case', '中文/案例'], note },
     })
     expect(curatedResp.ok(), await curatedResp.text()).toBeTruthy()
-    await openFarming(page)
+    await openPreviewOwner(page)
 
     await page.getByTestId('code-nav-history').click()
     const card = page.locator(`[data-testid="code-session-history-card"][data-session-handle*="${sessionId}"]`)
@@ -266,7 +274,7 @@ test('History session loads earlier turns automatically on scroll-up and renders
     })
   })
 
-  await openFarming(page)
+  await openPreviewOwner(page)
   // Seed a stale out-of-window reading anchor under the exact V2 session identity
   // (previously deadlocked storedTranscript behind "Syncing chat history...").
   await page.evaluate(sid => {
@@ -304,7 +312,7 @@ test('History session loads earlier turns automatically on scroll-up and renders
   const singleGallery = preview.locator('[data-testid="code-agent-transcript-result-images"][data-gallery-layout="single"]')
   await expect(singleGallery).toHaveCount(1)
   const filmstripGroup = preview.getByTestId('code-agent-transcript-image-group')
-  await expect(filmstripGroup).toContainText('6 张图片')
+  await expect(filmstripGroup).toContainText(/6 (?:张图片|images)/)
   const filmstrip = filmstripGroup.locator('[data-testid="code-agent-transcript-result-images"][data-gallery-layout="strip"]')
   await expect(filmstrip).toHaveCount(1)
   await expect(filmstrip.locator('.code-agent-transcript-image-trigger')).toHaveCount(6)
@@ -432,7 +440,7 @@ test('history preview merges a large turn split across byte windows and skips em
     })
   })
 
-  await openFarming(page)
+  await openPreviewOwner(page)
   await page.getByTestId('code-nav-history').click()
   await page.getByTestId('code-session-history-primary').filter({ hasText: '跨分页大轮次合并' }).click()
 
@@ -514,7 +522,7 @@ test('history ACP preview merges raw entries across pages without colliding synt
     })
   })
 
-  await openFarming(page)
+  await openPreviewOwner(page)
   await page.getByTestId('code-nav-history').click()
   await page.getByTestId('code-session-history-primary').filter({ hasText: 'ACP 跨页条目合并' }).click()
 
@@ -742,7 +750,7 @@ test('preserves in-page reading anchor across reopen, merges split tool calls, a
     })
   })
 
-  await openFarming(page)
+  await openPreviewOwner(page)
   await page.getByTestId('code-nav-history').click()
 
   // 1. Scroll mid-page, leave History preview, reopen -> reading anchor must be restored (not snapped to bottom).
@@ -930,7 +938,7 @@ test('stitches 3-page Codex turn with synthetic middle fragment without dropping
     })
   })
 
-  await openFarming(page)
+  await openPreviewOwner(page)
   await page.getByTestId('code-nav-history').click()
   await page.getByTestId('code-session-history-primary').filter({ hasText: '三页拆分轮次缝合' }).click()
   const preview = page.getByTestId('code-history-session-preview')

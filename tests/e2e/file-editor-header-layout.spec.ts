@@ -34,25 +34,51 @@ function observeWorkspaceReads(page: Page, reads: string[]) {
   })
 }
 
-async function setWebSocketLatency(page: Page, latency: number) {
-  const session = await page.context().newCDPSession(page)
-  await session.send('Network.enable')
-  await session.send('Network.emulateNetworkConditions', {
-    offline: false,
-    latency,
-    downloadThroughput: -1,
-    uploadThroughput: -1,
-    connectionType: 'wifi',
-  })
-  return async () => {
-    await session.send('Network.emulateNetworkConditions', {
-      offline: false,
-      latency: 0,
-      downloadThroughput: -1,
-      uploadThroughput: -1,
-      connectionType: 'wifi',
+async function gateWorkspaceFileRead(page: Page, targetPath: string) {
+  let held = true
+  const reads: string[] = []
+  const heldRequestIds = new Set<string>()
+  const pendingReplies: Array<() => void> = []
+  await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
+    const server = socket.connectToServer()
+    socket.onMessage(payload => {
+      try {
+        const message = JSON.parse(String(payload)) as {
+          type?: string
+          requestId?: string
+          request?: { operation?: string; path?: string }
+        }
+        if (message.type === 'workspace-request' && message.request?.operation === 'read-file' && message.request.path) {
+          reads.push(message.request.path)
+          if (held && message.request.path === targetPath && message.requestId) {
+            heldRequestIds.add(message.requestId)
+          }
+        }
+      } catch {
+        // Ignore non-JSON frames.
+      }
+      server.send(payload)
     })
-    await session.detach()
+    server.onMessage(payload => {
+      try {
+        const message = JSON.parse(String(payload)) as { type?: string; requestId?: string }
+        if (held && message.type === 'workspace-result' && message.requestId && heldRequestIds.has(message.requestId)) {
+          pendingReplies.push(() => socket.send(payload))
+          return
+        }
+      } catch {
+        // Ignore non-JSON frames.
+      }
+      socket.send(payload)
+    })
+  })
+  return {
+    reads,
+    release() {
+      held = false
+      heldRequestIds.clear()
+      while (pendingReplies.length > 0) pendingReplies.shift()?.()
+    },
   }
 }
 
@@ -180,8 +206,6 @@ test('returns to a watched retained preview without a remote reread and reuses i
 })
 
 test('lets the latest same-file intent replace a pending diff target', async ({ page }) => {
-  const workspaceReads: string[] = []
-  observeWorkspaceReads(page, workspaceReads)
   const workspaceRoot = path.join(PLAYWRIGHT_WORKSPACE_ROOT, 'editor-latest-same-file-intent')
   fs.rmSync(workspaceRoot, { recursive: true, force: true })
   fs.mkdirSync(workspaceRoot, { recursive: true })
@@ -193,6 +217,7 @@ test('lets the latest same-file intent replace a pending diff target', async ({ 
   execFileSync('git', ['commit', '-qm', 'initial'], { cwd: workspaceRoot })
   fs.writeFileSync(path.join(workspaceRoot, 'target.txt'), 'after\n')
 
+  const readGate = await gateWorkspaceFileRead(page, 'target.txt')
   await openFarming(page)
   await openNewAgentDialog(page)
   await startAgentFromOpenDialog(page, 'bash', workspaceRoot)
@@ -210,23 +235,20 @@ test('lets the latest same-file intent replace a pending diff target', async ({ 
   await expect(changeRow).toBeVisible()
   await expect(treeRow).toBeVisible()
 
-  const clearLatency = await setWebSocketLatency(page, 350)
-  workspaceReads.length = 0
+  readGate.reads.length = 0
   await changeRow.click()
-  await expect.poll(() => workspaceReads.filter(filePath => filePath === 'target.txt').length).toBe(1)
+  await expect.poll(() => readGate.reads.filter(filePath => filePath === 'target.txt').length).toBe(1)
   await treeRow.click()
-  expect(workspaceReads.filter(filePath => filePath === 'target.txt')).toHaveLength(1)
+  expect(readGate.reads.filter(filePath => filePath === 'target.txt')).toHaveLength(1)
+  readGate.release()
 
   const targetTab = page.getByTestId('code-file-editor').getByRole('tab').filter({ hasText: 'target.txt' })
   await expect(targetTab).toHaveAttribute('aria-selected', 'true')
   await expect(targetTab).toHaveAttribute('data-preview', 'true')
   await expect(page.getByTestId('code-file-diff-view')).toHaveCount(0)
-  await clearLatency()
 })
 
 test('keeps the latest file intent across Project sections', async ({ page }) => {
-  const workspaceReads: string[] = []
-  observeWorkspaceReads(page, workspaceReads)
   const slowWorkspace = path.join(PLAYWRIGHT_WORKSPACE_ROOT, 'editor-cross-project-slow')
   const fastWorkspace = path.join(PLAYWRIGHT_WORKSPACE_ROOT, 'editor-cross-project-fast')
   for (const workspace of [slowWorkspace, fastWorkspace]) {
@@ -236,6 +258,7 @@ test('keeps the latest file intent across Project sections', async ({ page }) =>
   fs.writeFileSync(path.join(slowWorkspace, 'slow.txt'), 'slow\n')
   fs.writeFileSync(path.join(fastWorkspace, 'fast.txt'), 'fast\n')
 
+  const slowReadGate = await gateWorkspaceFileRead(page, 'slow.txt')
   await openFarming(page)
   for (const workspace of [slowWorkspace, fastWorkspace]) {
     await openNewAgentDialog(page)
@@ -251,18 +274,17 @@ test('keeps the latest file intent across Project sections', async ({ page }) =>
     if (await title.getAttribute('aria-expanded') !== 'true') await title.click()
   }
 
-  const clearLatency = await setWebSocketLatency(page, 350)
-  workspaceReads.length = 0
+  slowReadGate.reads.length = 0
   await slowFiles.locator('[data-testid="code-file-row"][data-file-path="slow.txt"]').click()
-  await expect.poll(() => workspaceReads.filter(filePath => filePath === 'slow.txt').length).toBe(1)
+  await expect.poll(() => slowReadGate.reads.filter(filePath => filePath === 'slow.txt').length).toBe(1)
   await fastFiles.locator('[data-testid="code-file-row"][data-file-path="fast.txt"]').click()
   const editor = page.getByTestId('code-file-editor')
   const fastTab = editor.getByRole('tab').filter({ hasText: 'fast.txt' })
   await expect(fastTab).toHaveAttribute('aria-selected', 'true')
 
+  slowReadGate.release()
   await expect(editor.getByRole('tab').filter({ hasText: 'slow.txt' })).toHaveCount(0)
   await expect(fastTab).toHaveAttribute('aria-selected', 'true')
-  await clearLatency()
 })
 
 test('mounts an absent Project once and then reuses membership', async ({ page }) => {

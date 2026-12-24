@@ -6,15 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const upstreamSha = '812b89aafbf686423fce75a108e2d62b9d074f28f91141361ddc2b188e63e008';
-const patchedSha = 'bda6d42451d02c36fad36e6d5c026d785a9617f4922d8f23bc8eff64ae3ba29a';
+const upstreamSha = '7ea64affa5f661e208d8a13edc14283d557331ccc0ca0f67daa721d1e787301f';
+const patchedSha = 'd03f53677143a28e962b74b82307ac0bce8e704a75b02737d1d9f9e7392d9969';
 const hash = (file: string): string => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 test('a cold Codex ACP installation applies the reviewed patch through the product installer', () => {
   const root = path.resolve(__dirname, '..');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-cold-acp-'));
   const entry = path.join(tmp, 'node_modules/@agentclientprotocol/codex-acp/dist/index.js');
-  const patchFile = '@agentclientprotocol+codex-acp+2.17.0.patch';
+  const patchFile = '@agentclientprotocol+codex-acp+2.18.0.patch';
   const invoke = (program: string, args: string[]): void => {
     const result = spawnSync(program, args, { cwd: tmp, encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 0, `${result.error?.message || ''}\n${result.stdout}\n${result.stderr}`);

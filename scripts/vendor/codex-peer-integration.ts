@@ -25,9 +25,11 @@ export function integrateCodexPeerMessages(source: string): string {
   replace('      case "rawResponseItem/completed":\n', '');
   replace('      // ignored events\n', '      case "rawResponseItem/completed":\n        return farmingCodexPeerUpdate(notification.params.item, notification.params.farmingReceiptTimestamp);\n      // ignored events\n');
   replace('return await this.sendRequest({ method: "thread/start", params });', 'return await this.sendRequest({ method: "thread/start", params: { ...params, experimentalRawEvents: true } });');
-  replace('          await promptEventHandler.handleNotification(event);', `          await farmingSyncCodexPeerReceipts(sessionState, event, promptClient.codexClient,
-            receipt => promptEventHandler.handleNotification(receipt));
-          await promptEventHandler.handleNotification(event);`);
+  replace('            if (duringTurn) await promptEventHandler.handleNotification(event);', `            if (duringTurn) {
+              await farmingSyncCodexPeerReceipts(sessionState, event, promptClient.codexClient,
+                receipt => promptEventHandler.handleNotification(receipt));
+              await promptEventHandler.handleNotification(event);
+            }`);
   replace(
     'untilSessionClose(historyEntries(entryPages, cursors, this.protocolVersion === 2), checkOpen)',
     'untilSessionClose(farmingMergePeerHistory(historyEntries(entryPages, cursors, this.protocolVersion === 2), await farmingCodexPeerHistory(thread), true), checkOpen)',

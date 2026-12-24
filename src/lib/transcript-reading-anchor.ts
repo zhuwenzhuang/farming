@@ -117,7 +117,7 @@ export function shrinkTranscriptTurnRunway(element: HTMLElement) {
 }
 
 export function captureTranscriptReadingAnchor(agentId: string, element: HTMLDivElement, skipPrompt = false): ReadingAnchor | null | undefined {
-  if (!element.isConnected || element.clientHeight <= 0 || element.scrollHeight <= 0) {
+  if (element.isConnected === false || element.clientHeight <= 0 || element.scrollHeight <= 0) {
     return undefined
   }
   if (isTranscriptAtBottom(element)) {
