@@ -259,8 +259,11 @@ public npm registry and remains the authoritative dependency gate.
 Every lane records candidate SHA, scenario, Agent and Computer Resource
 identities, container/image identity, timestamps, screenshots, Computer action
 trace, backend/provider evidence, result, and failure signature. Successful
-resources are removed by exact identity. A failed Desktop is retained only for
-its bounded investigation.
+resources and any temporary lane Project mounted for that lane are removed by
+exact identity upon completion (`ephemeralProject: true` on creation or
+`removeProject=1` / `/api/projects/remove` on teardown). A failed Desktop is
+retained only for its bounded investigation, then removed along with its
+temporary Project.
 
 ### Failure convergence and invalidation
 

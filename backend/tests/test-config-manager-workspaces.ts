@@ -770,6 +770,91 @@ function run() {
       undefined
     );
 
+    const ephemeralProject = path.join(tmpRoot, 'ephemeral-project');
+    const promotedByMount = path.join(tmpRoot, 'ephemeral-promoted-mount');
+    const promotedByPin = path.join(tmpRoot, 'ephemeral-promoted-pin');
+    const promotedByName = path.join(tmpRoot, 'ephemeral-promoted-name');
+    fs.mkdirSync(ephemeralProject, { recursive: true });
+    fs.mkdirSync(promotedByMount, { recursive: true });
+    fs.mkdirSync(promotedByPin, { recursive: true });
+    fs.mkdirSync(promotedByName, { recursive: true });
+    const canonicalTempDir = fs.realpathSync(os.tmpdir());
+    assert.strictEqual(manager.isTemporaryWorkspace(path.join(canonicalTempDir, 'farming-cu-lane1')), true);
+    assert.strictEqual(manager.isTemporaryWorkspace(ephemeralProject), false);
+
+    process.env.FARMING_CONFIG_DIR = farmingDir;
+    const ephemeralManager = new ConfigManager();
+    ephemeralManager.init();
+    ephemeralManager.mountProjectWorkspace(ephemeralProject, { ephemeral: true });
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(ephemeralProject), true);
+    assert.strictEqual('ephemeralProjectWorkspaces' in ephemeralManager.getSettings(), false);
+    // Pre-existing permanent project stays permanent when mounted with ephemeral=true.
+    ephemeralManager.mountProjectWorkspace(projectA);
+    ephemeralManager.mountProjectWorkspace(projectA, { ephemeral: true });
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(projectA), false);
+    // Public updateSettings cannot overwrite private ephemeralProjectWorkspaces.
+    ephemeralManager.updateSettings({ ephemeralProjectWorkspaces: [projectA] });
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(projectA), false);
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(ephemeralProject), true);
+    // Explicit mount, pin, or rename promotes an ephemeral Project to permanent.
+    ephemeralManager.mountProjectWorkspace(promotedByMount, { ephemeral: true });
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(promotedByMount), true);
+    ephemeralManager.mountProjectWorkspace(promotedByMount);
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(promotedByMount), false);
+    ephemeralManager.mountProjectWorkspace(promotedByPin, { ephemeral: true });
+    ephemeralManager.setProjectWorkspacePinned(promotedByPin, true);
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(promotedByPin), false);
+    ephemeralManager.mountProjectWorkspace(promotedByName, { ephemeral: true });
+    ephemeralManager.setProjectName(`${promotedByName}/`, 'Keep Me');
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(promotedByName), false);
+    // Naming via general updateSettings also promotes an ephemeral Project.
+    const promotedBySettingsName = path.join(tmpRoot, 'ephemeral-promoted-settings-name');
+    fs.mkdirSync(promotedBySettingsName, { recursive: true });
+    ephemeralManager.mountProjectWorkspace(promotedBySettingsName, { ephemeral: true });
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(promotedBySettingsName), true);
+    ephemeralManager.updateSettings({ projectNames: { ...ephemeralManager.getSettings().projectNames, [promotedBySettingsName]: 'Settings Named' } });
+    assert.strictEqual(ephemeralManager.isEphemeralProjectWorkspace(promotedBySettingsName), false);
+    // Ephemeral state persists across reload and clears on removeProjectWorkspace.
+    const reloadedEphemeral = new ConfigManager();
+    reloadedEphemeral.init();
+    assert.strictEqual(reloadedEphemeral.isEphemeralProjectWorkspace(ephemeralProject), true);
+    // Symlink redirection of a deleted ephemeral directory to a permanent project must NEVER turn the permanent project ephemeral.
+    const symlinkEphemeral = path.join(tmpRoot, 'ephemeral-symlink-redirect');
+    fs.mkdirSync(symlinkEphemeral, { recursive: true });
+    reloadedEphemeral.mountProjectWorkspace(symlinkEphemeral, { ephemeral: true });
+    assert.strictEqual(reloadedEphemeral.isEphemeralProjectWorkspace(symlinkEphemeral), true);
+    fs.rmSync(symlinkEphemeral, { recursive: true, force: true });
+    fs.symlinkSync(projectA, symlinkEphemeral);
+    const afterSymlinkReload = new ConfigManager();
+    afterSymlinkReload.init();
+    assert.strictEqual(afterSymlinkReload.isEphemeralProjectWorkspace(projectA), false);
+    assert.strictEqual(afterSymlinkReload.getSettings().projectWorkspaces.includes(projectA), true);
+    // removeExactProjectWorkspace refuses pinned Projects.
+    assert.strictEqual(afterSymlinkReload.removeExactProjectWorkspace(promotedByPin), false);
+    assert.strictEqual(afterSymlinkReload.getSettings().projectWorkspaces.includes(promotedByPin), true);
+    afterSymlinkReload.removeProjectWorkspace(ephemeralProject);
+    assert.strictEqual(afterSymlinkReload.isEphemeralProjectWorkspace(ephemeralProject), false);
+    assert.strictEqual(afterSymlinkReload.getSettings().projectWorkspaces.includes(ephemeralProject), false);
+
+    // Ephemeral admission at 200 durable capacity must never evict durable/pinned Projects.
+    const capDir = path.join(tmpRoot, '.farming-cap-200');
+    fs.mkdirSync(capDir, { recursive: true });
+    const durable200 = Array.from({ length: 200 }, (_, i) => path.join(tmpRoot, `durable-${i}`));
+    fs.writeFileSync(path.join(capDir, 'settings.json'), JSON.stringify({
+      projectWorkspaces: durable200,
+      pinnedProjectWorkspaces: [durable200[199]],
+      ephemeralProjectWorkspaces: [],
+    }));
+    process.env.FARMING_CONFIG_DIR = capDir;
+    const capManager = new ConfigManager();
+    capManager.init();
+    const extraEphemeral = path.join(tmpRoot, 'extra-ephemeral-over-cap');
+    fs.mkdirSync(extraEphemeral, { recursive: true });
+    capManager.mountProjectWorkspace(extraEphemeral, { ephemeral: true });
+    assert.strictEqual(capManager.getSettings().projectWorkspaces.length, 200);
+    assert.strictEqual(capManager.getSettings().projectWorkspaces.includes(durable200[199]), true);
+    assert.strictEqual(capManager.isEphemeralProjectWorkspace(extraEphemeral), false);
+
     console.log('test-config-manager-workspaces passed');
   } finally {
     if (previousTimeZone === undefined) delete process.env.TZ;

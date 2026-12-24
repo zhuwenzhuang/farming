@@ -40,7 +40,35 @@ async function test() {
   assert.strictEqual(spawn.options.workspace, '/repo');
   assert.strictEqual(spawn.options.task, 'Inspect optimizer bugs');
   assert.strictEqual(spawn.options.parent, 'agent-main');
+  assert.strictEqual(spawn.options.ephemeralProject, false);
   assert.strictEqual(spawn.options.childCommand, 'claude --model sonnet');
+
+  const ephemeralSpawn = parseArgs([
+    'spawn',
+    '--workspace',
+    '/tmp/release-lane',
+    '--ephemeral-project',
+    '--',
+    'codex',
+  ]);
+  assert.strictEqual(ephemeralSpawn.command, 'spawn');
+  assert.strictEqual(ephemeralSpawn.options.ephemeralProject, true);
+  assert.strictEqual(ephemeralSpawn.options.workspace, '/tmp/release-lane');
+
+  assert.deepStrictEqual(parseArgs(['kill', 'agent-1']), {
+    command: 'kill',
+    options: { agentId: 'agent-1', removeProject: false },
+  });
+  assert.deepStrictEqual(parseArgs(['kill', 'agent-1', '--remove-project']), {
+    command: 'kill',
+    options: { agentId: 'agent-1', removeProject: true },
+  });
+  assert.deepStrictEqual(parseArgs(['project', 'remove', '/tmp/release-lane', '--json']), {
+    command: 'project-remove',
+    options: { workspace: '/tmp/release-lane', json: true },
+  });
+  assert.throws(() => parseArgs(['project', 'remove']), /requires a workspace path/);
+  assert.throws(() => parseArgs(['project', 'unknown']), /Unknown project subcommand/);
 
   assert.deepStrictEqual(parseArgs(['spawn', '--help']), { command: 'help' });
   assert.deepStrictEqual(parseArgs(['spawn', '-h']), { command: 'help' });
@@ -116,7 +144,7 @@ async function test() {
     command: 'capabilities',
     options: { json: true },
   });
-  for (const command of ['skills', 'capabilities', 'list', 'output', 'send', 'title', 'kill']) {
+  for (const command of ['skills', 'capabilities', 'list', 'output', 'send', 'title', 'kill', 'project']) {
     assert.deepStrictEqual(parseArgs([command, '--help']), { command: 'help' });
   }
   const browserCapabilities = farmingCapabilities({
@@ -261,6 +289,71 @@ async function test() {
     } else {
       process.env.FARMING_DISABLE_AUTH = previousDisableAuth;
     }
+  }
+
+  let lastControlRequests = [];
+  let activeAgentsForRemove = [];
+  const lifecycleServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(Buffer.from(chunk)));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      lastControlRequests.push({
+        method: req.method,
+        path: req.url,
+        body: raw ? JSON.parse(raw) : null,
+      });
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/api/control/agents' && req.method === 'POST') {
+        res.end(JSON.stringify({ agentId: 'agent-ephemeral' }));
+      } else if (req.url === '/api/control/agents' && req.method === 'GET') {
+        res.end(JSON.stringify({ agents: activeAgentsForRemove }));
+      } else if (req.url === '/api/projects/remove') {
+        res.end(JSON.stringify({ workspace: '/tmp/release-lane', removed: true, projectWorkspaces: [] }));
+      } else {
+        res.end(JSON.stringify({ success: true, projectRemoved: true, projectCleanup: 'removed' }));
+      }
+    });
+  });
+  const lifecyclePort = await listen(lifecycleServer);
+  const prevUrl = process.env.FARMING_CONTROL_URL;
+  process.env.FARMING_CONTROL_URL = `http://127.0.0.1:${lifecyclePort}`;
+  process.env.FARMING_DISABLE_AUTH = '1';
+  let lifecycleOut = '';
+  try {
+    const io = { stdout: { write(chunk) { lifecycleOut += chunk; } } };
+    await run(['spawn', '--workspace', '/tmp/release-lane', '--ephemeral-project', '--', 'bash'], io);
+    await run(['kill', 'agent-ephemeral', '--remove-project'], io);
+    await run(['project', 'remove', '/tmp/release-lane'], io);
+    assert.strictEqual(lastControlRequests[0].method, 'POST');
+    assert.strictEqual(lastControlRequests[0].path, '/api/control/agents');
+    assert.strictEqual(lastControlRequests[0].body.ephemeralProject, true);
+    assert.strictEqual(lastControlRequests[1].method, 'DELETE');
+    assert.strictEqual(lastControlRequests[1].path, '/api/control/agents/agent-ephemeral?removeProject=1');
+    assert.strictEqual(lastControlRequests[2].method, 'GET');
+    assert.strictEqual(lastControlRequests[2].path, '/api/control/agents');
+    assert.strictEqual(lastControlRequests[3].method, 'POST');
+    assert.strictEqual(lastControlRequests[3].path, '/api/projects/remove');
+    assert.deepStrictEqual(lastControlRequests[3].body, { workspace: '/tmp/release-lane' });
+    assert(lifecycleOut.includes('Killed (project removed)'));
+    assert(lifecycleOut.includes('Removed project /tmp/release-lane'));
+
+    activeAgentsForRemove = [{ id: 'agent-busy', archived: false, projectWorkspace: '/tmp/release-lane' }];
+    await assert.rejects(
+      () => run(['project', 'remove', '/tmp/release-lane'], io),
+      /still has active Agent agent-busy/,
+    );
+    activeAgentsForRemove = [];
+
+    process.env.FARMING_CONTROL_URL = 'https://remote.example.test/farming';
+    await assert.rejects(
+      () => run(['project', 'remove', '.'], io),
+      /requires an absolute workspace path/,
+    );
+  } finally {
+    lifecycleServer.close();
+    if (prevUrl === undefined) delete process.env.FARMING_CONTROL_URL;
+    else process.env.FARMING_CONTROL_URL = prevUrl;
   }
 
   console.log('✓ Farming CLI parses lifecycle commands');

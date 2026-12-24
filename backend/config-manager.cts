@@ -123,10 +123,12 @@ export interface PublicSettings extends JsonRecord, BrowserComputerSettings {
 
 export interface Settings extends PublicSettings {
   agentHomeDiscoveryExcludedPaths: Record<string, string[]>;
+  ephemeralProjectWorkspaces: string[];
   projectOperations: Record<string, AgentProjectOperation>;
 }
 
 export type PublicSettingsSnapshot = PublicSettings & {
+  ephemeralProjectWorkspaces?: never;
   mainPageSessionKeys: string[];
   projectOperations?: never;
   taskHistory: JsonRecord[];
@@ -331,6 +333,31 @@ class ConfigManager {
 
   private readonly discoverHomes: typeof discoverAgentHomes;
   private homeDiscovery: Promise<void> | null = null;
+  private projectMembershipGenerations = new Map<string, number>();
+
+  private bumpProjectMembershipGeneration(workspace: string): void {
+    if (!workspace) return;
+    this.projectMembershipGenerations.set(
+      workspace,
+      (this.projectMembershipGenerations.get(workspace) || 0) + 1,
+    );
+  }
+
+  getProjectMembershipGeneration(workspace: unknown): number {
+    const expanded = this.expandWorkspacePath(workspace);
+    if (!expanded) return 0;
+    const resolved = path.resolve(expanded);
+    const candidates = [expanded, resolved];
+    try {
+      const real = fs.realpathSync(resolved);
+      if (!candidates.includes(real)) candidates.unshift(real);
+    } catch {
+      // Fall back to resolved path when directory no longer exists.
+    }
+    const mounted = this.settings?.projectWorkspaces || [];
+    const matched = mounted.find(entry => candidates.includes(entry));
+    return this.projectMembershipGenerations.get(matched || candidates[0]) || 0;
+  }
 
   constructor(options: ConfigManagerOptions = {}) {
     this.discoverHomes = options.discoverHomes || discoverAgentHomes;
@@ -421,19 +448,49 @@ class ConfigManager {
   }
 
   isTemporaryWorkspace(workspace: unknown): boolean {
-    const resolved = path.resolve(this.expandWorkspacePath(workspace));
-    return resolved === '/tmp'
-      || resolved.startsWith('/tmp/')
-      || resolved === '/private/tmp'
-      || resolved.startsWith('/private/tmp/')
-      || resolved === '/var/tmp'
-      || resolved.startsWith('/var/tmp/')
-      || resolved === '/private/var/tmp'
-      || resolved.startsWith('/private/var/tmp/')
-      || resolved === '/var/folders'
-      || resolved.startsWith('/var/folders/')
-      || resolved === '/private/var/folders'
-      || resolved.startsWith('/private/var/folders/');
+    const expanded = this.expandWorkspacePath(workspace);
+    if (!expanded) return false;
+    const resolved = path.resolve(expanded);
+    const caseInsensitive = process.platform === 'win32';
+    const normalizeForCompare = (value: string): string => (
+      caseInsensitive ? value.toLowerCase() : value
+    );
+    const matchesRoot = (candidate: string, root: string): boolean => {
+      const normalized = path.resolve(root);
+      if (!normalized || normalized === path.parse(normalized).root) return false;
+      const cand = normalizeForCompare(candidate);
+      const base = normalizeForCompare(normalized);
+      return cand === base || cand.startsWith(`${base}${path.sep}`);
+    };
+    const staticRoots = process.platform === 'win32'
+      ? []
+      : [
+          '/tmp',
+          '/private/tmp',
+          '/var/tmp',
+          '/private/var/tmp',
+          '/var/folders',
+          '/private/var/folders',
+        ];
+    if (staticRoots.some(root => matchesRoot(resolved, root))) return true;
+    const dynamicRoots = new Set<string>();
+    const platformTempCandidates = process.platform === 'win32'
+      ? [os.tmpdir()]
+      : [os.tmpdir(), '/tmp'];
+    for (const candidateRoot of platformTempCandidates) {
+      if (!candidateRoot) continue;
+      const resolvedRoot = path.resolve(candidateRoot);
+      dynamicRoots.add(resolvedRoot);
+      try {
+        dynamicRoots.add(fs.realpathSync(resolvedRoot));
+      } catch {
+        // Ignore unavailable platform temp roots.
+      }
+    }
+    for (const root of dynamicRoots) {
+      if (matchesRoot(resolved, root)) return true;
+    }
+    return false;
   }
 
   isUsableWorkspace(workspace: unknown): boolean {
@@ -602,6 +659,7 @@ class ConfigManager {
       workspaceHistory: [],
       projectWorkspaces: [],
       pinnedProjectWorkspaces: [],
+      ephemeralProjectWorkspaces: [],
       projectNames: {},
       projectOperations: {},
       instanceName: '',
@@ -648,8 +706,27 @@ class ConfigManager {
     settings.workspace = this.farmingDir;
     settings.lastMainWorkspace = this.normalizeMainWorkspace(settings.lastMainWorkspace, previousMainWorkspace);
     settings.workspaceHistory = this.normalizeWorkspaceHistory(settings.workspaceHistory);
+    const rawMounted = Array.isArray(settings.projectWorkspaces) ? settings.projectWorkspaces : [];
+    const rawEphemeral = Array.isArray(settings.ephemeralProjectWorkspaces) ? settings.ephemeralProjectWorkspaces : [];
+    const rawEphemeralKeys = new Set(
+      rawEphemeral
+        .map(entry => this.expandWorkspacePath(entry))
+        .filter(Boolean)
+        .flatMap(expanded => [expanded, path.resolve(expanded)]),
+    );
+    const permanentEntries = rawMounted.filter(entry => {
+      const expanded = this.expandWorkspacePath(entry);
+      if (!expanded) return false;
+      const resolved = path.resolve(expanded);
+      return !rawEphemeralKeys.has(expanded) && !rawEphemeralKeys.has(resolved);
+    });
+    const permanentCanonicals = new Set(this.normalizeProjectWorkspaces(permanentEntries));
     settings.projectWorkspaces = this.normalizeProjectWorkspaces(settings.projectWorkspaces);
     settings.pinnedProjectWorkspaces = this.normalizeProjectWorkspaces(settings.pinnedProjectWorkspaces);
+    const mountedSet = new Set(settings.projectWorkspaces);
+    const pinnedSet = new Set(settings.pinnedProjectWorkspaces);
+    settings.ephemeralProjectWorkspaces = this.normalizeProjectWorkspaces(settings.ephemeralProjectWorkspaces)
+      .filter(entry => mountedSet.has(entry) && !pinnedSet.has(entry) && !permanentCanonicals.has(entry));
     settings.projectNames = this.normalizeProjectNames(settings.projectNames);
     settings.projectOperations = this.normalizeProjectOperations(settings.projectOperations);
     settings.instanceName = this.normalizeInstanceName(settings.instanceName);
@@ -955,8 +1032,19 @@ class ConfigManager {
     const entry = Object.entries(normalized)[0];
     if (!entry) throw new Error('Project workspace and name are required');
     const [normalizedWorkspace, normalizedName] = entry;
+    const resolved = path.resolve(normalizedWorkspace);
+    const aliasSet = new Set<string>([normalizedWorkspace, resolved]);
+    try {
+      aliasSet.add(fs.realpathSync(resolved));
+    } catch {
+      // Keep resolved identity when target is unavailable.
+    }
+    const mountedMatch = (this.settings.projectWorkspaces || []).find(candidate => aliasSet.has(candidate));
+    if (mountedMatch) aliasSet.add(mountedMatch);
     const nextSettings = {
       ...this.settings,
+      ephemeralProjectWorkspaces: (this.settings.ephemeralProjectWorkspaces || [])
+        .filter(candidate => !aliasSet.has(candidate)),
       projectNames: {
         ...this.settings.projectNames,
         [normalizedWorkspace]: normalizedName,
@@ -964,6 +1052,7 @@ class ConfigManager {
     };
     this.writeSettingsFile(nextSettings);
     this.settings = nextSettings;
+    this.bumpProjectMembershipGeneration(mountedMatch || normalizedWorkspace);
     return {
       workspace: normalizedWorkspace,
       name: normalizedName,
@@ -1381,6 +1470,7 @@ class ConfigManager {
     const {
       projectOperations: _privateProjectOperations,
       agentHomeDiscoveryExcludedPaths: _privateHomeDiscoveryExcludedPaths,
+      ephemeralProjectWorkspaces: _privateEphemeralProjectWorkspaces,
       ...publicSettings
     } = this.settings;
     return {
@@ -1392,7 +1482,27 @@ class ConfigManager {
     };
   }
 
-  mountProjectWorkspace(workspace: unknown): {
+  getEphemeralProjectWorkspaces(): string[] {
+    return [...(this.settings.ephemeralProjectWorkspaces || [])];
+  }
+
+  isEphemeralProjectWorkspace(workspace: unknown): boolean {
+    const expanded = this.expandWorkspacePath(workspace);
+    if (!expanded) return false;
+    const resolved = path.resolve(expanded);
+    const candidates = new Set([expanded, resolved]);
+    try {
+      candidates.add(fs.realpathSync(resolved));
+    } catch {
+      // A deleted temporary workspace can still match its last canonical path.
+    }
+    return (this.settings.ephemeralProjectWorkspaces || []).some(entry => candidates.has(entry));
+  }
+
+  mountProjectWorkspace(
+    workspace: unknown,
+    options: { ephemeral?: boolean } = {},
+  ): {
     workspace: string;
     projectWorkspaces: string[];
     pinnedProjectWorkspaces: string[];
@@ -1415,16 +1525,74 @@ class ConfigManager {
       throw new Error('Project workspace is invalid or unavailable');
     }
     const current = this.settings.projectWorkspaces || [];
-    if (!current.includes(canonicalWorkspace)) {
-      this.commitProjectMembership({
-        projectWorkspaces: [canonicalWorkspace, ...current],
-      });
+    const currentPinned = new Set(this.settings.pinnedProjectWorkspaces || []);
+    const currentEphemeral = this.settings.ephemeralProjectWorkspaces || [];
+    const alreadyMounted = current.includes(canonicalWorkspace);
+    const ephemeralRequested = options.ephemeral === true;
+    if (!alreadyMounted) {
+      if (ephemeralRequested && current.length >= 200) {
+        // Never evict a durable or pinned Project when admitting an ephemeral workspace.
+        const evictIndex = [...current].reverse().findIndex(
+          entry => currentEphemeral.includes(entry) && !currentPinned.has(entry),
+        );
+        if (evictIndex < 0) {
+          return {
+            workspace: canonicalWorkspace,
+            projectWorkspaces: [...current],
+            pinnedProjectWorkspaces: [...(this.settings.pinnedProjectWorkspaces || [])],
+          };
+        }
+        const actualIndex = current.length - 1 - evictIndex;
+        const evicted = current[actualIndex];
+        const nextProjects = [
+          canonicalWorkspace,
+          ...current.filter((_, index) => index !== actualIndex),
+        ];
+        const nextEphemeral = [
+          ...currentEphemeral.filter(entry => entry !== evicted && entry !== canonicalWorkspace),
+          canonicalWorkspace,
+        ];
+        this.commitProjectMembership({ projectWorkspaces: nextProjects }, nextEphemeral);
+        this.bumpProjectMembershipGeneration(evicted);
+      } else {
+        const nextEphemeral = ephemeralRequested
+          ? [...currentEphemeral.filter(entry => entry !== canonicalWorkspace), canonicalWorkspace]
+          : currentEphemeral;
+        this.commitProjectMembership({
+          projectWorkspaces: [canonicalWorkspace, ...current],
+        }, nextEphemeral);
+        if (!ephemeralRequested) this.bumpProjectMembershipGeneration(canonicalWorkspace);
+      }
+    } else if (!ephemeralRequested && currentEphemeral.includes(canonicalWorkspace)) {
+      this.commitProjectMembership(
+        {},
+        currentEphemeral.filter(entry => entry !== canonicalWorkspace),
+      );
+      this.bumpProjectMembershipGeneration(canonicalWorkspace);
     }
     return {
       workspace: canonicalWorkspace,
       projectWorkspaces: [...(this.settings.projectWorkspaces || [])],
       pinnedProjectWorkspaces: [...(this.settings.pinnedProjectWorkspaces || [])],
     };
+  }
+
+  removeExactProjectWorkspace(exactWorkspace: string): boolean {
+    if (!exactWorkspace) return false;
+    const current = this.settings.projectWorkspaces || [];
+    const currentPinned = this.settings.pinnedProjectWorkspaces || [];
+    if (!current.includes(exactWorkspace) || currentPinned.includes(exactWorkspace)) {
+      return false;
+    }
+    const nextProjects = current.filter(entry => entry !== exactWorkspace);
+    const nextEphemeral = (this.settings.ephemeralProjectWorkspaces || [])
+      .filter(entry => entry !== exactWorkspace);
+    this.commitProjectMembership({
+      projectWorkspaces: nextProjects,
+      pinnedProjectWorkspaces: currentPinned,
+    }, nextEphemeral);
+    this.bumpProjectMembershipGeneration(exactWorkspace);
+    return true;
   }
 
   removeProjectWorkspace(workspace: unknown): JsonRecord {
@@ -1438,17 +1606,26 @@ class ConfigManager {
       // A deleted worktree can still be removed by its last canonical path.
     }
     const current = this.settings.projectWorkspaces || [];
+    const removedEntries = current.filter(entry => candidates.has(entry));
     const nextProjects = current.filter(entry => !candidates.has(entry));
     const currentPinned = this.settings.pinnedProjectWorkspaces || [];
     const nextPinned = currentPinned.filter(entry => !candidates.has(entry));
-    if (nextProjects.length !== current.length || nextPinned.length !== currentPinned.length) {
+    const currentEphemeral = this.settings.ephemeralProjectWorkspaces || [];
+    const nextEphemeral = currentEphemeral.filter(entry => !candidates.has(entry));
+    if (
+      nextProjects.length !== current.length
+      || nextPinned.length !== currentPinned.length
+      || nextEphemeral.length !== currentEphemeral.length
+    ) {
       this.commitProjectMembership({
         projectWorkspaces: nextProjects,
         pinnedProjectWorkspaces: nextPinned,
-      });
+      }, nextEphemeral);
+      removedEntries.forEach(entry => this.bumpProjectMembershipGeneration(entry));
     }
     return {
-      workspace: current.find(entry => candidates.has(entry)) || resolved,
+      workspace: removedEntries[0] || resolved,
+      removed: removedEntries.length > 0,
       projectWorkspaces: [...(this.settings.projectWorkspaces || [])],
       pinnedProjectWorkspaces: [...(this.settings.pinnedProjectWorkspaces || [])],
     };
@@ -1463,11 +1640,17 @@ class ConfigManager {
     const nextPinned = pinned
       ? [...current.filter(entry => entry !== canonicalWorkspace), canonicalWorkspace]
       : current.filter(entry => entry !== canonicalWorkspace);
+    const currentEphemeral = this.settings.ephemeralProjectWorkspaces || [];
+    const nextEphemeral = pinned
+      ? currentEphemeral.filter(entry => entry !== canonicalWorkspace)
+      : currentEphemeral;
     if (
       nextPinned.length !== current.length
       || nextPinned.some((entry, index) => entry !== current[index])
+      || nextEphemeral.length !== currentEphemeral.length
     ) {
-      this.commitProjectMembership({ pinnedProjectWorkspaces: nextPinned });
+      this.commitProjectMembership({ pinnedProjectWorkspaces: nextPinned }, nextEphemeral);
+      this.bumpProjectMembershipGeneration(canonicalWorkspace);
     }
     return {
       workspace: canonicalWorkspace,
@@ -1546,10 +1729,25 @@ class ConfigManager {
     };
   }
 
-  commitProjectMembership(settingsPatch: JsonRecord): void {
+  commitProjectMembership(
+    settingsPatch: JsonRecord,
+    nextEphemeralProjectWorkspaces?: string[],
+  ): void {
     const previousSettings = this.settings;
     try {
-      this.updateSettings(settingsPatch);
+      const patch = { ...(settingsPatch || {}) };
+      const previousMainWorkspace = this.settings.lastMainWorkspace || this.farmingDir;
+      const nextSettings = {
+        ...this.settings,
+        ...patch,
+        ...(nextEphemeralProjectWorkspaces !== undefined
+          ? { ephemeralProjectWorkspaces: nextEphemeralProjectWorkspaces }
+          : {}),
+        workspace: this.farmingDir,
+      } as Settings;
+      this.normalizePersistedSettings(nextSettings, patch, previousMainWorkspace);
+      this.writeSettingsFile(nextSettings);
+      this.settings = nextSettings;
     } catch (error: unknown) {
       this.settings = previousSettings;
       throw error;
@@ -1602,10 +1800,13 @@ class ConfigManager {
         membership.mountWorkspace,
         ...(this.settings.projectWorkspaces || []),
       ]);
+      const [mountedWorkspace] = this.normalizeProjectWorkspaces([membership.mountWorkspace]);
       nextSettings.projectWorkspaces = mounted;
       nextSettings.pinnedProjectWorkspaces = this.normalizeProjectWorkspaces(
         this.settings.pinnedProjectWorkspaces,
       );
+      nextSettings.ephemeralProjectWorkspaces = (this.settings.ephemeralProjectWorkspaces || [])
+        .filter(workspace => workspace !== mountedWorkspace);
     }
     if (membership.removeWorkspace) {
       const expanded = this.expandWorkspacePath(membership.removeWorkspace);
@@ -1619,6 +1820,8 @@ class ConfigManager {
       nextSettings.projectWorkspaces = (this.settings.projectWorkspaces || [])
         .filter(workspace => !candidates.has(workspace));
       nextSettings.pinnedProjectWorkspaces = (this.settings.pinnedProjectWorkspaces || [])
+        .filter(workspace => !candidates.has(workspace));
+      nextSettings.ephemeralProjectWorkspaces = (this.settings.ephemeralProjectWorkspaces || [])
         .filter(workspace => !candidates.has(workspace));
     }
     this.writeSettingsFile(nextSettings);
@@ -1745,6 +1948,7 @@ class ConfigManager {
     delete settingsPatch.mainPageSessionKeys;
     delete settingsPatch.projectOperations;
     delete settingsPatch.agentHomeDiscoveryExcludedPaths;
+    delete settingsPatch.ephemeralProjectWorkspaces;
     const incomingTaskHistory = Object.prototype.hasOwnProperty.call(settingsPatch, 'taskHistory')
       ? settingsPatch.taskHistory
       : undefined;
@@ -1765,6 +1969,28 @@ class ConfigManager {
       this.runHistoryStore.setEntries(incomingTaskHistory);
     }
     this.normalizePersistedSettings(nextSettings, settingsPatch, previousMainWorkspace);
+    if (Object.prototype.hasOwnProperty.call(settingsPatch, 'projectNames')) {
+      const previousNames = this.settings.projectNames || {};
+      const promotedKeys = new Set<string>();
+      for (const [key, value] of Object.entries(nextSettings.projectNames || {})) {
+        if (!value || previousNames[key] === value) continue;
+        const resolved = path.resolve(key);
+        promotedKeys.add(key);
+        promotedKeys.add(resolved);
+        try {
+          promotedKeys.add(fs.realpathSync(resolved));
+        } catch {
+          // Ignore unavailable path.
+        }
+      }
+      if (promotedKeys.size > 0) {
+        const before = nextSettings.ephemeralProjectWorkspaces || [];
+        nextSettings.ephemeralProjectWorkspaces = before.filter(entry => !promotedKeys.has(entry));
+        before
+          .filter(entry => promotedKeys.has(entry))
+          .forEach(entry => this.bumpProjectMembershipGeneration(entry));
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(settingsPatch, 'agentHomes')) {
       const excluded = { ...this.settings.agentHomeDiscoveryExcludedPaths };
       for (const [provider, homes] of Object.entries(this.settings.agentHomes)) {

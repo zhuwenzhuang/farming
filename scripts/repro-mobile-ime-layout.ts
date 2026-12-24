@@ -120,7 +120,7 @@ async function installMobileViewportMock(page: Page, profile: MobileProfile): Pr
 
 async function createControlAgent(page: Page, target: ParseTarget, workspace: string): Promise<string> {
   const response = await page.request.post(target.api('/api/control/agents'), {
-    data: { command: 'bash', workspace },
+    data: { command: 'bash', workspace, ephemeralProject: true },
   });
   if (!response.ok()) {
     throw new Error(`Failed to create bash agent: ${response.status()} ${await response.text()}`);
@@ -134,7 +134,24 @@ async function createControlAgent(page: Page, target: ParseTarget, workspace: st
 
 async function deleteControlAgent(page: Page, target: ParseTarget, agentId: string): Promise<void> {
   if (!agentId) return;
-  await page.request.delete(target.api(`/api/control/agents/${encodeURIComponent(agentId)}`)).catch(() => null);
+  const response = await page.request.delete(
+    target.api(`/api/control/agents/${encodeURIComponent(agentId)}?recordHistory=0`),
+  );
+  if (!response.ok() && response.status() !== 404) {
+    throw new Error(`Failed to delete bash agent ${agentId}: ${response.status()} ${await response.text()}`);
+  }
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const listResponse = await page.request.get(target.api('/api/control/agents'));
+    if (listResponse.ok()) {
+      const payload = await listResponse.json() as { agents?: Array<{ id?: string }> };
+      if (Array.isArray(payload.agents) && !payload.agents.some(agent => agent.id === agentId)) {
+        return;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error(`Timed out waiting for bash agent ${agentId} to disappear after delete`);
 }
 
 async function revealAgent(page: Page, agentId: string): Promise<void> {

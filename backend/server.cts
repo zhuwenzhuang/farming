@@ -1318,11 +1318,124 @@ if (process.env.NODE_ENV === 'test' && process.env.FARMING_E2E_FAKE_EXECUTABLES 
   });
 }
 
+function canonicalWorkspaceIdentity(workspace: unknown): string {
+  const expanded = configManager.expandWorkspacePath(workspace);
+  if (!expanded) return '';
+  const resolved = path.resolve(expanded);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function isConfirmedMissingDirectory(workspace: string): boolean {
+  try {
+    fs.lstatSync(workspace);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+  }
+}
+
+function activeProjectWorkspaces(): Set<string> {
+  const active = new Set<string>();
+  for (const agent of agentManager.getState().agents) {
+    if (agent.archived === true || agent.source === 'deployment-smoke') continue;
+    const workspace = canonicalWorkspaceIdentity(agent.projectWorkspace || agent.cwd);
+    if (workspace) active.add(workspace);
+  }
+  return active;
+}
+
+function reconcileRemovedAgentProject(
+  workspace: unknown,
+  options: { explicitRemoveProject: boolean; expectedGeneration?: number },
+): boolean {
+  const target = canonicalWorkspaceIdentity(workspace);
+  if (!target) return false;
+  const settings = configManager.getSettings();
+  const mounted = settings.projectWorkspaces || [];
+  const candidates = new Set<string>([target]);
+  const expanded = configManager.expandWorkspacePath(workspace);
+  if (expanded) {
+    candidates.add(expanded);
+    candidates.add(path.resolve(expanded));
+  }
+  const matchedMounted = mounted.find(entry => candidates.has(entry));
+  if (!matchedMounted) return false;
+
+  const pinned = new Set(settings.pinnedProjectWorkspaces || []);
+  if (pinned.has(matchedMounted)) return false;
+
+  if (
+    options.expectedGeneration !== undefined
+    && configManager.getProjectMembershipGeneration(matchedMounted) !== options.expectedGeneration
+  ) {
+    return false;
+  }
+
+  const active = activeProjectWorkspaces();
+  if (active.has(target) || active.has(matchedMounted)) return false;
+
+  const eligible = options.explicitRemoveProject
+    || configManager.isEphemeralProjectWorkspace(matchedMounted)
+    || (
+      configManager.isTemporaryWorkspace(matchedMounted)
+      && isConfirmedMissingDirectory(matchedMounted)
+    );
+  if (!eligible) return false;
+
+  const removed = configManager.removeExactProjectWorkspace(matchedMounted);
+  if (!removed) return false;
+  stateBroadcastScheduler.queueMetadata(currentAgentListMetadata());
+  broadcastState();
+  return true;
+}
+
+function reconcileOrphanedTemporaryProjects(): void {
+  const settings = configManager.getSettings();
+  const pinned = new Set(settings.pinnedProjectWorkspaces || []);
+  const mounted = [...(settings.projectWorkspaces || [])];
+  for (const workspace of mounted) {
+    if (
+      !pinned.has(workspace)
+      && (
+        configManager.isEphemeralProjectWorkspace(workspace)
+        || (
+          configManager.isTemporaryWorkspace(workspace)
+          && isConfirmedMissingDirectory(workspace)
+        )
+      )
+    ) {
+      try {
+        reconcileRemovedAgentProject(workspace, { explicitRemoveProject: false });
+      } catch (error) {
+        console.warn('Failed to reconcile orphaned temporary Project:', workspace, caughtError(error).message || error);
+      }
+    }
+  }
+}
+
+function agentProjectWorkspaceForId(agentId: string): string {
+  const agent = agentManager.getState().agents.find(candidate => candidate.id === agentId);
+  if (!agent) return '';
+  return typeof agent.projectWorkspace === 'string' && agent.projectWorkspace
+    ? agent.projectWorkspace
+    : (typeof agent.cwd === 'string' ? agent.cwd : '');
+}
+
 app.use(routePath(BASE_PATH, '/api/control'), createControlRouter(
   agentManager,
   {
   notifyUpdate: broadcastState,
-  mountProjectWorkspace: workspace => configManager.mountProjectWorkspace(workspace),
+  mountProjectWorkspace: (workspace, mountOptions) => {
+    const result = configManager.mountProjectWorkspace(workspace, mountOptions);
+    stateBroadcastScheduler.queueMetadata(currentAgentListMetadata());
+    return result;
+  },
+  getProjectMembershipGeneration: workspace => configManager.getProjectMembershipGeneration(workspace),
+  reconcileRemovedAgentProject,
   allowConcurrentTestControl: process.env.NODE_ENV === 'test'
     && process.env.FARMING_E2E_FAKE_EXECUTABLES === '1',
   },
@@ -2076,7 +2189,14 @@ app.post(routePath(BASE_PATH, '/api/agents/:agentId/codex-terminal-profile'), ex
 });
 
 app.use(routePath(BASE_PATH, '/api/agents'), createAgentMutationRouter({
-  archiveAgent: (agentId, options) => agentManager.archiveAgent(agentId, options) as Promise<AgentMutationRecord>,
+  archiveAgent: async (agentId, options) => {
+    const targetWorkspace = agentProjectWorkspaceForId(agentId);
+    const result = await agentManager.archiveAgent(agentId, options) as AgentMutationRecord;
+    if (result && !result.error && targetWorkspace) {
+      reconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false });
+    }
+    return result;
+  },
   publishAgentDelta: agentId => {
     stateBroadcastScheduler.queueChange({ agentIds: [agentId] });
   },
@@ -2828,10 +2948,24 @@ const websocketAgentLifecycleHandlers = createWebSocketAgentLifecycleHandlers<We
   canonicalProjectWorkspace,
   startAgent: startObservedAgent,
   mountProjectWorkspace: workspace => configManager.mountProjectWorkspace(workspace),
-  archiveAgent: (agentId, options = {}) => agentManager.archiveAgent(agentId, options),
+  archiveAgent: async (agentId, options = {}) => {
+    const targetWorkspace = agentProjectWorkspaceForId(agentId);
+    const result = await agentManager.archiveAgent(agentId, options);
+    if (result && !result.error && targetWorkspace) {
+      reconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false });
+    }
+    return result;
+  },
   interruptAgent: agentId => agentManager.interruptAgent(agentId),
   getAgentState: () => agentManager.getState(),
-  killAgent: agentId => agentManager.killAgent(agentId),
+  killAgent: async agentId => {
+    const targetWorkspace = agentProjectWorkspaceForId(agentId);
+    const result = await agentManager.killAgent(agentId);
+    if (result && !result.error && targetWorkspace) {
+      reconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false });
+    }
+    return result;
+  },
   publishAgentState: () => {
     stateBroadcastScheduler.queueMetadata(currentAgentListMetadata());
     broadcastState();
@@ -3757,6 +3891,9 @@ function startServer() {
         console.log('');
       }
       setTimeout(warmCodexExecutableVersionCache, 100);
+      void agentManager.recoveryGate.wait()
+        .then(() => reconcileOrphanedTemporaryProjects())
+        .catch(() => {});
     });
   });
 

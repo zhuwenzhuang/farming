@@ -125,7 +125,10 @@ without turning the private deployment into a public release campaign:
    is specifically deployment or Config isolation.
 2. Create one real Agent and one Agent-owned Computer Resource per independent
    lane. Give every lane a distinct workspace, Desktop container, browser
-   profile, evidence directory, and bounded scenario.
+   profile, evidence directory, and bounded scenario. Pass
+   `ephemeralProject: true` (or `farming spawn --ephemeral-project`) when
+   creating a lane Agent in a temporary workspace so its temporary Project does
+   not linger after cleanup.
 3. Bind every result to the deployed git SHA and image ID. Record the Agent,
    Resource, container image digest, timestamps, action trace, screenshots,
    authoritative backend evidence, and terminal result.
@@ -133,8 +136,14 @@ without turning the private deployment into a public release campaign:
    and an uncertain Computer mutation is reconciled by observing before any
    further action.
 5. Preserve the first stable failure only for bounded investigation. Delete
-   each successful test Agent through Farming so its exact owned Computer is
-   removed; verify the recorded Resource and container identities disappeared.
+   each successful test Agent through Farming (`DELETE /api/control/agents/:id?recordHistory=0`
+   or `farming kill <id>`) so its exact owned Computer and newly mounted
+   ephemeral Project are removed automatically (preserving any pre-existing
+   Project; use `removeProject=1` / `--remove-project` only when you own the
+   workspace mount explicitly), wait for Agent disappearance before removing
+   its temporary workspace directory, and verify the recorded Resource,
+   container, and temporary Project identities disappeared. Remove a preserved
+   failed lane's exact Resource and temporary Project once investigation finishes.
 
 Automated HTTP, WebSocket, PTY, ACP, Playwright, or container checks are not
 Computer Use evidence. Historical or unrelated containers are not lane

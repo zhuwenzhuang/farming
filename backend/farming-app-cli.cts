@@ -168,8 +168,8 @@ const DEFAULT_SERVER_LOG_MAX_BYTES = 256 * 1024 * 1024;
 const DEFAULT_SERVER_LOG_MAX_FILES = 20;
 const SERVER_STOP_POLL_MS = 100;
 const SERVER_COMMANDS = new Set(['start', 'serve', 'daemon', 'stop', 'status', 'logs', 'url', 'help']);
-const CONTROL_COMMANDS = new Set(['skills', 'capabilities', 'list', 'spawn', 'output', 'send', 'message', 'title', 'kill']);
-const SERVER_BACKED_CONTROL_COMMANDS = new Set(['kanban', 'harness', 'capabilities', 'list', 'spawn', 'output', 'send', 'message', 'title', 'kill']);
+const CONTROL_COMMANDS = new Set(['skills', 'capabilities', 'list', 'spawn', 'output', 'send', 'message', 'title', 'kill', 'project']);
+const SERVER_BACKED_CONTROL_COMMANDS = new Set(['kanban', 'harness', 'capabilities', 'list', 'spawn', 'output', 'send', 'message', 'title', 'kill', 'project']);
 const SERVER_PACKAGE_REQUIRED_FILES = [
   'backend/server.cjs',
   'dist/index.html',

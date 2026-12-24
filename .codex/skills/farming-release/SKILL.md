@@ -184,9 +184,11 @@ If that checkpoint fails, fix the fixture before spending an operator budget.
 
 Create one Farming Agent and one owned Computer Resource per selected lane.
 Every lane must have its own Desktop container, browser profile, workspace or
-fixture identity, and evidence directory. Load the same exact candidate SHA in
-every lane. Actions inside a lane are sequential; independent lanes run in
-parallel.
+fixture identity, and evidence directory. Create temporary lane Agents with
+`ephemeralProject: true` (or `farming spawn --ephemeral-project`) so their
+temporary Project is automatically removed from Farming when the lane ends.
+Load the same exact candidate SHA in every lane. Actions inside a lane are
+sequential; independent lanes run in parallel.
 
 Use a cost-efficient vision-capable model with enough reasoning quality for
 routine Computer Use test Agents. Select by capability and measured reliability,
@@ -248,8 +250,12 @@ does not replace a Mac lane when native macOS Desktop/LSP behavior changed.
 For each lane record candidate SHA, scenario, Agent ID, Computer Resource ID,
 container/image identity, start/end time, screenshots, Computer action trace,
 backend/provider evidence, result, and stable failure signature. Clean up exact
-successful resources. Preserve a failed Desktop only while its bounded
-investigation uses it, then remove that exact resource.
+successful resources — delete the lane Agent (passing `?recordHistory=0&removeProject=1`
+or `farming kill <id> --remove-project` if not created with `ephemeralProject: true`),
+remove its temporary workspace directory, and verify the owned Resource,
+container, and temporary Project are all gone from Farming. Preserve a failed
+Desktop only while its bounded investigation uses it, then remove that exact
+resource and its temporary Project.
 
 When every required automated and Computer Use lane is green, run
 `scripts/set-release-acceptance-status.sh success VERSION CAMPAIGN_ID SHA`.

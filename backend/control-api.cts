@@ -197,7 +197,12 @@ interface AgentManager {
 }
 
 interface ControlRouterOptions {
-  mountProjectWorkspace(workspace: string): unknown;
+  mountProjectWorkspace(workspace: string, options?: { ephemeral?: boolean }): unknown;
+  getProjectMembershipGeneration?(workspace: string): number;
+  reconcileRemovedAgentProject?(
+    workspace: string,
+    options: { explicitRemoveProject: boolean; expectedGeneration?: number },
+  ): boolean;
   allowConcurrentTestControl?: boolean;
   initialInputTimeoutMs?: unknown;
   notifyUpdate?: () => void;
@@ -423,6 +428,12 @@ function createControlRouter(
       return;
     }
 
+    if (body.ephemeralProject !== undefined && typeof body.ephemeralProject !== 'boolean') {
+      res.status(400).json({ error: 'ephemeralProject must be a boolean' });
+      return;
+    }
+    const ephemeralProject = body.ephemeralProject === true;
+
     const pendingRequest = createRequestId
       ? createRequestAdmissions.get(createRequestId)
       : null;
@@ -500,7 +511,9 @@ function createControlRouter(
             ? started.projectWorkspace
             : started?.cwd || workspace || '';
           // Deployment probes are intentionally absent from the interactive inventory.
-          if (started?.source !== 'deployment-smoke') options.mountProjectWorkspace(projectWorkspace);
+          if (started?.source !== 'deployment-smoke') {
+            options.mountProjectWorkspace(projectWorkspace, ephemeralProject ? { ephemeral: true } : undefined);
+          }
         } catch (mountError) {
           let rollbackError = '';
           try {
@@ -647,6 +660,7 @@ function createControlRouter(
       ...(handoff
         ? { projectWorkspace: handoff.projectWorkspace, inheritTitleFromAgentId: handoff.parentAgentId }
         : typeof body.projectWorkspace === 'string' ? { projectWorkspace: body.projectWorkspace } : {}),
+      ...(ephemeralProject ? { ephemeralProject: true } : {}),
       ...(typeof body.providerHomeId === 'string' ? { providerHomeId: body.providerHomeId } : {}),
       task,
       ...(typeof body.customTitle === 'string' ? { customTitle: body.customTitle } : {}),
@@ -832,6 +846,39 @@ function createControlRouter(
   router.delete('/agents/:agentId', async (req, res) => {
     const agentId = req.params.agentId;
     const recordHistory = req.query?.recordHistory !== '0';
+    const rawRemoveProject = req.query?.removeProject;
+    if (
+      rawRemoveProject !== undefined
+      && rawRemoveProject !== '0'
+      && rawRemoveProject !== '1'
+      && rawRemoveProject !== 'true'
+      && rawRemoveProject !== 'false'
+    ) {
+      res.status(400).json({ error: 'removeProject must be one of 0, 1, true, or false' });
+      return;
+    }
+    const explicitRemoveProject = rawRemoveProject === '1' || rawRemoveProject === 'true';
+    const currentState = typeof agentManager.getState === 'function' ? agentManager.getState() : null;
+    const targetBeforeKill = currentState ? findAgent(currentState, agentId) : null;
+    const targetWorkspace = typeof targetBeforeKill?.projectWorkspace === 'string' && targetBeforeKill.projectWorkspace
+      ? targetBeforeKill.projectWorkspace
+      : (typeof targetBeforeKill?.cwd === 'string' ? targetBeforeKill.cwd : '');
+    const expectedGeneration = targetWorkspace && typeof options.getProjectMembershipGeneration === 'function'
+      ? options.getProjectMembershipGeneration(targetWorkspace)
+      : undefined;
+    const cleanupProject = (killResult: unknown): boolean => {
+      if (!targetWorkspace || typeof options.reconcileRemovedAgentProject !== 'function') return false;
+      if (isRecord(killResult) && typeof killResult.error === 'string' && killResult.error) return false;
+      try {
+        return options.reconcileRemovedAgentProject(targetWorkspace, {
+          explicitRemoveProject,
+          expectedGeneration,
+        });
+      } catch (cleanupError) {
+        console.warn('Failed to reconcile Project after Agent delete:', errorMessage(cleanupError, String(cleanupError)));
+        return false;
+      }
+    };
     let requested;
     try {
       requested = await agentManager.requestKillAgent(agentId, { recordHistory });
@@ -848,12 +895,27 @@ function createControlRouter(
       return;
     }
     if (result?.accepted) {
-      void requested.completion.finally(() => notifyUpdate()).catch(() => {});
-      res.status(202).json(result);
+      void requested.completion
+        .then(completed => {
+          cleanupProject(completed);
+        })
+        .finally(() => notifyUpdate())
+        .catch(() => {});
+      res.status(202).json({
+        ...result,
+        ...(explicitRemoveProject ? { projectCleanup: 'pending' } : {}),
+      });
       return;
     }
+    const projectRemoved = cleanupProject(result);
     notifyUpdate();
-    res.json({ success: true, agentId, ...result });
+    res.json({
+      success: true,
+      agentId,
+      ...result,
+      ...(projectRemoved ? { projectRemoved: true } : {}),
+      ...(explicitRemoveProject ? { projectCleanup: projectRemoved ? 'removed' : 'retained' } : {}),
+    });
   });
 
   return router;

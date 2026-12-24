@@ -52,7 +52,9 @@ async function run() {
   let projectRollbackFailure = '';
   let startedProjectWorkspace = '';
 
-  const mountAttempts: string[] = [];
+  const mountAttempts: Array<{ workspace: string; ephemeral: boolean }> = [];
+  const reconcileCalls: Array<{ workspace: string; explicitRemoveProject: boolean }> = [];
+  let asyncKillCompletion: ((value: { agentId: string; killed: boolean }) => void) | null = null;
   const durableCreateResults = new Map();
   const agentManager = {
     on: events.on.bind(events),
@@ -147,6 +149,19 @@ async function run() {
     },
     async requestKillAgent(agentId, options = {}) {
       await this.whenRecovered();
+      if (agentId === 'agent-async-kill') {
+        const completion = new Promise<{ agentId: string; killed: boolean }>(resolve => {
+          asyncKillCompletion = (done) => {
+            agents.delete(agentId);
+            events.emit('update');
+            resolve(done);
+          };
+        });
+        return {
+          result: { agentId, accepted: true, operationId: 'op-async', operationType: 'delete', operationState: 'pending' },
+          completion,
+        };
+      }
       const result = await this.killAgent(agentId, options);
       return { result, completion: Promise.resolve(result) };
     },
@@ -163,10 +178,18 @@ async function run() {
   const app = express();
   app.use('/api/control', createControlRouter(agentManager, {
     initialInputTimeoutMs: 100,
-    mountProjectWorkspace(workspace) {
-      mountAttempts.push(workspace);
+    mountProjectWorkspace(workspace, mountOptions) {
+      mountAttempts.push({ workspace, ephemeral: mountOptions?.ephemeral === true });
       if (projectMountFailure) throw new Error(projectMountFailure);
       mountedProjects.add(workspace);
+    },
+    reconcileRemovedAgentProject(workspace, reconcileOptions) {
+      reconcileCalls.push({ workspace, explicitRemoveProject: reconcileOptions.explicitRemoveProject });
+      if (reconcileOptions.explicitRemoveProject && mountedProjects.has(workspace)) {
+        mountedProjects.delete(workspace);
+        return true;
+      }
+      return false;
     },
   }));
 
@@ -631,6 +654,65 @@ async function run() {
           'HTTP creation must preserve explicit provider permission choices');
       }
     }
+
+    const invalidEphemeral = await fetchJson(baseUrl, '/api/control/agents', {
+      method: 'POST',
+      body: JSON.stringify({ command: 'bash', workspace: '/tmp/ephemeral-invalid', ephemeralProject: 'yes' }),
+    });
+    assert.strictEqual(invalidEphemeral.response.status, 400);
+
+    const ephemeralCreated = await fetchJson(baseUrl, '/api/control/agents', {
+      method: 'POST',
+      body: JSON.stringify({ command: 'bash', workspace: '/tmp/ephemeral-lane', ephemeralProject: true }),
+    });
+    assert.strictEqual(ephemeralCreated.response.status, 201);
+    assert.deepStrictEqual(mountAttempts.at(-1), { workspace: '/tmp/ephemeral-lane', ephemeral: true });
+
+    const reconcileCountBeforeFailedKill = reconcileCalls.length;
+    killFailureAgentId = ephemeralCreated.body.agentId;
+    const failedEphemeralKill = await fetchJson(
+      baseUrl,
+      `/api/control/agents/${ephemeralCreated.body.agentId}?removeProject=1`,
+      { method: 'DELETE' },
+    );
+    assert.strictEqual(failedEphemeralKill.response.status, 409);
+    assert.strictEqual(reconcileCalls.length, reconcileCountBeforeFailedKill, 'a rejected kill must not remove the Project');
+    killFailureAgentId = '';
+
+    const removedEphemeralKill = await fetchJson(
+      baseUrl,
+      `/api/control/agents/${ephemeralCreated.body.agentId}?removeProject=1`,
+      { method: 'DELETE' },
+    );
+    assert.strictEqual(removedEphemeralKill.response.status, 200);
+    assert.strictEqual(removedEphemeralKill.body.projectRemoved, true);
+    assert.deepStrictEqual(reconcileCalls.at(-1), {
+      workspace: '/tmp/ephemeral-lane',
+      explicitRemoveProject: true,
+    });
+    assert.strictEqual(mountedProjects.has('/tmp/ephemeral-lane'), false);
+
+    mountedProjects.add('/tmp/async-ephemeral-lane');
+    agents.set('agent-async-kill', {
+      id: 'agent-async-kill',
+      command: 'bash',
+      cwd: '/tmp/async-ephemeral-lane',
+      projectWorkspace: '/tmp/async-ephemeral-lane',
+      status: 'running',
+    });
+    const asyncKillResponse = await fetchJson(
+      baseUrl,
+      '/api/control/agents/agent-async-kill?removeProject=1',
+      { method: 'DELETE' },
+    );
+    assert.strictEqual(asyncKillResponse.response.status, 202);
+    assert.strictEqual(mountedProjects.has('/tmp/async-ephemeral-lane'), true, 'async kill must wait for completion before removing the Project');
+    asyncKillCompletion!({ agentId: 'agent-async-kill', killed: true });
+    await waitForValue(() => !mountedProjects.has('/tmp/async-ephemeral-lane'));
+    assert.deepStrictEqual(reconcileCalls.at(-1), {
+      workspace: '/tmp/async-ephemeral-lane',
+      explicitRemoveProject: true,
+    });
 
     console.log('✓ Control API serializes exact-runtime Terminal mutations and readiness-bound startup input');
   } finally {

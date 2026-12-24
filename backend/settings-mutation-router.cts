@@ -56,6 +56,7 @@ const PROTECTED_SETTINGS_KEYS = [
   'mainPageSessionKeys',
   'projectWorkspaces',
   'pinnedProjectWorkspaces',
+  'ephemeralProjectWorkspaces',
 ] as const;
 
 function owns(record: SettingsRecord, key: string): boolean {

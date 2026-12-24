@@ -133,17 +133,15 @@ test('History shows a continuous timeline with expandable project filter, previe
   await cards.first().getByTestId('code-session-history-primary').click()
   const preview = page.getByTestId('code-history-session-preview')
   await expect(preview).toContainText('继续跟随最新输出')
-  await expect(preview.getByTestId('code-history-preview-context')).toContainText('优化终端滚动体验')
+  await expect(preview.getByTestId('code-history-preview-context')).toHaveCount(0)
   await expect(preview.getByTestId('code-history-preview-readonly-badge')).toHaveCount(0)
   await expect(preview.getByTestId('code-agent-transcript-scroll')).toBeVisible()
   await expect(preview.locator('header')).toHaveCount(0)
   await expect(preview.getByTestId('code-session-curation')).toHaveCount(0)
+  await expect(preview.getByTestId('code-session-details')).toHaveCount(0)
   await expect(preview.getByTestId('code-history-preview-share')).toHaveCount(0)
-  // Details popover Share icon stays properly sized (14px).
-  await preview.getByTestId('code-session-details').click()
-  const shareIconBox = await preview.getByTestId('code-history-preview-share').locator('svg').boundingBox()
-  expect(shareIconBox && shareIconBox.width <= 16 && shareIconBox.height <= 16).toBe(true)
-  await page.keyboard.press('Escape')
+  await expect(preview.getByTestId('code-terminal-mode-toggle').locator('button')).toHaveCount(1)
+  await expect(preview.getByTestId('code-chat-width-toggle')).toBeVisible()
 
   const mode = preview.getByTestId('code-acp-mode')
   const model = preview.getByTestId('code-acp-model-picker')
@@ -165,7 +163,7 @@ test('History shows a continuous timeline with expandable project filter, previe
   await mode.click()
   await preview.getByTestId('code-acp-mode-menu').getByText('只读', { exact: true }).click()
   expect(resumes).toBe(0)
-  await preview.getByTestId('code-history-preview-back').click()
+  await page.getByTestId('code-nav-history').click()
   await expect(cards).toHaveCount(4)
   await cards.first().getByTestId('code-session-history-primary').click()
   await expect(mode).toHaveAttribute('data-acp-value', 'read-only')
@@ -184,9 +182,9 @@ test('History shows a continuous timeline with expandable project filter, previe
   await expect(preview.getByTestId('code-history-occupied')).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('occupied-mobile.png'), animations: 'disabled' })
   await page.getByTestId('code-mobile-more').click()
-  await expect(preview.getByTestId('code-session-curation')).toBeVisible()
-  await page.getByTestId('code-mobile-more').click()
-  await expect(preview.getByTestId('code-session-curation')).toHaveCount(0)
+  await expect(page.getByTestId('code-options-menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('code-options-menu')).toHaveCount(0)
   await page.getByTestId('code-mobile-back').click()
   // Mobile History hides the redundant panel heading beneath the mobile topbar.
   await expect(page.locator('.code-history-panel-header .code-side-view-heading')).toBeHidden()
@@ -236,7 +234,41 @@ test('History uses each provider’s own model and permission settings without s
       await preview.getByTestId('code-acp-model-submenu').getByText('Opus').click()
       await expect(model).toHaveAttribute('data-agent-model-preset', 'opus:')
     }
-    await preview.getByTestId('code-history-preview-back').click()
+    await page.getByTestId('code-nav-history').click()
   }
   expect(mutations).toBe(0)
+})
+
+test('history project filter opens Other directories in one click when all primary projects already fit', async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 860 })
+  const now = Date.now()
+  const sessions = [
+    { id: 's-1', provider: 'codex', providerName: 'Codex', providerHomeId: 'default', workspace: '/Users/dev/git/farming', title: 'Farming 主线', updatedAt: new Date(now - 60_000).toISOString() },
+    { id: 's-2', provider: 'codex', providerName: 'Codex', providerHomeId: 'default', workspace: '/Users/dev/git/odps-cleanroom', title: 'Cleanroom 排查', updatedAt: new Date(now - 120_000).toISOString() },
+    { id: 's-3', provider: 'codex', providerName: 'Codex', providerHomeId: 'default', workspace: '/Users/dev/.farming-release-e2e-real-codex-52203', title: '临时发布验证', updatedAt: new Date(now - 180_000).toISOString() },
+    { id: 's-4', provider: 'codex', providerName: 'Codex', providerHomeId: 'default', workspace: '/Users/dev/.orca/bots/xxx', title: '其他隐藏目录', updatedAt: new Date(now - 240_000).toISOString() },
+  ]
+  const projects = sessions.map(item => ({
+    id: item.workspace,
+    updatedAt: Date.parse(item.updatedAt),
+    other: item.workspace.includes('/.'),
+  }))
+  await page.route(/\/api\/agent-sessions\?/, route => {
+    const url = new URL(route.request().url())
+    const project = url.searchParams.get('project') || ''
+    const filtered = project ? sessions.filter(s => s.workspace === project) : sessions
+    return route.fulfill({ json: { sessions: filtered, projects, total: filtered.length, hasMore: false, nextCursor: '' } })
+  })
+  await page.route(/\/api\/history(?:\?|$)/, route => route.fulfill({ json: { history: [] } }))
+
+  await openFarming(page)
+  await page.getByTestId('code-nav-history').click()
+
+  const filter = page.getByTestId('code-history-project-filter')
+  await expect(filter.getByTestId('code-history-projects-expand')).toHaveCount(0)
+  const otherToggle = filter.getByTestId('code-history-other-projects-toggle')
+  await expect(otherToggle).toContainText(/其他目录 \(\d+\)|Other directories \(\d+\)/)
+  await otherToggle.click()
+  await expect(filter.getByTestId('code-history-other-projects-list')).toContainText('.farming-release-e2e-real-codex-52203')
+  await expect(filter.getByTestId('code-history-other-projects-list')).toContainText('xxx')
 })

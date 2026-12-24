@@ -59,6 +59,8 @@ import {
   CheckGlyph,
   ChatFailureGlyph,
   ChecklistGlyph,
+  ChevronDownGlyph,
+  ChevronLeftGlyph,
   ChevronRightGlyph,
   CircleStopGlyph,
   CloseGlyph,
@@ -66,6 +68,7 @@ import {
   CopyGlyph,
   DifferenceGlyph,
   ForkGlyph,
+  ImagesGlyph,
   LoadingGlyph,
   PencilGlyph,
   SearchGlyph,
@@ -227,6 +230,7 @@ interface TranscriptFileOpenContextValue {
   workspaceRootId?: string
   agentId?: string
   workspaceRoot?: string
+  allowGlobalExternal?: boolean
   onOpenFile?: (filePath: string, target?: WorkspaceFileOpenTarget) => Promise<void> | void
 }
 
@@ -273,12 +277,19 @@ function TranscriptFileLink({ filePath, literalFilePath, target, children, fallb
     </TranscriptFileLinkLabelContext.Provider></a>
 }
 
-interface TranscriptImagePreview {
+interface TranscriptImagePreviewItem {
   label: string
   url: string
 }
 
+interface TranscriptImagePreview {
+  items: TranscriptImagePreviewItem[]
+  index: number
+}
+
 type OpenTranscriptImagePreview = (preview: TranscriptImagePreview, trigger: HTMLButtonElement) => void
+
+const COLLAPSIBLE_FILMSTRIP_MIN_IMAGES = 4
 
 const TranscriptImagePreviewContext = createContext<OpenTranscriptImagePreview | null>(null)
 const INLINE_REMARK_PLUGINS = [remarkChineseStrong, remarkTranscriptCitations]
@@ -289,6 +300,8 @@ const EMPTY_SUBAGENT_STATES: AgentTranscriptSubagentState[] = []
 export interface AgentTranscriptPaneProps {
   storedTranscript?: AgentTranscript
   beforeTurns?: ReactNode
+  loadingEarlierTurns?: boolean
+  onLoadEarlierTurns?: () => void
   outbox?: TranscriptOutboxProps
   agentId: string
   onInterruptTurn?: () => void
@@ -503,12 +516,13 @@ const TranscriptMarkdownTable: Components['table'] = ({ children }) => (
 )
 
 function useCompactTranscriptMarkdownComponents(copy: CodeCopy): Components {
-  const { agentId, workspaceRoot } = useContext(TranscriptFileOpenContext)
+  const { agentId, workspaceRoot, workspaceRootId, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
+  const fileOwnerId = workspaceRootId || agentId
   return useMemo(() => ({
     table: TranscriptMarkdownTable,
     img: ({ src, alt }) => {
       const source = typeof src === 'string' ? src : ''
-      const url = transcriptLocalImageUrl(source, workspaceRoot, agentId) || source
+      const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal) || source
       return <AgentTranscriptMarkdownImage url={url} label={alt || 'Image'} />
     },
     a: ({ href, children, onClick, ...props }) => {
@@ -518,7 +532,7 @@ function useCompactTranscriptMarkdownComponents(copy: CodeCopy): Components {
       return <a {...props} href={href} target="_blank" rel="noreferrer" onClick={onClick}>{children}</a>
     },
     pre: props => <MarkdownCodeBlock {...props} copy={copy} />,
-  }), [agentId, copy, workspaceRoot])
+  }), [allowGlobalExternal, copy, fileOwnerId, workspaceRoot])
 }
 
 function AgentTranscriptReasoningMarkdown({ text, copy }: { text: string; copy: CodeCopy }) {
@@ -567,26 +581,96 @@ function AgentTranscriptImages({
   className,
   testId,
   fallbackAlt,
+  gallery = false,
+  groupLabel,
 }: {
   images: AgentTranscriptUserImage[]
   className: string
   testId: string
   fallbackAlt: string
+  gallery?: boolean
+  groupLabel?: (count: number) => string
 }) {
+  const stripRef = useRef<HTMLDivElement | null>(null)
+  const [scrollFade, setScrollFade] = useState<'none' | 'left' | 'right' | 'both'>('none')
+  const isStrip = gallery && images.length >= 2
+  const collapsible = isStrip && images.length >= COLLAPSIBLE_FILMSTRIP_MIN_IMAGES
+
+  useEffect(() => {
+    if (!isStrip) {
+      setScrollFade('none')
+      return undefined
+    }
+    const element = stripRef.current
+    if (!element) return undefined
+    const updateFade = () => {
+      const canLeft = element.scrollLeft > 4
+      const canRight = element.scrollLeft + element.clientWidth < element.scrollWidth - 4
+      const next = canLeft && canRight ? 'both' : canLeft ? 'left' : canRight ? 'right' : 'none'
+      setScrollFade(current => (current === next ? current : next))
+    }
+    updateFade()
+    element.addEventListener('scroll', updateFade, { passive: true })
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(updateFade) : null
+    observer?.observe(element)
+    return () => {
+      element.removeEventListener('scroll', updateFade)
+      observer?.disconnect()
+    }
+  }, [images.length, isStrip])
+
+  const imagesRef = useRef(images)
+  imagesRef.current = images
+  const fallbackAltRef = useRef(fallbackAlt)
+  fallbackAltRef.current = fallbackAlt
+  const openPreview = useContext(TranscriptImagePreviewContext)
+  const openGalleryAtIndex = useCallback((index: number, trigger: HTMLButtonElement) => {
+    if (!openPreview) return
+    const items: TranscriptImagePreviewItem[] = imagesRef.current.map(image => ({
+      label: image.alt || fallbackAltRef.current,
+      url: image.url,
+    }))
+    openPreview({ items, index: Math.max(0, Math.min(items.length - 1, index)) }, trigger)
+  }, [openPreview])
+
   if (images.length <= 0) return null
-  return (
-    <div className={className} data-testid={testId}>
-      {images.map(image => (
-        <AgentTranscriptImageTrigger
-          key={image.id}
-          className="code-agent-transcript-image-trigger"
-          label={image.alt || fallbackAlt}
-          url={image.url}
-        >
-          <AgentTranscriptPreviewImage url={image.url} label={image.alt || fallbackAlt} />
-        </AgentTranscriptImageTrigger>
-      ))}
+  const strip = (
+    <div
+      ref={isStrip ? stripRef : undefined}
+      className={className}
+      data-testid={testId}
+      data-gallery-layout={gallery ? (isStrip ? 'strip' : 'single') : undefined}
+      data-image-count={gallery ? String(images.length) : undefined}
+      data-scroll-fade={isStrip ? scrollFade : undefined}
+    >
+      {images.map((image, index) => {
+        const label = image.alt || fallbackAlt
+        return (
+          <AgentTranscriptImageTrigger
+            key={image.id}
+            className="code-agent-transcript-image-trigger"
+            label={label}
+            url={image.url}
+            onActivate={openGalleryAtIndex}
+            index={index}
+          >
+            <AgentTranscriptPreviewImage url={image.url} label={label} />
+          </AgentTranscriptImageTrigger>
+        )
+      })}
     </div>
+  )
+  if (!collapsible) return strip
+  const summaryText = groupLabel ? groupLabel(images.length) : `${images.length} images`
+  return (
+    <details className="code-agent-transcript-image-group" data-testid="code-agent-transcript-image-group" open>
+      <summary className="code-agent-transcript-image-group-summary">
+        <ImagesGlyph className="code-agent-transcript-image-group-icon" />
+        <span>{summaryText}</span>
+        <ChevronDownGlyph className="code-agent-transcript-image-group-chevron" />
+      </summary>
+      {strip}
+    </details>
   )
 }
 
@@ -595,17 +679,23 @@ function AgentTranscriptImageTrigger({
   className,
   label,
   url,
+  onActivate,
+  index = 0,
 }: {
   children: ReactNode
   className: string
   label: string
   url: string
+  onActivate?: (index: number, trigger: HTMLButtonElement) => void
+  index?: number
 }) {
   const openPreview = useContext(TranscriptImagePreviewContext)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const onActivateRef = useRef(onActivate)
+  onActivateRef.current = onActivate
   useLayoutEffect(() => {
     const trigger = triggerRef.current
-    if (!trigger || !openPreview) return undefined
+    if (!trigger || (!openPreview && !onActivateRef.current)) return undefined
     let touchStart: {
       id: number
       x: number
@@ -616,7 +706,13 @@ function AgentTranscriptImageTrigger({
       scrollTop: number
     } | null = null
     let lastTouchActivationAt = 0
-    const activate = () => openPreview({ label, url }, trigger)
+    const activate = () => {
+      if (onActivateRef.current) {
+        onActivateRef.current(index, trigger)
+      } else {
+        openPreview?.({ items: [{ label, url }], index: 0 }, trigger)
+      }
+    }
     // Mobile WebKit can omit the synthesized click when a live transcript
     // reconciles during a touch. Own the complete tap gesture at the button;
     // mouse and keyboard activation continue to use the native click.
@@ -689,7 +785,7 @@ function AgentTranscriptImageTrigger({
       trigger.removeEventListener('touchcancel', handleTouchCancel)
       trigger.removeEventListener('click', handleClick)
     }
-  }, [label, openPreview, url])
+  }, [index, label, openPreview, url])
   return (
     <button
       ref={triggerRef}
@@ -706,14 +802,20 @@ function AgentTranscriptUserImages({ images }: { images: AgentTranscriptUserImag
   return <AgentTranscriptImages images={images} className="code-agent-transcript-user-images" testId="code-agent-transcript-user-images" fallbackAlt="Attached image" />
 }
 
-function transcriptLocalImageUrl(href: string, workspaceRoot?: string, agentId?: string) {
-  const target = transcriptFileTargetFromHref(href, workspaceRoot)
+function transcriptLocalImageUrl(
+  href: string,
+  workspaceRoot?: string,
+  rootId?: string,
+  allowGlobalExternal = true,
+) {
+  const target = transcriptFileTargetFromHref(href, rootId ? workspaceRoot : (allowGlobalExternal ? undefined : workspaceRoot))
   if (!target || target.target.lineNumber || !transcriptImageFilePath(target.filePath)) return ''
   const exactExternal = target.target.globalRoot === true
-  const rootId = exactExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : agentId
-  if (!rootId) return ''
+  if (exactExternal && !allowGlobalExternal) return ''
+  const effectiveRootId = exactExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : rootId
+  if (!effectiveRootId) return ''
   return rawWorkspaceFileUrl(
-    rootId,
+    effectiveRootId,
     target.filePath,
     undefined,
     { exactExternal },
@@ -762,7 +864,8 @@ function safeResourceHref(uri?: string) {
 }
 
 function AgentTranscriptUserFiles({ files }: { files: AgentTranscriptUserFile[] }) {
-  const { agentId, workspaceRoot, onOpenFile } = useContext(TranscriptFileOpenContext)
+  const { agentId, workspaceRoot, workspaceRootId, allowGlobalExternal, onOpenFile } = useContext(TranscriptFileOpenContext)
+  const fileOwnerId = workspaceRootId || agentId
   if (files.length <= 0) return null
   return (
     <div className="code-agent-transcript-user-files" data-testid="code-agent-transcript-user-files">
@@ -771,22 +874,25 @@ function AgentTranscriptUserFiles({ files }: { files: AgentTranscriptUserFile[] 
         const hasContent = Boolean(content)
         const resourceHref = file.resourceKind === 'link' ? safeResourceHref(file.uri) : ''
         const workspaceResource = file.resourceKind === 'link' && file.uri
-          ? transcriptLocationOpenTarget({ path: file.uri }, workspaceRoot)
+          ? transcriptLocationOpenTarget({ path: file.uri }, fileOwnerId ? workspaceRoot : (allowGlobalExternal ? undefined : workspaceRoot))
           : null
-        if (workspaceResource && agentId && !file.error && transcriptImageFilePath(workspaceResource.filePath)) {
+        if (workspaceResource && !file.error && transcriptImageFilePath(workspaceResource.filePath)) {
           const exactExternal = workspaceResource.target.globalRoot === true
-          return (
-            <AgentTranscriptMarkdownImage
-              key={file.id}
-              label={fileReferenceDisplayText(file.name)}
-              url={rawWorkspaceFileUrl(
-                exactExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : agentId,
-                workspaceResource.filePath,
-                undefined,
-                { exactExternal },
-              )}
-            />
-          )
+          const effectiveRootId = exactExternal ? (allowGlobalExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : '') : fileOwnerId
+          if (effectiveRootId) {
+            return (
+              <AgentTranscriptMarkdownImage
+                key={file.id}
+                label={fileReferenceDisplayText(file.name)}
+                url={rawWorkspaceFileUrl(
+                  effectiveRootId,
+                  workspaceResource.filePath,
+                  undefined,
+                  { exactExternal },
+                )}
+              />
+            )
+          }
         }
         if (
           file.resourceKind === 'link'
@@ -965,8 +1071,23 @@ function AgentTranscriptLocations({ locations }: { locations: AgentTranscriptLoc
   )
 }
 
-function AgentTranscriptResultImages({ images }: { images: AgentTranscriptUserImage[] }) {
-  return <AgentTranscriptImages images={images} className="code-agent-transcript-result-images" testId="code-agent-transcript-result-images" fallbackAlt="Generated image" />
+function AgentTranscriptResultImages({
+  images,
+  groupLabel,
+}: {
+  images: AgentTranscriptUserImage[]
+  groupLabel?: (count: number) => string
+}) {
+  return (
+    <AgentTranscriptImages
+      images={images}
+      className="code-agent-transcript-result-images"
+      testId="code-agent-transcript-result-images"
+      fallbackAlt="Generated image"
+      gallery
+      groupLabel={groupLabel}
+    />
+  )
 }
 
 function AgentTranscriptAudios({ audios }: { audios: AgentTranscriptAudio[] }) {
@@ -1128,7 +1249,7 @@ function AgentTranscriptSubagentAction({ item, copy }: { item: AgentTranscriptPr
   if (isAcpProgressUpdate(item) || isAcpAnswerSegment(item)) return (
     <div className="code-agent-transcript-subagent-action">
       {detail ? plainTextBlock(detail) : null}
-      <AgentTranscriptResultImages images={item.images || []} />
+      <AgentTranscriptResultImages images={item.images || []} groupLabel={copy.agentTranscriptImageGroup} />
       <AgentTranscriptAudios audios={item.audios || []} />
       <AgentTranscriptUserFiles files={item.files || []} />
     </div>
@@ -1237,7 +1358,7 @@ function AgentTranscriptSubagentPreview({
           {turn.processItems.length > 0 ? (
             <><AgentTranscriptPeerReceipts items={turn.processItems.filter(item => item.type === 'peer-receipt')} copy={copy} /><div className="actions">{turn.processItems.filter(item => item.type !== 'peer-receipt').map(item => <AgentTranscriptSubagentAction item={item} copy={copy} key={item.id} />)}</div></>
           ) : null}
-          <AgentTranscriptResultImages images={turn.resultImages || []} />
+          <AgentTranscriptResultImages images={turn.resultImages || []} groupLabel={copy.agentTranscriptImageGroup} />
           {turn.finalMessage ? <div className="assistant">{plainTextBlock(turn.finalMessage)}</div> : null}
         </div>
       ))}
@@ -2174,7 +2295,7 @@ function AgentTranscriptProgressUpdate({
           >{progressText}</PerformanceObservedTranscriptMarkdown>
         </LocalRenderFault>
       </LocalErrorBoundary> : null}
-      <AgentTranscriptResultImages images={images} />
+      <AgentTranscriptResultImages images={images} groupLabel={copy.agentTranscriptImageGroup} />
       <AgentTranscriptAudios audios={audios} />
       <AgentTranscriptUserFiles files={files} />
     </div>
@@ -2601,7 +2722,8 @@ function AgentTranscriptTurnView({
   recordPerformanceTestRender(turn.status === 'inProgress'
     ? 'liveTranscriptTurn'
     : 'completedTranscriptTurn')
-  const { agentId } = useContext(TranscriptFileOpenContext)
+  const { agentId, workspaceRootId, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
+  const fileOwnerId = workspaceRootId || agentId
   const turnRef = useRef<HTMLElement | null>(null)
   const liveActivityTextRef = useRef<HTMLSpanElement | null>(null)
   const [loadedProcessDetails, setLoadedProcessDetails] = useState<Record<string, AgentTranscriptProcessPresentation>>({})
@@ -2970,16 +3092,46 @@ function AgentTranscriptTurnView({
   const effectiveProcessOpen = processOpen
   const markdownComponents = useMemo<Components>(() => ({
     table: TranscriptMarkdownTable,
+    p: ({ node, children, className, ...props }) => {
+      const rawChildren = Array.isArray(node?.children) ? node.children : []
+      let imageCount = 0
+      let imageOnly = rawChildren.length >= 2
+      for (const child of rawChildren) {
+        if (child.type === 'text') {
+          if (child.value.trim()) {
+            imageOnly = false
+            break
+          }
+        } else if (child.type === 'element' && child.tagName === 'br') {
+          continue
+        } else if (child.type === 'element' && child.tagName === 'img') {
+          imageCount += 1
+        } else if (
+          child.type === 'element'
+          && child.tagName === 'a'
+          && typeof child.properties?.href === 'string'
+          && Boolean(transcriptLocalImageUrl(child.properties.href, workspaceRoot, fileOwnerId, allowGlobalExternal))
+        ) {
+          imageCount += 1
+        } else {
+          imageOnly = false
+          break
+        }
+      }
+      const stripClass = imageOnly && imageCount >= 2 ? 'code-agent-transcript-markdown-image-strip' : ''
+      const mergedClass = [className, stripClass].filter(Boolean).join(' ') || undefined
+      return <p {...props} className={mergedClass}>{children}</p>
+    },
     img: ({ src, alt }) => {
       const source = typeof src === 'string' ? src : ''
-      const url = transcriptLocalImageUrl(source, workspaceRoot, agentId) || source
+      const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal) || source
       return <AgentTranscriptMarkdownImage url={url} label={alt || 'Image'} />
     },
     a: ({ href, children, onClick, node, ...props }) => {
       const id = node?.properties['data-agent-reference']
       if (typeof id === 'string') return <TranscriptAgentLink sessionId={id}>{children}</TranscriptAgentLink>
       const target = href ? transcriptFileTargetFromHref(href, workspaceRoot) : null
-      const imageUrl = href ? transcriptLocalImageUrl(href, workspaceRoot, agentId) : ''
+      const imageUrl = href ? transcriptLocalImageUrl(href, workspaceRoot, fileOwnerId, allowGlobalExternal) : ''
       const external = href ? isExternalTranscriptHref(href) : false
       const normalizedHref = href ? normalizeTranscriptHref(href) : href
       const browserUrl = external && normalizedHref && /^https?:/i.test(normalizedHref)
@@ -3064,7 +3216,7 @@ function AgentTranscriptTurnView({
       }
       return <MarkdownCodeBlock {...props} copy={copy} streaming={codeBlockPending(children) === 'streaming'}>{children}</MarkdownCodeBlock>
     },
-  }), [agentId, copy, onOpenFile, turn.id, workspaceRoot])
+  }), [allowGlobalExternal, copy, fileOwnerId, onOpenFile, turn.id, workspaceRoot])
 
   const renderProcessItem = (item: AgentTranscriptProcessItem) => (
     <SafeAgentTranscriptProcessItemView key={item.id} item={item} copy={copy}
@@ -3311,7 +3463,7 @@ function AgentTranscriptTurnView({
               </LocalErrorBoundary>
             </div>
           ) : null}
-          <AgentTranscriptResultImages images={resultImages} />
+          <AgentTranscriptResultImages images={resultImages} groupLabel={copy.agentTranscriptImageGroup} />
           <AgentTranscriptAudios audios={resultAudios} />
           <AgentTranscriptUserFiles files={resultFiles} />
           {answerMessage ? <div className="code-agent-transcript-answer-actions">
@@ -3508,6 +3660,8 @@ function transcriptTurnResetKey(turn: AgentTranscriptTurn) {
 export function AgentTranscriptPane({
   storedTranscript,
   beforeTurns,
+  loadingEarlierTurns = false,
+  onLoadEarlierTurns,
   outbox,
   agentId,
   onInterruptTurn,
@@ -3547,15 +3701,20 @@ export function AgentTranscriptPane({
   const questionPresentation = useQuestionPresentation(agentId)
   const questionNavigation = useRef<{ reveal: number; requestId: string; done: boolean }>({ reveal: 0, requestId: '', done: true })
   const readingAnchorAgentId = readingIdentity || agentId
-  const [transcript, setTranscript] = useState<AgentTranscript | null>(null)
-  const transcriptRef = useRef<AgentTranscript | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [initialRevealReady, setInitialRevealReady] = useState(false)
+  const [fetchedTranscript, setTranscript] = useState<AgentTranscript | null>(null)
+  const transcript = storedTranscript ?? fetchedTranscript
+  const transcriptRef = useRef<AgentTranscript | null>(transcript)
+  if (storedTranscript) transcriptRef.current = storedTranscript
+  const [fetchedLoading, setLoading] = useState(!storedTranscript)
+  const loading = storedTranscript ? false : fetchedLoading
+  const [fetchedInitialRevealReady, setInitialRevealReady] = useState(Boolean(storedTranscript))
+  const initialRevealReady = storedTranscript ? true : fetchedInitialRevealReady
   const [error, setError] = useState('')
   const [openProcessTurnIds, setOpenProcessTurnIds] = useState<Set<string>>(() => new Set())
   const [openCollaborationActivityIds, setOpenCollaborationActivityIds] = useState<Set<string>>(() => new Set())
   const [turnLimit, setTurnLimit] = useState(() => initialTranscriptTurnLimit(source))
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const effectiveLoadingOlder = loadingOlder || loadingEarlierTurns
   const [showJumpToBottom, setShowJumpToBottom] = useState(false)
   const [focusRunwayTurnId, setFocusRunwayTurnId] = useState('')
   const [stickyTurnPrompt, setStickyTurnPrompt] = useState<StickyTurnPromptState | null>(null)
@@ -3569,6 +3728,28 @@ export function AgentTranscriptPane({
     imagePreviewTriggerRef.current = trigger
     setImagePreview(preview)
   }, [])
+  const stepImagePreview = useCallback((delta: number) => {
+    setImagePreview(current => {
+      if (!current || current.items.length <= 1) return current
+      const nextIndex = Math.max(0, Math.min(current.items.length - 1, current.index + delta))
+      return nextIndex === current.index ? current : { ...current, index: nextIndex }
+    })
+  }, [])
+  useEffect(() => {
+    if (!imagePreview || imagePreview.items.length <= 1) return undefined
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        stepImagePreview(-1)
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        stepImagePreview(1)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [imagePreview, stepImagePreview])
   const [gitDiffState, setGitDiffState] = useState<{
     owner: string
     target: TranscriptGitDiffTarget
@@ -3975,13 +4156,8 @@ export function AgentTranscriptPane({
     }
   }, [active, finishUserScrollGesture])
 
-  useEffect(() => {
-    if (!storedTranscript) return
-    transcriptRef.current = storedTranscript
-    setTranscript(storedTranscript)
-    setLoading(false)
-    revealInitialTranscript()
-  }, [storedTranscript, revealInitialTranscript])
+  // Stored transcripts are read directly from the prop so layout effects observe
+  // prepended pages in the same commit that clears loadingEarlierTurns.
 
   useEffect(() => {
     if (!liveAcp) return undefined
@@ -4331,7 +4507,7 @@ export function AgentTranscriptPane({
   }, [])
   useLayoutEffect(() => {
     const previous = progressArrivalRef.current
-    const ready = progressTransportConnectedRef.current && source === 'acp' && active && isPageActive() && !loading && !loadingOlder
+    const ready = progressTransportConnectedRef.current && source === 'acp' && active && isPageActive() && !loading && !effectiveLoadingOlder
       && !error && !awaitingInitialReveal && !awaitingAcpHistory && runtimeState !== 'connecting'
     const ids = new Set<string>()
     for (const turn of turns) {
@@ -4365,7 +4541,7 @@ export function AgentTranscriptPane({
         || (previous.transcript !== null && transcript !== previous.transcript)),
       ids,
     }
-  }, [active, awaitingAcpHistory, awaitingInitialReveal, error, latestTurn, loading, loadingOlder,
+  }, [active, awaitingAcpHistory, awaitingInitialReveal, effectiveLoadingOlder, error, latestTurn, loading,
     runtimeState, showFreshAcpEmpty, source, transcript, turns])
   const emptyAcpReadReady = source === 'acp' && turns.length === 0
     && !loading && !error && runtimeState !== 'connecting'
@@ -4460,7 +4636,7 @@ export function AgentTranscriptPane({
       && active
       && isPageActive()
       && !loading
-      && !loadingOlder
+      && !effectiveLoadingOlder
       && !error
       && !awaitingInitialReveal
       && !awaitingAcpHistory
@@ -4499,7 +4675,7 @@ export function AgentTranscriptPane({
     }
     const pendingAnchor = pendingPrependAnchorRef.current
     if (pendingAnchor) {
-      if (loadingOlder) return
+      if (effectiveLoadingOlder) return
       pendingPrependAnchorRef.current = null
       if (transcript !== pendingAnchor.transcript) {
         if (restoreTranscriptReadingAnchor(readingAnchorAgentId, element, pendingAnchor.anchor) !== 'restored') {
@@ -4609,7 +4785,8 @@ export function AgentTranscriptPane({
       return
     }
     if (
-      restored === 'missing'
+      !storedTranscript
+      && restored === 'missing'
       && transcript.hasMoreBefore
       && turnLimit < MAX_TRANSCRIPT_TURN_LIMIT
     ) {
@@ -4629,7 +4806,7 @@ export function AgentTranscriptPane({
     setShowJumpToBottom(false)
     syncStickyTurnPrompt(element)
     if (active && isPageActive()) onReadLatest?.()
-  }, [active, agentId, awaitingAcpHistory, awaitingInitialReveal, cancelRunwayPushAnimations, error, focusRunwayTurnId, followLatestSignal, initialRevealReady, latestTurn?.id, loading, loadingOlder, onReadLatest, openProcessTurnIds, readingAnchorAgentId, readingAnchorRestorePending, runtimeState, scheduleReadingAnchorSave, source, stickyTurnPromptEnabled, syncStickyTurnPrompt, transcript, turnLimit, turns])
+  }, [active, agentId, awaitingAcpHistory, awaitingInitialReveal, cancelRunwayPushAnimations, effectiveLoadingOlder, error, focusRunwayTurnId, followLatestSignal, initialRevealReady, latestTurn?.id, loading, loadingOlder, onReadLatest, openProcessTurnIds, readingAnchorAgentId, readingAnchorRestorePending, runtimeState, scheduleReadingAnchorSave, source, stickyTurnPromptEnabled, storedTranscript, syncStickyTurnPrompt, transcript, turnLimit, turns])
 
   useLayoutEffect(() => {
     syncStickyTurnPrompt(scrollRef.current)
@@ -4715,12 +4892,12 @@ export function AgentTranscriptPane({
   }, [loading, onAvailabilityChange, transcript?.available, turns.length])
 
   const handleOpenFile = useCallback((filePath: string, target?: WorkspaceFileOpenTarget) => (
-    openWorkspaceFilePathRef.current?.(agentId, filePath, {
+    openWorkspaceFilePathRef.current?.(workspaceRootId || agentId, filePath, {
       ...target,
       revealInTree: true,
       suppressSearchOnMiss: true,
     })
-  ), [agentId])
+  ), [agentId, workspaceRootId])
   const copyTurnShareLink = useCallback((turnId: string, anchor: ShareNoticeAnchor) => {
     if (!onCopyReadOnlyShareLink) return
     const readingAnchor = encodeReadingAnchor({
@@ -4747,8 +4924,9 @@ export function AgentTranscriptPane({
     workspaceRootId: workspaceRootId || agentId,
     agentId,
     workspaceRoot,
+    allowGlobalExternal: !readOnly,
     onOpenFile: onOpenWorkspaceFilePath ? handleOpenFile : undefined,
-  }), [agentId, handleOpenFile, onOpenWorkspaceFilePath, workspaceRoot, workspaceRootId, fileLinkAccess, active])
+  }), [agentId, handleOpenFile, onOpenWorkspaceFilePath, readOnly, workspaceRoot, workspaceRootId, fileLinkAccess, active])
   useEffect(() => {
     if (!active || !workspaceRoot || !hasPatchResults) return undefined
     let cancelled = false
@@ -4903,6 +5081,17 @@ export function AgentTranscriptPane({
     if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : undefined)
   }, [agentId])
   const requestOlderTurns = useCallback((element: HTMLDivElement) => {
+    if (storedTranscript) {
+      if (!onLoadEarlierTurns || !transcript?.hasMoreBefore || effectiveLoadingOlder) return
+      pendingPrependAnchorRef.current = {
+        scrollTop: element.scrollTop,
+        scrollHeight: element.scrollHeight,
+        anchor: captureTranscriptReadingAnchor(readingAnchorAgentId, element, source === 'acp') || null,
+        transcript,
+      }
+      onLoadEarlierTurns()
+      return
+    }
     if (
       !transcript?.hasMoreBefore ||
       loadingOlder ||
@@ -4927,7 +5116,7 @@ export function AgentTranscriptPane({
       }
       return next
     })
-  }, [loadingOlder, readingAnchorAgentId, source, transcript, turnLimit])
+  }, [effectiveLoadingOlder, loadingOlder, onLoadEarlierTurns, readingAnchorAgentId, source, storedTranscript, transcript, turnLimit])
   useEffect(() => {
     if (!active || source !== 'acp') return
     if (questionPresentation.reveal !== questionNavigation.current.reveal) {
@@ -4959,13 +5148,29 @@ export function AgentTranscriptPane({
     }
   }, [active, source, questionPresentation.reveal, pendingElicitations, loading, loadingOlder, error, turns, transcript?.hasMoreBefore, turnLimit, requestOlderTurns, copy.questionLocateFailed, scheduleReadingAnchorSave, readingAnchorAgentId])
   useEffect(() => { questionNavigation.current = { reveal: 0, requestId: '', done: true } }, [agentId])
-  const handleTouchStart = useCallback(() => {
+  const touchStartYRef = useRef<number | null>(null)
+  const handleTouchStart = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    touchStartYRef.current = event.touches[0]?.clientY ?? null
     markUserScrollGesture()
   }, [markUserScrollGesture])
-  const handleTouchMove = useCallback(() => {
+  const handleTouchMove = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
     markUserScrollGesture()
-  }, [markUserScrollGesture])
+    const startY = touchStartYRef.current
+    const currentY = event.touches[0]?.clientY
+    const element = scrollRef.current
+    if (
+      startY !== null
+      && currentY !== undefined
+      && currentY - startY >= 36
+      && element
+      && element.scrollTop <= TRANSCRIPT_LOAD_MORE_THRESHOLD
+    ) {
+      touchStartYRef.current = currentY
+      requestOlderTurns(element)
+    }
+  }, [markUserScrollGesture, requestOlderTurns])
   const handleTouchEnd = useCallback(() => {
+    touchStartYRef.current = null
     finishUserScrollGesture()
   }, [finishUserScrollGesture])
   const handleScroll = useCallback(() => {
@@ -5415,12 +5620,60 @@ export function AgentTranscriptPane({
         </div>,
         document.body,
       ) : null}
-      {imagePreview ? <ContentViewerDialog title={imagePreview.label} closeLabel="Close image preview"
-        testId="code-agent-transcript-image-overlay" onClose={closeImagePreview} returnFocusRef={imagePreviewTriggerRef} dismissOnClick>
-        <div className="code-content-viewer-image">
-          <img src={imagePreview.url} alt={imagePreview.label} />
-        </div>
-      </ContentViewerDialog> : null}
+      {(() => {
+        const activeImage = imagePreview ? imagePreview.items[imagePreview.index] ?? null : null
+        if (!imagePreview || !activeImage) return null
+        return (
+          <ContentViewerDialog
+            title={activeImage.label}
+            closeLabel="Close image preview"
+            testId="code-agent-transcript-image-overlay"
+            onClose={closeImagePreview}
+            returnFocusRef={imagePreviewTriggerRef}
+            dismissOnClick
+            actions={imagePreview.items.length > 1 ? (
+              <div className="code-content-toolbar" onClick={event => event.stopPropagation()}>
+                <span className="code-content-viewer-counter" data-testid="code-agent-transcript-image-counter">
+                  {imagePreview.index + 1} / {imagePreview.items.length}
+                </span>
+                <button
+                  type="button"
+                  data-testid="code-agent-transcript-image-prev"
+                  aria-label="Previous image"
+                  title="Previous image"
+                  disabled={imagePreview.index <= 0}
+                  onClick={event => {
+                    event.stopPropagation()
+                    stepImagePreview(-1)
+                  }}
+                >
+                  <ChevronLeftGlyph />
+                </button>
+                <button
+                  type="button"
+                  data-testid="code-agent-transcript-image-next"
+                  aria-label="Next image"
+                  title="Next image"
+                  disabled={imagePreview.index >= imagePreview.items.length - 1}
+                  onClick={event => {
+                    event.stopPropagation()
+                    stepImagePreview(1)
+                  }}
+                >
+                  <ChevronRightGlyph />
+                </button>
+              </div>
+            ) : undefined}
+          >
+            <div className="code-content-viewer-image">
+              <img
+                src={activeImage.url}
+                alt={activeImage.label}
+              />
+            </div>
+          </ContentViewerDialog>
+        )
+      })()}
       {checkpointModalId && turnCheckpoints.length > 0 ? (
         <AgentTurnCheckpointModal
           agentId={agentId}

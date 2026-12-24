@@ -278,7 +278,7 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
           await expect(page.getByTestId('code-file-editor')).toBeHidden()
           await expect(page.getByTestId('code-terminal-grid')).toBeHidden()
           await test.info().attach(`history-resuming-${appearance}`, { body: await preview.screenshot(), contentType: 'image/png' })
-          await preview.getByTestId('code-history-preview-back').click()
+          await page.getByTestId('code-nav-history').click()
           await assertSource(page, entry)
           await expect.poll(() => page.getByTestId('code-side-view-panel').evaluate(element => element.scrollTop)).toBe(scroll)
           await selected.click()
@@ -464,10 +464,13 @@ for (const entry of ['search', 'history'] as const) {
         await page.getByTestId('code-acp-composer-input').fill('Continue')
         await page.getByTestId('code-acp-composer-send').click()
         await expect(page.getByTestId('code-acp-composer-send')).toBeDisabled()
-      } else await expect(page.getByTestId('code-agent-opening')).toHaveAttribute('data-phase', 'resuming')
-      const back = page.getByTestId(entry === 'history' ? 'code-history-preview-back' : 'code-agent-opening-back')
-      await expect(back).toBeInViewport()
-      await back.click()
+        await page.keyboard.press('Escape')
+      } else {
+        await expect(page.getByTestId('code-agent-opening')).toHaveAttribute('data-phase', 'resuming')
+        const back = page.getByTestId('code-agent-opening-back')
+        await expect(back).toBeInViewport()
+        await back.click()
+      }
       await assertSource(page, entry)
     } finally { gate.resolve(); await f.cleanup() }
   })

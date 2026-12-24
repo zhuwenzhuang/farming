@@ -319,7 +319,6 @@ interface CodeMainAreaProps {
   historyAvailableTags?: Array<{ name: string; count: number }>
   historySelectedTag?: string
   onHistorySelectTag?: (tag: string) => void
-  onHistoryCurationChange?: (target: HistorySessionPreviewTarget, curation: import('../../../shared/session-curation').SessionCuration) => void
   openHistorySessionKeys: ReadonlySet<string>
   historyAgentSessionsLoading: boolean
   historyAgentSessionsError: string
@@ -371,7 +370,9 @@ interface CodeMainAreaProps {
   onSearchHistoryAgentSessions: (query: string, signal: AbortSignal, project?: string) => Promise<AgentSessionHistoryItem[]>
   renderHistoryComposer: (props: AcpComposerProps) => ReactNode
   previewedHistorySession?: HistorySessionPreviewTarget | null
-  historyDetailsTrigger: RefObject<HTMLButtonElement | null>
+  previewedHistoryWorkspaceRootId?: string
+  onQuoteHistorySelection?: (text: string) => void
+  onOpenHistoryUrlInFarming?: (url: string) => void
   onOpenLiveHistorySession?: (sessionKey: string) => boolean
   onPreviewHistorySession: (provider: string, sessionId: string, providerHomeId?: string, session?: AgentSessionHistoryItem) => void
   onCloseHistorySessionPreview?: () => void
@@ -671,7 +672,6 @@ export function CodeMainArea({
   historyAvailableTags,
   historySelectedTag,
   onHistorySelectTag,
-  onHistoryCurationChange,
   openHistorySessionKeys,
   historyAgentSessionsLoading,
   historyAgentSessionsError,
@@ -716,7 +716,9 @@ export function CodeMainArea({
   onSearchHistoryAgentSessions,
   renderHistoryComposer,
   previewedHistorySession = null,
-  historyDetailsTrigger,
+  previewedHistoryWorkspaceRootId,
+  onQuoteHistorySelection,
+  onOpenHistoryUrlInFarming,
   onOpenLiveHistorySession,
   onPreviewHistorySession,
   onCloseHistorySessionPreview,
@@ -1287,15 +1289,16 @@ export function CodeMainArea({
               {previewedHistorySession && (
                 <HistorySessionPreviewPane
                   key={`${previewedHistorySession.provider}:${previewedHistorySession.providerHomeId || 'default'}:${previewedHistorySession.sessionId}`}
-                  availableTags={historyAvailableTags}
-                  onCurationChange={curation => onHistoryCurationChange?.(previewedHistorySession, curation)}
                   target={previewedHistorySession}
-                  detailsTrigger={historyDetailsTrigger}
                   readOnly={readOnly}
                   language={language}
                   onBack={() => onCloseHistorySessionPreview?.()}
                   composer={activeView === 'history' ? renderHistoryComposer(acpComposerProps) : null}
                   stickyTurnPromptEnabled={stickyTurnPromptEnabled}
+                  workspaceRootId={previewedHistoryWorkspaceRootId}
+                  onOpenWorkspaceFilePath={onOpenWorkspaceFilePath}
+                  onOpenUrlInFarming={onOpenHistoryUrlInFarming}
+                  onQuoteSelection={onQuoteHistorySelection}
                   onCopyReadOnlyShareLink={onCopyReadOnlyShareLink}
                   copy={copy}
                 />

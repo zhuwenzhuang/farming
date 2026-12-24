@@ -530,7 +530,7 @@ async function main(): Promise<void> {
     for (let index = 0; index < 2; index += 1) {
       const created = await api(baseUrl, 'api/control/agents', {
         method: 'POST',
-        body: JSON.stringify({ command: 'bash', workspace: '/tmp' }),
+        body: JSON.stringify({ command: 'bash', workspace: '/tmp', ephemeralProject: true }),
       });
       assert(created?.agentId, 'remote control API did not return an agent id');
       agentIds.push(created.agentId as string);
@@ -738,9 +738,23 @@ async function main(): Promise<void> {
   } finally {
     await stopMonitor().catch(() => null);
     if (browser) await browser.close().catch(() => null);
-    await Promise.all(agentIds.map(agentId => api(baseUrl, `api/control/agents/${agentId}`, {
-      method: 'DELETE',
-    }).catch(() => null)));
+    const cleanupErrors: string[] = [];
+    for (const agentId of agentIds) {
+      try {
+        await api(baseUrl, `api/control/agents/${agentId}?recordHistory=0`, { method: 'DELETE' });
+        await waitFor(async () => {
+          const listed = await api(baseUrl, 'api/control/agents');
+          const agents = listed?.agents as Array<{ id?: string }> | undefined;
+          return Array.isArray(agents) && !agents.some(agent => agent.id === agentId);
+        }, { timeoutMs: 15_000, message: `agent ${agentId} did not disappear after delete` });
+      } catch (cleanupError) {
+        cleanupErrors.push(`${agentId}: ${(cleanupError as Error).message}`);
+      }
+    }
+    if (cleanupErrors.length > 0) {
+      console.error(`Remote chaos smoke cleanup failed: ${cleanupErrors.join('; ')}`);
+      process.exitCode = 1;
+    }
   }
 }
 

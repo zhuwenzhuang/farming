@@ -955,7 +955,6 @@ export function CodeWorkspace({
     sessionLabel: string
   } | null>(null)
   const [previewedHistorySession, setPreviewedHistorySession] = useState<HistorySessionPreviewTarget | null>(null)
-  const historyDetailsTrigger = useRef<HTMLButtonElement>(null)
   const [historySessionRevealRequest, setHistorySessionRevealRequest] = useState<{
     requestId: number
     sessionHandle: string
@@ -1977,6 +1976,19 @@ export function CodeWorkspace({
     : null
   const shareTarget = useMemo<WorkspaceShareTarget | null>(() => {
     if (activeView === 'kanban') return { kind: 'kanban', query: kanbanReaderQuery(window.location.search) }
+    const historyProvider = previewedHistorySession?.provider
+    const historySessionId = previewedHistorySession?.sessionId
+    const historyHomeId = previewedHistorySession?.providerHomeId
+    if (activeView === 'history' && historyProvider && historySessionId) {
+      return {
+        kind: 'session',
+        provider: historyProvider,
+        sessionId: historySessionId,
+        ...(historyHomeId && historyHomeId !== 'default'
+          ? { providerHomeId: historyHomeId }
+          : {}),
+      }
+    }
     // Field-level guard keeps the deps below field-level; the record identity changes on every edit.
     if (showFileEditor && openWorkspaceFile?.file.path) {
       const workspaceRoot = openWorkspaceFile.workspaceRoot
@@ -2007,6 +2019,9 @@ export function CodeWorkspace({
   }, [
     activeView,
     activeTerminalId,
+    previewedHistorySession?.provider,
+    previewedHistorySession?.providerHomeId,
+    previewedHistorySession?.sessionId,
     openWorkspaceFile?.agentId,
     openWorkspaceFile?.cursor?.column,
     openWorkspaceFile?.cursor?.endColumn,
@@ -2534,6 +2549,26 @@ export function CodeWorkspace({
     }))
     if (activeTerminalIdRef.current === agentId) window.requestAnimationFrame(focusComposerTextarea)
   }, [agents, copy.quoteContextLabel, focusComposerTextarea, updateComposerStateForKey])
+  const quoteSelectionForHistory = useCallback((text: string) => {
+    if (!historyChat || !activeComposerKey) return
+    const quote = quotedSelectionReference(text, copy.quoteContextLabel)
+    if (!quote) return
+    updateComposerStateForKey(activeComposerKey, state => ({
+      ...state,
+      contextReferences: state.contextReferences?.some(existing => existing.id === quote.id)
+        ? state.contextReferences : [...(state.contextReferences || []), quote],
+      history: { ...state.history, cursor: null },
+    }))
+    window.requestAnimationFrame(focusComposerTextarea)
+  }, [activeComposerKey, copy.quoteContextLabel, focusComposerTextarea, historyChat, updateComposerStateForKey])
+  const previewedHistoryWorkspaceRootId = useMemo(() => {
+    const workspace = previewedHistorySession?.session?.cwd || previewedHistorySession?.workspace || ''
+    if (!workspace) return undefined
+    const mounted = projectWorkspaces.find(candidate => (
+      workspace === candidate || workspace.startsWith(`${candidate}/`)
+    ))
+    return mounted ? projectFilesWorkspaceId(mounted) : undefined
+  }, [previewedHistorySession?.session?.cwd, previewedHistorySession?.workspace, projectWorkspaces])
   const quoteSelectionInSubagent = useCallback((parentAgentId: string, text: string) => {
     const quote = quotedSelectionReference(text, copy.quoteContextLabel)
     if (quote) openSubagent(parentAgentId, quote)
@@ -3084,12 +3119,13 @@ export function CodeWorkspace({
     if (view === 'plugins') {
       refreshBrowserCapability()
       refreshComputerCapability()
-    } else if (view === 'history' && activeView !== 'history') {
-      invalidateAgentSessionsForHistory()
+    } else if (view === 'history') {
+      if (previewedHistorySession) setPreviewedHistorySession(null)
+      if (activeView !== 'history') invalidateAgentSessionsForHistory()
     }
     openWorkspaceView(view)
     closeSidebarForMobile()
-  }, [activeView, closeSidebarForMobile, invalidateAgentSessionsForHistory, openWorkspaceView, refreshBrowserCapability, refreshComputerCapability])
+  }, [activeView, closeSidebarForMobile, invalidateAgentSessionsForHistory, openWorkspaceView, previewedHistorySession, refreshBrowserCapability, refreshComputerCapability])
 
   const toggleProject = useCallback((projectId: string) => {
     setCollapsedProjectIds(previous => {
@@ -3497,6 +3533,17 @@ export function CodeWorkspace({
         })
       })
   }, [agents, createBrowserResource, showBrowserResource, startBrowserResource])
+
+  const openHistoryUrlInFarming = useMemo(() => {
+    if (!browserResources.capability?.available || !previewedHistorySession) return undefined
+    const targetWorkspace = (previewedHistorySession.session?.cwd || previewedHistorySession.workspace || '').replace(/\/+$/, '')
+    if (!targetWorkspace) return undefined
+    const owner = activeAgents.find(candidate => (
+      (candidate.projectWorkspace || candidate.cwd || '').replace(/\/+$/, '') === targetWorkspace
+    ))
+    if (!owner?.id) return undefined
+    return (url: string) => openUrlInFarmingBrowser(owner.id, url)
+  }, [activeAgents, browserResources.capability?.available, openUrlInFarmingBrowser, previewedHistorySession])
 
   const backFromBrowser = useCallback(() => {
     const returnAgentId = resourcePaneBackTarget(browserReturnAgentId, activeAgent?.id ?? null)
@@ -6304,9 +6351,9 @@ export function CodeWorkspace({
           className="code-mobile-topbar-button more"
           data-testid="code-mobile-more"
           aria-label={copy.openOptions}
-          aria-haspopup={mobileSession ? undefined : 'menu'}
-          aria-expanded={mobileSession ? undefined : Boolean(optionsMenu)}
-          onClick={mobileSession ? () => historyDetailsTrigger.current?.click() : openOptionsMenu}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(optionsMenu)}
+          onClick={openOptionsMenu}
         >
           <MoreHorizontalGlyph />
         </button>
@@ -6397,7 +6444,6 @@ export function CodeWorkspace({
         historyAvailableTags={agentSessionInventory.availableTags}
         historySelectedTag={historySelectedTag}
         onHistorySelectTag={setHistorySelectedTag}
-        onHistoryCurationChange={(target, curation) => dispatchAgentSessionInventory({ type: 'curation-updated', provider: target.provider, sessionId: target.sessionId, providerHomeId: target.providerHomeId || 'default', tags: curation.tags, note: curation.note })}
         openHistorySessionKeys={agentListState.claimedAgentSessionKeys}
         historyAgentSessionsLoading={agentSessionsFreshLoading}
         historyAgentSessionsError={agentSessionsFreshError}
@@ -6650,7 +6696,9 @@ export function CodeWorkspace({
           }}
         />}
         previewedHistorySession={previewedHistorySession}
-        historyDetailsTrigger={historyDetailsTrigger}
+        previewedHistoryWorkspaceRootId={previewedHistoryWorkspaceRootId}
+        onQuoteHistorySelection={quoteSelectionForHistory}
+        onOpenHistoryUrlInFarming={openHistoryUrlInFarming}
         onOpenLiveHistorySession={sessionKey => {
           if (readOnly || !sessionKey) return false
           const existingOpen = visibleLiveAgents.find(

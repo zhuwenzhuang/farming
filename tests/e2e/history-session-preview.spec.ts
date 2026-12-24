@@ -8,7 +8,16 @@ function pillMetrics(element: Element) {
   return { fontFamily: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight, borderRadius: style.borderRadius, backgroundColor: style.backgroundColor, color: style.color }
 }
 
-test('transferred session tags and note persist, filter History, and render in owner Preview and read-only shares across Light, Dark, and Paper', async ({ page, browser, workspaceRoot }, testInfo) => {
+const TINY_PNG_DATA_URLS = [
+  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#2d6a4f"/><circle cx="90" cy="100" r="36" fill="#f4d35e"/></svg>'),
+  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#1d3557"/><circle cx="160" cy="100" r="36" fill="#a8dadc"/></svg>'),
+  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#6d597a"/><circle cx="220" cy="100" r="36" fill="#eaac8b"/></svg>'),
+  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#354f52"/><rect x="80" y="60" width="160" height="80" rx="12" fill="#cad2c5"/></svg>'),
+  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#7f4f24"/><circle cx="160" cy="100" r="42" fill="#ddb892"/></svg>'),
+  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#005f73"/><circle cx="160" cy="100" r="42" fill="#94d2bd"/></svg>'),
+]
+
+test('transferred session Agent-authored tags and note render read-only in History and shares while Preview matches regular Chat across Light, Dark, and Paper', async ({ page, browser, workspaceRoot }, testInfo) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1280, height: 800 })
   if (process.env.FARMING_PLAYWRIGHT_AUTH === '1') await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
@@ -23,7 +32,6 @@ test('transferred session tags and note persist, filter History, and render in o
   const { settings: originalSettings } = await settingsResponse.json() as { settings: { language: string; instanceName: string; agentHomes?: Record<string, Array<{ id: string; path: string }>> } }
   const originalHomes = originalSettings.agentHomes ?? {}
   try {
-    // Other tests may already have persisted sessions bound to the default Home.
     const configured = await page.request.post('/farming/api/settings', {
       data: {
         language: 'zh',
@@ -79,109 +87,23 @@ test('transferred session tags and note persist, filter History, and render in o
 
     const commitResp = await page.request.post(`/farming/api/agent-sessions/transfer/${encodeURIComponent(operationId)}/commit`)
     expect(commitResp.ok(), await commitResp.text()).toBeTruthy()
+
+    // Author tags and note via the owner API (the same path Agents/CLI use).
+    const note = 'Cross-machine review case: tags and notes are Agent-authored.\n只读分享保留标签与备注，不启动 Agent。'
+    const curatedResp = await page.request.patch(`/farming/api/agent-sessions/codex/${sessionId}`, {
+      data: { providerHomeId: homeId, addTags: ['Review Case', '中文/案例'], note },
+    })
+    expect(curatedResp.ok(), await curatedResp.text()).toBeTruthy()
     await openFarming(page)
 
-    // 2. A transferred session can be read and drafted against without resuming.
     await page.getByTestId('code-nav-history').click()
     const card = page.locator(`[data-testid="code-session-history-card"][data-session-handle*="${sessionId}"]`)
-    const revealProject = async () => {
-      await expect(card).toBeVisible({ timeout: 15_000 })
-    }
-    await revealProject()
-    await card.getByTestId('code-session-history-primary').click()
-
-    const preview = page.getByTestId('code-history-session-preview')
-    await expect(preview).toBeVisible({ timeout: 15_000 })
-    await expect(preview.getByTestId('code-history-preview-readonly-badge')).toHaveCount(0)
-    await expect(preview).toContainText('Check cross-machine session transfer preview')
-    await expect(preview).toContainText('Offline read-only preview renders cleanly without launching an agent process.')
-    await expect(preview.getByTestId('code-acp-composer-input')).toBeEditable()
-
-    await preview.getByTestId('code-session-details').click()
-    await preview.getByTestId('code-session-add-tag').click()
-    await preview.getByTestId('code-session-tag-input').fill('Review Case')
-    await preview.getByTestId('code-session-tag-input').press('Enter')
-    await expect(preview.getByTestId('code-session-curation')).toHaveAttribute('aria-busy', 'false')
-    await expect(preview.getByTestId('code-session-curation')).toContainText('review-case')
-    await preview.getByTestId('code-session-add-tag').click()
-    await preview.getByTestId('code-session-tag-input').fill('临时')
-    await preview.getByTestId('code-session-tag-input').press(',')
-    await expect(preview.getByTestId('code-session-curation')).toHaveAttribute('aria-busy', 'false')
-    await preview.getByRole('button', { name: '移除标签 临时', exact: true }).click()
-    await expect(preview.getByTestId('code-session-curation')).toHaveAttribute('aria-busy', 'false')
-    await expect(preview.getByTestId('code-session-curation')).not.toContainText('临时')
-    await preview.getByTestId('code-session-add-tag').click()
-    await preview.getByTestId('code-session-tag-input').fill('中文/案例')
-    await preview.getByTestId('code-session-tag-input').press('Enter')
-    await expect(preview.getByTestId('code-session-curation')).toHaveAttribute('aria-busy', 'false')
-    const note = 'Cross-machine review case: tags and notes remain human-owned.\n只读分享保留标签与备注，不启动 Agent。'
-    await preview.getByTestId('code-session-note-edit').click()
-    await preview.getByTestId('code-session-note-input').fill(note)
-    let releaseSave: () => void = () => {}
-    const heldSave = new Promise<void>(resolve => { releaseSave = resolve })
-    let saveRequests = 0
-    const editUrl = `**/api/agent-sessions/codex/${sessionId}`
-    await page.route(editUrl, async route => {
-      if (route.request().method() !== 'PATCH') { await route.continue(); return }
-      saveRequests++
-      await route.fetch()
-      await heldSave
-      await route.abort('failed')
-    })
-    try {
-      await preview.getByTestId('code-session-note-save').click()
-      await expect(preview.getByTestId('code-session-curation')).toHaveAttribute('aria-busy', 'true')
-      await expect(preview.getByTestId('code-session-add-tag')).toBeDisabled()
-      await page.keyboard.press('Escape')
-      await expect(preview.getByTestId('code-session-note-input')).toBeVisible()
-      releaseSave()
-      await expect(preview.getByTestId('code-session-curation')).toHaveAttribute('aria-busy', 'false')
-      expect(saveRequests).toBe(1)
-      await expect(preview.getByTestId('code-session-curation-notice')).toHaveCount(0)
-    } finally { releaseSave(); await page.unroute(editUrl) }
-    await expect(preview.getByTestId('code-session-curation')).toHaveAttribute('aria-busy', 'false')
-    await expect(preview.getByTestId('code-session-note-edit')).toHaveText(note)
-    await preview.getByTestId('code-session-note-edit').click()
-    await preview.getByTestId('code-session-note-input').fill('Cancelled draft')
-    await preview.getByTestId('code-session-note-input').press('Escape')
-    await expect(preview.getByTestId('code-session-note-edit')).toBeFocused()
-    await expect(preview.getByTestId('code-session-note-edit')).toHaveText(note)
-    await expect(preview).toBeVisible()
-
-    await page.reload()
-    await page.getByTestId('code-nav-history').click()
-    await revealProject()
-    await expect(card.getByTestId('code-history-note-excerpt')).toHaveAttribute('title', note)
-    await card.getByTestId('code-session-history-primary').click()
-    await preview.getByTestId('code-session-details').click()
-    await expect(preview).toContainText(note)
-
-    const previewPillMetrics = new Map<string, ReturnType<typeof pillMetrics>>()
-    for (const appearance of ['light', 'dark', 'paper'] as const) {
-      await page.evaluate((value) => {
-        document.body.dataset.appearance = value
-        document.documentElement.dataset.appearance = value
-      }, appearance)
-      await page.evaluate(() => document.fonts.ready)
-      const metrics = await preview.locator('.code-metadata-pill').first().evaluate(pillMetrics)
-      expect(metrics).toMatchObject({ fontSize: '11px', lineHeight: '18px', borderRadius: '6px' })
-      previewPillMetrics.set(appearance, metrics)
-      const shotPath = testInfo.outputPath(`history-session-preview-${appearance}.png`)
-      const capture = await page.screenshot({ path: shotPath, animations: 'disabled' })
-      expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1280, 800])
-    }
-
-    // 4. A session link opens the stored conversation without starting a runtime.
-    await page.goto(`/farming/?ftarget=session&provider=codex&session=${encodeURIComponent(sessionId)}&home=${homeId}`)
-    await expect(page.getByTestId('code-history-session-preview')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByTestId('code-history-session-preview')).toContainText('Offline read-only preview renders cleanly')
-
-    // 5. Back returns cleanly to History list
-    await page.getByTestId('code-history-preview-back').click()
-    await revealProject()
-    await expect(card).toBeVisible()
+    await expect(card).toBeVisible({ timeout: 15_000 })
     await expect(card.getByTestId('code-session-tags')).toContainText('review-case')
+    await expect(card.getByTestId('code-session-tags')).toContainText('中文/案例')
     await expect(card.getByTestId('code-history-note-excerpt')).toHaveAttribute('title', note)
+
+    const historyPillMetrics = new Map<string, ReturnType<typeof pillMetrics>>()
     await page.getByTestId('code-history-tag-filter').getByRole('button', { name: /review-case/ }).click()
     await expect(card).toBeVisible()
     await expect(page.getByTestId('code-history-tag-filter').getByRole('button', { name: /review-case/ })).toHaveAttribute('aria-pressed', 'true')
@@ -189,10 +111,50 @@ test('transferred session tags and note persist, filter History, and render in o
     for (const appearance of ['light', 'dark', 'paper'] as const) {
       await page.evaluate(value => { document.body.dataset.appearance = value; document.documentElement.dataset.appearance = value }, appearance)
       await page.evaluate(() => document.fonts.ready)
-      expect(await card.locator('.code-metadata-pill').first().evaluate(pillMetrics)).toEqual(previewPillMetrics.get(appearance))
+      const metrics = await card.locator('.code-metadata-pill').first().evaluate(pillMetrics)
+      expect(metrics).toMatchObject({ fontSize: '11px', lineHeight: '18px', borderRadius: '6px' })
+      historyPillMetrics.set(appearance, metrics)
       const capture = await page.screenshot({ path: testInfo.outputPath(`history-session-tags-note-${appearance}.png`), animations: 'disabled' })
       expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1280, 800])
     }
+
+    // Opening a History session matches a regular Chat: no extra top bar, no manual tagging UI, only width toggle.
+    await card.getByTestId('code-session-history-primary').click()
+    const preview = page.getByTestId('code-history-session-preview')
+    await expect(preview).toBeVisible({ timeout: 15_000 })
+    await expect(preview.getByTestId('code-history-preview-readonly-badge')).toHaveCount(0)
+    await expect(preview.getByTestId('code-history-preview-context')).toHaveCount(0)
+    await expect(preview.getByTestId('code-session-details')).toHaveCount(0)
+    await expect(preview.getByTestId('code-session-curation')).toHaveCount(0)
+    await expect(preview.getByTestId('code-session-add-tag')).toHaveCount(0)
+    await expect(preview.getByTestId('code-session-note-edit')).toHaveCount(0)
+    await expect(preview.getByTestId('code-history-preview-back')).toHaveCount(0)
+    await expect(preview.getByTestId('code-terminal-mode-toggle').locator('button')).toHaveCount(1)
+    await expect(preview.getByTestId('code-chat-width-toggle')).toBeVisible()
+    await expect(preview).toContainText('Check cross-machine session transfer preview')
+    await expect(preview).toContainText('Offline read-only preview renders cleanly without launching an agent process.')
+    await expect(preview.getByTestId('code-acp-composer-input')).toBeEditable()
+
+    for (const appearance of ['light', 'dark', 'paper'] as const) {
+      await page.evaluate((value) => {
+        document.body.dataset.appearance = value
+        document.documentElement.dataset.appearance = value
+      }, appearance)
+      await page.evaluate(() => document.fonts.ready)
+      const shotPath = testInfo.outputPath(`history-session-preview-${appearance}.png`)
+      const capture = await page.screenshot({ path: shotPath, animations: 'disabled' })
+      expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1280, 800])
+    }
+
+    // Direct session link opens stored conversation without starting a runtime.
+    await page.goto(`/farming/?ftarget=session&provider=codex&session=${encodeURIComponent(sessionId)}&home=${homeId}`)
+    await expect(page.getByTestId('code-history-session-preview')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('code-history-session-preview')).toContainText('Offline read-only preview renders cleanly')
+
+    // Clicking History in the sidebar returns cleanly to the History list.
+    await page.getByTestId('code-nav-history').click()
+    await expect(card).toBeVisible()
+
     const transcriptPath = `/farming/api/agent-sessions/codex/${sessionId}/transcript?providerHomeId=${homeId}`
     const ownerTranscriptResponse = await page.request.get(transcriptPath)
     expect(ownerTranscriptResponse.ok()).toBeTruthy()
@@ -200,6 +162,7 @@ test('transferred session tags and note persist, filter History, and render in o
     expect(ownerTranscript.providerHomeId).toBe(homeId)
     expect(ownerTranscript.tags).toEqual(['review-case', '中文/案例'])
     expect(ownerTranscript.note).toBe(note)
+
     if (process.env.FARMING_PLAYWRIGHT_AUTH === '1') {
       const share = await page.request.post('/farming/api/share/qr-ticket', {
         data: { target: { kind: 'session', provider: 'codex', sessionId, providerHomeId: homeId } },
@@ -213,29 +176,18 @@ test('transferred session tags and note persist, filter History, and render in o
         const sharedPreview = guest.getByTestId('code-history-session-preview')
         await expect(sharedPreview.getByTestId('code-history-preview-readonly-badge')).toBeVisible()
         await expect(sharedPreview.getByTestId('code-acp-composer-input')).toHaveCount(0)
-        await sharedPreview.getByTestId('code-session-details').click()
-        await expect(sharedPreview).toContainText(note)
-        const transcriptResponse = await guest.request.get(transcriptPath)
-        expect(transcriptResponse.ok(), await transcriptResponse.text()).toBeTruthy()
-        const sharedTranscript = await transcriptResponse.json() as { providerHomeId: string; tags: string[]; note: string }
-        expect(sharedTranscript.providerHomeId).toBe(homeId)
-        expect(sharedTranscript.tags).toEqual(['review-case', '中文/案例'])
-        expect(sharedTranscript.note).toBe(note)
         await expect(sharedPreview.getByTestId('code-session-tags')).toContainText('review-case')
+        await expect(sharedPreview.getByTestId('code-session-note')).toContainText(note)
         await expect(sharedPreview.getByTestId('code-session-add-tag')).toHaveCount(0)
         await expect(sharedPreview.getByTestId('code-session-note-edit')).toHaveCount(0)
         await expect(sharedPreview.getByRole('button', { name: /移除标签|Remove tag/ })).toHaveCount(0)
         for (const appearance of ['light', 'dark', 'paper'] as const) {
           await guest.evaluate(value => { document.body.dataset.appearance = value; document.documentElement.dataset.appearance = value }, appearance)
           await guest.evaluate(() => document.fonts.ready)
-          expect(await sharedPreview.locator('.code-metadata-pill').first().evaluate(pillMetrics)).toEqual(previewPillMetrics.get(appearance))
+          expect(await sharedPreview.locator('.code-metadata-pill').first().evaluate(pillMetrics)).toEqual(historyPillMetrics.get(appearance))
           const capture = await guest.screenshot({ path: testInfo.outputPath(`history-session-share-${appearance}.png`), animations: 'disabled' })
           expect([capture.readUInt32BE(16), capture.readUInt32BE(20)]).toEqual([1280, 800])
         }
-        await guest.goto(readOnlyUrl)
-        await sharedPreview.getByTestId('code-session-details').click()
-        await expect(sharedPreview).toContainText(note)
-        await expect(sharedPreview.getByTestId('code-session-note-edit')).toHaveCount(0)
       } finally { await recipient.close() }
     }
   } finally {
@@ -243,4 +195,338 @@ test('transferred session tags and note persist, filter History, and render in o
     await page.request.post('/farming/api/settings', { data: { language: originalSettings.language, instanceName: originalSettings.instanceName, agentHomes: originalHomes } })
     await fs.rm(homePath, { recursive: true, force: true })
   }
+})
+
+test('History session loads earlier turns automatically on scroll-up and renders multi-image filmstrip with lightbox navigation across themes', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.request.post('/farming/api/settings', { data: { language: 'zh', appearance: 'light' } })
+  const sessionId = '01999999-aaaa-7bbb-8ccc-filmstrip001'
+  const olderTurns = Array.from({ length: 4 }, (_, idx) => ({
+    id: `older-${idx}`,
+    userMessage: `更早轮次问题 ${idx + 1}`,
+    finalMessage: `更早轮次回答 ${idx + 1}：` + '详细上下文说明 '.repeat(12),
+    status: 'completed',
+    processItems: [],
+  }))
+  const latestTurns = [
+    ...Array.from({ length: 5 }, (_, idx) => ({
+      id: `recent-${idx}`,
+      userMessage: `近期轮次问题 ${idx + 1}`,
+      finalMessage: `近期轮次回答 ${idx + 1}：` + '检查微距景深与光影过渡 '.repeat(14),
+      status: 'completed',
+      processItems: [],
+    })),
+    {
+      id: 'recent-single-image',
+      userMessage: '发一张单图检查构图',
+      finalMessage: '这是单张结果图，保持清晰可读。',
+      status: 'completed',
+      resultImages: [{ id: 'single-1', url: TINY_PNG_DATA_URLS[0], alt: 'Single frame' }],
+      processItems: [],
+    },
+    {
+      id: 'recent-filmstrip',
+      userMessage: '连续渲染 6 张微距对比帧',
+      finalMessage: '已经渲染了 6 张连续微距帧，点击任意缩略图可进灯箱左右翻页。',
+      status: 'completed',
+      resultImages: TINY_PNG_DATA_URLS.map((url, idx) => ({ id: `frame-${idx + 1}`, url, alt: `Frame ${idx + 1}` })),
+      processItems: [],
+    },
+  ]
+  const transcriptRequests: string[] = []
+  await page.route(/\/api\/agent-sessions\?/, route => route.fulfill({
+    json: {
+      sessions: [{
+        provider: 'codex', providerName: 'Codex', providerHomeId: 'default', id: sessionId,
+        title: '蜂蜜微距镜头连续渲染', workspace: '/repo/honey', cwd: '/repo/honey',
+        updatedAt: new Date().toISOString(), capabilities: ['resume'],
+      }],
+      total: 1,
+    },
+  }))
+  await page.route(new RegExp(`/api/agent-sessions/codex/${sessionId}/transcript`), route => {
+    const url = new URL(route.request().url())
+    const cursor = url.searchParams.get('cursor')
+    transcriptRequests.push(cursor || 'initial')
+    if (!cursor) {
+      return route.fulfill({
+        json: {
+          provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId,
+          title: '蜂蜜微距镜头连续渲染', workspace: '/repo/honey', updatedAt: new Date().toISOString(),
+          format: 'turns', transcript: { turns: latestTurns }, hasMore: true, nextCursor: 'page-older-1',
+        },
+      })
+    }
+    return route.fulfill({
+      json: {
+        provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId,
+        title: '蜂蜜微距镜头连续渲染', workspace: '/repo/honey', updatedAt: new Date().toISOString(),
+        format: 'turns', transcript: { turns: olderTurns }, hasMore: false, nextCursor: null,
+      },
+    })
+  })
+
+  await openFarming(page)
+  // Seed a stale out-of-window reading anchor under the exact V2 session identity
+  // (previously deadlocked storedTranscript behind "Syncing chat history...").
+  await page.evaluate(sid => {
+    const anchors = (window as unknown as {
+      FarmingReadingAnchors?: {
+        agentKey: (id: string, surface: 'chat' | 'terminal') => string
+        save: (anchor: unknown) => unknown
+        read: (key: string) => unknown
+      }
+    }).FarmingReadingAnchors
+    if (!anchors) throw new Error('FarmingReadingAnchors runtime is missing')
+    const v2Id = `agent-session:~2~codex~default~${sid}`
+    anchors.save({
+      version: 1,
+      surface: 'chat',
+      resource: { kind: 'agent', id: v2Id },
+      locator: { kind: 'message', id: 'turn-stale-out-of-window', childId: 'proc-missing' },
+      position: { unit: 'pixel', value: 160 },
+    })
+    if (!anchors.read(anchors.agentKey(v2Id, 'chat'))) {
+      throw new Error('Failed to persist stale reading anchor under exact V2 key')
+    }
+  }, sessionId)
+  await page.getByTestId('code-nav-history').click()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: '蜂蜜微距镜头连续渲染' }).click()
+
+  const preview = page.getByTestId('code-history-session-preview')
+  await expect(preview).toContainText('已经渲染了 6 张连续微距帧')
+  await expect(preview.locator('.code-agent-transcript-restoring')).toHaveCount(0)
+  // No manual load-earlier button and no extra top header bar.
+  await expect(preview.getByTestId('code-history-preview-load-more')).toHaveCount(0)
+  await expect(preview.getByTestId('code-history-preview-context')).toHaveCount(0)
+
+  // Verify single image uses standalone layout and 6 images use collapsible horizontal filmstrip.
+  const singleGallery = preview.locator('[data-testid="code-agent-transcript-result-images"][data-gallery-layout="single"]')
+  await expect(singleGallery).toHaveCount(1)
+  const filmstripGroup = preview.getByTestId('code-agent-transcript-image-group')
+  await expect(filmstripGroup).toContainText('6 张图片')
+  const filmstrip = filmstripGroup.locator('[data-testid="code-agent-transcript-result-images"][data-gallery-layout="strip"]')
+  await expect(filmstrip).toHaveCount(1)
+  await expect(filmstrip.locator('.code-agent-transcript-image-trigger')).toHaveCount(6)
+  const filmstripBox = await filmstrip.boundingBox()
+  expect(filmstripBox && filmstripBox.height <= 140).toBe(true)
+
+  for (const appearance of ['light', 'dark', 'paper'] as const) {
+    await page.evaluate(value => {
+      document.body.dataset.appearance = value
+      document.documentElement.dataset.appearance = value
+    }, appearance)
+    await page.evaluate(() => document.fonts.ready)
+    await page.screenshot({ path: testInfo.outputPath(`history-filmstrip-${appearance}.png`), animations: 'disabled' })
+  }
+
+  // Click second frame to open gallery lightbox, step with button and keyboard arrows.
+  await filmstrip.locator('.code-agent-transcript-image-trigger').nth(1).click()
+  const overlay = page.getByTestId('code-agent-transcript-image-overlay')
+  await expect(overlay).toBeVisible()
+  await expect(overlay.getByTestId('code-agent-transcript-image-counter')).toHaveText('2 / 6')
+  await overlay.getByTestId('code-agent-transcript-image-next').click()
+  await expect(overlay.getByTestId('code-agent-transcript-image-counter')).toHaveText('3 / 6')
+  await page.keyboard.press('ArrowLeft')
+  await expect(overlay.getByTestId('code-agent-transcript-image-counter')).toHaveText('2 / 6')
+  await page.keyboard.press('Escape')
+  await expect(overlay).toHaveCount(0)
+
+  // Scrolling to the top automatically fetches earlier turns without any manual button.
+  const scroller = preview.getByTestId('code-agent-transcript-scroll')
+  await scroller.evaluate(el => { el.scrollTop = 0 })
+  await scroller.hover()
+  await page.mouse.wheel(0, -180)
+  await expect.poll(() => transcriptRequests).toContain('page-older-1')
+  await expect(preview).toContainText('更早轮次回答 1')
+})
+
+test('history preview merges a large turn split across byte windows and skips empty windows', async ({ page }) => {
+  const sessionId = 'split-turn-0000-0000-0000-000000000001'
+  const svgA = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#2e6b3e"/></svg>')}`
+  const svgB = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#3a7ca5"/></svg>')}`
+  const cursors: string[] = []
+
+  await page.route(/\/api\/agent-sessions\?/, route => route.fulfill({
+    json: {
+      sessions: [{
+        id: sessionId,
+        provider: 'codex',
+        providerName: 'Codex',
+        providerHomeId: 'default',
+        title: '跨分页大轮次合并',
+        workspace: '/repo/honey',
+        cwd: '/repo/honey',
+        updatedAt: new Date().toISOString(),
+        capabilities: ['resume'],
+      }],
+      total: 1,
+    },
+  }))
+  await page.route(`**/api/agent-sessions/codex/${sessionId}/transcript*`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor') || ''
+    cursors.push(cursor || 'initial')
+    if (!cursor) {
+      return route.fulfill({
+        json: {
+          provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId,
+          title: '跨分页大轮次合并', workspace: '/repo/honey', updatedAt: new Date().toISOString(),
+          format: 'turns',
+          transcript: {
+            turns: [{
+              id: 'turn-giant',
+              userMessage: '',
+              finalMessage: '最终阶段完成',
+              status: 'completed',
+              startedAt: null,
+              completedAt: Date.now(),
+              durationMs: 2000,
+              processItems: [
+                { id: 'turn-giant-process-1', type: 'reasoning', title: 'Late reasoning step', detail: 'late reasoning detail', status: 'completed' },
+                { id: 'proc-late', type: 'tool', title: 'Used exec', detail: 'late step', status: 'completed' },
+              ],
+              resultImages: [{ id: 'result-image-1', alt: 'Late frame', url: svgB }],
+            }],
+          },
+          hasMore: true,
+          nextCursor: 'empty-window',
+        },
+      })
+    }
+    if (cursor === 'empty-window') {
+      return route.fulfill({
+        json: {
+          provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId,
+          title: '跨分页大轮次合并', workspace: '/repo/honey', updatedAt: new Date().toISOString(),
+          format: 'turns',
+          transcript: { turns: [] },
+          hasMore: true,
+          nextCursor: 'earlier-half',
+        },
+      })
+    }
+    return route.fulfill({
+      json: {
+        provider: 'codex', providerName: 'Codex', providerHomeId: 'default', sessionId,
+        title: '跨分页大轮次合并', workspace: '/repo/honey', updatedAt: new Date().toISOString(),
+        format: 'turns',
+        transcript: {
+          turns: [{
+            id: 'turn-giant',
+            userMessage: '请帮我继续渲染蜂蜜花丛',
+            finalMessage: '',
+            status: 'completed',
+            startedAt: Date.now() - 5000,
+            completedAt: null,
+            durationMs: null,
+            processItems: [
+              { id: 'turn-giant-process-1', type: 'reasoning', title: 'Early reasoning step', detail: 'early reasoning detail', status: 'completed' },
+              { id: 'proc-early', type: 'tool', title: 'Used exec', detail: 'early step', status: 'completed' },
+            ],
+            resultImages: [{ id: 'result-image-1', alt: 'Early frame', url: svgA }],
+          }],
+        },
+        hasMore: false,
+        nextCursor: null,
+      },
+    })
+  })
+
+  await openFarming(page)
+  await page.getByTestId('code-nav-history').click()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: '跨分页大轮次合并' }).click()
+
+  const preview = page.getByTestId('code-history-session-preview')
+  await expect(preview).toContainText('最终阶段完成')
+  const scroller = preview.getByTestId('code-agent-transcript-scroll')
+  await scroller.evaluate(el => { el.scrollTop = 0 })
+  await scroller.hover()
+  await page.mouse.wheel(0, -180)
+  await expect.poll(() => cursors).toEqual(['initial', 'empty-window', 'earlier-half'])
+  await expect(preview).toContainText('请帮我继续渲染蜂蜜花丛')
+  await expect(preview.locator('.code-agent-transcript-image-trigger')).toHaveCount(2)
+  // Both synthetic reasoning steps with colliding "-process-1" IDs are preserved across split windows.
+  await preview.getByTestId('code-agent-transcript-process-summary').first().click()
+  const groupToggles = preview.getByTestId('code-agent-transcript-process-group-toggle')
+  if (await groupToggles.count() > 0) await groupToggles.first().click()
+  await expect(preview).toContainText('Early reasoning step')
+  await expect(preview).toContainText('Late reasoning step')
+})
+
+test('history ACP preview merges raw entries across pages without colliding synthetic turn IDs', async ({ page }) => {
+  const sessionId = 'acp-split-0000-0000-0000-000000000001'
+  await page.route(/\/api\/agent-sessions\?/, route => route.fulfill({
+    json: {
+      sessions: [{
+        id: sessionId,
+        provider: 'claude',
+        providerName: 'Claude',
+        providerHomeId: 'default',
+        title: 'ACP 跨页条目合并',
+        workspace: '/repo/acp-merge',
+        cwd: '/repo/acp-merge',
+        updatedAt: new Date().toISOString(),
+        capabilities: ['resume'],
+      }],
+      total: 1,
+    },
+  }))
+  await page.route(`**/api/agent-sessions/claude/${sessionId}/transcript*`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor') || ''
+    if (!cursor) {
+      return route.fulfill({
+        json: {
+          provider: 'claude', providerName: 'Claude', providerHomeId: 'default', sessionId,
+          title: 'ACP 跨页条目合并', workspace: '/repo/acp-merge', updatedAt: new Date().toISOString(),
+          format: 'acp',
+          session: {
+            sessionId,
+            state: 'idle',
+            includesLatest: true,
+            truncated: true,
+            entries: [
+              { id: 'entry-b-ans', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'B 的完整回答' }] },
+            ],
+          },
+          hasMore: true,
+          nextCursor: 'acp-page-older',
+        },
+      })
+    }
+    return route.fulfill({
+      json: {
+        provider: 'claude', providerName: 'Claude', providerHomeId: 'default', sessionId,
+        title: 'ACP 跨页条目合并', workspace: '/repo/acp-merge', updatedAt: new Date().toISOString(),
+        format: 'acp',
+        session: {
+          sessionId,
+          state: 'idle',
+          includesLatest: false,
+          truncated: false,
+          entries: [
+            { id: 'entry-a-ans', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'A 的尾部回答' }] },
+            { id: 'entry-b-user', type: 'message', role: 'user', content: [{ type: 'text', text: '问题 B 提示词' }] },
+          ],
+        },
+        hasMore: false,
+        nextCursor: null,
+      },
+    })
+  })
+
+  await openFarming(page)
+  await page.getByTestId('code-nav-history').click()
+  await page.getByTestId('code-session-history-primary').filter({ hasText: 'ACP 跨页条目合并' }).click()
+
+  const preview = page.getByTestId('code-history-session-preview')
+  await expect(preview).toContainText('B 的完整回答')
+  const scroller = preview.getByTestId('code-agent-transcript-scroll')
+  await scroller.evaluate(el => { el.scrollTop = 0 })
+  await scroller.hover()
+  await page.mouse.wheel(0, -180)
+  await expect(preview).toContainText('A 的尾部回答')
+  await expect(preview).toContainText('问题 B 提示词')
+  const text = await preview.innerText()
+  expect(text.indexOf('A 的尾部回答')).toBeLessThan(text.indexOf('问题 B 提示词'))
+  expect(text.indexOf('问题 B 提示词')).toBeLessThan(text.indexOf('B 的完整回答'))
 })

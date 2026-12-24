@@ -33,6 +33,17 @@ export function FieldFlagGlyph({ filled = false, ...props }: IconGlyphProps & { 
   )
 }
 
+export function ImagesGlyph(props: IconGlyphProps) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" {...props}>
+      <rect x="2" y="3.25" width="9.5" height="8" rx="1.5" />
+      <path d="M4.5 11.25l2.2-2.2a.75.75 0 0 1 1.06 0l1.49 1.49" />
+      <circle cx="8.75" cy="6.25" r="0.75" fill="currentColor" stroke="none" />
+      <path d="M5.5 13.25h7a1.5 1.5 0 0 0 1.5-1.5v-5.5" />
+    </svg>
+  )
+}
+
 export function ChevronDownGlyph(props: IconGlyphProps) {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false" {...props}>

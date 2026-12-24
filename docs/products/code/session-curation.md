@@ -44,25 +44,22 @@ History shows one continuous timeline sorted by most recent activity, with an
 expandable project filter at the top (merging Git worktrees into their main
 repository and grouping temporary/internal directories under Other directories).
 Early results appear while slower Homes finish scanning and are replaced by the
-authoritative inventory once complete. Opening a Session uses the regular Chat
-transcript and Composer, or jumps directly to the live Agent if already open.
-Session details in the overflow menu hold tags, notes and sharing. History and
-Session details share one compact metadata-pill recipe. Filters use the
-content-toolbar action family.
-Inline inputs use shared form fields. No unused filter bar appears.
-Notes wrap in Session details and truncate only in History, whose
-full note remains accessible. Light, Dark and Paper share geometry and behavior.
+authoritative inventory once complete. Opening a Session uses the same regular
+Chat surface and Composer without an extra top header bar or manual tagging UI,
+loads earlier turns automatically when scrolling up, or jumps directly to the
+live Agent if already open.
 
-The owner's Session details reflect one admitted edit immediately. Conflicting edits are
-disabled until it settles. States are idle, saving, reconciling and settled.
-A definite rejection restores authoritative metadata and retains the draft.
-Transport ambiguity performs one bounded transcript read, never repeats a write;
-unconfirmed results show a neutral status. Navigation revokes result publication.
-Inline editors register complete boundaries with the shared interaction layer;
-Escape cancels an idle draft, pending edits consume Escape, and IME owns its keys.
-Read-only shares render no editing controls and hide empty metadata surfaces.
+Curation metadata (tags and notes) is authored through the CLI and owner API
+(for Agents and automation) and displayed read-only in Farming Code: History
+cards and read-only shared views render tags with one compact metadata-pill
+recipe, History tag filters use the content-toolbar action family, and no unused
+filter bar or manual tag/note editing UI appears. Notes truncate in History with
+the full text available on hover and wrap in read-only share footers when
+present. Light, Dark and Paper share geometry and behavior.
 
 Acceptance covers normalization and rejection, exact Home isolation, lifecycle
-preservation, filtered pagination/counts, search, owner authorization, maintenance,
-incremental/idempotent transfer and fork/pull policies. Composed browser scenarios
-edit, reload, filter and share Sessions and capture History and Session details in all themes.
+preservation, filtered pagination/counts, search, owner authorization,
+maintenance, incremental/idempotent transfer and fork/pull policies. Composed
+browser scenarios write tags and notes through the API, verify read-only display,
+filtering, scroll-up pagination, and sharing, and capture History and read-only
+share views in all themes.

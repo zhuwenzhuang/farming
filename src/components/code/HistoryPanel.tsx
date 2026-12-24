@@ -217,18 +217,38 @@ function HistoryProjectFilter({
   const pinnedSelected = selectedEntry && !collapsedPrimary.some(item => item.id === selectedEntry.id)
     ? selectedEntry
     : null
-  const visiblePrimary = expanded
-    ? primary
-    : pinnedSelected
-      ? [pinnedSelected, ...collapsedPrimary.slice(0, COLLAPSED_PRIMARY_PROJECTS - 1)]
-      : collapsedPrimary
-  const canExpand = primary.length > COLLAPSED_PRIMARY_PROJECTS || other.length > 0
+  const visibleCollapsedPrimary = pinnedSelected
+    ? [pinnedSelected, ...collapsedPrimary.slice(0, COLLAPSED_PRIMARY_PROJECTS - 1)]
+    : collapsedPrimary
+  const visiblePrimary = expanded ? primary : visibleCollapsedPrimary
+  const selectedInOther = Boolean(selectedEntry?.other)
+  const hasOverflowPrimary = primary.some(item => !visibleCollapsedPrimary.some(visible => visible.id === item.id))
+  const otherOnlyExpand = !hasOverflowPrimary && other.length > 0
+  const canExpand = hasOverflowPrimary || other.length > 0
 
   const handleSelect = (id: string) => {
     select(id)
     setExpanded(false)
     setOtherOpen(false)
   }
+
+  const renderOtherProjectList = () => (
+    <div className="code-history-project-list code-content-toolbar" data-testid="code-history-other-projects-list">
+      {other.map(project => (
+        <button
+          type="button"
+          key={project.id}
+          title={project.title}
+          data-testid="code-history-project"
+          className="code-content-toolbar-text code-history-project-chip"
+          aria-pressed={selected === project.id}
+          onClick={() => handleSelect(selected === project.id ? '' : project.id)}
+        >
+          <span dir="auto">{project.label}</span>
+        </button>
+      ))}
+    </div>
+  )
 
   return (
     <div
@@ -263,47 +283,44 @@ function HistoryProjectFilter({
         {canExpand && (
           <button
             type="button"
-            className="code-content-toolbar-text code-history-project-expand"
-            data-testid="code-history-projects-expand"
+            className={`code-content-toolbar-text ${otherOnlyExpand ? 'code-history-other-toggle' : 'code-history-project-expand'}`}
+            data-testid={otherOnlyExpand ? 'code-history-other-projects-toggle' : 'code-history-projects-expand'}
             aria-expanded={expanded}
             onClick={() => setExpanded(current => {
               if (current) setOtherOpen(false)
+              else if (selectedInOther) setOtherOpen(true)
               return !current
             })}
           >
-            <span>{expanded ? copy.historyCollapseProjects : copy.historyExpandProjects}</span>
+            <span>
+              {otherOnlyExpand
+                ? copy.historyOtherDirectories(other.length)
+                : expanded
+                  ? copy.historyCollapseProjects
+                  : copy.historyExpandProjects}
+            </span>
             {expanded ? <ChevronUpGlyph /> : <ChevronDownGlyph />}
           </button>
         )}
       </div>
       {expanded && other.length > 0 && (
         <div className="code-history-other-projects code-content-toolbar">
-          <button
-            type="button"
-            className="code-content-toolbar-text code-history-other-toggle"
-            data-testid="code-history-other-projects-toggle"
-            aria-expanded={otherOpen}
-            onClick={() => setOtherOpen(current => !current)}
-          >
-            <span>{copy.historyOtherDirectories(other.length)}</span>
-            {otherOpen ? <ChevronUpGlyph /> : <ChevronDownGlyph />}
-          </button>
-          {otherOpen && (
-            <div className="code-history-project-list code-content-toolbar" data-testid="code-history-other-projects-list">
-              {other.map(project => (
-                <button
-                  type="button"
-                  key={project.id}
-                  title={project.title}
-                  data-testid="code-history-project"
-                  className="code-content-toolbar-text code-history-project-chip"
-                  aria-pressed={selected === project.id}
-                  onClick={() => handleSelect(selected === project.id ? '' : project.id)}
-                >
-                  <span dir="auto">{project.label}</span>
-                </button>
-              ))}
-            </div>
+          {primary.length <= COLLAPSED_PRIMARY_PROJECTS ? (
+            renderOtherProjectList()
+          ) : (
+            <>
+              <button
+                type="button"
+                className="code-content-toolbar-text code-history-other-toggle"
+                data-testid="code-history-other-projects-toggle"
+                aria-expanded={otherOpen}
+                onClick={() => setOtherOpen(current => !current)}
+              >
+                <span>{copy.historyOtherDirectories(other.length)}</span>
+                {otherOpen ? <ChevronUpGlyph /> : <ChevronDownGlyph />}
+              </button>
+              {otherOpen && renderOtherProjectList()}
+            </>
           )}
         </div>
       )}

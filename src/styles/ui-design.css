@@ -489,6 +489,14 @@ textarea.code-field {
   min-width: 0;
 }
 
+.code-content-viewer-counter {
+  padding-inline: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--code-text-muted);
+  white-space: nowrap;
+}
+
 /* Project, Agent and Home reorder feedback stays inside each visible row, including
  * the clipped Project sticky stack. Sticky reservation is not a drop surface. */
 :is(.code-project-row, .code-agent-row, .code-plugin-agent-section).dragging {

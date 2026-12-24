@@ -38,7 +38,7 @@ export function AgentOpeningPane({ state, copy, language, readOnly, onBack, onRe
     return <section ref={surface} className="code-agent-opening code-history-view">
       <HistorySessionPreviewPane
         target={{ ...identity, title: state.target.title, workspace: state.target.workspace }}
-        copy={copy} language={language} readOnly onBack={showOccupiedHistory ? onBack : closePreview}
+        copy={copy} language={language} readOnly showBackAction onBack={showOccupiedHistory ? onBack : closePreview}
         occupiedIssue={occupied ? issue : undefined}
         onReconnect={readOnly ? undefined : onRetry}
       />

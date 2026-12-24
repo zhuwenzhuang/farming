@@ -190,7 +190,9 @@ registry，因此受限 Linux 网络可以使用可信镜像；GitHub Release Pr
 
 每条 Lane 记录 Candidate SHA、Scenario、Agent 与 Computer Resource Identity、Container/Image
 Identity、时间、Screenshot、Computer Action Trace、Backend/Provider Evidence、结果和 Failure
-Signature。成功资源按精确 Identity 删除；失败 Desktop 只在有边界的调查期间保留。
+Signature。成功资源以及该 Lane 临时挂载的 Project 在完成后按精确 Identity 自动移除（创建时使用
+`ephemeralProject: true` 或清理时传 `removeProject=1` / `/api/projects/remove`）；失败 Desktop
+只在有边界的调查期间保留，调查结束后连同其临时 Project 一并清理。
 
 ### 失败收敛与失效规则
 

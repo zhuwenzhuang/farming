@@ -6,6 +6,7 @@ import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from '
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
+const path = require('path');
 import { renderMainAgentSkills } from './main-agent-skills.cjs';
 import { bearerAuthorizationHeader } from './auth.cjs';
 import * as storageLayout from './storage-layout.cjs';
@@ -101,13 +102,15 @@ type ParsedArgs =
         parent: string;
         json: boolean;
         dangerouslySkipPermissions: boolean;
+        ephemeralProject: boolean;
         childCommand: string;
       };
     }
   | { command: 'output'; options: { agentId: string; tail: number } }
   | { command: 'send'; options: { agentId: string; input: string } }
   | { command: 'title'; options: { title: string } }
-  | { command: 'kill'; options: { agentId: string } };
+  | { command: 'kill'; options: { agentId: string; removeProject: boolean } }
+  | { command: 'project-remove'; options: { workspace: string; json: boolean } };
 
 const CONTROL_COMMANDS = new Set([
   'message',
@@ -121,6 +124,7 @@ const CONTROL_COMMANDS = new Set([
   'send',
   'title',
   'kill',
+  'project',
 ]);
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -138,7 +142,7 @@ function usage(): string {
   farming skills
   farming capabilities [--json]
   farming list [--json] [--parent <agentId>]
-  farming spawn [--workspace <path>] [--task <text>] [--parent <agentId>] [--json] -- <command...>
+  farming spawn [--workspace <path>] [--task <text>] [--parent <agentId>] [--ephemeral-project] [--json] -- <command...>
   farming output <agentId> [--tail <chars>]
   farming send <agentId> <text...>  (raw Terminal input)
   farming message send <agentId> --id <requestId> [--context <contextId>] [--reply-to <taskId>] -- <text...>
@@ -153,7 +157,8 @@ function usage(): string {
   farming message grants
   farming message revoke <grantId>
   farming title <concise-title...>
-  farming kill <agentId>
+  farming kill <agentId> [--remove-project]
+  farming project remove <workspace> [--json]
 
 Examples:
   farming spawn --workspace /repo --task "Inspect this module for bugs" -- claude
@@ -259,6 +264,7 @@ function parseArgs(argv: string[]): ParsedArgs {
       parent: process.env.FARMING_AGENT_ID || '',
       json: false,
       dangerouslySkipPermissions: false,
+      ephemeralProject: false,
       childCommand: '',
     };
     const childParts = [];
@@ -281,6 +287,8 @@ function parseArgs(argv: string[]): ParsedArgs {
         i++;
       } else if (arg === '--json') {
         options.json = true;
+      } else if (arg === '--ephemeral-project') {
+        options.ephemeralProject = true;
       } else if (arg === '--dangerously-skip-permissions') {
         options.dangerouslySkipPermissions = true;
       } else {
@@ -339,9 +347,45 @@ function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (command === 'kill') {
-    const agentId = rest[0] || '';
+    let agentId = '';
+    let removeProject = false;
+    for (let i = 0; i < rest.length; i++) {
+      const arg = rest[i];
+      if (arg === '--remove-project') {
+        removeProject = true;
+      } else if (arg.startsWith('--')) {
+        throw new Error(`Unknown option: ${arg}`);
+      } else if (!agentId) {
+        agentId = arg;
+      } else {
+        throw new Error(`Unknown option: ${arg}`);
+      }
+    }
     if (!agentId) throw new Error('kill requires an agent id');
-    return { command, options: { agentId } };
+    return { command, options: { agentId, removeProject } };
+  }
+
+  if (command === 'project') {
+    const [subcommand, ...subRest] = rest;
+    if (subcommand !== 'remove') {
+      throw new Error(`Unknown project subcommand: ${subcommand || '(missing)'}`);
+    }
+    let workspace = '';
+    let json = false;
+    for (let i = 0; i < subRest.length; i++) {
+      const arg = subRest[i];
+      if (arg === '--json') {
+        json = true;
+      } else if (arg.startsWith('--')) {
+        throw new Error(`Unknown option: ${arg}`);
+      } else if (!workspace) {
+        workspace = arg;
+      } else {
+        throw new Error(`Unknown option: ${arg}`);
+      }
+    }
+    if (!workspace) throw new Error('project remove requires a workspace path');
+    return { command: 'project-remove', options: { workspace, json } };
   }
 
   throw new Error(`Unknown command: ${command}`);
@@ -566,6 +610,7 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
         initialInput: parsed.options.task || undefined,
         parentAgentId: parsed.options.parent || undefined,
         dangerouslySkipPermissions: parsed.options.dangerouslySkipPermissions,
+        ...(parsed.options.ephemeralProject ? { ephemeralProject: true } : {}),
       },
     });
 
@@ -610,10 +655,67 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
   }
 
   if (parsed.command === 'kill') {
-    await request(`/api/control/agents/${encodeURIComponent(parsed.options.agentId)}`, {
-      method: 'DELETE',
+    const query = parsed.options.removeProject ? '?removeProject=1' : '';
+    const result = await request<{ accepted?: boolean; projectRemoved?: boolean; projectCleanup?: string }>(
+      `/api/control/agents/${encodeURIComponent(parsed.options.agentId)}${query}`,
+      { method: 'DELETE' },
+    );
+    if (parsed.options.removeProject) {
+      const suffix = result?.projectCleanup === 'pending' || result?.accepted
+        ? ' (project removal pending)'
+        : result?.projectRemoved || result?.projectCleanup === 'removed'
+          ? ' (project removed)'
+          : ' (project retained)';
+      io.stdout.write(`Killed${suffix}\n`);
+    } else {
+      io.stdout.write('Killed\n');
+    }
+    return 0;
+  }
+
+  if (parsed.command === 'project-remove') {
+    const baseUrl = normalizeBaseUrl();
+    const parsedUrl = new URL(baseUrl);
+    const isLocalHost = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsedUrl.hostname.toLowerCase());
+    let targetWorkspace = parsed.options.workspace.trim();
+    if (!path.isAbsolute(targetWorkspace) && !targetWorkspace.startsWith('~')) {
+      if (!isLocalHost) {
+        throw new Error('project remove requires an absolute workspace path when targeting a remote Farming server');
+      }
+      targetWorkspace = path.resolve(process.cwd(), targetWorkspace);
+    }
+    const candidates = new Set<string>([targetWorkspace, path.resolve(targetWorkspace)]);
+    if (isLocalHost) {
+      try {
+        candidates.add(fs.realpathSync(path.resolve(targetWorkspace)));
+      } catch {
+        // Missing local directory can still be removed by exact stored path.
+      }
+    }
+    const agentsResponse = await request<{ agents?: Array<{ id?: string; archived?: boolean; projectWorkspace?: string; cwd?: string }> }>(
+      '/api/control/agents',
+    );
+    const activeConflict = (agentsResponse?.agents || []).find(agent => {
+      if (agent.archived === true) return false;
+      const ws = String(agent.projectWorkspace || agent.cwd || '').trim();
+      return Boolean(ws && (candidates.has(ws) || candidates.has(path.resolve(ws))));
     });
-    io.stdout.write('Killed\n');
+    if (activeConflict) {
+      throw new Error(
+        `Project ${targetWorkspace} still has active Agent ${activeConflict.id || '(unknown)'}; kill or archive its Agents first`,
+      );
+    }
+    const result = await request<{ workspace?: string; removed?: boolean }>('/api/projects/remove', {
+      method: 'POST',
+      body: { workspace: targetWorkspace },
+    });
+    if (parsed.options.json) {
+      io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else if (result?.removed === false) {
+      io.stdout.write(`Project not mounted: ${result.workspace || targetWorkspace}\n`);
+    } else {
+      io.stdout.write(`Removed project ${result.workspace || targetWorkspace}\n`);
+    }
     return 0;
   }
 
