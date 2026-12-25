@@ -14,7 +14,7 @@ import { agentSessionId } from './model'
 import { useAgentOpeningController } from './useAgentOpeningController'
 import type { ResumeAgentSessionController } from './useResumeAgentSessionController'
 
-export function HistorySessionComposer({ target, agents, history, sessions, composer, draftState, update, onOpen, copy, language }: {
+export function HistorySessionComposer({ target, agents, history, sessions, composer, draftState, update, onOpen, onNewAgent, copy, language }: {
   target: HistorySessionPreviewTarget
   agents: readonly Agent[]
   history: readonly AgentSessionHistoryItem[]
@@ -23,6 +23,7 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
   draftState: AgentComposerState
   update: (key: string, change: (state: AgentComposerState) => AgentComposerState) => void
   onOpen: (id: string) => void
+  onNewAgent: () => void
   copy: CodeCopy
   language: string
 }) {
@@ -157,6 +158,7 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
   const issue = failure?.info?.sessionIssue
   const occupied = issue === 'session_external_writer' || issue === 'session_local_owner'
   const external = issue === 'session_external_writer' && !failure?.uncertain
+  const canStartNew = !busy && !error && !failure?.uncertain && (issue === 'session_missing' || issue === 'session_internal')
   useLayoutEffect(() => {
     changeWriter(busy && state?.phase !== 'checking' ? pending.current?.draft.draft ?? draftState.draft : null)
   }, [busy, changeWriter, draftState.draft, state?.phase])
@@ -199,7 +201,14 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
     <button type="button" className="code-feedback-action" onClick={cancelWait}>{zh ? '取消等待' : 'Cancel wait'}</button>
   </div> : message && <div className={`code-acp-feedback ${occupied ? 'warning' : 'error'}`} role="alert"
       data-testid={occupied ? 'code-history-occupied' : 'code-history-send-error'}>
-      <p>{message}{occupied && (zh ? '，释放后可重新发送。' : '. Send again once it is released.')}</p>
+      {canStartNew ? <div className="code-history-resume-recovery">
+        <strong>{message}</strong>
+        {failure?.message && <details>
+          <summary>{copy.agentOpeningDetails}</summary>
+          <p>{failure.message}</p>
+        </details>}
+        <button type="button" data-testid="code-history-new-task" className="code-feedback-action" onClick={onNewAgent}>{copy.newAgent}</button>
+      </div> : <p>{message}{occupied && (zh ? '，释放后可重新发送。' : '. Send again once it is released.')}</p>}
       {external && !error && (draftState.draft.trim() || draftState.attachments.length > 0) && <button type="button" className="code-feedback-action" onClick={() => {
         const deadline = Date.now() + 120_000
         pending.current = { draft: draftState, defaults, deadline }

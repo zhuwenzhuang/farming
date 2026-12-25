@@ -209,7 +209,7 @@ export function AcpElicitationCard({ request, onRespond, copy, draft, onValuesCh
         {deferred.length > 0 ? <button type="button" className="code-acp-questions-toggle"
           aria-label={copy.questionDetails} title={copy.questionDetails} aria-expanded={Boolean(draft?.detailsExpanded)}
           aria-controls={`${request.requestId}-details`} onClick={() => onDetailsChange?.(!draft?.detailsExpanded)}><PencilGlyph /></button> : null}
-        {!acceptedUrl ? <button type="button" className="code-acp-questions-toggle" disabled={disabled}
+        {!acceptedUrl && !(request.mode === 'url' && request.origin === 'authentication') ? <button type="button" className="code-acp-questions-toggle" disabled={disabled}
           onClick={() => onRespond(request.requestId, 'decline')}>{copy.questionSkip}</button> : null}
         {onLater ? <button type="button" className="code-acp-questions-toggle" disabled={draft?.status === 'submitting'} onClick={onLater}>{copy.questionLater}</button> : null}
       </div>
@@ -219,17 +219,17 @@ export function AcpElicitationCard({ request, onRespond, copy, draft, onValuesCh
       <div className="code-acp-elicitation-answer">
         {request.mode === 'url' ? (
           safeUrl ? (
-            <a className="code-acp-elicitation-link" href={safeUrl} target="_blank" rel="noreferrer">Open secure link</a>
-          ) : <small role="alert">The Agent provided an unsupported link.</small>
+            <a className="code-acp-elicitation-link" href={safeUrl} target="_blank" rel="noreferrer">{copy.questionOpenLink}</a>
+          ) : <small role="alert">{copy.questionUnsupportedLink}</small>
         ) : (
           <fieldset className="code-acp-request-questions code-acp-elicitation-fields" disabled={disabled}>
             {primary.map(renderField)}
           </fieldset>
         )}
-        {acceptedUrl ? <small className="code-acp-elicitation-waiting">Waiting for the Agent to confirm completion…</small> : (
+        {acceptedUrl ? <small className="code-acp-elicitation-waiting">{copy.questionWaiting}</small> : (
           <div className="code-acp-request-actions">
             <button type="submit" className="approve" disabled={disabled || (request.mode === 'url' && !safeUrl)}>
-              {draft?.status === 'submitting' ? copy.questionSubmitting : request.mode === 'url' ? 'Continue' : copy.questionSubmit}
+              {draft?.status === 'submitting' ? copy.questionSubmitting : request.mode === 'url' ? copy.questionContinue : copy.questionSubmit}
             </button>
             {request.mode === 'url' ? <button type="button" disabled={disabled} onClick={() => onRespond(request.requestId, 'cancel')}>{copy.cancel}</button> : null}
           </div>

@@ -616,7 +616,9 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
   }
 
   authenticate(agentId: string, methodId: string): Promise<unknown> {
-    return this.client.request('authenticate', { agentId, methodId });
+    // The runtime bounds interactive sign-in and the subsequent session setup.
+    // A shorter IPC timeout would strand the verification prompt in the host.
+    return this.client.request('authenticate', { agentId, methodId }, { timeoutMs: 0 });
   }
 
   logout(agentId: string): Promise<unknown> {

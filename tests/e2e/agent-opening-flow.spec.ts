@@ -155,6 +155,7 @@ async function verifyWriterRelease(page: Page, output: string, automatic: boolea
     expect(attempts).toBe(0)
     await input.press('Enter')
     await expect(preview.getByTestId('code-history-occupied')).toContainText('其他客户端正在使用此会话')
+    await expect(page.getByTestId('code-history-new-task')).toHaveCount(0)
     await expect(input).toContainText('请继续检查')
     await expect(mode).toHaveAttribute('data-acp-value', 'read-only')
     await expect(model).toHaveAttribute('data-agent-model-preset', 'gpt-5.6-luna:medium')
@@ -535,6 +536,36 @@ test('running Agent opens from Search with mouse or Enter without a resume mutat
   } finally { await f.cleanup() }
 })
 
+for (const issue of ['session_missing', 'session_internal']) {
+  test('History keeps the draft when opening a new task after ' + issue, async ({ page, workspaceRoot }, testInfo) => {
+    const f = await setup(page, workspaceRoot)
+    let attempts = 0
+    await page.route(/\/api\/agent-sessions\/codex\/[^/]+\/resume$/, route => {
+      attempts++
+      return route.fulfill({ status: 400, json: { error: 'Cannot open the saved session', sessionIssue: issue } })
+    })
+    try {
+      await openSource(page, 'history')
+      await row(page, 'history', 2).click()
+      const input = page.getByTestId('code-acp-composer-input')
+      await input.fill('Keep this only in the original session')
+      await page.getByTestId('code-acp-composer-send').click()
+      const notice = page.getByTestId('code-history-send-error')
+      await expect(notice).toContainText(issue === 'session_missing' ? 'Session history was not found' : 'The provider could not restore this session')
+      await notice.getByText('Error details', { exact: true }).click()
+      await expect(notice.getByText('Cannot open the saved session')).toBeVisible()
+      await testInfo.attach(issue, { body: await notice.screenshot(), contentType: 'image/png' })
+      await notice.getByTestId('code-history-new-task').click()
+      await page.getByTestId('agent-option-codex').click()
+      await expect(page.getByTestId('workspace-input')).toHaveValue(f.root)
+      await page.getByTestId('input-dialog-close').click()
+      await expect(input).toContainText('Keep this only in the original session')
+      await expect(notice).toBeVisible()
+      expect(attempts).toBe(1)
+    } finally { await f.cleanup() }
+  })
+}
+
 test('History checks an uncertain resume without replaying a draft or reporting a writer', async ({ page, workspaceRoot }) => {
   const f = await setup(page, workspaceRoot)
   const agentId = await f.createAgent()
@@ -558,6 +589,7 @@ test('History checks an uncertain resume without replaying a draft or reporting 
     const notice = page.getByTestId('code-history-send-error')
     await expect(notice).toBeVisible()
     await expect(page.getByTestId('code-history-occupied')).toHaveCount(0)
+    await expect(page.getByTestId('code-history-new-task')).toHaveCount(0)
     await expect(send).toBeDisabled()
     await input.fill('Edited while uncertain')
     await notice.getByRole('button').click()

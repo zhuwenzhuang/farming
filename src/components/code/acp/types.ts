@@ -1,4 +1,5 @@
 import type { AcpNotice } from '../../../../shared/acp-notice'
+import type { AgentSignInHint } from '../../../../shared/agent-state-wire'
 
 export interface AcpAvailableCommand {
   name: string
@@ -8,6 +9,7 @@ export interface AcpAvailableCommand {
 
 export interface AcpAuthMethod {
   id: string
+  signInHint?: AgentSignInHint
   name: string
   description?: string | null
   type?: 'agent' | 'terminal' | 'env_var'

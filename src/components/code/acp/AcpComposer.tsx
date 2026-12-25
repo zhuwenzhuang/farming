@@ -35,7 +35,7 @@ import { ComposerEditorHeader } from '../ComposerEditorHeader'
 import type { ComposerMode } from '../types'
 import { AcpPermissionCard } from './AcpPermissionCard'
 import { AcpElicitationCard } from './AcpElicitationCard'
-import { type RespondToElicitation } from './AcpElicitationPanel'
+import { AcpElicitationPanel, type RespondToElicitation } from './AcpElicitationPanel'
 import { AcpAuthenticationCard } from './AcpAuthenticationCard'
 import type { AcpAvailableCommand } from './types'
 import {
@@ -146,6 +146,7 @@ export function AcpComposer({
   textareaRef,
   attachmentInputRef,
   permissions,
+  elicitations,
   activeElicitations,
   hostCommands = [],
   catalogCommands = [],
@@ -223,9 +224,12 @@ export function AcpComposer({
   const setConfigOptions = draftControls?.select ?? saveConfigOptions
   latestDraftRef.current = draft
   const contextCompletion = useComposerContextCompletion({ agentId, workspace, draft, selectionStart, active, focused })
-  const interrupting = submitAction === 'interrupt'
+  const loginRequests = elicitations.filter(request => request.origin === 'authentication')
+  const verifying = loginRequests.length > 0 || activeElicitations.some(request => request.origin === 'authentication')
+  const action = verifying ? 'disabled' : submitAction
+  const interrupting = action === 'interrupt'
   const queueFull = submissions.length + (pendingFollowUp?.messages.length || 0) >= MAX_COMPOSER_SUBMISSIONS
-  const disabled = submitAction === 'disabled' || (!interrupting && queueFull)
+  const disabled = action === 'disabled' || (!interrupting && queueFull)
 
   const commandTrigger = useMemo(
     () => findAcpCommandTrigger(draft, selectionStart),
@@ -548,6 +552,7 @@ export function AcpComposer({
   const hasAcpRequest = active && Boolean(
     permissions.length
     || activeElicitations.length
+    || verifying
     || authenticationRequired
     || deferredSessionError
     || displayedSessionError
@@ -615,8 +620,13 @@ export function AcpComposer({
       {active ? activeElicitations.map(elicitation => (
         <AcpElicitationCard key={`active-${elicitation.elicitationId || elicitation.requestId}`} request={elicitation} copy={copy} onRespond={onRespondToElicitation} />
       )) : null}
-      {active && authenticationRequired ? (
+      {active && loginRequests.length > 0 && <section className="code-acp-request code-acp-authentication">
+        {loginRequests.map(request => <AcpElicitationPanel key={request.requestId} agentId={agentId}
+          requests={elicitations} requestId={request.requestId} running={false} copy={copy} onRespond={onRespondToElicitation} />)}
+      </section>}
+      {active && authenticationRequired && !verifying ? (
         <AcpAuthenticationCard
+          copy={copy.signIn}
           agentId={agentId}
           methods={session?.authMethods || []}
           authTerminal={session?.authTerminal || null}
@@ -867,7 +877,7 @@ export function AcpComposer({
             type="button"
             className={`code-composer-send ${interrupting ? 'interrupt' : ''}`}
             data-testid="code-acp-composer-send"
-            data-action={submitAction}
+            data-action={action}
             aria-busy={submitting && !interrupting}
             aria-label={interrupting ? copy.interruptAgent : submitting ? (editor.submissionPhase ? copy.submissionPhases[editor.submissionPhase] : copy.sendingMessage) : copy.sendMessage}
             title={submitting && !interrupting ? copy.sendingMessage : undefined}

@@ -5,7 +5,7 @@ import { appendOpenCodeBootstrap } from './farming-agent-bootstrap.cjs';
 import { createProviderSessionId, createTemporaryProviderSessionId, isSafeProviderSessionId } from './provider-session-id.cjs';
 import { resolveAgyAcpLaunch } from './acp/packaged-agy-acp.cjs';
 import { resolveDshAcpLaunch } from './dsh-session-store.cjs';
-import type { ProviderCapabilitiesWire } from '../shared/agent-state-wire.js';
+import type { AgentSignInHint, ProviderCapabilitiesWire } from '../shared/agent-state-wire.js';
 import type { SessionIssue } from '../shared/session-resume.js';
 
 type ProviderId = 'codex' | 'claude' | 'pi' | 'opencode' | 'qoder' | 'qwen' | 'agy' | 'dsh' | 'copilot';
@@ -170,6 +170,7 @@ interface ProviderAcpSessionMetadataOptions {
 }
 
 interface ProviderAcpContract {
+  signInHint?: (methodId: string, env: NodeJS.ProcessEnv) => AgentSignInHint | undefined;
   historyReadMethod?: string;
   resumeIssue?: (sessionId: string, code: number | string | undefined, data: Record<string, unknown>) => SessionIssue | undefined;
   // Native transports that do not advertise the common steering extension.
@@ -886,6 +887,14 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     acp: {
       executablePolicy: 'managed',
       packageName: '@agentclientprotocol/codex-acp',
+      signInHint(methodId, env) {
+        if (methodId === 'chat-gpt') return { kind: 'host-browser' };
+        if (methodId === 'chat-gpt-device-code') return { kind: 'device-code' };
+        if (methodId !== 'api-key') return;
+        // The pinned adapter reads the first nonblank key in its process environment.
+        const alternatives = ['CODEX_API_KEY', 'OPENAI_API_KEY'];
+        return { kind: 'host-key', alternatives, configured: alternatives.some(name => Boolean(env[name]?.trim())) };
+      },
       historyReadMethod: '_session/read',
       version: '2.18.0',
       resumeIssue(sessionId, code, data) {

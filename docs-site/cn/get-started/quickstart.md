@@ -9,16 +9,7 @@ description: 用五个步骤安装 Farming、启动第一个 Coding Agent，并�
 
 ## 准备运行主机
 
-你需要：
-
-- macOS 或 Linux；
-- 至少一个已经可以正常启动的 Coding Agent，例如 Codex、Claude Code、Pi 或 OpenCode。
-
-Farming 不代替 Provider 登录。请先在运行 Farming 的 Mac 或 Linux 主机上完成相应 CLI 的登录，并确认它能独立启动。
-
-::: tip 完成标志
-在运行 Farming 的同一台 Mac 或 Linux 主机上，目标 Coding Agent 的 CLI 可以正常启动，不会卡在登录或初始配置。
-:::
+准备一台 Mac 或 Linux 主机和一个可以访问的项目目录。使用 Chat 时，支持交互登录的 Agent 可以在创建后登录。使用 Terminal 时，请先确认相应的 CLI 在主机上可以正常启动并完成登录。
 
 ## 安装并打开 Farming
 
@@ -55,9 +46,8 @@ URL 中的 Token 可以访问 Farming。不要把它放进公开日志、截图�
 ## 启动第一个 Agent
 
 1. 选择左上角的 **New Agent**。
-2. 选择 Coding Agent。
-3. 选择代码仓库所在的 Workspace。
-4. 选择 Chat 或 Terminal，然后创建 Agent。
+2. 选择 Coding Agent 和可用的 Chat 或 Terminal 模式。
+3. 选择主机上代码仓库所在的目录，然后启动 Agent。
 
 <ThemeImage light="/cn/assets/start-agent.png" dark="/cn/assets/start-agent-dark.png" paper="/cn/assets/start-agent-paper.png" alt="选择 Coding Agent" />
 

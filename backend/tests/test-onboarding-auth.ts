@@ -33,6 +33,66 @@ async function run() {
       await runtime.prompt(agentId, 'hello');
       await runtime.unregisterAgentAndWait(agentId);
     }
+    const optionsCwd = path.join(root, 'acp-login-required-options');
+    fs.mkdirSync(optionsCwd);
+    for (const provider of ['codex', 'claude']) {
+      for (const key of ['', 'CODEX_API_KEY', 'OPENAI_API_KEY']) {
+        const agentId = `options-${provider}-${key}`;
+        const env = { ...process.env, CODEX_API_KEY: '  ', OPENAI_API_KEY: '' };
+        if (key) Object.assign(env, { [key]: 'fixture-only-key' });
+        await runtime.prepareAgent({ agentId, provider, cwd: optionsCwd, env, providerHomePath: path.join(root, agentId) });
+        const session = runtime.getSession(agentId);
+        const [api, browser, device] = session.authMethods;
+        assert.equal(api.id, 'api-key');
+        assert.equal(JSON.stringify(session).includes('fixture-only-key'), false);
+        if (provider === 'codex') {
+          assert.deepEqual(api.signInHint, { kind: 'host-key', alternatives: ['CODEX_API_KEY', 'OPENAI_API_KEY'], configured: Boolean(key) });
+          assert.deepEqual(browser.signInHint, { kind: 'host-browser' });
+          assert.deepEqual(device.signInHint, { kind: 'device-code' });
+        } else {
+          assert.equal(api.signInHint, undefined);
+          assert.equal(browser.signInHint, undefined);
+          assert.equal(device.signInHint, undefined);
+        }
+        await runtime.unregisterAgentAndWait(agentId);
+      }
+    }
+    const timeoutId = 'expired-device-login';
+    await runtime.prepareAgent({ agentId: timeoutId, provider: 'codex', cwd: optionsCwd, env: process.env, providerHomePath: path.join(root, timeoutId) });
+    const waitForCode = async () => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const session = runtime.getSession(timeoutId);
+        if (session.pendingElicitation) {
+          assert.equal(session.pendingElicitation.origin, 'authentication');
+          assert.equal(session.pendingElicitation.message, 'Use code TEST-ONLY');
+          assert.equal(JSON.stringify(session.entries).includes('TEST-ONLY'), false);
+          return session.pendingElicitation.requestId;
+        }
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.fail('Expected a device sign-in request');
+    };
+    const normalDeadline = runtime.authenticationTimeoutMs;
+    runtime.authenticationTimeoutMs = 500;
+    const timedOut = assert.rejects(runtime.authenticate(timeoutId, 'chat-gpt-device-code'), /timed out/);
+    const expired = await waitForCode();
+    await assert.rejects(runtime.authenticate(timeoutId, 'chat-gpt'), /not ready/);
+    await timedOut;
+    runtime.authenticationTimeoutMs = normalDeadline;
+    assert.equal(runtime.getSession(timeoutId).pendingElicitation, null);
+    assert.equal(runtime.getSession(timeoutId).state, 'error');
+    assert.deepEqual(await runtime.requestElicitation(runtime.bindings.get(timeoutId), {
+      requestId: 99, mode: 'url', message: 'Stale verification', url: 'https://example.invalid/expired',
+    }), { action: 'cancel' });
+    const retry = runtime.authenticate(timeoutId, 'chat-gpt-device-code');
+    const fresh = await waitForCode();
+    assert.notEqual(fresh, expired);
+    assert.throws(() => runtime.respondElicitation(timeoutId, expired, 'accept'), /no longer pending/);
+    runtime.respondElicitation(timeoutId, fresh, 'accept');
+    await retry;
+    assert.equal(runtime.getSession(timeoutId).state, 'idle');
+    assert.equal(runtime.getSession(timeoutId).activeElicitations.length, 0);
+    await runtime.unregisterAgentAndWait(timeoutId);
     const agentId = 'closed-before-login';
     await runtime.prepareAgent({ agentId, provider: 'codex', cwd, env: process.env, providerHomePath: path.join(root, 'closed') });
     let releaseAuthentication!: () => void;

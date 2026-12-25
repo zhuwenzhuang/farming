@@ -1,4 +1,4 @@
-import { expect, openFarming, test } from './fixtures'
+import { expect, hideArchivedRuns, openFarming, test } from './fixtures'
 
 test('History shows a continuous timeline with expandable project filter, previews without a writer, and keeps drafts on conflict', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1360, height: 860 })
@@ -43,25 +43,7 @@ test('History shows a continuous timeline with expandable project filter, previe
     { id: '/workspace/zeta', updatedAt: Date.parse(sessions[11]!.updatedAt), count: 1 },
     { id: '/tmp/farming-live-verify-demo', updatedAt: Date.parse(otherSession.updatedAt), count: 1, other: true },
   ]
-  await page.routeWebSocket(/\/ws(?:\?|$)/, ws => {
-    const server = ws.connectToServer()
-    server.onMessage(msg => {
-      if (typeof msg === 'string') {
-        try {
-          const parsed = JSON.parse(msg) as {
-            type?: string
-            state?: { taskHistory?: unknown[] }
-          }
-          if ((parsed.type === 'state' || parsed.type === 'state-delta') && parsed.state && Array.isArray(parsed.state.taskHistory)) {
-            ws.send(JSON.stringify({ ...parsed, state: { ...parsed.state, taskHistory: [] } }))
-            return
-          }
-        } catch {}
-      }
-      ws.send(msg)
-    })
-    ws.onMessage(msg => server.send(msg))
-  })
+  await hideArchivedRuns(page)
   await page.route(/\/api\/agent-sessions\?/, route => {
     const url = new URL(route.request().url())
     const project = url.searchParams.get('project')

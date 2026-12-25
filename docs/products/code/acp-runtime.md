@@ -266,6 +266,14 @@ Authentication required before the first Session keeps the initialized connectio
 and visible Agent when sign-in methods exist. Prompts remain disabled until the
 provider confirms Session identity. Sign-in, failure and closing have bounded
 outcomes; a late authentication result cannot recreate a closed Agent.
+During authentication the provider adapter may identify advertised methods as
+device code, host browser or host key. The key hint reports variable names and
+availability from the running ACP process environment. Missing keys are marked
+“Not configured”. Unrecognized methods keep the provider's own descriptions.
+Request-scoped login prompts appear in the sign-in card even before a Session
+exists. One-time codes stay out of transcript entries and checkpoints. Interactive
+sign-in has a three-minute default deadline. Settling the request clears its
+prompts. An explicit retry uses a new request identity and rejects stale replies.
 
 ## Turn And Mutation Semantics
 

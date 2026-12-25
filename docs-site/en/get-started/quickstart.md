@@ -9,16 +9,7 @@ Follow these five steps to install Farming, start a coding Agent, and complete a
 
 ## Prepare the host
 
-You need:
-
-- macOS or Linux;
-- at least one coding Agent that already starts successfully, such as Codex, Claude Code, Pi, or OpenCode.
-
-Farming does not replace provider authentication. Sign in to the corresponding CLI on the Mac or Linux host running Farming and confirm that it can start independently.
-
-::: tip Checkpoint
-On the same Mac or Linux host running Farming, the target coding Agent CLI starts without waiting for sign-in or initial setup.
-:::
+Prepare a Mac or Linux host and an accessible project folder. Chat Agents that support interactive sign-in can prompt you after creation. For Terminal, confirm the corresponding CLI starts on the host and sign in there.
 
 ## Install and open Farming
 
@@ -53,9 +44,8 @@ The browser shows Farming Code with **New Agent** in the upper-left corner.
 ## Start your first Agent
 
 1. Choose **New Agent** in the upper-left corner.
-2. Select a coding Agent.
-3. Select the Workspace that contains your repository.
-4. Choose Chat or Terminal, then create the Agent.
+2. Choose a coding Agent and an available mode, Chat or Terminal.
+3. Select your repository folder on the host and start the Agent.
 
 <ThemeImage light="/cn/assets/start-agent.png" dark="/cn/assets/start-agent-dark.png" paper="/cn/assets/start-agent-paper.png" alt="Select a coding Agent" />
 

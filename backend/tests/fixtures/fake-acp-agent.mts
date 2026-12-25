@@ -341,7 +341,11 @@ class FakeAgent {
           sessionArchive: { method: '_session/archive', version: 1 },
         },
       },
-      authMethods: [{
+      authMethods: path.basename(process.cwd()).startsWith('acp-login-required-options') ? [
+        { id: 'api-key', name: 'API Key' },
+        { id: 'chat-gpt', name: 'ChatGPT' },
+        { id: 'chat-gpt-device-code', name: 'ChatGPT (device code)' },
+      ] : [{
         id: 'fake-login',
         name: 'Sign in to fake Agent',
         description: 'Exercises the ACP agent-managed authentication flow.',
@@ -648,7 +652,16 @@ class FakeAgent {
     return {};
   }
 
-  async authenticate() {
+  async authenticate(methodId: string, requestId: string | number | null) {
+    if (methodId === 'chat-gpt-device-code') {
+      if (requestId === null) throw RequestError.invalidParams('Device login requires a request id');
+      const elicitationId = crypto.randomUUID();
+      const answer = await client.request('elicitation/create', {
+        mode: 'url', requestId, elicitationId, url: 'https://example.invalid/verify', message: 'Use code TEST-ONLY',
+      });
+      if (answer.action !== 'accept') throw new Error('Login cancelled');
+      await client.notify('elicitation/complete', { elicitationId });
+    }
     this.authenticated = true;
     return {};
   }
@@ -3525,7 +3538,7 @@ agent()
     return {};
   })
   .onRequest('initialize', ({ params }) => fake.initialize(params))
-  .onRequest('authenticate', () => fake.authenticate())
+  .onRequest('authenticate', ({ params, requestId }) => fake.authenticate(params.methodId, requestId))
   .onRequest('logout', () => fake.logout())
   .onRequest('session/new', ({ params }) => fake.newSession(params))
   .onRequest('session/load', ({ params }) => fake.loadSession(params))

@@ -55,6 +55,10 @@ export interface CodeCopy {
   questionCount: (count: number) => string
   questionLater: string
   questionSkip: string
+  questionOpenLink: string
+  questionUnsupportedLink: string
+  questionContinue: string
+  questionWaiting: string
   questionSubmit: string
   questionExpand: string
   questionCollapse: string
@@ -412,6 +416,23 @@ export interface CodeCopy {
   goalMode: string
   planMode: string
   askFollowUpChanges: string
+  signIn: {
+    title: (name: string) => string
+    authenticate: string
+    pending: string
+    credentials: string
+    configure: (vars?: string) => string
+    deviceAction: string
+    browserAction: string
+    useKey: string
+    keyMissing: string
+    terminal: string
+    waiting: string
+    starting: string
+    input: string
+    send: string
+    sendFailed: string
+  }
   shellCommandPlaceholder: string
   describeAgentGoal: string
   describePlanFirst: string
@@ -916,6 +937,10 @@ const EN_COPY: CodeCopy = {
   questionCount: count => `${count} pending question${count === 1 ? '' : 's'}`,
   questionLater: 'Answer later',
   questionSkip: 'Skip',
+  questionOpenLink: 'Open link',
+  questionUnsupportedLink: 'The Agent provided an unsupported link.',
+  questionContinue: 'Continue',
+  questionWaiting: 'Waiting for the Agent to confirm completion…',
   questionSubmit: 'Submit answer',
   questionExpand: 'Expand',
   questionCollapse: 'Collapse questions',
@@ -1325,6 +1350,23 @@ const EN_COPY: CodeCopy = {
   goalMode: 'Goal',
   planMode: 'Plan',
   askFollowUpChanges: 'Ask for follow-up changes',
+  signIn: {
+    title: name => `Sign in to ${name}`,
+    authenticate: 'Authenticate',
+    pending: 'Signing in…',
+    credentials: 'Get credentials',
+    configure: vars => `Set ${vars || 'the requested environment variables'} and restart the Agent.`,
+    deviceAction: 'Get code',
+    browserAction: 'Open on host',
+    useKey: 'Use host key',
+    keyMissing: 'Not configured',
+    terminal: 'Sign in',
+    waiting: 'Waiting for sign-in',
+    starting: 'Starting sign-in…',
+    input: 'Terminal sign-in input',
+    send: 'Send',
+    sendFailed: 'Failed to send terminal input',
+  },
   shellCommandPlaceholder: 'Type a shell command',
   describeAgentGoal: 'Describe the goal for this agent',
   describePlanFirst: 'Describe what should be planned first',
@@ -1833,6 +1875,10 @@ const ZH_COPY: CodeCopy = {
   questionCount: count => `${count} 个待回答问题`,
   questionLater: '稍后回答',
   questionSkip: '跳过',
+  questionOpenLink: '打开链接',
+  questionUnsupportedLink: 'Agent 提供的链接不受支持。',
+  questionContinue: '继续',
+  questionWaiting: '正在等待 Agent 确认完成…',
   questionSubmit: '提交回答',
   questionExpand: '展开',
   questionCollapse: '收起问题',
@@ -2275,6 +2321,23 @@ const ZH_COPY: CodeCopy = {
   goalMode: '目标',
   planMode: '计划',
   askFollowUpChanges: '输入后续修改要求',
+  signIn: {
+    title: name => `登录 ${name}`,
+    authenticate: '登录',
+    pending: '正在登录…',
+    credentials: '获取凭证',
+    configure: vars => `请设置 ${vars || '所需环境变量'}，然后重启 Agent。`,
+    deviceAction: '获取设备码',
+    browserAction: '在主机上打开',
+    useKey: '使用主机密钥',
+    keyMissing: '未配置',
+    terminal: '登录',
+    waiting: '等待登录',
+    starting: '正在启动登录…',
+    input: '终端登录输入',
+    send: '发送',
+    sendFailed: '发送终端输入失败',
+  },
   shellCommandPlaceholder: '输入 Shell 命令',
   describeAgentGoal: '描述这个 Agent 的目标',
   describePlanFirst: '描述需要先规划的事情',

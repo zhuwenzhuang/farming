@@ -423,6 +423,29 @@ export const test = base.extend<{ workspaceRoot: string }>({
 
 export { expect }
 
+// The test server outlives individual pages and retains archived task runs.
+export async function hideArchivedRuns(page: Page) {
+  await page.routeWebSocket(/\/ws(?:\?|$)/, ws => {
+    const server = ws.connectToServer()
+    server.onMessage(msg => {
+      if (typeof msg === 'string') {
+        try {
+          const parsed = JSON.parse(msg) as {
+            type?: string
+            state?: { taskHistory?: unknown[] }
+          }
+          if ((parsed.type === 'state' || parsed.type === 'state-delta') && parsed.state && Array.isArray(parsed.state.taskHistory)) {
+            ws.send(JSON.stringify({ ...parsed, state: { ...parsed.state, taskHistory: [] } }))
+            return
+          }
+        } catch {}
+      }
+      ws.send(msg)
+    })
+    ws.onMessage(msg => server.send(msg))
+  })
+}
+
 export async function openFarming(page: Page, options: { terminalComposerExpanded?: boolean } = {}) {
   // Composer scenarios explicitly open the per-view input when a Terminal
   // appears. Scenarios that test the disclosure itself opt out.

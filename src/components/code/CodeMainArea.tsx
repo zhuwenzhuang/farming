@@ -558,16 +558,6 @@ function EmptyWorkspaceGuide({
           <div className="code-empty-home-primary">
             <button
               type="button"
-              className="code-empty-home-card primary history"
-              data-testid="code-empty-home-history"
-              onClick={onOpenHistory}
-            >
-              <span className="code-empty-home-card-icon"><EmptyWorkspaceActionGlyph action="history" /></span>
-              <strong>{copy.emptyWorkspaceContinue}</strong>
-              <span>{copy.emptyWorkspaceContinueDescription}</span>
-            </button>
-            <button
-              type="button"
               className="code-empty-home-card primary"
               data-testid="code-empty-home-new-agent"
               onClick={() => onNewAgent(agentCreationWorkspace)}
@@ -575,6 +565,16 @@ function EmptyWorkspaceGuide({
               <span className="code-empty-home-card-icon"><EmptyWorkspaceActionGlyph action="new-agent" /></span>
               <strong>{copy.newAgent}</strong>
               <span>{copy.emptyWorkspaceNewAgentDescription}</span>
+            </button>
+            <button
+              type="button"
+              className="code-empty-home-card primary history"
+              data-testid="code-empty-home-history"
+              onClick={onOpenHistory}
+            >
+              <span className="code-empty-home-card-icon"><EmptyWorkspaceActionGlyph action="history" /></span>
+              <strong>{copy.emptyWorkspaceContinue}</strong>
+              <span>{copy.emptyWorkspaceContinueDescription}</span>
             </button>
             <button
               type="button"
@@ -1308,6 +1308,7 @@ export function CodeMainArea({
               )}
               <div className="code-history-browser" hidden={Boolean(previewedHistorySession)}>
                 <HistoryPanel
+                  onNewAgent={readOnly ? undefined : () => onNewAgent(agentCreationWorkspace)}
                   availableTags={historyAvailableTags}
                   selectedTag={historySelectedTag}
                   onSelectTag={onHistorySelectTag}
@@ -1500,18 +1501,6 @@ export function CodeMainArea({
                 <button
                   type="button"
                   className="code-empty-home-card compact-primary"
-                  data-testid="code-empty-compact-history"
-                  onClick={onOpenHistory}
-                >
-                  <span className="code-empty-home-card-icon"><HistoryGlyph /></span>
-                  <span className="code-empty-home-card-copy">
-                    <strong>{copy.emptyWorkspaceContinue}</strong>
-                    <span>{copy.history}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="code-empty-home-card compact-primary"
                   data-testid="code-empty-compact-new-agent"
                   onClick={() => onNewAgent(agentCreationWorkspace)}
                 >
@@ -1519,6 +1508,18 @@ export function CodeMainArea({
                   <span className="code-empty-home-card-copy">
                     <strong>{copy.newAgent}</strong>
                     <span>{copy.emptyWorkspaceNewAgentDescription}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="code-empty-home-card compact-primary"
+                  data-testid="code-empty-compact-history"
+                  onClick={onOpenHistory}
+                >
+                  <span className="code-empty-home-card-icon"><HistoryGlyph /></span>
+                  <span className="code-empty-home-card-copy">
+                    <strong>{copy.emptyWorkspaceContinue}</strong>
+                    <span>{copy.history}</span>
                   </span>
                 </button>
                 <button

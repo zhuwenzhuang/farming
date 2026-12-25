@@ -3,6 +3,10 @@ export type AgentActivityLevel = 'hot' | 'warm' | 'cool' | 'cold'
 export type AgentLifecycleStatus = 'pending' | 'running' | 'stopped' | 'dead'
 export type ProviderRuntime = 'terminal' | 'acp'
 
+export type AgentSignInHint =
+  | { kind: 'host-browser' | 'device-code' }
+  | { kind: 'host-key'; alternatives: string[]; configured: boolean }
+
 export interface ProviderConversationForkCapability {
   supported: boolean
   strategy: 'source-session' | 'target-process' | null

@@ -140,7 +140,7 @@ interface AcpConnection {
   }>;
   prompt(params: UnknownRecord): Promise<UnknownRecord>;
   cancel(params: UnknownRecord): Promise<unknown>;
-  authenticate(params: UnknownRecord): Promise<unknown>;
+  authenticate(params: UnknownRecord, signal?: AbortSignal): Promise<unknown>;
   logout(params: UnknownRecord): Promise<unknown>;
   setSessionMode(params: UnknownRecord): Promise<SessionResponse>;
   setSessionConfigOption(params: UnknownRecord): Promise<SessionResponse>;
@@ -320,7 +320,7 @@ interface AcpRuntimeOptions extends PrepareAgentOptions {
   readAgyBackgroundTaskIds?: typeof readAgyBackgroundTaskIds;
   spawn?: typeof spawn; createConnection?: (handlers: UnknownRecord, child: AcpBinding['child'], binding: AcpBinding) => Promise<AcpConnection>;
   resolveLaunch?: typeof resolveAcpLaunch; maxUpdates?: number; initializeTimeoutMs?: number;
-  sessionSetupTimeoutMs?: number; requestTimeoutMs?: number; cancelTimeoutMs?: number;
+  sessionSetupTimeoutMs?: number; requestTimeoutMs?: number; authenticationTimeoutMs?: number; cancelTimeoutMs?: number;
   historyReplayMinWaitMs?: number; historyReplayQuietMs?: number; historyReplayMaxWaitMs?: number;
   deleteProviderSessionIdentity?: typeof deleteProviderSessionIdentity; describeAcpProcessGroup?: typeof describeAcpProcessGroup;
   stopProcessAndWait?: (owner: AcpProcessOwner) => Promise<void>;
@@ -1435,6 +1435,7 @@ class AcpRuntime extends EventEmitter {
   declare initializeTimeoutMs: number;
   declare sessionSetupTimeoutMs: number;
   declare requestTimeoutMs: number;
+  declare authenticationTimeoutMs: number;
   declare cancelTimeoutMs: number;
   declare historyReplayMinWaitMs: number;
   declare historyReplayQuietMs: number;
@@ -1476,6 +1477,7 @@ class AcpRuntime extends EventEmitter {
     this.initializeTimeoutMs = options.initializeTimeoutMs || DEFAULT_INITIALIZE_TIMEOUT_MS;
     this.sessionSetupTimeoutMs = options.sessionSetupTimeoutMs || DEFAULT_SESSION_SETUP_TIMEOUT_MS;
     this.requestTimeoutMs = options.requestTimeoutMs || DEFAULT_REQUEST_TIMEOUT_MS;
+    this.authenticationTimeoutMs = options.authenticationTimeoutMs || options.requestTimeoutMs || 180_000;
     this.readAgyBackgroundTaskIds = options.readAgyBackgroundTaskIds;
     this.cancelTimeoutMs = options.cancelTimeoutMs || DEFAULT_CANCEL_TIMEOUT_MS;
     this.historyReplayMinWaitMs = options.historyReplayMinWaitMs ?? DEFAULT_HISTORY_REPLAY_MIN_WAIT_MS;
@@ -4101,7 +4103,7 @@ class AcpRuntime extends EventEmitter {
       listSessions: params => connection.agent.request('session/list', params),
       prompt: params => connection.agent.request<UnknownRecord>('session/prompt', params),
       cancel: params => connection.agent.notify('session/cancel', params),
-      authenticate: params => connection.agent.request('authenticate', params),
+      authenticate: (params, signal) => connection.agent.request('authenticate', params, { cancellationSignal: signal, stopWaitingOnCancel: true }),
       logout: params => connection.agent.request('logout', params),
       setSessionMode: sessionRequest('session/set_mode'),
       setSessionConfigOption: sessionRequest('session/set_config_option'),
@@ -4668,6 +4670,8 @@ class AcpRuntime extends EventEmitter {
     const requestSessionId = hasSessionScope ? String(request.sessionId) : '';
     const isPrimarySession = hasSessionScope && requestSessionId === binding.sessionId;
     const isRequestScoped = !hasSessionScope;
+    const signIn = isRequestScoped && binding.sessionMutation?.action === 'authentication';
+    if (isRequestScoped && binding.pendingSessionSetup && !signIn) return { action: 'cancel' };
     if (!isRequestScoped && !isPrimarySession && !binding.subagentStates.has(requestSessionId)) {
       throw new Error('ACP elicitation does not match an active session');
     }
@@ -4686,18 +4690,22 @@ class AcpRuntime extends EventEmitter {
       ...(protocolRequestId !== undefined ? { protocolRequestId } : {}),
       messageIsInstructions: presentation.messageIsInstructions === true,
       requestId,
-      origin: isRequestScoped ? 'request' : isPrimarySession ? 'agent' : 'subagent',
+      origin: signIn ? 'authentication' : isRequestScoped ? 'request' : isPrimarySession ? 'agent' : 'subagent',
     };
     binding.interactionOrigins.set(requestId, binding.state);
     binding.pendingElicitations.set(requestId, pending);
-    binding.sessionState.pushEntry({
-      id: requestId, type: 'question', status: 'pending', message: String(pending.message || ''),
-      fields: questionFields(pending),
-      ...(pending.messageIsInstructions ? { messageIsInstructions: true } : {}),
-      ...(typeof presentation.answerMessageId === 'string' ? { answerMessageId: presentation.answerMessageId } : {}),
-    });
-    this.emitSession(binding);
-    this.scheduleCheckpoint(binding);
+    // Login can precede the very first session. One-time codes belong only
+    // to the live request, never to a transcript or its checkpoints.
+    if (!signIn) {
+      binding.sessionState.pushEntry({
+        id: requestId, type: 'question', status: 'pending', message: String(pending.message || ''),
+        fields: questionFields(pending),
+        ...(pending.messageIsInstructions ? { messageIsInstructions: true } : {}),
+        ...(typeof presentation.answerMessageId === 'string' ? { answerMessageId: presentation.answerMessageId } : {}),
+      });
+      this.emitSession(binding);
+      this.scheduleCheckpoint(binding);
+    }
     binding.state = interactiveRuntimeState(binding, binding.state);
     const response = this.waitForInteraction(binding, requestId, binding.elicitationResolvers, signal, () => {
       this.respondElicitation(binding.agentId, requestId, 'cancel', undefined);
@@ -5650,11 +5658,26 @@ class AcpRuntime extends EventEmitter {
         terminalReservationTransferred = true;
         return result;
       }
-      await withTimeout(
-        binding.connection.authenticate({ methodId }),
-        this.requestTimeoutMs,
-        'ACP authenticate'
-      );
+      const login = new AbortController();
+      try {
+        await withTimeout(
+          binding.connection.authenticate({ methodId }, login.signal),
+          this.authenticationTimeoutMs,
+          'ACP authenticate'
+        );
+      } catch (error) {
+        login.abort();
+        throw error;
+      } finally {
+        if (this.isOpenBinding(binding) && binding.sessionMutation === mutation) {
+          for (const [id, pending] of binding.pendingElicitations) {
+            if (pending.origin === 'authentication') this.respondElicitation(agentId, id, 'cancel', undefined);
+          }
+          for (const [id, active] of binding.activeElicitations) {
+            if (active.origin === 'authentication') this.completeElicitation(binding, { elicitationId: id });
+          }
+        }
+      }
       this.requireOpenBinding(binding);
       if (binding.pendingSessionSetup) {
         try {
@@ -6928,10 +6951,16 @@ class AcpRuntime extends EventEmitter {
     options: SnapshotOptions = {},
   ): AcpSessionSnapshot {
     const binding = this.requireBinding(agentId);
+    const errorKind = binding.error ? acpErrorKind(binding.error) : '';
+    const authMethods = binding.initializeResponse?.authMethods || [];
+    const signInHint = errorKind === 'authentication' && getProviderAdapter(binding.provider)?.acp.signInHint;
+    // A shared adapter may have been launched by another binding. Only its
+    // actual process environment determines which sign-in options work.
+    const processEnv = binding.runtime?.env;
     const runtimeState = {
       state: binding.state,
       error: binding.error,
-      errorKind: binding.error ? acpErrorKind(binding.error) : '',
+      errorKind,
       retryableReconnect: binding.retryableReconnect === true,
       stopReason: binding.stopReason,
       chatTurn: binding.chatTurn,
@@ -6944,7 +6973,12 @@ class AcpRuntime extends EventEmitter {
       supportsBinaryPromptResources: supportsBinaryPromptResources(binding),
       agentInfo: binding.initializeResponse?.agentInfo || null,
       capabilities: binding.initializeResponse?.agentCapabilities || {},
-      authMethods: binding.initializeResponse?.authMethods || [],
+      authMethods: signInHint && processEnv ? authMethods.map(method => {
+        const meta = recordValue(method._meta);
+        if (!method.id || (method.type && method.type !== 'agent') || meta.type === 'terminal' || meta['terminal-auth']) return method;
+        const hint = signInHint(method.id, processEnv);
+        return hint ? { ...method, signInHint: hint } : method;
+      }) : authMethods,
       modes: binding.modes,
       configOptions: binding.configOptions,
       configOverrideWarnings: binding.configOverrideWarnings,

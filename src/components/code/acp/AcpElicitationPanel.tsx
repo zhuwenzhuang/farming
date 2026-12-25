@@ -69,7 +69,8 @@ export function AcpElicitationPanel({ agentId, requests, requestId, running, onR
           draft={presentation.requests[request.requestId]}
           onDetailsChange={detailsExpanded => updateQuestionDraft(agentId, request.requestId, { detailsExpanded })}
           onValuesChange={values => updateQuestionDraft(agentId, request.requestId, { values })}
-          onLater={later} onRespond={(id, action, content) => { void respond(id, action, content) }} />
+          onLater={request.origin === 'authentication' ? undefined : later}
+          onRespond={(id, action, content) => { void respond(id, action, content) }} />
       </div>
     </section>
   )

@@ -70,6 +70,7 @@ interface HistoryPanelProps {
   canLoadMoreAgentSessions: boolean
   onLoadMoreAgentSessions: () => boolean | Promise<boolean>
   onBack: () => void
+  onNewAgent?: () => void
   copy: CodeCopy
 }
 
@@ -720,6 +721,7 @@ export function HistoryPanel({
   canLoadMoreAgentSessions,
   onLoadMoreAgentSessions,
   onBack,
+  onNewAgent,
   copy,
   availableTags = [],
   selectedTag = '',
@@ -905,6 +907,7 @@ export function HistoryPanel({
       : canLoadMoreAgentSessions
   )
   const totalHistoryItems = historyAgents.length
+  const filtered = Boolean(hasQuery || selectedTag || selectedProject)
   const searchLoading = hasQuery && (searchState.scopeKey !== searchScopeKey || searchState.loading)
   const projectLoading = Boolean(selectedProject && projectState.id === selectedProject && projectState.loading)
   const syncingInline = (loading || partial || projectLoading) && displayedHistoryAgents.length > 0
@@ -1260,7 +1263,7 @@ export function HistoryPanel({
       {selectedTag && tagState.error ? <div role="alert">{tagState.error}</div> : null}
       {selectedProject && projectState.error ? <div className="code-history-refresh-error" role="alert">{projectState.error}</div> : null}
 
-      {(loading || projectLoading) && displayedHistoryAgents.length === 0 ? (
+      {(loading || projectLoading || (partial && !error && !filtered)) && displayedHistoryAgents.length === 0 ? (
         <div className="code-empty-workspace" data-testid="code-history-loading">
           <h2>{copy.loading}</h2>
         </div>
@@ -1268,18 +1271,19 @@ export function HistoryPanel({
         <div className="code-empty-workspace" data-testid="code-history-error" role="alert">
           <h2>{error}</h2>
         </div>
-      ) : totalHistoryItems === 0 && !canLoadMore ? (
-        <div className="code-empty-workspace">
-          <h2>{copy.noHistoryYet}</h2>
-          <p>{copy.noHistoryDescription}</p>
-        </div>
       ) : hasQuery && searchLoading && displayedHistoryAgents.length === 0 ? (
         <div className="code-empty-workspace" data-testid="code-history-search-loading">
           <h2>{copy.searching}</h2>
         </div>
-      ) : (hasQuery || selectedTag || selectedProject) && displayedHistoryAgents.length === 0 ? (
+      ) : filtered && displayedHistoryAgents.length === 0 ? (
         <div className="code-empty-workspace" data-testid="code-empty-history-search">
           <h2>{copy.noMatchingAgents}</h2>
+        </div>
+      ) : totalHistoryItems === 0 && !canLoadMore ? (
+        <div className="code-empty-workspace">
+          <h2>{copy.noHistoryYet}</h2>
+          <p>{copy.noHistoryDescription}</p>
+          {onNewAgent && <button type="button" onClick={onNewAgent} data-testid="code-history-new-agent">{copy.newAgent}</button>}
         </div>
       ) : (
         <div className="code-history-list">

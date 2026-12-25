@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { appPath } from '@/lib/base-path'
+import type { CodeCopy } from '../copy'
 import type { AcpAuthMethod, AcpAuthTerminal } from './types'
+
+type SignInCopy = CodeCopy['signIn']
+
+function signInOption(method: AcpAuthMethod, copy: SignInCopy) {
+  const hint = method.signInHint
+  switch (hint?.kind) {
+    case 'device-code': return { method, action: copy.deviceAction, order: 0 }
+    case 'host-browser': return { method, action: copy.browserAction, order: 1 }
+    case 'host-key': return hint.configured
+      ? { method, action: copy.useKey, order: 2 }
+      : { method, action: null, order: 3, variables: hint.alternatives.join(' / ') }
+    default: return { method, description: method.description, action: copy.authenticate, order: 1 }
+  }
+}
 
 function terminalKeyInput(event: KeyboardEvent<HTMLInputElement>) {
   if (event.ctrlKey && event.key.toLowerCase() === 'c') return '\u0003'
@@ -11,7 +26,7 @@ function terminalKeyInput(event: KeyboardEvent<HTMLInputElement>) {
   return ''
 }
 
-function AcpAuthenticationTerminal({ agentId, authTerminal }: { agentId: string; authTerminal: AcpAuthTerminal }) {
+function AcpAuthenticationTerminal({ agentId, authTerminal, copy }: { agentId: string; authTerminal: AcpAuthTerminal; copy: SignInCopy }) {
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
@@ -35,10 +50,10 @@ function AcpAuthenticationTerminal({ agentId, authTerminal }: { agentId: string;
         body: JSON.stringify({ input: value }),
       })
       const body = await response.json().catch(() => null) as { error?: string } | null
-      if (!response.ok) throw new Error(body?.error || `Failed to send terminal input (${response.status})`)
+      if (!response.ok) throw new Error(body?.error || `${copy.sendFailed} (${response.status})`)
       setError('')
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : 'Failed to send terminal input')
+      setError(nextError instanceof Error ? nextError.message : copy.sendFailed)
     } finally {
       setSending(false)
     }
@@ -47,10 +62,10 @@ function AcpAuthenticationTerminal({ agentId, authTerminal }: { agentId: string;
   return (
     <div className="code-acp-auth-terminal" data-testid="code-acp-auth-terminal">
       <div className="code-acp-auth-terminal-heading">
-        <strong>{authTerminal.name || 'Sign in'}</strong>
-        <span>{authTerminal.state === 'running' ? 'Waiting for sign-in' : authTerminal.state}</span>
+        <strong>{authTerminal.name || copy.terminal}</strong>
+        <span>{authTerminal.state === 'running' ? copy.waiting : authTerminal.state}</span>
       </div>
-      <pre ref={outputRef} data-testid="code-acp-auth-terminal-output">{terminal?.output || 'Starting sign-in…'}</pre>
+      <pre ref={outputRef} data-testid="code-acp-auth-terminal-output">{terminal?.output || copy.starting}</pre>
       {interactive ? (
         <form
           onSubmit={event => {
@@ -62,7 +77,7 @@ function AcpAuthenticationTerminal({ agentId, authTerminal }: { agentId: string;
           }}
         >
           <input
-            aria-label="Terminal sign-in input"
+            aria-label={copy.input}
             autoComplete="off"
             data-testid="code-acp-auth-terminal-input"
             disabled={sending}
@@ -75,7 +90,7 @@ function AcpAuthenticationTerminal({ agentId, authTerminal }: { agentId: string;
               void send(value)
             }}
           />
-          <button type="submit" disabled={sending || !input}>Send</button>
+          <button type="submit" disabled={sending || !input}>{copy.send}</button>
         </form>
       ) : null}
       {authTerminal.error || error ? <small className="code-acp-auth-terminal-error">{authTerminal.error || error}</small> : null}
@@ -84,6 +99,7 @@ function AcpAuthenticationTerminal({ agentId, authTerminal }: { agentId: string;
 }
 
 export function AcpAuthenticationCard({
+  copy,
   agentId,
   methods,
   authTerminal,
@@ -91,6 +107,7 @@ export function AcpAuthenticationCard({
   authenticatingId,
   onAuthenticate,
 }: {
+  copy: SignInCopy
   agentId: string
   methods: AcpAuthMethod[]
   authTerminal: AcpAuthTerminal | null
@@ -100,26 +117,27 @@ export function AcpAuthenticationCard({
 }) {
   if (methods.length === 0 && !authTerminal) return null
   const supportedMethods = methods.filter(method => !method.type || method.type === 'agent' || method.type === 'terminal')
+    .map(method => signInOption(method, copy)).sort((a, b) => a.order - b.order)
   const clientManagedMethods = methods.filter(method => method.type === 'env_var')
   return (
     <section className="code-acp-request code-acp-authentication" data-testid="code-acp-authentication" role="alert">
-      <header><strong>Sign in to {agentName || 'Agent'}</strong><span>Authentication required</span></header>
+      <header><strong>{copy.title(agentName || 'Agent')}</strong></header>
       <div className="code-acp-authentication-methods">
-        {authTerminal ? <AcpAuthenticationTerminal agentId={agentId} authTerminal={authTerminal} /> : null}
-        {supportedMethods.map(method => (
+        {authTerminal ? <AcpAuthenticationTerminal agentId={agentId} authTerminal={authTerminal} copy={copy} /> : null}
+        {supportedMethods.map(({ method, action, description, variables }) => (
           <div className="code-acp-authentication-method" key={method.id}>
             <div>
               <strong>{method.name || method.id}</strong>
-              {method.description ? <small>{method.description}</small> : null}
-              {method.link ? <a href={method.link} target="_blank" rel="noreferrer">Get credentials</a> : null}
+              {description ? <small>{description}</small> : null}
+              {method.link ? <a href={method.link} target="_blank" rel="noreferrer">{copy.credentials}</a> : null}
             </div>
-            <button
+            {action ? <button
               type="button"
               disabled={Boolean(authenticatingId)}
               onClick={() => onAuthenticate(method.id)}
             >
-              {authenticatingId === method.id || (authTerminal?.methodId === method.id && authTerminal.state === 'running') ? 'Signing in…' : 'Authenticate'}
-            </button>
+              {authenticatingId === method.id || (authTerminal?.methodId === method.id && authTerminal.state === 'running') ? copy.pending : action}
+            </button> : <small title={variables}>{copy.keyMissing}</small>}
           </div>
         ))}
         {clientManagedMethods.map(method => (
@@ -129,10 +147,10 @@ export function AcpAuthenticationCard({
               {method.description ? <small>{method.description}</small> : null}
               {method.type === 'env_var' ? (
                 <small>
-                  Set {method.vars?.map(variable => variable.label || variable.name).join(', ') || 'the requested environment variables'} and restart the Agent.
+                  {copy.configure(method.vars?.map(variable => variable.label || variable.name).join(', '))}
                 </small>
               ) : null}
-              {method.link ? <a href={method.link} target="_blank" rel="noreferrer">Get credentials</a> : null}
+              {method.link ? <a href={method.link} target="_blank" rel="noreferrer">{copy.credentials}</a> : null}
             </div>
           </div>
         ))}

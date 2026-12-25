@@ -6713,6 +6713,7 @@ export function CodeWorkspace({
         onSearchHistoryAgentSessions={searchHistoryAgentSessions}
         renderHistoryComposer={props => historyChat && <HistorySessionComposer
           key={activeComposerKey} history={agentSessions} target={historyChat} agents={agents} sessions={sessionResumeController} composer={props}
+          onNewAgent={() => onNewAgent(historyChat.workspace || undefined)}
           draftState={activeComposerState} update={updateComposerStateForKey} copy={copy} language={uiPreferences.language}
           onOpen={id => {
             setPreviewedHistorySession(null)

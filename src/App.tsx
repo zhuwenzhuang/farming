@@ -867,9 +867,10 @@ export function App() {
     setInputInitialCommand(command)
     setInputInitialCustomTitle(customTitle)
     setInputStartError('')
-    setActiveWorkspaceView('projects')
+    // Keep the History preview and its draft mounted until creation succeeds.
+    if (activeWorkspaceView !== 'history') setActiveWorkspaceView('projects')
     setDialog('input')
-  }, [setActiveWorkspaceView])
+  }, [activeWorkspaceView, setActiveWorkspaceView])
 
   const restoreInputDialogFocus = useCallback(() => {
     inputDialogFocusRestoreCleanupRef.current?.()
