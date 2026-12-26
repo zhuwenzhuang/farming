@@ -74,6 +74,7 @@ export function selectBrowserScreen(files) {
     if (/^extensions\/browser\/(?:backend\/|bin\/farming-browser$)/.test(filename)
       || ['tests/e2e/browser-resources.spec.ts', 'tests/e2e/resource-agent-activity-side-panel.spec.ts'].includes(filename)) select(['browser-activity']);
     if (['src/components/code/AgentTranscriptPane.tsx', 'src/lib/remark-chinese-strong.ts', 'src/styles/markdown.css',
+      'src/styles/transcript.css', 'tests/e2e/acp-human-cases.spec.ts',
       'tests/e2e/markdown-chinese-strong.spec.ts'].includes(filename)) select(['conversation-images']);
     if (['shared/agent-state-semantics.js', 'shared/agent-state-semantics.ts',
       'tests/e2e/agent-read-state.spec.ts'].includes(filename)) select(['wire-state', 'communication']);

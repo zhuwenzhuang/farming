@@ -24,7 +24,8 @@ test('Computer Driver installation and schema changes select the owned Desktop b
 
 test('2.2.86 native Files/Composer/disclosure changes select owning bounded lanes', () => {
   const plan = selectBrowserScreen(changed);
-  assert.deepEqual(plan.lanes.map(lane => lane.name), ['touch-files', 'mobile-files', 'mobile-auth', 'composer', 'interaction']);
+  assert.deepEqual(plan.lanes.map(lane => lane.name),
+    ['touch-files', 'mobile-files', 'mobile-auth', 'composer', 'interaction', 'conversation-images']);
   assert.equal(plan.maxParallel, 2);
   assert.equal(plan.laneTimeoutMs, 180_000);
   assert(plan.timingRisk);
@@ -111,10 +112,11 @@ test('one shared build, isolated ports/Config/evidence and all-settled failure',
   const fake = runnerDependencies({ failLane: true });
   const code = await runBrowserScreen(['--base', 'HEAD'], fake.dependencies);
   assert.equal(code, 1);
-  assert.deepEqual(fake.counts(), { builds: 1, maximum: 2, completed: 5 });
-  assert.equal(fake.writes.at(-1).receipts.length, 5);
+  const laneCount = selectBrowserScreen(changed).lanes.length;
+  assert.deepEqual(fake.counts(), { builds: 1, maximum: 2, completed: laneCount });
+  assert.equal(fake.writes.at(-1).receipts.length, laneCount);
   for (const key of ['FARMING_PLAYWRIGHT_PORT', 'FARMING_PLAYWRIGHT_CONFIG_DIR', 'FARMING_PLAYWRIGHT_OUTPUT_DIR']) {
-    assert.equal(new Set(fake.environment.map(env => env[key])).size, 5);
+    assert.equal(new Set(fake.environment.map(env => env[key])).size, laneCount);
   }
   for (const lane of fake.calls) {
     assert.equal(lane.env.FARMING_PLAYWRIGHT_SKIP_BUILD, '1');
@@ -249,7 +251,8 @@ test('opening, native child state, rich content, paths and model isolation selec
     ['communication', 'agent-read-state.spec.ts', ['shared/agent-state-semantics.ts',
       'shared/agent-state-semantics.js', 'tests/e2e/agent-read-state.spec.ts']],
     ['conversation-images', 'acp-human-cases.spec.ts', ['src/components/code/AgentTranscriptPane.tsx',
-      'src/lib/remark-chinese-strong.ts', 'src/styles/markdown.css']],
+      'src/lib/remark-chinese-strong.ts', 'src/styles/markdown.css', 'src/styles/transcript.css',
+      'tests/e2e/acp-human-cases.spec.ts']],
     ['model-isolation', 'agent-home-defaults.spec.ts', ['src/components/InputDialog.tsx',
       'tests/e2e/agent-home-defaults.spec.ts-snapshots/home-defaults-paper-chromium-darwin.png']],
     ['file-viewers', 'file-viewer-types.spec.ts', ['src/components/files/FileEditorBlendPreview.tsx',

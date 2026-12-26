@@ -514,10 +514,16 @@ test.describe('ACP human-like browser matrix', () => {
     await expect(answer.locator('p').nth(1).locator('img')).toHaveCount(2)
     await expect(answer.locator('li img')).toHaveCount(1)
     await expect(answer.locator('li code')).toHaveText('[sample](./one.png)')
-    await paragraph.evaluate(p => p.closest('.code-agent-transcript-scroll')!.scrollTo({ top: 0, behavior: 'instant' }))
-    await expect(page.locator('.code-agent-transcript-sticky-turn:visible')).toHaveCount(0)
     await expect.poll(() => strip.locator('img').evaluateAll(images =>
       images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBeTruthy()
+    // Indicate reading intent before scrolling so the last image layout cannot pull us back to the tail.
+    await paragraph.evaluate(p => {
+      const scroller = p.closest('.code-agent-transcript-scroll')!
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -scroller.scrollHeight, bubbles: true }))
+      scroller.scrollTo({ top: 0, behavior: 'instant' })
+    })
+    await expect(page.locator('.code-agent-transcript-sticky-turn:visible')).toHaveCount(0)
+    await expect(links.nth(1)).toBeInViewport()
     expect(await paragraph.evaluate(p => {
       const row = p.querySelector('.code-agent-transcript-markdown-image-strip')!
       return row.getBoundingClientRect().top >= p.querySelector('a')!.getBoundingClientRect().bottom
