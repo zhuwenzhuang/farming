@@ -338,6 +338,10 @@ const VIDEO_PREVIEW_MEDIA_TYPES = new Map([
   ['.ogv', 'video/ogg'],
 ]);
 
+function isBlendFile(filePath: unknown) {
+  return typeof filePath === 'string' && path.extname(filePath).toLowerCase() === '.blend';
+}
+
 function videoPreviewMediaType(filePath: unknown) {
   return typeof filePath === 'string' ? VIDEO_PREVIEW_MEDIA_TYPES.get(path.extname(filePath).toLowerCase()) : undefined;
 }
@@ -3262,7 +3266,8 @@ class WorkspaceFileService {
     // Videos use the binary metadata version. The browser fetches byte ranges
     // separately, so opening a tab never buffers or hashes the entire movie.
     const videoType = videoPreviewMediaType(relativePath);
-    if (videoType || await isProbablyBinaryFile(target)) {
+    const blend = isBlendFile(relativePath);
+    if (blend || videoType || await isProbablyBinaryFile(target)) {
       return {
         path: relativePath,
         content: '',
@@ -3270,7 +3275,7 @@ class WorkspaceFileService {
         mtimeMs: stat.mtimeMs,
         sha1: metadataFileVersion(relativePath, stat),
         binary: true,
-        preview: videoType ? { kind: 'video', mediaType: videoType } : {
+        preview: blend ? { kind: 'blend', mediaType: 'application/octet-stream' } : videoType ? { kind: 'video', mediaType: videoType } : {
           kind: 'binary',
           mediaType: 'application/octet-stream',
         },
@@ -5190,6 +5195,7 @@ class WorkspaceFileService {
 export {
   WorkspaceFileService,
   WorkspaceFileError,
+  isBlendFile,
   videoPreviewMediaType,
   metadataFileVersion,
   DEFAULT_MAX_FILE_SIZE,

@@ -14,7 +14,7 @@ interface WorkspaceFileApiError extends Error {
   statusCode: number;
 }
 
-import { metadataFileVersion, videoPreviewMediaType, WorkspaceFileError } from './workspace-file-service.cjs';
+import { isBlendFile, metadataFileVersion, videoPreviewMediaType, WorkspaceFileError } from './workspace-file-service.cjs';
 import { PreviewSessionManager } from './preview-session-manager.cjs';
 import { GLOBAL_WORKSPACE_FILES_AGENT_ID, GLOBAL_WORKSPACE_FILES_ROOT, GLOBAL_WORKSPACE_ROOT_ID, WorkspaceRootRegistry } from './workspace-root-registry.cjs';
 import type { WorkspaceRequest } from '../shared/browser-protocol.js';
@@ -871,8 +871,8 @@ function createWorkspaceFileRouter(
       const transfer = req.query.transfer === '1';
       const expectedSha1 = String(req.query.sha1 || '');
       const readOptions = readOptionsForAgent(agentManager, rootRef);
-      const videoType = videoPreviewMediaType(requestPath);
-      if (videoType && !transfer) {
+      const streamType = isBlendFile(requestPath) ? 'application/octet-stream' : videoPreviewMediaType(requestPath);
+      if (streamType && !transfer) {
         // Only pass the authorized, real path to Express. sendFile handles
         // HEAD, byte ranges, backpressure and cancellation during a seek.
         const { target, relativePath } = await fileService.resolvePath(root, requestPath, readOptions);
@@ -880,9 +880,9 @@ function createWorkspaceFileRouter(
         if (!stat.isFile()) throw new WorkspaceFileError('path must be a file', 400);
         const version = metadataFileVersion(relativePath, stat);
         if (expectedSha1 && version !== expectedSha1) {
-          throw new WorkspaceFileError('file changed before video playback', 409);
+          throw new WorkspaceFileError('file changed before preview', 409);
         }
-        res.type(videoType)
+        res.type(streamType)
           .set('Cache-Control', 'no-store')
           .set('X-Content-Type-Options', 'nosniff')
           .set('X-Workspace-File-Sha1', version);

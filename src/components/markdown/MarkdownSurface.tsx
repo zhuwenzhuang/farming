@@ -5,10 +5,11 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { remarkChineseStrong } from '@/lib/remark-chinese-strong'
 import { remarkLiteralShellDollars } from '@/lib/remark-literal-shell-dollars'
+import { remarkLatexDelimiters } from '@/lib/remark-latex-delimiters'
 import { rehypeGuardInvalidKatex, remarkMarkdownPreviewCompatibility } from '@/lib/markdown-preview-compatibility'
 import 'katex/dist/katex.min.css'
 
-const remarkPlugins = [remarkGfm, remarkChineseStrong, remarkMath, remarkLiteralShellDollars, remarkMarkdownPreviewCompatibility]
+const remarkPlugins = [remarkGfm, remarkChineseStrong, remarkMath, remarkLatexDelimiters, remarkLiteralShellDollars, remarkMarkdownPreviewCompatibility]
 const rehypePlugins = [rehypeGuardInvalidKatex, rehypeKatex]
 const highlighted = [...rehypePlugins, rehypeHighlight]
 

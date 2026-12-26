@@ -1520,3 +1520,67 @@ body.code-mode.code-compact-layout .code-file-editor.markdown-reading .code-file
     display: inline-grid;
   }
 }
+
+.code-file-preview-panel.blend {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+
+.code-blend-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.code-blend-canvas:active { cursor: grabbing; }
+
+.code-blend-notice:not([hidden]) {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  color: var(--code-text-subtle);
+}
+
+.code-blend-notice canvas { max-width: min(100%, 256px); }
+
+.code-blend-caption {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  font-size: 12px;
+  color: var(--code-text-subtle);
+  pointer-events: none;
+}
+
+.code-blend-controls {
+  position: absolute;
+  bottom: 16px;
+  max-width: calc(100% - 16px);
+  display: flex;
+  overflow-x: auto;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 22px;
+  background: var(--code-bg-raised);
+  border: 1px solid var(--code-border-subtle);
+}
+
+.code-blend-controls button {
+  background: transparent;
+  border-radius: 18px;
+  padding: 6px 11px;
+  color: var(--code-text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.code-blend-controls button:is([aria-pressed='true'], :focus-visible) { background: var(--code-active-item-surface); }
+@media (hover: hover) and (pointer: fine) {
+  .code-blend-controls button:hover { background: var(--code-active-item-surface); }
+}

@@ -99,6 +99,7 @@ export interface ModelMatrixModelOption {
   value: string
   label: string
   reasoning: ModelMatrixReasoningOption[]
+  hasModelConfig?: boolean
 }
 
 interface MatrixFamilyModel extends ModelMatrixModelOption {
@@ -618,7 +619,14 @@ export function ModelMatrixPicker({
   const persistentOption = controlModel.reasoning.find(option => option.value === 'persistent')
   const persistentActive = Boolean(persistentOption) && controlReasoning === 'persistent'
   const showPersistentTrack = persistentActive && !dragSelection
-  const persistentLabel = resolvedLanguage === 'zh' ? '持续模式' : 'Persistent mode'
+  const persistentLabel = resolvedLanguage === 'zh' ? '持久模式' : 'Persistent mode'
+  const showPersistent = supportsPersistent || (controlModel.hasModelConfig && Boolean(ultraOption))
+  const persistentHint = persistentOption
+    ? (resolvedLanguage === 'zh' ? '持久模式，允许模型更长时间处理同一任务' : 'Persistent mode gives the model more time to work on one task')
+    : supportsPersistent
+      ? (resolvedLanguage === 'zh' ? '当前模型不支持持久模式' : 'Persistent mode is unavailable for this model.')
+      : (resolvedLanguage === 'zh' ? '当前配置未提供持久模式。请用支持此模式的 Codex 配置新建 Agent。'
+        : 'This profile does not offer Persistent mode. Start a new Agent with a Codex profile that supports it.')
   const controlReasoningLabel = controlModel.reasoning.find(option => option.value === controlReasoning)?.label
     || controlReasoning
   const ultraActive = Boolean(ultraOption) && controlReasoning === 'ultra'
@@ -835,7 +843,7 @@ export function ModelMatrixPicker({
       data-advanced={advancedOpen ? 'open' : 'closed'}
       data-fast={visibleFast ? 'on' : 'off'}
       data-ultra={ultraActive ? 'on' : 'off'}
-      data-persistent={supportsPersistent ? (showPersistentTrack ? 'on' : 'off') : undefined}
+      data-persistent={showPersistent ? (showPersistentTrack ? 'on' : 'off') : undefined}
       data-quantum={hasQuantumScope ? 'on' : 'off'}
       data-boosts={showBoostControls ? 'shown' : 'hidden'}
       data-orchestrator={hasOrchestrator ? (orchestratorActive ? 'on' : 'off') : 'none'}
@@ -1102,16 +1110,24 @@ export function ModelMatrixPicker({
                   : isHoverPreview
                     ? formatCurrentCaption(scopeRow.model.label, scopeReasoning?.label || '')
                   : persistentActive
-                    ? <>{controlModel.label} · <span className="code-persistent-caption">{resolvedLanguage === 'zh' ? '持续' : 'Persistent'}</span></>
+                    ? <>{controlModel.label} · <span className="code-persistent-caption">{resolvedLanguage === 'zh' ? '持久' : 'Persistent'}</span></>
                   : pendingProfile
                     ? formatCurrentCaption(controlModel.label, controlReasoningLabel)
                   : formatCurrentCaption(current.label, currentReasoningLabel || reasoning[currentReasoningIndex]?.label || '')}
               </span>
-              {persistentOption && <button type="button" className="code-model-matrix-persistent"
+              {showPersistent && <button type="button" className="code-model-matrix-persistent"
                 aria-label={persistentLabel} aria-pressed={persistentActive} disabled={disabled}
-                title={resolvedLanguage === 'zh' ? '持续模式，允许模型更长时间处理同一任务' : 'Persistent mode gives the model more time to work on one task'}
-                onClick={() => selectCell(controlModel, persistentActive ? baseEffort(controlModel) : persistentOption.value)}>
+                aria-disabled={!persistentOption || disabled} aria-description={persistentHint}
+                title={persistentOption ? persistentHint : undefined}
+                onClick={event => {
+                  if (!persistentOption) {
+                    event.currentTarget.focus({ preventScroll: true })
+                    return
+                  }
+                  selectCell(controlModel, persistentActive ? baseEffort(controlModel) : persistentOption.value)
+                }}>
                 <PersistentLoop active={persistentActive} />
+                {!persistentOption && <span role="tooltip">{persistentHint}</span>}
               </button>}
             </div>
             {showBoostControls && !serviceTiers && <FastBoost

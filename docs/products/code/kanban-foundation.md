@@ -292,7 +292,7 @@ domain-specific stage names into core code.
 
 ### 5.1 Projects and boards
 
-The Config owns board IDs and Project membership. The board title opens the board switcher and settings. The creation form suggests an ID from the Harness Project name until you edit it.
+The Config owns board IDs and Project membership. The board title opens the board switcher and settings. A new board defaults to the Harness Project name. Editing its display name keeps the board ID and URL stable.
 Choose **Kanban settings → New board**
 or run these commands from a mounted Project with an existing `harness/` directory.
 

@@ -9,6 +9,10 @@ const defaultLaneTimeoutMs = 180_000;
 const mobileLaneTimeoutMs = 300_000;
 const definitions = [
   ['updates', 'release:fast-screen:updates'],
+  ['file-viewers', 'release:fast-screen:file-viewers'],
+  ['onboarding', 'release:fast-screen:onboarding'],
+  ['pet-reminders', 'release:fast-screen:pet-reminders'],
+  ['math', 'release:fast-screen:math'],
   ['workspace', 'release:fast-screen:workspace'],
   ['touch-files', 'release:fast-screen:touch-files'],
   ['markdown-preview', 'release:fast-screen:markdown-preview'],
@@ -60,6 +64,15 @@ export function selectBrowserScreen(files) {
     const select = names => { mapped = true; names.forEach(name => selected.add(name)); };
     if (['src/components/code/AgentHomesSettingsPanel.tsx', 'tests/e2e/update-settings.spec.ts',
       'src/components/code/pet/FarmingPet.tsx', 'src/lib/pet/intents.ts', 'src/styles/pet.css'].includes(filename)) select(['updates']);
+    if (['tests/e2e/file-viewer-types.spec.ts', 'tests/e2e/fixtures/icosahedron.blend',
+      'src/components/files/FileEditorPreviewPanel.tsx', 'src/components/files/FileEditorBlendPreview.tsx',
+      'src/workers/blend-preview.worker.ts', 'backend/workspace-file-router.cts', 'backend/workspace-file-service.cts'].includes(filename)) select(['file-viewers']);
+    if (['tests/e2e/onboarding-report-fixes.spec.ts', 'src/components/code/acp/AcpAuthenticationCard.tsx',
+      'shared/agent-state-wire.ts', 'tests/e2e/fixtures.ts'].includes(filename)) select(['onboarding']);
+    if (filename === 'shared/agent-state-wire.ts') select(['wire-state']);
+    if (filename === 'src/lib/format.ts') select(['interaction', 'agent-opening']);
+    if (['tests/e2e/pet-rest-reminder.spec.ts', 'src/styles/pet.css'].includes(filename)) select(['pet-reminders']);
+    if (['src/lib/remark-latex-delimiters.ts', 'tests/e2e/markdown-math-layout.spec.ts'].includes(filename)) select(['math', 'crt-markdown']);
     if (filename === 'tests/e2e/file-auto-refresh.spec.ts') select(['workspace']);
     if (['src/components/files/FileEditorMarkdownPreview.tsx', 'src/components/files/MarkdownOutline.tsx',
       'src/lib/large-markdown-sections.ts', 'src/lib/reading-anchor.ts', 'src/styles/markdown-outline.css',
@@ -98,7 +111,7 @@ export function selectBrowserScreen(files) {
     if (/^src\/components\/code\/(QuotedContextCard|SubagentBody|SubagentPreparation|useSubagentOpening)\.|^tests\/e2e\/quoted-side-flow\.spec\.ts$/.test(filename)) select(['quoted-side']);
     if (['src/hooks/useWebSocket.ts', 'src/types/messages.ts'].includes(filename)) select(['interaction', 'wire-state', 'quoted-side']);
     if (['src/lib/dynamic-pinning.ts', 'tests/e2e/dynamic-pinning.spec.ts'].includes(filename)) select(['dynamic-pinning']);
-    if (['src/components/code/AgentOpeningPane.tsx', 'src/components/code/useAgentOpeningController.ts',
+    if (filename.startsWith('tests/e2e/agent-opening-flow.spec.ts-snapshots/') || ['src/components/code/AgentOpeningPane.tsx', 'src/components/code/useAgentOpeningController.ts',
       'tests/e2e/agent-opening-flow.spec.ts'].includes(filename)) select(['agent-opening']);
     if (['src/components/code/NativeRelatedRows.tsx', 'src/components/code/RelatedSessionPanel.tsx',
       'src/components/code/related-session-status.ts', 'tests/e2e/native-related-sessions.spec.ts'].includes(filename)) select(['interaction', 'agy-children']);
@@ -129,7 +142,7 @@ export function selectBrowserScreen(files) {
     if (['tests/e2e/additional-user-scenarios.spec.ts', 'tests/e2e/dark-mode-skin.spec.ts',
       'tests/e2e/mobile-human-story.spec.ts'].includes(filename)) select(['ui-contract-oracles']);
     if (['shared/appearance-themes.json', 'src/styles/tokens.css', 'src/components/code/CodeOverlays.tsx',
-      'src/components/code/menu-model.ts', 'src/components/code/useWorkspaceContextMenu.ts',
+      'src/components/code/menu-model.ts', 'src/components/code/useWorkspaceContextMenu.ts', 'src/components/code/capabilities.ts',
       'tests/e2e/iphone-mobile-layout.spec.ts'].includes(filename)) select(['mobile-menus']);
     if (['backend/agy-related-sessions.cts', 'backend/acp/packaged-agy-acp.cts',
       'tests/e2e/agy-related-sessions.spec.ts'].includes(filename)) select(['agy-children']);

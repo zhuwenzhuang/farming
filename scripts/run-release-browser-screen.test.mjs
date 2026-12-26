@@ -242,6 +242,11 @@ test('CRT transcript projection, Pi launch fixture and menu contract regressions
 
 test('opening, native child state, rich content, paths and model isolation select their actual browser scenarios', async () => {
   const owners = [
+    ['file-viewers', 'file-viewer-types.spec.ts', ['src/components/files/FileEditorBlendPreview.tsx',
+      'src/workers/blend-preview.worker.ts', 'tests/e2e/fixtures/icosahedron.blend', 'tests/e2e/file-viewer-types.spec.ts']],
+    ['onboarding', 'onboarding-report-fixes.spec.ts', ['shared/agent-state-wire.ts', 'tests/e2e/fixtures.ts', 'tests/e2e/onboarding-report-fixes.spec.ts']],
+    ['pet-reminders', 'pet-rest-reminder.spec.ts', ['tests/e2e/pet-rest-reminder.spec.ts']],
+    ['math', 'markdown-math-layout.spec.ts', ['src/lib/remark-latex-delimiters.ts', 'tests/e2e/markdown-math-layout.spec.ts']],
     ['agent-opening', 'agent-opening-flow.spec.ts', [
       'src/components/code/AgentOpeningPane.tsx', 'src/components/code/useAgentOpeningController.ts',
       'tests/e2e/agent-opening-flow.spec.ts']],

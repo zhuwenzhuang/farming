@@ -73,7 +73,10 @@ identity; authentication recovery and strict-review notices remain visible.
 Account/project/queue inventories and model configuration are not Agent activity.
 
 The native profile transaction selects exact model, reasoning and speed identities.
-When the current ACP model offers `persistent`, the Composer shows **∞** to the left of Fast in the two-speed picker.
+The Codex matrix keeps **∞** beside Fast for models with Ultra.
+If the active profile or model omits `persistent`, hover or focus the unavailable
+control to see why. Farming never borrows capabilities from another profile.
+When the active model offers `persistent`, the control is enabled.
 It selects Persistent as the reasoning effort. Turning it off restores the last
 ordinary effort remembered for that model, or the last ordinary option in the catalog.
 Selecting Ultra or an ordinary effort also exits Persistent. Speed stays independent.

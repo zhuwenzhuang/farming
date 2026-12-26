@@ -5,8 +5,9 @@ import remarkParse from 'remark-parse'
 import remarkMath from 'remark-math'
 import type { Root, RootContent } from 'mdast'
 import { remarkLiteralShellDollars } from '../src/lib/remark-literal-shell-dollars'
+import { remarkLatexDelimiters } from '../src/lib/remark-latex-delimiters'
 
-const parser = unified().use(remarkParse).use(remarkMath).use(remarkLiteralShellDollars)
+const parser = unified().use(remarkParse).use(remarkMath).use(remarkLatexDelimiters).use(remarkLiteralShellDollars)
 function nodes(tree: Root | RootContent): (Root | RootContent)[] {
   return [tree, ...('children' in tree ? tree.children.flatMap(nodes) : [])]
 }
@@ -28,4 +29,22 @@ test('retains real inline/display math and fenced shell source', async () => {
   assert.equal(nodes(tree).filter(node => node.type === 'inlineMath').length, 3)
   assert.equal(nodes(tree).filter(node => node.type === 'math').length, 1)
   assert.equal(nodes(tree).filter(node => node.type === 'inlineCode').length, 1)
+})
+
+test('LaTeX delimiters preserve source positions, escapes and code', async () => {
+  const source = [
+    String.raw`公式 \(a_b + \frac{1}{2}\) 和 $x$。`,
+    String.raw`\[
+\text{TFLOPS}=\frac{48 \times 2.5}{1000}
+\]`,
+    '`\\(code\\)`', '~~~\n\\[literal\\]\n~~~',
+    String.raw`\\(escaped\\) and \(unfinished`,
+  ].join('\n\n')
+  const tree = await parser.run(parser.parse(source), { value: source })
+  const math = nodes(tree).filter(node => node.type === 'inlineMath')
+  assert.deepEqual(math.map(node => node.value), [
+    String.raw`a_b + \frac{1}{2}`, 'x', String.raw`\text{TFLOPS}=\frac{48 \times 2.5}{1000}`,
+  ])
+  assert.deepEqual(math[2]?.data?.hProperties?.className, ['language-math', 'math-display'])
+  assert.equal(nodes(tree).filter(node => node.type === 'code' || node.type === 'inlineCode').length, 2)
 })

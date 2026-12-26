@@ -57,7 +57,7 @@ import {
 } from '@/lib/workspace-files'
 import { appPath } from '@/lib/base-path'
 import { isAcpRuntime } from '@/lib/agent-runtime'
-import { agentDisplayName, formatRelativeAge } from '@/lib/format'
+import { agentDisplayName, formatRelativeAge, subagentTitle } from '@/lib/format'
 import { agentIconName, agentIconNameFromCommand, type AgentIconName } from '@/lib/agent-presentation'
 import { GLOBAL_WORKSPACE_FILES_AGENT_ID } from '@/lib/global-workspace-files'
 import { workspaceOpenFileKey } from '@/lib/workspace-open-files'
@@ -3201,7 +3201,7 @@ function AgentRow({
       data-activity-level={liveAgent?.activityLevel}
       data-provider={session?.provider}
       data-session-id={session ? agentSessionId(session) : undefined}
-      aria-label={liveAgent?.subagentParentSessionKey ? copy.subagent : rowState.rowTitle || rowState.title}
+      aria-label={liveAgent?.subagentParentSessionKey ? subagentTitle(liveAgent, copy.subagent) : rowState.rowTitle || rowState.title}
       onDragStart={event => {
         if (!liveAgentId || !reorderable) return
         draggedRef.current = true
@@ -3271,7 +3271,7 @@ function AgentRow({
         </span>
       )}
       <span className={`code-agent-row-copy ${detailLabel ? 'has-details' : ''}`}>
-        <span className="code-agent-name">{liveAgent?.subagentParentSessionKey ? copy.subagent : rowState.title}</span>
+        <span className="code-agent-name">{liveAgent?.subagentParentSessionKey ? subagentTitle(liveAgent, copy.subagent) : rowState.title}</span>
         {detailLabel && (
           <span
             className="code-agent-meta"

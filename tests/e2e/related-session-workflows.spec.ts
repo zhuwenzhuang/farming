@@ -154,6 +154,8 @@ test('quotes spreadsheet and side-chat results without losing drafts or sending 
   await childInput.fill('image attachment result for parent')
   await pane.getByTestId('code-acp-composer-send').click()
   await expect(pane).toContainText('Received 0 image.')
+  await expect(pane.locator('.code-related-session-header strong')).toHaveText('image attachment result for parent')
+  if (!isMobile) await expect(page.locator('[data-testid="code-agent-row"].related-child .code-agent-name')).toHaveText('image attachment result for parent')
   await childInput.fill('Keep my child draft')
   const answer = pane.locator('.code-agent-transcript-assistant').last()
   await answer.click()
@@ -409,9 +411,10 @@ test('creates a fresh side chat from current context after archiving a child', a
       }
       const sourceRevision = updatedInventory.agents.find(agent => agent.id === agentId)!.runtimeBinding.sessionRevision
       expect(sourceRevision).toBeGreaterThan(firstChild.subagentSourceRevision)
-      await input.fill('/side')
+      await parentRow.click({ button: 'right' })
       const reopening = page.waitForResponse(response => response.url().endsWith(`/agents/${agentId}/subagent`))
-      await page.getByTestId('code-acp-composer-send').click()
+      await page.getByRole('menuitem', { name: 'New Subagent', exact: true }).click()
+      await expect(page.getByTestId('code-agent-context-menu')).toBeHidden()
       const reply = await reopening
       const reopened = await reply.json() as { error?: string; agentId: string; providerSessionKey: string }
       expect(reopened.error).toBeFalsy()

@@ -9,7 +9,8 @@ import type { Agent, TaskHistoryEntry } from '@/types/agent'
 import { isAcpRuntime } from '@/lib/agent-runtime'
 import { kanbanUrl } from '@/lib/kanban/navigation'
 import { replaceInteractionHistoryState } from '@/lib/interaction-layer'
-import { agentTitle } from '@/lib/format'
+import { useAgentWithLiveState } from '@/lib/agent-live-state'
+import { agentTitle, subagentTitle } from '@/lib/format'
 import type { TerminalPathOpenTarget } from '@/lib/terminal-session-pool'
 import type {
   OpenWorkspaceFile,
@@ -43,7 +44,7 @@ import type { TranscriptOutboxProps } from './acp/TranscriptOutbox'
 import type { AcpAvailableCommand } from './acp/types'
 import { clipboardAttachmentFiles, isImageFile, type ComposerContextReference } from './composer-message'
 import { normalizeAttachmentMime } from './composer-intake'
-import { canForkAgentConversation } from './capabilities'
+import { canCreateSubagent } from './capabilities'
 import { AgentOpeningPane } from './AgentOpeningPane'
 import type { AgentOpeningState } from './useAgentOpeningController'
 import { HistoryPanel } from './HistoryPanel'
@@ -610,6 +611,11 @@ function EmptyWorkspaceGuide({
   )
 }
 
+function SubagentHeading({ agent, fallback }: { agent?: Agent; fallback: string }) {
+  const current = useAgentWithLiveState(agent)
+  return <strong>{current ? subagentTitle(current, fallback) : fallback}</strong>
+}
+
 export function CodeMainArea({
   unreadProjects,
   unreadNavigationViewport,
@@ -905,9 +911,7 @@ export function CodeMainArea({
   const subagentCommandAvailable = Boolean(
     !readOnly
     && !resourceAgentPanelVisible
-    && activeAgent
-    && !activeAgent.subagentParentSessionKey
-    && canForkAgentConversation(activeAgent),
+    && canCreateSubagent(activeAgent),
   )
   const subagentHostCommands: AcpAvailableCommand[] = subagentCommandAvailable
     ? [{
@@ -1676,7 +1680,7 @@ export function CodeMainArea({
       {relatedSessionVisible && (relatedSession?.subagentSessionKey || relatedSession?.subagentAgentId || relatedSession?.preparation) ? <aside className="code-related-session-panel code-subagent-panel" data-testid="code-subagent-panel" aria-label="Subagent">
         <header className="code-related-session-header">
           <CollaborationAgentIcon sessionId={subagentAgent ? subagentAgent.providerSessionId || subagentAgent.providerSessionKey || subagentAgent.id : relatedSession.sessionId || relatedSession.subagentSessionKey || relatedSession.preparation?.requestId || ''} />
-          <strong>{language === 'zh' ? '子 Agent' : 'Subagent'}</strong>
+          <SubagentHeading agent={subagentAgent} fallback={copy.subagent} />
           <button type="button" className="code-agent-transcript-subagent-control" onClick={closeRelatedSession} aria-label="Collapse related session"><CloseGlyph /></button>
         </header>
         {relatedSession.preparation ? renderSubagentPreparation(relatedSession) : subagentAgent ? <SubagentBody readOnly={readOnly} key={subagentAgent.id} agent={subagentAgent} active={relatedSessionFits || compactRelatedActive}

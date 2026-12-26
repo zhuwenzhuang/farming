@@ -116,6 +116,7 @@ interface CodeOverlaysProps {
   onRenameAgent: () => void
   onRenameProject: () => void
   onCopyAgentWorkingDirectory: () => void
+  onNewSubagent?: () => void
   onForkAgent: (mode: 'same-worktree' | 'new-worktree') => void
   onHandoffAgent: () => void
   onOpenSession: (provider: string, sessionId: string) => void
@@ -181,6 +182,7 @@ export function CodeOverlays({
   onRenameAgent,
   onRenameProject,
   onCopyAgentWorkingDirectory,
+  onNewSubagent,
   onForkAgent,
   onHandoffAgent,
   onOpenSession,
@@ -344,6 +346,14 @@ export function CodeOverlays({
       onSelect: onCopyAgentWorkingDirectory,
     },
     { type: 'separator', id: 'agent-fork-separator' },
+    {
+      type: 'item',
+      id: 'new-subagent',
+      label: copy.newSubagent,
+      icon: 'chat',
+      hidden: !onNewSubagent || !agentMenuAvailabilityState.newSubagent,
+      onSelect: () => onNewSubagent?.(),
+    },
     {
       type: 'item',
       id: 'fork-same-worktree',

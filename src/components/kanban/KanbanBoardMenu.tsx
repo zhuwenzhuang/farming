@@ -4,8 +4,8 @@ import { CheckGlyph, ChevronDownGlyph, RefreshGlyph, SettingsGlyph } from '../Ic
 import { useWorkspaceMenuKeyboard } from '../files/useWorkspaceMenuKeyboard'
 import { KanbanBee } from './KanbanBee'
 
-export function KanbanBoardMenu({ zh, board, ids, busy, retry, select, settings }: {
-  zh: boolean; board: string; ids?: string[]; busy: boolean
+export function KanbanBoardMenu({ zh, board, ids, names, busy, retry, select, settings }: {
+  zh: boolean; board: string; ids?: string[]; names?: Map<string, string>; busy: boolean
   retry?: () => void; select: (id: string) => void; settings: () => void
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -28,7 +28,8 @@ export function KanbanBoardMenu({ zh, board, ids, busy, retry, select, settings 
     if (position) initialFocus.current?.focus()
   }, [position])
   const defaultTitle = zh ? '默认看板' : 'Default board'
-  const title = board ? board + (zh ? ' 看板' : ' board') : ids ? defaultTitle : (zh ? '外部看板' : 'External board')
+  const display = (id: string) => names?.get(id) || id || defaultTitle
+  const title = board ? display(board) + (zh ? ' 看板' : ' board') : ids ? defaultTitle : (zh ? '外部看板' : 'External board')
   const choices = ids ? ['', ...ids] : []
   if (board && !choices.includes(board)) choices.push(board)
   return <>
@@ -46,7 +47,7 @@ export function KanbanBoardMenu({ zh, board, ids, busy, retry, select, settings 
           ref={board === id ? initialFocus : undefined}
           onClick={() => { close(); if (id !== board) select(id) }}>
           <span aria-hidden="true">{board === id && <CheckGlyph />}</span>
-          <span title={id || defaultTitle}>{id || defaultTitle}</span>
+          <span title={id || defaultTitle}>{display(id)}{id && choices.some(other => other !== id && display(other) === display(id)) ? ' · ' + id : ''}</span>
         </button>)}
         {retry && <button type="button" role="menuitem" onClick={() => { close(); retry() }}>
           <RefreshGlyph />{zh ? '重试加载看板列表' : 'Retry board list'}

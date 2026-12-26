@@ -30,6 +30,7 @@ interface RetainedPdfPreview {
 }
 
 const MAX_RETAINED_PDF_PREVIEWS = 6
+const BlendPreview = lazy(() => import('./FileEditorBlendPreview'))
 const FileEditorSpreadsheetPreview = lazy(async () => {
   const module = await import('./FileEditorSpreadsheetPreview')
   return { default: module.FileEditorSpreadsheetPreview }
@@ -147,6 +148,18 @@ export function FileEditorPreviewPanel({
             draggable={false}
           />
         </div>
+      </section>
+    )
+  } else if (visible && filePreview?.kind === 'blend') {
+    const src = rawWorkspaceFileUrl(openFile.agentId, openFile.file.path, openFile.file.sha1, {
+      exactExternal: openFile.exactExternal,
+    }) + '&previewRefresh=' + previewRefreshRevision
+    activePreview = (
+      <section className="code-file-preview-panel blend" data-testid="code-file-preview-panel"
+        role="tabpanel" aria-labelledby={activeTabDomId} tabIndex={-1}>
+        <Suspense fallback={<span role="status">{copy.blend.loading}</span>}>
+          <BlendPreview key={src} src={src} size={openFile.file.size} label={copy.previewFor(openFile.file.path)} copy={copy} />
+        </Suspense>
       </section>
     )
   } else if (visible && filePreview?.kind === 'video') {

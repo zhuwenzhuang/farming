@@ -16,6 +16,7 @@ import remarkGfm from 'remark-gfm'
 import { remarkChineseStrong } from './lib/remark-chinese-strong'
 import remarkMath from 'remark-math'
 import { remarkLiteralShellDollars } from './lib/remark-literal-shell-dollars'
+import { remarkLatexDelimiters } from './lib/remark-latex-delimiters'
 import { remarkTranscriptCitations } from './lib/remark-transcript-citations'
 import 'katex/dist/katex.min.css'
 import { useMermaidRender } from '@/hooks/useMermaidRender'
@@ -206,7 +207,7 @@ function readingAnchorId(turn: CrtTranscriptTurn) {
 
 const CrtTranscriptTurnView = memo(function CrtTranscriptTurnView({ turn }: { turn: CrtTranscriptTurn }) {
   const phase = richContentPhase(turn.status, turn.stopReason)
-  const remarkPlugins = useMemo<PluggableList>(() => [remarkGfm, remarkChineseStrong, remarkMath, remarkLiteralShellDollars, remarkTranscriptCitations, [remarkStreamingContent, { phase }]], [phase])
+  const remarkPlugins = useMemo<PluggableList>(() => [remarkGfm, remarkChineseStrong, remarkMath, remarkLatexDelimiters, remarkLiteralShellDollars, remarkTranscriptCitations, [remarkStreamingContent, { phase }]], [phase])
   const rehypePlugins = useMemo<PluggableList>(() => [[rehypeGuardInvalidKatex, { pending: phase !== 'settled' }], rehypeKatex, rehypeHighlight], [phase])
   return (
     <section className="crt-structured-turn" data-reading-anchor-id={readingAnchorId(turn)}>

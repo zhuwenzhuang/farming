@@ -7162,6 +7162,15 @@ class AgentManager extends EventEmitter {
           // completion would let Archive detach the owning writer first.
           try {
             agent.providerSessionMaterialized = true;
+            // Inherited transcript entries and peer messages are not the child's task.
+            // Seed the existing adaptive channel only on accepted user input.
+            if (agent.subagentParentSessionKey && !agent.customTitle && !agent.adaptiveTitle
+              && !options.peerMessage && this.agents.get(agentId) === agent) {
+              const firstLine = text.split(/\r?\n/, 1)[0]?.trim();
+              if (firstLine && !/^(Referenced context:|Pasted documents \(|Attached file:)/.test(firstLine)) {
+                void this.setAgentAdaptiveTitle(agentId, Array.from(firstLine).slice(0, 48).join(''));
+              }
+            }
             this.sessionPersistence.scheduleState(agent);
             if (agent.cwd) {
               this.emit('turn-started', { agentId, workspace: agent.cwd });
@@ -10647,12 +10656,11 @@ class AgentManager extends EventEmitter {
         forkRequestSignature,
         task: agent.task ? `Fork: ${agent.task}` : `Fork of ${agent.command}`,
         workflowTemplate: agent.workflowTemplate || '',
-        customTitle: forkTitle.title,
-        customTitleExplicit: true,
+        ...(purpose === 'subagent' ? {} : { customTitle: forkTitle.title, customTitleExplicit: true }),
         source: 'ui-fork-acp-chat',
         providerHomeId: agent.providerHomeId || 'default',
         providerHomePath: agent.providerHomePath || '',
-        providerSessionTitle: agent.providerSessionTitle || '',
+        providerSessionTitle: purpose === 'subagent' ? '' : agent.providerSessionTitle || '',
         projectWorkspace: workspace,
         agentRuntimeMode: 'chat',
         acpHistoryMode: 'load',
@@ -10745,12 +10753,11 @@ class AgentManager extends EventEmitter {
               forkRequestSignature,
               task: agent.task ? `Fork: ${agent.task}` : `Fork of ${agent.command}`,
               workflowTemplate: agent.workflowTemplate || '',
-              customTitle: forkTitle.title,
-              customTitleExplicit: true,
+              ...(purpose === 'subagent' ? {} : { customTitle: forkTitle.title, customTitleExplicit: true }),
               source: 'ui-fork-acp-chat',
               providerHomeId: agent.providerHomeId || 'default',
               providerHomePath: agent.providerHomePath || '',
-              providerSessionTitle: agent.providerSessionTitle || '',
+              providerSessionTitle: purpose === 'subagent' ? '' : agent.providerSessionTitle || '',
               projectWorkspace: workspace,
               agentRuntimeMode: 'chat',
               acpForkOriginSessionId: sourceSessionId,

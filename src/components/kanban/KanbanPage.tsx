@@ -38,7 +38,7 @@ export function KanbanPage({ zh, openAgent, readOnly = false }: { zh: boolean; o
   }, [source, board, native])
 
   function reload() {
-    setRegistry(previous => previous && { ids: previous.ids })
+    setRegistry(previous => previous && { ids: previous.ids, names: previous.names })
     setFailed(false)
     refresh(n => n + 1)
   }
@@ -93,7 +93,7 @@ export function KanbanPage({ zh, openAgent, readOnly = false }: { zh: boolean; o
   return <KanbanSurface key={scope} adapter={adapter} id={id} zh={zh} open={open} openAgent={native ? openAgent : undefined}
       onView={native && !readOnly ? () => reportClientTelemetry({ kind: 'kanban_view', action: id ? 'card_viewed' : 'board_opened' }) : undefined}
       storageKey={'farming.kanban.view:' + scope} onRefresh={native ? reload : undefined}
-      boardMenu={busy => <KanbanBoardMenu zh={zh} board={board} busy={busy} ids={native ? registry?.ids ?? [] : undefined}
+      boardMenu={busy => <KanbanBoardMenu zh={zh} board={board} busy={busy} names={registry?.names} ids={native ? registry?.ids ?? [] : undefined}
         select={switchBoard} retry={native && failed ? reload : undefined}
         settings={() => { if (native && !readOnly) reload(); edit(true) }} />}>
     {editing && <KanbanSettings zh={zh} board={board} source={source} close={() => edit(false)}

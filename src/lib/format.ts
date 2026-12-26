@@ -165,3 +165,7 @@ export function agentTitle(agent: AgentTitleSource) {
 export function agentRowTitle(agent: AgentTitleSource) {
   return truncateTitle(resolveAgentTitle(agent), 160)
 }
+
+export function subagentTitle(agent: AgentTitleSource, fallback: string) {
+  return agent.customTitle?.trim() || meaningfulSessionTitle(agent.adaptiveTitle, agent) || fallback
+}

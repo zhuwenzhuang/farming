@@ -1322,6 +1322,7 @@ test('Project boards bind a Harness and reconcile membership writes without repl
   await dialog.getByRole('button', { name: 'New board' }).click()
   await dialog.getByLabel('Harness project').selectOption(other)
   await expect(dialog.getByLabel('Board ID')).toHaveValue('assets')
+  await expect(dialog.getByLabel('Board name')).toHaveValue('assets')
   await dialog.getByLabel('Harness project').selectOption(project)
   await expect(dialog.getByLabel('Board ID')).toHaveValue('film')
   const member = dialog.getByRole('checkbox', { name: other })
@@ -1368,9 +1369,11 @@ test('Project boards bind a Harness and reconcile membership writes without repl
 
   await openBoardSettings(page)
   await dialog.getByRole('button', { name: 'New board' }).click()
+  await dialog.getByLabel('Board name').fill('短片 Trailer')
   await dialog.getByLabel('Board ID').fill('trailer')
   await dialog.getByLabel('Harness project').selectOption(project)
   await expect(dialog.getByLabel('Board ID')).toHaveValue('trailer')
+  await expect(dialog.getByLabel('Board name')).toHaveValue('短片 Trailer')
   await expect(dialog.getByText(project, { exact: true })).toBeVisible()
   await member.check()
   for (const [width, height] of [[1440, 900], [393, 852]] as const) {
@@ -1611,7 +1614,7 @@ test.describe('Touch project boards', () => {
 
   test('Back during binding keeps the form until the server confirms the board', async ({ page, workspaceRoot }) => {
     await openFarming(page)
-    const project = workspaceRoot + '/touch'
+    const project = workspaceRoot + '/花园'
     await mountBoardProject(page, project)
     await writeBoardHarness(project)
     await page.goto('/farming/kanban')
@@ -1619,8 +1622,10 @@ test.describe('Touch project boards', () => {
     await openBoardSettings(page)
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('button', { name: 'New board' }).click()
-    await dialog.getByLabel('Board ID').fill('shorts')
     await dialog.getByLabel('Harness project').selectOption(project)
+    await expect(dialog.getByLabel('Board name')).toHaveValue('花园')
+    await expect(dialog.getByLabel('Board ID')).toHaveValue(/^board-[a-z0-9-]+$/)
+    await dialog.getByLabel('Board ID').fill('shorts')
     await expect.poll(armed).toBe(true)
     let release!: () => void
     const pending = new Promise<void>(resolve => { release = resolve })
@@ -1639,7 +1644,7 @@ test.describe('Touch project boards', () => {
     }
     await expect(dialog).toHaveCount(0)
     await expect.poll(armed).toBe(false)
-    await expect(boardTrigger(page)).toHaveAccessibleName('shorts board')
+    await expect(boardTrigger(page)).toHaveAccessibleName('花园 board')
     await expect(page).toHaveURL(/\/kanban\?board=shorts$/)
   })
 })

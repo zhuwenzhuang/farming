@@ -363,6 +363,7 @@ export function AcpModelControl({
       return {
         value: candidate.value,
         label: candidate.name,
+        hasModelConfig: explicit !== null,
         reasoning: candidateOptions.map(option => ({
           value: option.value,
           label: copy.reasoningOptionLabel(option.value, option.name),

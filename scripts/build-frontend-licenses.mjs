@@ -24,6 +24,8 @@ function visit(directory) {
   const files = fs.readdirSync(directory).filter(name => /^(licen[cs]e|copying|notice)([.-]|$)/i.test(name)
     && fs.statSync(path.join(directory, name)).isFile()).sort();
   notices.set(identity, [`${identity} (${manifest.license || 'see package notices'})`,
+    ...(manifest.name === 'jsblender' && !files.length
+      ? [fs.readFileSync(path.join(root, 'scripts/licenses/jsblender.LICENSE'), 'utf8')] : []),
     ...files.map(name => `${name}\n${fs.readFileSync(path.join(directory, name), 'utf8')}`)].join('\n\n'));
   for (const name of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies })) {
     const dependency = packageRoot(name, directory);
@@ -38,7 +40,7 @@ for (const name of [
   '@xterm/addon-clipboard', '@xterm/addon-search', 'qrcode-generator',
   '@visactor/vtable', 'mermaid', 'monaco-editor', 'heic-to',
   '@zumer/snapdom', 'highlight.js', 'katex', 'lucide', 'micromark-core-commonmark', 'micromark-util-types',
-  'react', 'react-arborist', 'react-dom', 'react-markdown', 'react-zoom-pan-pinch',
+  'three', 'jsblender', 'react', 'react-arborist', 'react-dom', 'react-markdown', 'react-zoom-pan-pinch',
   'rehype-highlight', 'rehype-katex', 'remark-gfm', 'remark-math', 'remark-parse', 'unified',
 ]) {
   const directory = packageRoot(name, root);

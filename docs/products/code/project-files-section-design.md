@@ -140,6 +140,13 @@ or executing arbitrary HTML. Static HTML uses the existing preview isolation.
 Images, PDFs and binary content remain read-only. Video previews use native
 browser controls and versioned byte ranges. Opening a video does not start
 playback, and switching files stops playback. Codec support depends on the browser.
+
+The read-only `.blend` preview decodes supported Blender 5 meshes and curves in a worker.
+It never runs Blender scripts. It limits the input to 128 MiB and decoded data
+to 320 MiB. Oversized scenes can show an embedded thumbnail. This geometry
+preview omits animation and does not reproduce Blender rendering.
+
+Markdown also accepts `\(…\)` and `\[…\]` outside code.
 Invalid or unsupported content stays explicit. Syntax diagnostics remain local; saved-file semantic analysis and
 navigation belong to the [Language Server](language-server.md). Dirty drafts do
 not present older disk-version semantic results as current.

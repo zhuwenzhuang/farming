@@ -6,9 +6,12 @@ import { KanbanDialog } from './KanbanDialog'
 
 function suggestedBoardId(project: string) {
   if (!project) return ''
-  const name = projectNameForWorkspace(project).toLowerCase()
+  const original = projectNameForWorkspace(project)
+  const name = original.toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 64)
-  return name === 'default' ? 'default-board' : name
+  // Keep stable URL-safe identifiers even when the Project has no ASCII letters.
+  return (name === 'default' ? 'default-board' : name)
+    || ('board-' + Array.from(original, c => c.codePointAt(0)?.toString(36)).join('-')).slice(0, 64)
 }
 
 type SettingsProps = {
@@ -24,6 +27,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
   const [busy, setBusy] = useState(false)
   const [needsReload, setNeedsReload] = useState(false)
   const [project, setProject] = useState('')
+  const [customName, setCustomName] = useState<string | null>(null)
   const [customId, setCustomId] = useState<string | null>(null)
   const active = settings?.boards.find(b => b.id === board)
   const binding = mode === 'edit' ? active : undefined
@@ -50,6 +54,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
     setNeedsReload(false)
     setMode(next)
     setCustomId(null)
+    setCustomName(null)
     setProject(projects.length === 1 ? projects[0]! : '')
   }
   async function submit(form: HTMLFormElement) {
@@ -66,6 +71,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
       return
     }
     const input = kanbanBoardUpdate.safeParse({
+      name: String(fields.get('name') || '').trim() || undefined,
       projects: [root, ...fields.getAll('linked')], harness: binding?.harness || String(fields.get('harness') || '').trim(),
       owner: binding?.owner || String(fields.get('owner') || '').trim() || 'default', expected_version: binding?.version ?? 0,
     })
@@ -111,7 +117,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
         : <p role="status">{zh ? '正在读取看板与项目…' : 'Loading boards and projects…'}</p>)}
       {manage && settings && mode === 'settings' && <>
         <div className="kanban-action-row">
-          <span><strong>{board || (zh ? '默认看板' : 'Default board')}</strong></span>
+          <span><strong>{active?.name || board || (zh ? '默认看板' : 'Default board')}</strong></span>
           {active && <button className="kb-btn" onClick={() => show('edit')}>{edit}</button>}
           <button className="kb-btn primary" disabled={!projects.length} onClick={() => show('create')}>{create}</button>
         </div>
@@ -134,6 +140,11 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
         void submit(event.currentTarget)
       }}>
         <fieldset className="kanban-form" disabled={busy || needsReload}>
+          <label className="kb-field">{zh ? '看板名称' : 'Board name'}
+            <input className="kb-input" name="name" required maxLength={255}
+              value={customName ?? (binding ? binding.name || binding.id : root ? projectNameForWorkspace(root) : '')}
+              onChange={event => setCustomName(event.target.value)} />
+          </label>
           {binding ? <p><strong>{binding.id}</strong> · {root}/{binding.harness}</p> : <>
             <label className="kb-field">{zh ? 'Harness 项目' : 'Harness project'}
               <select className="kb-select" title={root} required value={root} onChange={event => setProject(event.target.value)}>

@@ -439,7 +439,42 @@ test('Persistent mode follows the ACP model and restores the previous effort', a
   await expect(persistent).toHaveAttribute('aria-pressed', 'true')
   await matrix.getByRole('radio', { name: 'gpt-6-astra, high', exact: true }).click()
   await expect(picker).toHaveAttribute('data-agent-model-preset', 'gpt-6-astra:high')
-  await expect(persistent).toHaveCount(0)
+  await expect(persistent).toBeDisabled()
+  await expect(persistent).toHaveAccessibleDescription('Persistent mode is unavailable for this model.')
+  await persistent.hover()
+  await expect(persistent.getByRole('tooltip')).toContainText('unavailable for this model')
+})
+
+test('Codex explains a missing Persistent capability without sending an unsupported effort', async ({ page, workspaceRoot }, info) => {
+  const agentId = await createAcpAgent(page, workspaceRoot, 'codex')
+  const model = 'gpt-6.3-astra'
+  const session = sessionSnapshot({ model, reasoning: 'high', fast: true })
+  const configOptions = [
+    { ...session.configOptions[0], options: [
+      { value: model, name: 'GPT 6.3 Astra', _meta: { farming: { modelConfig: {
+        version: 1, reasoningOptions: REASONING_OPTIONS,
+      } } } }, ...MODEL_OPTIONS,
+    ] },
+    ...session.configOptions.slice(1),
+  ]
+  let writes = 0
+  await page.route(/\/farming\/api\/agents\/[^/]+\/acp-session(?:\?includeEntries=0)?$/, async route => {
+    if (route.request().method() === 'PATCH') writes++
+    await route.fulfill({ json: { session: { ...session, configOptions } } })
+  })
+  await openFarming(page)
+  await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+  const picker = page.getByTestId('code-acp-model-picker')
+  await picker.click()
+  const matrix = page.getByTestId('code-model-matrix-picker')
+  const control = matrix.getByRole('button', { name: 'Persistent mode' })
+  await expect(control).toBeDisabled()
+  await control.focus()
+  await expect(control.getByRole('tooltip')).toContainText('This profile does not offer Persistent mode')
+  await control.press('Enter')
+  await expect(picker).toHaveAttribute('data-agent-model-preset', model + ':high')
+  await matrix.screenshot({ path: info.outputPath('persistent-unavailable.png') })
+  expect(writes).toBe(0)
 })
 
 test('Ultrafast is selectable independently of reasoning across appearances', async ({ page, workspaceRoot }, testInfo) => {

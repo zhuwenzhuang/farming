@@ -31,6 +31,7 @@ export interface CodeCopy {
   appModeInstallUnavailableBrowser: string
   appModeFullscreenTitle: string
   appModeFullscreenDescription: string
+  newSubagent: string
   subagent: string
   showRelatedAgents: string
   hideRelatedAgents: string
@@ -681,6 +682,7 @@ export interface CodeCopy {
   filesRefreshed: string
   filesRefreshFailed: string
   spreadsheetLoading: string
+  blend: Record<'preview' | 'loading' | 'failed' | 'large' | 'unsupported' | 'webgl' | 'curves' | 'wire' | 'full' | 'reset', string>
   videoPlaybackFailed: string
   spreadsheetSheet: string
   spreadsheetFind: string
@@ -914,6 +916,7 @@ const EN_COPY: CodeCopy = {
   appModeInstallUnavailableBrowser: 'This browser has not provided an app-install prompt for this deployment.',
   appModeFullscreenTitle: 'Fullscreen for now',
   appModeFullscreenDescription: 'Hide browser controls for this window. Press Esc to leave fullscreen.',
+  newSubagent: 'New Subagent',
   subagent: 'Subagent',
   showRelatedAgents: 'Show resources and subagents',
   hideRelatedAgents: 'Hide resources and subagents',
@@ -1620,6 +1623,13 @@ const EN_COPY: CodeCopy = {
   filesRefreshed: 'Files refreshed',
   filesRefreshFailed: 'Files refresh failed',
   spreadsheetLoading: 'Loading spreadsheet…',
+  blend: {
+    preview: '3D preview · Approximate materials', loading: 'Loading model…',
+    failed: 'Unable to load the model. Refresh the file if it changed.',
+    large: 'This scene exceeds the interactive preview limit. Open it in Blender to view the full scene.',
+    unsupported: 'No readable geometry. Interactive preview supports Blender 5 meshes and hair curves.',
+    webgl: '3D preview requires WebGL 2.', curves: 'Curves', wire: 'Wireframe', full: 'Full scene', reset: 'Reset view',
+  },
   videoPlaybackFailed: 'Could not play this video. The file may have changed or the browser may not support its encoding.',
   spreadsheetSheet: 'Sheet',
   spreadsheetFind: 'Find',
@@ -1853,6 +1863,7 @@ const ZH_COPY: CodeCopy = {
   appModeInstallUnavailableBrowser: '当前浏览器没有为此部署提供应用安装入口。',
   appModeFullscreenTitle: '暂时全屏',
   appModeFullscreenDescription: '只为当前窗口隐藏浏览器控制，按 Esc 即可退出。',
+  newSubagent: '新建子 Agent',
   subagent: '子 Agent',
   showRelatedAgents: '显示资源和子 Agent',
   hideRelatedAgents: '隐藏资源和子 Agent',
@@ -2593,6 +2604,13 @@ const ZH_COPY: CodeCopy = {
   filesRefreshed: '文件已刷新',
   filesRefreshFailed: '文件刷新失败',
   spreadsheetLoading: '正在加载表格…',
+  blend: {
+    preview: '三维预览 · 近似材质', loading: '正在加载模型…',
+    failed: '模型加载失败。如果文件已更改，请刷新文件。',
+    large: '场景超出交互预览上限，请使用 Blender 查看完整场景。',
+    unsupported: '没有可读取的几何体。交互预览支持 Blender 5 的网格和毛发曲线。',
+    webgl: '三维预览需要浏览器支持 WebGL 2。', curves: '曲线', wire: '线框', full: '完整场景', reset: '重置视角',
+  },
   videoPlaybackFailed: '视频无法播放，文件可能已更改，或浏览器不支持该编码。',
   spreadsheetSheet: '工作表',
   spreadsheetFind: '查找',

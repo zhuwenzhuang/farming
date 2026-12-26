@@ -51,6 +51,7 @@ import remarkGfm from 'remark-gfm'
 import { remarkChineseStrong } from '../../lib/remark-chinese-strong'
 import remarkMath from 'remark-math'
 import { remarkLiteralShellDollars } from '@/lib/remark-literal-shell-dollars'
+import { remarkLatexDelimiters } from '@/lib/remark-latex-delimiters'
 import { remarkTranscriptCitations } from '@/lib/remark-transcript-citations'
 import {
   AgentGroupGlyph,
@@ -302,7 +303,7 @@ const COLLAPSIBLE_FILMSTRIP_MIN_IMAGES = 4
 
 const TranscriptImagePreviewContext = createContext<OpenTranscriptImagePreview | null>(null)
 const INLINE_REMARK_PLUGINS = [remarkChineseStrong, remarkTranscriptCitations]
-const TRANSCRIPT_REMARK_PLUGINS = [remarkGfm, remarkChineseStrong, remarkMath, remarkLiteralShellDollars, remarkTranscriptCitations]
+const TRANSCRIPT_REMARK_PLUGINS = [remarkGfm, remarkChineseStrong, remarkMath, remarkLatexDelimiters, remarkLiteralShellDollars, remarkTranscriptCitations]
 
 const EMPTY_SUBAGENT_STATES: AgentTranscriptSubagentState[] = []
 

@@ -51,6 +51,7 @@ export interface AgentMenuEnvironment {
 }
 
 export interface AgentMenuAvailability {
+  newSubagent: boolean
   handoff: boolean
   archive: boolean
   copyWorkingDirectory: boolean
@@ -204,6 +205,10 @@ export function canSwitchAgentRuntime(agent: Agent | null | undefined) {
   )
 }
 
+export function canCreateSubagent(agent: Agent | null | undefined) {
+  return Boolean(agent?.providerSessionKey && !agent.subagentParentSessionKey && canForkAgentConversation(agent))
+}
+
 export function canForkAgentConversation(agent: Agent | null | undefined) {
   const declared = agent?.providerCapabilities.conversationFork?.acp
   const acpBinding = agent?.runtimeBinding.kind === 'acp' ? agent.runtimeBinding : null
@@ -246,6 +251,7 @@ export function agentMenuAvailability(
   const capabilities = capabilitiesForAgent(agent)
   return {
     ...capabilities.actions,
+    newSubagent: canCreateSubagent(agent),
     handoff: Boolean(agent?.providerSessionProvider),
     createBrowser: environment.canCreateBrowser === true,
     createDesktop: environment.canCreateDesktop === true,
@@ -262,7 +268,7 @@ export function agentMenuShape(
     [availability.createDesktop],
     [availability.pin, availability.rename, availability.archive, availability.markUnread, Boolean(agent)],
     [availability.copyWorkingDirectory],
-    [availability.forkSameWorktree, availability.forkNewWorktree, availability.handoff],
+    [availability.newSubagent, availability.forkSameWorktree, availability.forkNewWorktree, availability.handoff],
     [availability.switchRuntime, availability.createBrowser],
   ]
   const visibleGroupCounts = groups

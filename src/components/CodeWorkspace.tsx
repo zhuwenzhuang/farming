@@ -6821,6 +6821,10 @@ export function CodeWorkspace({
           if (!contextMenuAgent) return
           copyContextMenuValue(projectWorkspaceForAgent(contextMenuAgent), { kind: 'agent', id: contextMenuAgent.id })
         }}
+        onNewSubagent={readOnly || !contextMenuAgent ? undefined : () => {
+          closeContextMenu()
+          openSubagent(contextMenuAgent.id)
+        }}
         onForkAgent={forkContextMenuAgent}
         onHandoffAgent={() => {
           if (!contextMenuAgent) return

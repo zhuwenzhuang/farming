@@ -11,7 +11,7 @@ function renderFarmingAgentBootstrap(): string {
 
 function renderFarmingAgentSystemPrompt(additionalInstructions = '', subagent = false): string {
   const additional = String(additionalInstructions || '').trim();
-  const builtIn = [renderFarmingAgentBootstrap(), ...(subagent ? ['## Subagent', 'The inherited transcript is context only. Do not continue the parent task or infer new work from it. Act only on new user messages in this subagent.'] : [])].join('\n\n');
+  const builtIn = [renderFarmingAgentBootstrap(), ...(subagent ? ['## Subagent', 'The inherited transcript is context only. Do not continue the parent task or infer new work from it. Act only on new user messages in this subagent. Give this subagent its own Farming title based on the first new task, even when the parent has already set a title.'] : [])].join('\n\n');
   if (!additional) return builtIn;
   return [
     builtIn,

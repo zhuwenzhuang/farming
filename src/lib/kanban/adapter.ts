@@ -160,16 +160,15 @@ async function writeKanban(url: string, method: 'POST' | 'PUT', body: unknown): 
   return data
 }
 
-export type KanbanBoardRegistry = { ids: string[]; settings?: z.output<typeof kanbanBoardsResponse> }
+export type KanbanBoardRegistry = { ids: string[]; names: Map<string, string>; settings?: z.output<typeof kanbanBoardsResponse> }
 
 export async function readKanbanBoards(signal: AbortSignal, readOnly: boolean): Promise<KanbanBoardRegistry> {
   const response = await readKanban(appPath('/api/kanban/boards'), signal)
-  if (readOnly) {
-    const directory = z.object({ boards: z.array(z.object({ id: kanbanBoardId })) }).parse(response)
-    return { ids: directory.boards.map(board => board.id) }
-  }
-  const settings = kanbanBoardsResponse.parse(response)
-  return { ids: settings.boards.map(board => board.id), settings }
+  const settings = readOnly ? undefined : kanbanBoardsResponse.parse(response)
+  const boards = settings?.boards ?? z.object({
+    boards: z.array(kanbanBoardBinding.pick({ id: true, name: true })),
+  }).parse(response).boards
+  return { ids: boards.map(board => board.id), names: new Map(boards.map(b => [b.id, b.name || b.id])), settings }
 }
 
 export async function bindKanbanBoard(id: string, update: z.input<typeof kanbanBoardUpdate>) {
@@ -177,7 +176,7 @@ export async function bindKanbanBoard(id: string, update: z.input<typeof kanbanB
   const body = kanbanBoardUpdate.parse(update)
   const result = kanbanBoardBinding.safeParse(await writeKanban(path, 'PUT', body))
   if (!result.success || result.data.id !== id || result.data.version !== body.expected_version + 1 ||
-    result.data.owner !== body.owner || result.data.harness !== body.harness ||
+    (body.name !== undefined && result.data.name !== body.name) || result.data.owner !== body.owner || result.data.harness !== body.harness ||
     result.data.projects.length !== body.projects.length || result.data.projects.some((value, i) => value !== body.projects[i]))
     throw new KanbanWriteError('The board response did not match the request. Reload the board list before editing.', true)
   return result.data

@@ -29,6 +29,10 @@ const paper = [
   '',
   '$$a=b\\\\c=d$$',
   '',
+  'Second notation: \\(a^2+b^2\\) and literal `\\[code\\]`.',
+  '',
+  '\\[\\text{TFLOPS}=\\frac{48 \\times 2.5}{1000}\\]',
+  '',
   'The next paragraph remains inside the reading column.',
 ].join('\n')
 
@@ -56,7 +60,9 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await files.locator('[data-testid="code-file-row"][data-file-path="paper.md"]').click()
     const preview = page.getByTestId('code-file-markdown-preview')
     await expect(preview.getByRole('heading', { name: 'Candidate ranking' })).toBeVisible()
-    await expect(preview.locator('.katex-display')).toHaveCount(5)
+    await expect(preview.locator('.katex-display')).toHaveCount(6)
+    await expect(preview.locator('.katex-display').last()).toContainText('TFLOPS')
+    await expect(preview.locator('code').filter({ hasText: 'code' }).first()).toContainText('\\[code\\]')
     await expect(preview.locator('.katex-error, .code-markdown-math-error')).toHaveCount(0)
     await page.evaluate(() => document.fonts.ready)
 

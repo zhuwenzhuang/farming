@@ -342,6 +342,18 @@ async function run() {
 
       // Larger than the buffered preview budget. A seek must read just its requested slice.
       const movie = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+      fs.writeFileSync(path.join(workspace, 'bee.BLEND'), movie);
+      const model = await executeWorkspaceFileRequest(agentManager, service, {
+        operation: 'read-file', rootId: 'agent-main', path: 'bee.BLEND',
+      });
+      assert.deepStrictEqual(model.preview, { kind: 'blend', mediaType: 'application/octet-stream' });
+      assert.strictEqual(model.content, '');
+      const modelUrl = '/api/files/raw?rootId=agent-main&path=bee.BLEND&sha1=' + model.sha1;
+      const prefix = await fetchRaw(baseUrl, modelUrl, { headers: { Range: 'bytes=0-15' } });
+      assert.strictEqual(prefix.response.status, 206);
+      assert.deepStrictEqual(prefix.buffer, movie.subarray(0, 16));
+      fs.appendFileSync(path.join(workspace, 'bee.BLEND'), 'x');
+      assert.strictEqual((await fetchRaw(baseUrl, modelUrl)).response.status, 409);
       const moviePath = '访花 01.MP4';
       fs.writeFileSync(path.join(workspace, moviePath), movie);
       const opened = await executeWorkspaceFileRequest(agentManager, service, {

@@ -5,6 +5,7 @@ export const kanbanBoardId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'Use
 const project = z.string().min(1).max(4096)
 export const kanbanBoardBinding = z.object({
   id: kanbanBoardId,
+  name: z.string().trim().min(1).max(255).optional(),
   projects: z.array(project).min(1).max(64),
   harness: z.string().max(512).refine(value => value.split('/').every(part =>
     /^(?:\.farming|[\p{L}\p{N}_-][\p{L}\p{N}_. -]*)$/u.test(part) && !/[ .]$/.test(part)),

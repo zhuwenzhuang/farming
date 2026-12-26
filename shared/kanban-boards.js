@@ -8,6 +8,7 @@ exports.kanbanBoardId = zod_1.z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'Us
 const project = zod_1.z.string().min(1).max(4096);
 exports.kanbanBoardBinding = zod_1.z.object({
     id: exports.kanbanBoardId,
+    name: zod_1.z.string().trim().min(1).max(255).optional(),
     projects: zod_1.z.array(project).min(1).max(64),
     harness: zod_1.z.string().max(512).refine(value => value.split('/').every(part => /^(?:\.farming|[\p{L}\p{N}_-][\p{L}\p{N}_. -]*)$/u.test(part) && !/[ .]$/.test(part)), 'Use a relative Harness directory beneath the first Project'),
     owner: zod_1.z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/).refine(value => !value.includes('..')).default('default'),

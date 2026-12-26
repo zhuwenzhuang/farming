@@ -51,7 +51,7 @@ export function createKanbanBoardsRouter(options: Parameters<typeof createKanban
     const query = z.object({ agent: z.string().min(1).optional(), project: z.string().min(1).max(4096).optional() }).strict().parse(req.query);
     const boards = await read();
     if ((req as express.Request & { authAccessMode?: string }).authAccessMode === 'read-only') {
-      res.json({ boards: boards.map(({ id }) => ({ id })), projects: [] });
+      res.json({ boards: boards.map(({ id, name }) => ({ id, name })), projects: [] });
       return;
     }
     const workspace = query.agent ? resolveAgent?.(query.agent)?.worktree : query.project;
@@ -70,7 +70,7 @@ export function createKanbanBoardsRouter(options: Parameters<typeof createKanban
       if (new Set(projects).size !== projects.length) throw new GuideError(400, 'Duplicate Project');
       if (previous && (projects[0] !== previous.projects[0] || input.harness !== previous.harness || input.owner !== previous.owner))
         throw new GuideError(409, 'Existing boards retain the Harness Project, path and profile. Choose a new board ID.');
-      const board = { id: input.id, projects, harness: input.harness, owner: input.owner, version: input.expected_version + 1 };
+      const board = { id: input.id, name: input.name ?? previous?.name, projects, harness: input.harness, owner: input.owner, version: input.expected_version + 1 };
       await services(board, await harnessRoot(board)).workflow.prime();
       await atomicWriteJsonAsync(registry, [...boards.filter(b => b !== previous), board], { mode: 0o600 });
       return board;

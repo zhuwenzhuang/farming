@@ -119,7 +119,10 @@ assert.equal(registry.paper.css['--code-workbench-divider'], '#e8e6dc', 'Paper s
 
 const lightRoles = Object.keys(registry.light.css).sort()
 // Chart colors, the workbench divider, unread attention and two blame age endpoints extend the palette.
-assert(lightRoles.length <= 147, 'the semantic palette must not grow back into a selector-level override matrix')
+const persistentRoles = ['--code-model-matrix-persistent-fill', '--code-model-matrix-persistent-ink', '--code-model-matrix-persistent-label']
+for (const role of persistentRoles) assert(lightRoles.includes(role))
+assert.notEqual(registry.light.css[persistentRoles[2]!], registry.dark.css[persistentRoles[2]!])
+assert(lightRoles.filter(role => !persistentRoles.includes(role)).length <= 147, 'the semantic palette must not grow back into a selector-level override matrix')
 assert.equal(registry.paper.css['--code-unread-dot'], registry.light.css['--code-unread-dot'], 'Paper unread attention retains the same blue as Light')
 assert.equal(
   registry.light.css['--code-active-item-surface'],

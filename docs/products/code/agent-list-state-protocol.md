@@ -142,7 +142,7 @@ The rename dialog edits the complete effective Agent title. Display truncation
 belongs to labels only and must never enter the editable value or be persisted
 by an unchanged save. Cancel leaves the authoritative title unchanged.
 
-A Fork child or Handoff destination inherits the source Agent's current effective
+An ordinary Fork child or Handoff destination inherits the source Agent's current effective
 row title. The backend appends `(1)` and selects the lowest positive suffix not
 already used by another Agent or an admitted child start, then persists that
 result as the new Agent's custom title. Provider title updates therefore cannot
@@ -453,8 +453,11 @@ main-page Session, including pinned rows.
 
 ## Sidebar Disclosure And Reordering
 
-Users create subagents from Chat with `/side` or the text-selection action
-“Ask in subagent”. Sidebar rows open existing subagents.
+Use **New Subagent** in the parent Agent’s context menu, `/side` in Chat or
+“Ask in subagent” on selected text. The sidebar has no extra hover action.
+A supervised subagent starts without an inherited custom title. Its first
+user message supplies a provisional title until the provider names the session.
+The row and the panel share the live title and respect manual renames.
 
 Each Agent row has at most one visibility control for its nested Resources and
 subagents, including native related Sessions. Core owns one browser-local
