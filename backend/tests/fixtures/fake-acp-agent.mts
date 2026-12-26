@@ -266,7 +266,8 @@ function sessionConfigOptions(id: string): SessionConfigOption[] {
       type: 'select',
       currentValue: state.model,
       options: (modelMatrix
-        ? ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-6.3-astra']
+        ? ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2',
+          ...(fs.existsSync(path.join(process.cwd(), '.fake-acp-persistent')) ? ['gpt-6.3-astra'] : [])]
         : ['gpt-5.5', 'gpt-5.6-luna'])
         .filter(value => value !== omittedModel)
         .map(value => ({ value, name: value })),

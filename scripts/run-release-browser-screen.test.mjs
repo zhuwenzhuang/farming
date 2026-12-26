@@ -267,6 +267,7 @@ test('opening, native child state, rich content, paths and model isolation selec
       'src/components/code/CodeSidebar.tsx', 'src/components/code/workspace-derived.ts', 'tests/e2e/file-editor-reveal.spec.ts']],
     ['path-navigation', 'external-file-project.spec.ts', ['tests/e2e/external-file-project.spec.ts']],
     ['model-isolation', 'model-matrix.spec.ts', ['tests/e2e/model-matrix.spec.ts']],
+    ['model-isolation', 'agent-home-defaults.spec.ts', ['backend/tests/fixtures/fake-acp-agent.mts', 'tests/e2e/agent-home-defaults.spec.ts']],
   ];
   const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   for (const [name, scenario, files] of owners) {
@@ -280,6 +281,7 @@ test('opening, native child state, rich content, paths and model isolation selec
   }
   assert(scripts['release:fast-screen:rich-content'].includes('tests/e2e/rich-content-viewer.spec.ts'));
   assert(scripts['release:fast-screen:model-isolation'].includes('changing a Chat model preserves'));
+  assert(scripts['release:fast-screen:model-isolation'].includes('Composer remembers model and Fast'));
   assert(scripts['release:fast-screen:path-navigation'].includes('desktop terminal handles copy, links, and editor integration'));
   assert(scripts['release:fast-screen:path-navigation'].includes('exact external files'));
   assert(scripts['release:fast-screen:path-navigation'].includes('nearest Git Project'));

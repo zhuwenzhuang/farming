@@ -356,6 +356,7 @@ test('Persistent mode follows the ACP model and restores the previous effort', a
   const workspace = path.join(workspaceRoot, 'persistent')
   fs.mkdirSync(workspace)
   fs.writeFileSync(path.join(workspace, '.fake-acp-model-matrix'), '')
+  fs.writeFileSync(path.join(workspace, '.fake-acp-persistent'), '')
   const agentId = await createAcpAgent(page, workspace, 'codex')
   await openFarming(page)
   await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
