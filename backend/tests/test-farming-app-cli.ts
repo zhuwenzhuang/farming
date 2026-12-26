@@ -1297,6 +1297,44 @@ async function runTests() {
     assert(!installReleaseSource.includes('"${STABLE_CLI_DIR}/farming" "${managed_args[@]}" || true'));
   }
 
+  if (process.platform !== 'win32') {
+    // An unexpected Server exit leaves its PID file behind. Calling stop
+    // before daemon would kill a still-live terminal host and all its jobs.
+    const bundle = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-launcher-'));
+    try {
+      const config = path.join(bundle, 'config');
+      const installer = path.join(bundle, 'scripts', 'install-release.sh');
+      for (const dir of ['config', 'scripts', 'bin']) fs.mkdirSync(path.join(bundle, dir));
+      fs.copyFileSync('scripts/install-release.sh', installer);
+      fs.writeFileSync(path.join(bundle, 'bin', 'farming'), `
+        require('node:fs').appendFileSync(process.env.HOME + '/calls', process.argv[2] + '\\n');
+      `);
+      fs.writeFileSync(path.join(config, 'farming-server.pid'), '99999999\n');
+      fs.writeFileSync(path.join(config, 'farming-server.log'), 'Farming server running\n');
+      const run = (command: string) => spawnSync('bash', [installer, command], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH, HOME: bundle, FARMING_INSTALL_DIR: bundle, FARMING_CONFIG_DIR: config,
+          FARMING_SYSTEM_NODE_BIN: process.execPath, FARMING_USE_GLIBC_RUNTIME: '0',
+        },
+      });
+      const calls = () => fs.readFileSync(path.join(bundle, 'calls'), 'utf8').trim().split('\n');
+      const start = run('daemon');
+      assert.strictEqual(start.status, 0, start.stderr);
+      assert.deepStrictEqual(calls(), ['daemon'], 'the CLI must decide whether this is a live replacement');
+      fs.unlinkSync(path.join(config, 'farming-server.pid'));
+      const legacy = run('start');
+      assert.notStrictEqual(legacy.status, 0);
+      assert.match(legacy.stderr, /only legacy PID metadata/);
+      fs.writeFileSync(path.join(config, 'farming-server.pid'), '99999999\n');
+      const stop = run('stop');
+      assert.strictEqual(stop.status, 0, stop.stderr);
+      assert.deepStrictEqual(calls(), ['daemon', 'stop'], 'explicit stop still cleans up orphaned processes');
+    } finally {
+      fs.rmSync(bundle, { recursive: true, force: true });
+    }
+  }
+
   {
     const packageJson = require('../../package.json');
     const packageLock = require('../../package-lock.json');

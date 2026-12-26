@@ -313,16 +313,20 @@ prepare_release_runtime_dependencies() {
   run_release_cli "${SOURCE_DIR}" runtime prepare --config-dir "$(effective_config_dir)" --no-activate
 }
 
+check_legacy_pid() {
+  if [ -f "${PID_FILE}" ] && [ ! -f "$1/farming-server.pid" ]; then
+    echo "This installation has only legacy PID metadata and cannot prove which process it owns. Stop that Farming Server manually once, remove ${PID_FILE}, and retry the install." >&2
+    return 1
+  fi
+}
+
 stop_server() {
   local config_dir
   config_dir="$(effective_config_dir)"
-  if [ ! -f "${config_dir}/farming-server.pid" ] && [ ! -f "${PID_FILE}" ]; then
+  check_legacy_pid "${config_dir}"
+  if [ ! -f "${config_dir}/farming-server.pid" ]; then
     log "No PID file found. Server not running."
     return 0
-  fi
-  if [ ! -f "${config_dir}/farming-server.pid" ]; then
-    echo "This installation has only legacy PID metadata and cannot prove which process it owns. Stop that Farming Server manually once, remove ${PID_FILE}, and retry the install." >&2
-    return 1
   fi
   # During an upgrade SOURCE_DIR is the complete new release. Its crash-only
   # control code must stop the old Server before INSTALL_DIR is mutated.
@@ -353,10 +357,14 @@ write_persisted_env() {
 }
 
 start_server() {
+  local config_dir daemon_args
+  config_dir="$(effective_config_dir)"
+  check_legacy_pid "${config_dir}"
   ensure_prerequisites
   ensure_glibc_runtime
   write_managed_npm_launchers
-  stop_server
+  # The CLI hard-stops a live Server before replacing it. A stale PID file
+  # after a crash must leave compatible hosts available for recovery.
   if release_uses_managed_npm; then
     local managed_args=(daemon --port "${PORT_VALUE}" --base-path "${BASE_PATH}")
     [ -n "${CONFIG_DIR_VALUE}" ] && managed_args+=(--config-dir "${CONFIG_DIR_VALUE}")
@@ -372,8 +380,6 @@ start_server() {
   fi
   write_persisted_env
 
-  local config_dir daemon_args
-  config_dir="$(effective_config_dir)"
   daemon_args=(daemon --port "${PORT_VALUE}" --base-path "${BASE_PATH}" --config-dir "${config_dir}")
   [ -n "${SERVER_HOME_VALUE}" ] && daemon_args+=(--home "${SERVER_HOME_VALUE}")
   is_truthy "${FARMING_DISABLE_AUTH:-0}" && daemon_args+=(--no-auth)

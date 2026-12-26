@@ -53,6 +53,12 @@ or uncertain stop is terminal and must not launch a replacement. Process claims
 still reject concurrent duplicate Servers; another Config is never stopped. A
 repeat start does not report success by merely returning the old Server or URL.
 
+Standalone launchers delegate the live-owner check to the installed CLI. After a
+Server crash, its PID file can outlive the process. Starting the same installation
+then reconnects to compatible surviving hosts. Legacy installation PID metadata
+alone still blocks startup. Explicit stop and installation upgrades keep their
+hard-stop boundary.
+
 Lifecycle commands expose their decision before acting: fresh start or restart,
 Config identity, and the fact that a restart stops this instance and its Agents.
 Stopping and background readiness have bounded progress and an explicit terminal
