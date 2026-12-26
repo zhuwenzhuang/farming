@@ -63,6 +63,7 @@ class AcpTurnFinalizationCoordinator {
   readonly #agents: Map<AgentId, AgentRecord>;
   readonly #attention: AgentAttentionTracker;
   readonly #finalized = new Map<AgentId, string>();
+  readonly #failedEpochs = new Map<AgentId, string>();
   readonly #observeProviderSession: AcpTurnFinalizationCoordinatorOptions['observeProviderSession'];
   readonly #onTurnSettled: AcpTurnFinalizationCoordinatorOptions['onTurnSettled'];
   readonly #persistence: AcpTurnFinalizationPersistencePort;
@@ -110,6 +111,7 @@ class AcpTurnFinalizationCoordinator {
     this.#active.add(finalization);
     void finalization.catch(error => {
       if (this.#finalized.get(agentId) === settledTurnHandle) {
+        this.#failedEpochs.set(agentId, runtimeEpoch);
         this.#finalized.delete(agentId);
         const current = this.#agents.get(agentId);
         if (current?.acpFinalizedTurnHandle === settledTurnHandle) {
@@ -132,6 +134,14 @@ class AcpTurnFinalizationCoordinator {
     return new Set(this.#active);
   }
 
+  // The provider can report idle before the new attention cursor is durable.
+  // Never acknowledge the previous cursor on behalf of the completed Turn.
+  reviewBlocked(agentId: AgentId): boolean {
+    if (this.#tails.has(agentId)) return true;
+    const failedEpoch = this.#failedEpochs.get(agentId);
+    return failedEpoch !== undefined && failedEpoch === this.#runtime.bindingEpoch(agentId);
+  }
+
   async whenIdle(agentId?: AgentId): Promise<void> {
     while (true) {
       const pending = agentId ? [this.#tails.get(agentId)].filter(Boolean) : [...this.#tails.values()];
@@ -141,16 +151,19 @@ class AcpTurnFinalizationCoordinator {
   }
 
   forget(agentId: AgentId): void {
+    this.#failedEpochs.delete(agentId);
     this.#finalized.delete(agentId);
     this.#tails.delete(agentId);
   }
 
   clearFinalizedTurns(): void {
+    this.#failedEpochs.clear();
     this.#finalized.clear();
   }
 
   dispose(): void {
     this.#active.clear();
+    this.#failedEpochs.clear();
     this.#finalized.clear();
     this.#tails.clear();
   }
@@ -213,6 +226,7 @@ class AcpTurnFinalizationCoordinator {
       staged: AgentRecord,
       attentionUpdate: UnknownRecord | null,
     ) => {
+      this.#failedEpochs.delete(agentId);
       Object.assign(agent, {
         acpFinalizedTurnHandle: staged.acpFinalizedTurnHandle,
         attentionAutoReadNext: staged.attentionAutoReadNext,

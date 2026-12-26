@@ -56,7 +56,22 @@ async function run() {
   const reconcileCalls: Array<{ workspace: string; explicitRemoveProject: boolean }> = [];
   let asyncKillCompletion: ((value: { agentId: string; killed: boolean }) => void) | null = null;
   const durableCreateResults = new Map();
+  let pendingReview = false;
+  let onReviewWait = () => {};
+  let onTranscriptRead = () => {};
   const agentManager = {
+    agentReviewBlocked: () => pendingReview,
+    async waitForAgentReview() { onReviewWait(); },
+    async getAcpTranscript() {
+      onTranscriptRead();
+      return { transcript: { entries: [
+        { type: 'message', role: 'assistant', content: [{ type: 'text', text: 'new reply' }] },
+      ] } };
+    },
+    updateAgentFlags(agentId, flags) {
+      calls.push({ type: 'updateAgentFlags', agentId, flags });
+      return {};
+    },
     on: events.on.bind(events),
     off: events.off.bind(events),
     getState() {
@@ -360,6 +375,34 @@ async function run() {
     for (const flag of ['pinned', 'followUp', 'unread']) {
       assert.strictEqual(await attempt('archive', { [flag]: true }), 409);
     }
+    const completed = {
+      runtimeBinding: { kind: 'acp' }, runtimeEpoch: 'epoch',
+      chatTurn: { status: 'completed' }, readAttentionSeq: 7, unread: false,
+    };
+    const receipt = () => fetchJson(baseUrl, '/api/control/agents/delegated/output?json=1');
+    const beforeReview = calls.length;
+    pendingReview = true;
+    for (const action of ['mark-read', 'archive']) {
+      assert.strictEqual(await attempt(action, completed), 409);
+    }
+    assert.strictEqual(calls.length, beforeReview, 'a previous receipt cannot authorize changes during save');
+    assert.strictEqual((await receipt()).response.status, 409, 'a failed save cannot issue a receipt');
+    onReviewWait = () => {
+      agents.set(review.id, { ...review, ...completed, attentionSeq: 8 });
+      pendingReview = false;
+    };
+    const saved = await receipt();
+    assert.strictEqual(saved.response.status, 200);
+    assert.strictEqual(saved.body.attentionSeq, 8);
+    assert.strictEqual(saved.body.output, 'new reply');
+    onTranscriptRead = () => { pendingReview = true; };
+    assert.strictEqual((await receipt()).response.status, 409, 'the turn changed while the transcript was read');
+    onTranscriptRead = () => {};
+    onReviewWait = () => {
+      agents.set(review.id, { ...review, ...completed, runtimeEpoch: 'replacement' });
+      pendingReview = false;
+    };
+    assert.strictEqual((await receipt()).response.status, 409, 'the runtime changed during save');
     agents.delete(review.id);
 
     const output = await fetch(`${baseUrl}/api/control/agents/${created.body.agentId}/output?tail=7`);

@@ -7293,6 +7293,18 @@ class AgentManager extends EventEmitter {
     return this.acpTranscriptService.get(agentId, options);
   }
 
+  agentReviewBlocked(agentId: AgentId): boolean {
+    return this.acpTurnFinalizationCoordinator.reviewBlocked(agentId);
+  }
+
+  async waitForAgentReview(agentId: AgentId): Promise<void> {
+    await withBoundedWait(
+      this.acpTurnFinalizationCoordinator.whenIdle(agentId),
+      5_000,
+      'Saving the completed Chat turn',
+    );
+  }
+
   async getAcpTranscriptSerialized(agentId: AgentId, options: Partial<AcpSessionRequestOptions> = {}) {
     return this.acpTranscriptService.getSerialized(agentId, options);
   }
@@ -11274,7 +11286,8 @@ class AgentManager extends EventEmitter {
       )) return { error: 'Review and archive related sessions individually first' };
       const phase = deriveRuntimeObservation(agent).phase;
       const chat = runtimeBindingOf(agent, 'acp');
-      if (finiteNonNegativeInteger(agent.attentionSeq) !== options.reviewedAttentionSeq || agentAttentionUnread(agent)
+      if ((chat && this.agentReviewBlocked(agentId))
+        || finiteNonNegativeInteger(agent.attentionSeq) !== options.reviewedAttentionSeq || agentAttentionUnread(agent)
         || (phase !== 'idle' && phase !== 'exited') || agent.followUp || agent.pinned
         || (!chat && typeof agent.shellLastExitCode === 'number' && agent.shellLastExitCode !== 0)
         || (chat && (agent.chatTurn?.status !== 'completed' || agent.chatTurn.backgroundCommands

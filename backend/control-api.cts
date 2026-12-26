@@ -145,6 +145,8 @@ interface ComposerMessageOptions {
 }
 
 interface AgentManager {
+  agentReviewBlocked(agentId: string): boolean;
+  waitForAgentReview(agentId: string): Promise<void>;
   composerSubmissionStatus?(agentId: string, requestId: string): Promise<ComposerSubmissionStatus>;
   archiveAgent(
     agentId: string,
@@ -829,14 +831,22 @@ function createControlRouter(
   router.get('/agents/:agentId/output', async (req, res) => {
     const agentId = req.params.agentId;
     const state = agentManager.getState();
-    const agent = findAgent(state, agentId);
+    let agent = findAgent(state, agentId);
     if (!agent) {
       res.status(404).json({ error: 'agent not found' });
       return;
     }
-    const attentionSeq = Number(agent.attentionSeq || 0);
     const epoch = agent.runtimeEpoch;
     try {
+      const chatReceipt = req.query.json === '1' && runtimeKind(agent) === 'acp';
+      if (chatReceipt && agentManager.agentReviewBlocked(agentId)) {
+        await agentManager.waitForAgentReview(agentId);
+        agent = findAgent(agentManager.getState(), agentId);
+        if (!agent || agent.runtimeEpoch !== epoch || agentManager.agentReviewBlocked(agentId)) {
+          return void res.status(409).json({ error: 'Chat turn is not committed. Check the Agent and read output again.' });
+        }
+      }
+      const attentionSeq = Number(agent.attentionSeq || 0);
       const output = runtimeKind(agent) === 'acp'
         ? acpLastAssistantText((await agentManager.getAcpTranscript(agentId, { maxTurns: 1 })).transcript)
         : String(await agentManager.getAgentSessionText(agentId) || '');
@@ -844,7 +854,8 @@ function createControlRouter(
       const text = tail > 0 ? output.slice(-tail) : output;
       if (req.query.json === '1') {
         const latest = findAgent(agentManager.getState(), agentId);
-        if (!latest || latest.runtimeEpoch !== epoch || Number(latest.attentionSeq || 0) !== attentionSeq) {
+        if (!latest || latest.runtimeEpoch !== epoch || Number(latest.attentionSeq || 0) !== attentionSeq
+          || (chatReceipt && agentManager.agentReviewBlocked(agentId))) {
           res.status(409).json({ error: 'Agent changed during read. Read output again.' });
           return;
         }
@@ -881,7 +892,8 @@ function createControlRouter(
       const exitCode = agent.terminalStatus?.lastExitCode;
       const incomplete = (runtimeKind(agent) === 'acp' && turn?.status !== 'completed')
         || (typeof exitCode === 'number' && exitCode !== 0);
-      if ((through !== undefined && through !== seq) || (phase !== 'idle' && phase !== 'exited')
+      if ((runtimeKind(agent) === 'acp' && agentManager.agentReviewBlocked(agentId))
+        || (through !== undefined && through !== seq) || (phase !== 'idle' && phase !== 'exited')
         || turn?.status === 'active' || turn?.status === 'cancelling'
         || (parentAgentId && (incomplete || (agent.attentionReason === 'manual-unread' && agent.unread)))) {
         return void res.status(409).json({ error: 'Agent is busy, incomplete, manually flagged or changed. Check its latest output.' });

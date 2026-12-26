@@ -39,6 +39,7 @@ async function run() {
   const metadata = [];
   const reads = [];
   const notified = [];
+  let failWrite = false;
   const runtimeEpochs = new Map([
     [first.id, first.runtimeEpoch],
     [second.id, second.runtimeEpoch],
@@ -60,6 +61,7 @@ async function run() {
       assertRuntimeOwner: () => {},
       config: null,
       persistAgent: agent => {
+        if (failWrite) throw new Error('test write failure');
         persisted.push(`${agent.id}:${agent.acpFinalizedTurnHandle}`);
         return `agent_${agent.id}`;
       },
@@ -96,7 +98,10 @@ async function run() {
     settledTurnHandle: 'binding-2:1',
     stopReason: 'end_turn',
   }), true);
+  assert.strictEqual(coordinator.reviewBlocked(first.id), true);
+  assert.strictEqual(coordinator.reviewBlocked('unrelated'), false);
   await coordinator.whenIdle();
+  assert.strictEqual(coordinator.reviewBlocked(first.id), false);
 
   assert.deepStrictEqual(persisted.filter(value => value.startsWith('first:')), [
     'first:binding-1:1',
@@ -108,6 +113,26 @@ async function run() {
   assert.deepStrictEqual(metadata, reads);
   assert.deepStrictEqual(notified, reads);
   assert.deepStrictEqual([...observed].sort(), ['first', 'first', 'second']);
+
+  const retry = {
+    agentId: second.id,
+    exactTurnSummary: 'save again',
+    settledTurnHandle: 'binding-2:2',
+    stopReason: 'end_turn',
+  };
+  failWrite = true;
+  assert.strictEqual(coordinator.observeSettledTurn(retry), true);
+  await coordinator.whenIdle(second.id);
+  assert.strictEqual(coordinator.reviewBlocked(second.id), true, 'a failed save must keep the old cursor fenced');
+  assert.strictEqual(second.attentionSeq, 1);
+  runtimeEpochs.set(second.id, 'other-runtime');
+  assert.strictEqual(coordinator.reviewBlocked(second.id), false);
+  runtimeEpochs.set(second.id, second.runtimeEpoch);
+  failWrite = false;
+  assert.strictEqual(coordinator.observeSettledTurn(retry), true);
+  await coordinator.whenIdle(second.id);
+  assert.strictEqual(coordinator.reviewBlocked(second.id), false);
+  assert.strictEqual(second.attentionSeq, 2);
 
   coordinator.observeSettledTurn({
     agentId: first.id,

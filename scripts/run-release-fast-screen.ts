@@ -259,6 +259,14 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-runtime-dependency-manager.ts'],
   },
   {
+    name: 'Chat turn completion and durable review receipts',
+    args: ['--import', 'tsx', 'backend/tests/test-acp-turn-finalization-coordinator.ts'],
+  },
+  {
+    name: 'control API and delegated review',
+    args: ['--import', 'tsx', 'backend/tests/test-control-api.ts'],
+  },
+  {
     name: 'ACP SDK production exports and optional peers',
     args: ['--import', 'tsx', 'backend/tests/test-npm-image-sdk-exports.ts'],
   },
