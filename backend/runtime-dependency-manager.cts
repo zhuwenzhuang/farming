@@ -947,14 +947,30 @@ async function resolveCachedRuntime(
   };
 }
 
+// A standalone app bundle has no npm installation context. Its pinned platform
+// packages still belong to the app, even when launched through the installer.
+function packagedRuntimeRoot(
+  artifact: Pick<RuntimeArtifact, 'packagedIdentity' | 'installedPackage'>,
+  env: NodeJS.ProcessEnv,
+  root = path.resolve(__dirname, '..'),
+): string {
+  if (env[PACKAGED_RUNTIME_ROOT_ENV]) return env[PACKAGED_RUNTIME_ROOT_ENV].trim();
+  if (artifact.packagedIdentity) return root;
+  if (!artifact.installedPackage) return '';
+  const release = readJson<{ name?: string; type?: string; bundledNodeModules?: boolean }>(
+    path.join(root, 'RELEASE.json'),
+  );
+  return release?.name === 'farming' && release.type === 'app-bundle' && release.bundledNodeModules === true
+    ? root : '';
+}
+
 async function resolvePackagedRuntime(
   id: string,
   platformKey: string,
   env: NodeJS.ProcessEnv,
 ): Promise<ResolvedRuntime | null> {
   const { dependency, artifact } = dependencyManifest(id, platformKey);
-  const packageRootValue = String(env[PACKAGED_RUNTIME_ROOT_ENV]
-    || (artifact.packagedIdentity ? path.resolve(__dirname, '..') : '')).trim();
+  const packageRootValue = packagedRuntimeRoot(artifact, env);
   if (!packageRootValue) return null;
   if (!path.isAbsolute(packageRootValue)) {
     throw new Error(`${PACKAGED_RUNTIME_ROOT_ENV} must be an absolute directory.`);
@@ -1453,6 +1469,7 @@ export {
   downloadArtifact,
   extractArtifact,
   managedRuntimeUsesConfiguredLoader,
+  packagedRuntimeRoot,
   prepareRuntimeDependencies,
   pruneRuntimeDependencies,
   readRuntimeBinding,

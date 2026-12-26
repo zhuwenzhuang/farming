@@ -90,7 +90,7 @@ fi
 
 if ! NPM_CONFIG_CACHE="${NPM_CACHE}" NPM_CONFIG_REGISTRY="${NPM_REGISTRY}" \
   NPM_CONFIG_USERCONFIG=/dev/null \
-  npm install --global --prefix "${PREFIX}" "${PACKAGE_TARBALL}" \
+  npm install --global --prefix "${PREFIX}" --registry "${NPM_REGISTRY}" "${PACKAGE_TARBALL}" \
     --ignore-scripts --include=optional --no-audit --no-fund >"${INSTALL_LOG}" 2>&1; then
   echo "npm package did not install from its bundled production dependencies" >&2
   cat "${INSTALL_LOG}" >&2

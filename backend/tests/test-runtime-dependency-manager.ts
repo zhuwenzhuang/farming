@@ -14,6 +14,7 @@ const {
   downloadArtifact,
   extractArtifact,
   managedRuntimeUsesConfiguredLoader,
+  packagedRuntimeRoot,
   prepareRuntimeDependencies,
   pruneRuntimeDependencies,
   readRuntimeBinding,
@@ -133,6 +134,22 @@ async function run() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-runtime-manager.'));
   try {
   fs.mkdirSync(path.join(root, 'empty-package'));
+  const app = path.join(root, 'standalone-app');
+  fs.mkdirSync(app);
+  const releaseFile = path.join(app, 'RELEASE.json');
+  const release = { name: 'farming', type: 'app-bundle', bundledNodeModules: true };
+  for (const id of ['codex', 'claude']) {
+    const artifact = MANIFEST.dependencies[id].artifacts['linux-x64'];
+    assert.ok(artifact.installedPackage);
+    assert.strictEqual(packagedRuntimeRoot(artifact, {}, root), '', 'source checkouts keep source resolution');
+    fs.writeFileSync(releaseFile, JSON.stringify({ ...release, bundledNodeModules: false }));
+    assert.strictEqual(packagedRuntimeRoot(artifact, {}, app), '');
+    fs.writeFileSync(releaseFile, JSON.stringify({ ...release, type: 'cli' }));
+    assert.strictEqual(packagedRuntimeRoot(artifact, {}, app), '');
+    fs.writeFileSync(releaseFile, JSON.stringify(release));
+    assert.strictEqual(packagedRuntimeRoot(artifact, {}, app), app);
+    assert.strictEqual(packagedRuntimeRoot(artifact, { FARMING_PACKAGED_RUNTIME_ROOT: root }, app), root);
+  }
   // A different aggregate manifest must not invalidate unchanged artifacts.
   for (const id of ['codex', 'claude', 'agentBrowser']) {
     const configDir = path.join(root, `upgrade-${id}`);

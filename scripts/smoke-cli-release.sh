@@ -25,6 +25,12 @@ if [ ! -x "${BIN}" ]; then
   exit 2
 fi
 
+# A complete app bundle must boot from a fresh home without fetching a second
+# copy of its platform runtimes. Standalone CLI binaries have a different contract.
+if [ -f "$(dirname "${BIN}")/RELEASE.json" ] && [ -d "$(dirname "${BIN}")/node_modules" ]; then
+  export FARMING_RUNTIME_DOWNLOAD_POLICY=forbid
+fi
+
 TMP_ROOT="${TMPDIR:-/tmp}"
 WORK_DIR="$(mktemp -d "${TMP_ROOT%/}/farming-cli-smoke.XXXXXX")"
 HOME_DIR="${WORK_DIR}/home"
