@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { Locator, TestInfo } from '@playwright/test'
 import { expect, openFarming, test } from './fixtures'
 
@@ -9,6 +11,9 @@ async function captureCommunicationStep(surface: Locator, testInfo: TestInfo, na
 }
 
 test('incoming Agent messages use ordinary bubbles and stable attribution in every appearance', async ({ page, workspaceRoot }, testInfo) => {
+  fs.mkdirSync(path.join(workspaceRoot, 'docs'), { recursive: true })
+  fs.writeFileSync(path.join(workspaceRoot, 'docs/setup.md'), '# Peer setup instructions')
+  fs.writeFileSync(path.join(workspaceRoot, 'docs/setup.sh'), 'echo setup')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
   const created = await page.request.post('/farming/api/control/agents', {
@@ -36,6 +41,9 @@ test('incoming Agent messages use ordinary bubbles and stable attribution in eve
   const continuation = page.locator('.code-agent-transcript-peer-message').filter({ hasText: '补充：两台机器' })
   await expect(continuation.getByTestId('code-agent-message-source')).toHaveCount(0)
   await expect(continuation.locator('.code-collaboration-agent-icon')).toHaveCount(0)
+  await expect(continuation.locator('strong')).toHaveText('说明')
+  await expect(continuation.getByRole('link')).toHaveText(['setup.md', 'setup.sh'])
+  await expect(continuation).not.toContainText('](./docs/')
   const laterMessage = page.locator('.code-agent-transcript-peer-message').filter({ hasText: '验收结果会单独' })
   await expect(laterMessage.getByTestId('code-agent-message-source')).toHaveCount(1)
   await expect(page.getByTestId('code-agent-transcript-peer-time')).toHaveCount(3)
@@ -96,6 +104,8 @@ test('incoming Agent messages use ordinary bubbles and stable attribution in eve
   await expect(continuation.getByTestId('code-agent-message-source')).toHaveCount(0)
   await expect(page.getByTestId('code-agent-transcript-peer-time')).toHaveCount(3)
   await expect(page.getByTestId('code-agent-message-source').first()).toHaveText('Cleanroom HDFS TPCDS 单机验收与多机接线')
+  await continuation.getByRole('link', { name: 'setup.md' }).click()
+  await expect(page.getByTestId('code-file-editor')).toContainText('Peer setup instructions')
 })
 
 test('Farming A2A messages show trusted local sender and navigate across providers', async ({ page, workspaceRoot }, testInfo) => {

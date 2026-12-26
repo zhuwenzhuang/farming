@@ -916,6 +916,10 @@ button.code-agent-transcript-message-source {
   line-height: var(--code-content-line-height);
 }
 
+.code-agent-transcript-peer-content .code-agent-transcript-message-body {
+  white-space: normal;
+}
+
 .code-agent-transcript-message-body.collapsed {
   max-height: 14lh;
   overflow: hidden;

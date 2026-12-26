@@ -546,7 +546,7 @@ function useCompactTranscriptMarkdownComponents(copy: CodeCopy): Components {
   }), [allowGlobalExternal, copy, fileOwnerId, workspaceRoot, workspaceRootSubpath])
 }
 
-function AgentTranscriptReasoningMarkdown({ text, copy }: { text: string; copy: CodeCopy }) {
+function CompactTranscriptMarkdown({ text, copy }: { text: string; copy: CodeCopy }) {
   const components = useCompactTranscriptMarkdownComponents(copy)
   return (
     <ReactMarkdown
@@ -1745,8 +1745,23 @@ function AgentTranscriptInputText({ text, document }: { text: string; document?:
   return <div className="code-agent-transcript-input-text">{text}</div>
 }
 
+function TranscriptMessageText({ text, document, source, copy }: {
+  text: string
+  document?: ComposerDocument
+  source?: AgentTranscriptTurn['userSource']
+  copy: CodeCopy
+}) {
+  if (!source || source.initiatedBy === 'user' || source.bodyUnavailable || document) {
+    return <AgentTranscriptInputText document={document} text={text} />
+  }
+  return <div className="code-markdown-preview code-agent-transcript-message-body">
+    <CompactTranscriptMarkdown text={text} copy={copy} />
+  </div>
+}
+
 function AgentTranscriptUserMessage({ turn, copy }: { turn: AgentTranscriptTurn; copy: CodeCopy }) {
-  if (!turn.handoffContext) return <AgentTranscriptInputText document={turn.userDocument} text={turn.userMessage} />
+  if (!turn.handoffContext) return <TranscriptMessageText document={turn.userDocument} text={turn.userMessage}
+    source={turn.userSource} copy={copy} />
   return <details className="code-agent-transcript-context" data-testid="code-agent-handoff-context">
     <summary><span>{copy.handoffContext}</span><ChevronRightGlyph /></summary>
     <div className="detail"><AgentTranscriptInputText document={turn.userDocument} text={turn.userMessage} /></div>
@@ -1856,7 +1871,7 @@ function AgentTranscriptOutgoingMessage({ activity, recipient, open, onToggleDet
     <div className="code-agent-transcript-outgoing-bubble">
       <div className={`code-markdown-preview code-agent-transcript-message-body ${long && !expanded ? 'collapsed' : ''}`}
         data-testid="code-agent-outgoing-body">
-        <AgentTranscriptReasoningMarkdown text={text} copy={copy} />
+        <CompactTranscriptMarkdown text={text} copy={copy} />
       </div>
       {long ? <button type="button" className="code-agent-transcript-message-expand" disabled={loading}
         aria-expanded={expanded} onClick={event => { void toggleMessage(event.currentTarget) }}>
@@ -2039,7 +2054,7 @@ function AgentTranscriptProcessItemView({
   if (item.peerMessage) return <AgentTranscriptIncomingMessage copy={copy}
     turn={{ userSource: item.peerMessage, startedAt: item.createdAt ?? null }}>
     <div className="code-agent-transcript-user" data-process-item-id={item.id}>
-      <AgentTranscriptInputText document={item.document} text={item.detail || ''} />
+      <TranscriptMessageText document={item.document} text={item.detail || ''} source={item.peerMessage} copy={copy} />
       <AgentTranscriptUserImages images={item.images || []} />
       <AgentTranscriptAudios audios={item.audios || []} />
       <AgentTranscriptUserFiles files={item.files || []} />
@@ -2124,7 +2139,7 @@ function AgentTranscriptProcessItemView({
       {!planItems && hasDetail && shouldRenderDetailAsProse(item) ? (
         <div className={`code-agent-transcript-process-detail ${markdownDetail ? 'code-markdown-preview' : ''}`}>
           {markdownDetail
-            ? <AgentTranscriptReasoningMarkdown text={visibleDetail} copy={copy} />
+            ? <CompactTranscriptMarkdown text={visibleDetail} copy={copy} />
             : plainTextBlock(visibleDetail)}
         </div>
       ) : !planItems && hasDetail ? <pre>{visibleDetail}</pre> : null}
