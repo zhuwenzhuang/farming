@@ -593,6 +593,8 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'POST /api/control/agents/:agentId/title',
   'POST /api/control/agents/:agentId/clear',
   'GET /api/control/agents/:agentId/output',
+  'POST /api/control/agents/:agentId/mark-read',
+  'POST /api/control/agents/:agentId/archive',
   'DELETE /api/control/agents/:agentId',
   'GET /api/executables',
   'GET /api/workspaces/complete',

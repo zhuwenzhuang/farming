@@ -858,8 +858,8 @@ function createControlRouter(
     }
   });
 
-  for (const action of ['mark-read', 'archive']) {
-    router.post(`/agents/:agentId/${action}`, async (req, res) => {
+  function reviewAgent(action: 'mark-read' | 'archive'): ExpressHandler {
+    return async (req, res) => {
       const { agentId } = req.params;
       const state = agentManager.getState();
       const agent = findAgent(state, agentId);
@@ -903,8 +903,11 @@ function createControlRouter(
       } catch (error) {
         res.status(409).json({ error: errorMessage(error, 'Unable to archive Agent') });
       }
-    });
+    };
   }
+
+  router.post('/agents/:agentId/mark-read', reviewAgent('mark-read'));
+  router.post('/agents/:agentId/archive', reviewAgent('archive'));
 
   router.delete('/agents/:agentId', async (req, res) => {
     const agentId = req.params.agentId;
