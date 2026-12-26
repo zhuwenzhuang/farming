@@ -75,6 +75,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', '--test', 'tests/websocket-auto-pong.test.ts'],
   },
   {
+    name: 'Project unread counts follow Agent lifecycle and attention state',
+    args: ['--import', 'tsx', '--test', 'tests/project-agent-live-summary.test.ts'],
+  },
+  {
     name: 'ACP streamed answer and Steer chronology',
     args: ['--import', 'tsx', 'backend/tests/test-acp-answer-continuation.ts'],
   },

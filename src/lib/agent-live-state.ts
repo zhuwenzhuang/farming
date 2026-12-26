@@ -56,6 +56,7 @@ type LiveEntry = { value: AgentLiveState; runtimeValue: AgentLiveState; signatur
 type SubscriptionKind = 'all' | 'runtime'
 type AgentProjectMembership = {
   included: boolean
+  status: Agent['status']
   workspace: string
 }
 type AgentProjectContribution = {
@@ -194,6 +195,7 @@ function normalizedProjectAttentionScore(value: unknown) {
 function agentProjectMembership(agent: Agent): AgentProjectMembership {
   return {
     included: agent.isMain !== true && agent.archived !== true,
+    status: agent.status,
     workspace: projectWorkspaceFromAgentState(agent),
   }
 }
@@ -208,7 +210,11 @@ function agentProjectContribution(
     active: agentTurnActiveFromState(liveState),
     attentionScore: normalizedProjectAttentionScore(liveState.attentionScore),
     followUp: liveState.followUp === true,
-    unread: agentUnreadVisible(liveState),
+    unread: agentUnreadVisible({
+      status: membership.status,
+      runtimeObservation: liveState.runtimeObservation,
+      unread: liveState.unread,
+    }),
     workspace: membership.workspace,
     zombie: liveState.isZombie === true,
   }

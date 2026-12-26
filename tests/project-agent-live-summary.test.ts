@@ -47,7 +47,7 @@ test('Project live summaries update incrementally from authoritative Agent state
     agentCount: 2,
     followUpCount: 1,
     maxAttentionScore: 90,
-    unreadCount: 1,
+    unreadCount: 0,
     workspace: '/alpha',
     zombieCount: 1,
   })
@@ -55,6 +55,14 @@ test('Project live summaries update incrementally from authoritative Agent state
   const stableSummary = projectAgentLiveSummary('/alpha')
   updateAgentLiveState('a', { previewText: 'irrelevant preview change' })
   assert.equal(projectAgentLiveSummary('/alpha'), stableSummary)
+
+  // Running hides the badge without consuming the pending read. A phase-only
+  // update must restore it for a decision or the final result.
+  assert.equal(agentWithCurrentLiveState(agent('a', '/alpha')).unread, true)
+  for (const [phase, visible] of [['waiting', 1], ['working', 0], ['idle', 1]] as const) {
+    updateAgentLiveState('a', { runtimeObservation: { phase } as Agent['runtimeObservation'] })
+    assert.equal(projectAgentLiveSummary('/alpha')?.unreadCount, visible)
+  }
 
   updateAgentLiveState('b', { attentionScore: 10, followUp: true })
   assert.equal(projectAgentLiveSummary('/alpha')?.maxAttentionScore, 20)
@@ -75,6 +83,15 @@ test('Project live summaries update incrementally from authoritative Agent state
     workspace: '/alpha',
     zombieCount: 2,
   })
+})
+
+test('a pending Agent does not inflate project unread totals with a previous idle observation', () => {
+  resetAgentLiveStates()
+  const pending = agent('queued', '/alpha', { status: 'pending', unread: true })
+  reconcileAgentLiveStates([pending])
+  assert.equal(projectAgentLiveSummary('/alpha')?.unreadCount, 0)
+  reconcileAgentLiveStateDelta([{ ...pending, status: 'running' }], [])
+  assert.equal(projectAgentLiveSummary('/alpha')?.unreadCount, 1)
 })
 
 test('Project live summaries follow workspace moves and removals', () => {
