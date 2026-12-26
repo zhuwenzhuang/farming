@@ -20,8 +20,11 @@ import type { AgentGoal } from '../../../shared/agent-goal'
 import { relatedSessionStatusLabel, relatedSessionHasStatus, relatedSessionStatusTone } from './related-session-status'
 import { TranscriptAgentLink, TranscriptAgentLinks, remarkAgentLinks, useAgentLinkIndex } from './TranscriptAgentLinks'
 import {
+  Children,
+  cloneElement,
   createContext,
   Fragment,
+  isValidElement,
   lazy,
   memo,
   Suspense,
@@ -41,6 +44,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
+import type { Element as HastElement } from 'hast'
 import { CollaborationAgentIcon } from './CollaborationAgentIcon'
 import { CommunicationPeerNavigation, RelatedSessionNavigation } from './related-session-navigation'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
@@ -833,6 +837,55 @@ function transcriptLocalImageUrl(
     undefined,
     { exactExternal },
   )
+}
+
+// A local image link embedded in a sentence is a reference. Keep its
+// name in the sentence and share one ordered viewer with the thumbnails.
+function TranscriptParagraphImages({ children }: { children: ReactNode }) {
+  const { agentId, workspaceRoot, workspaceRootId, workspaceRootSubpath, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
+  const openPreview = useContext(TranscriptImagePreviewContext)
+  if (typeof children === 'string') return children
+  const items: TranscriptImagePreviewItem[] = []
+  let hasText = false
+  const activate = (index: number, trigger: HTMLButtonElement) => openPreview?.({ items, index }, trigger)
+  const inline = (content: ReactNode): ReactNode => Children.map(content, child => {
+    if (!isValidElement<{ node?: HastElement; children?: ReactNode; href?: string; src?: string; alt?: string }>(child)) {
+      if (typeof child === 'string' && child.trim()) hasText = true
+      return child
+    }
+    if (child.type === 'strong' || child.type === 'em' || child.type === 'del') {
+      return cloneElement(child, {}, inline(child.props.children))
+    }
+    const { node, src, alt, href } = child.props
+    const image = node?.tagName === 'img'
+    const source = image ? src : node?.tagName === 'a' && !node.properties['data-agent-reference'] ? href : ''
+    const url = source && (transcriptLocalImageUrl(source, workspaceRoot, workspaceRootId || agentId,
+      allowGlobalExternal, workspaceRootSubpath) || (image ? source : ''))
+    if (!url) {
+      if (child.type !== 'br') hasText = true
+      return child
+    }
+    const label = (image ? alt : markdownTextContent(child.props.children))?.trim()
+      || (image ? 'Image' : fileReferenceDisplayText(source))
+    const index = items.length
+    items.push({ url, label })
+    return <AgentTranscriptImageTrigger className="code-agent-transcript-image-reference" label={label} url={url}
+      index={index} onActivate={activate}>{label}</AgentTranscriptImageTrigger>
+  })
+  const text = inline(children)
+  if (!items.length || (!hasText && items.length === 1)) return children
+  return <>
+    {hasText && text}
+    <span className="code-agent-transcript-markdown-image-strip" data-count={items.length}>
+      {items.map(({ url, label }, index) => (
+        <AgentTranscriptImageTrigger key={index} className="code-agent-transcript-markdown-image-link"
+          label={label} url={url} index={index} onActivate={activate}>
+          <AgentTranscriptPreviewImage url={url} label={label} />
+          {items.length > 1 && <span className="code-agent-transcript-image-caption" title={label}>{label}</span>}
+        </AgentTranscriptImageTrigger>
+      ))}
+    </span>
+  </>
 }
 
 function AgentTranscriptMarkdownImage({ url, label }: { url: string; label: string }) {
@@ -3122,36 +3175,12 @@ function AgentTranscriptTurnView({
   const effectiveProcessOpen = processOpen
   const markdownComponents = useMemo<Components>(() => ({
     table: TranscriptMarkdownTable,
-    p: ({ node, children, className, ...props }) => {
-      const rawChildren = Array.isArray(node?.children) ? node.children : []
-      let imageCount = 0
-      let imageOnly = rawChildren.length >= 2
-      for (const child of rawChildren) {
-        if (child.type === 'text') {
-          if (child.value.trim()) {
-            imageOnly = false
-            break
-          }
-        } else if (child.type === 'element' && child.tagName === 'br') {
-          continue
-        } else if (child.type === 'element' && child.tagName === 'img') {
-          imageCount += 1
-        } else if (
-          child.type === 'element'
-          && child.tagName === 'a'
-          && typeof child.properties?.href === 'string'
-          && Boolean(transcriptLocalImageUrl(child.properties.href, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath))
-        ) {
-          imageCount += 1
-        } else {
-          imageOnly = false
-          break
-        }
-      }
-      const stripClass = imageOnly && imageCount >= 2 ? 'code-agent-transcript-markdown-image-strip' : ''
-      const mergedClass = [className, stripClass].filter(Boolean).join(' ') || undefined
-      return <p {...props} className={mergedClass}>{children}</p>
-    },
+    p: ({ node: _node, children, ...props }) => (
+      <p {...props}><TranscriptParagraphImages>{children}</TranscriptParagraphImages></p>
+    ),
+    li: ({ node: _node, children, ...props }) => (
+      <li {...props}><TranscriptParagraphImages>{children}</TranscriptParagraphImages></li>
+    ),
     img: ({ src, alt }) => {
       const source = typeof src === 'string' ? src : ''
       const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath) || source

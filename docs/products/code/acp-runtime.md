@@ -803,6 +803,11 @@ Adjacent previews shrink proportionally within their columns before another row
 is needed; they must not overlap or clip. Opening the full-size viewer remains
 available.
 
+In Chat replies, image references in prose retain clickable labels. The previews
+appear together below their paragraph in reading order and share one full-size
+viewer. A single image on its own stays inline. Video and other file links
+open on demand without starting players in the transcript.
+
 Rich content uses safe Markdown and bounded media/render paths. Source is preserved;
 untrusted HTML does not execute. Streaming, settled and interrupted content have
 explicit states. During streaming, inline links and images with an opened destination

@@ -481,6 +481,67 @@ test.describe('ACP human-like browser matrix', () => {
     expect(incorrectRequests).toEqual([])
   })
 
+  test('keeps image references in prose and groups quick previews below it', { tag: '@iphone-human' }, async ({ page, workspaceRoot }, info) => {
+    const workspace = path.join(workspaceRoot, 'image-references')
+    fs.mkdirSync(workspace)
+    for (const file of ['one', 'two', 'three']) {
+      fs.copyFileSync(path.resolve('public/farming-2/github-social-preview.png'), path.join(workspace, file + '.png'))
+    }
+    const agentId = await createCodexAcpAgent(page, workspace)
+    await openFarming(page)
+    if (await page.locator('body').evaluate(body => body.classList.contains('code-compact-layout'))) {
+      await page.getByTestId('code-mobile-menu').click()
+    }
+    await agentRow(page, agentId).click()
+    await sendAcpMessage(page, [
+      'markdown image response',
+      '可以先看[直道远楼](./one.png)、**[尾随过弯](./two.png)**和![维修区](./three.png)。再看[视频](./movie.mp4)。',
+      '',
+      '![First](./one.png) ![Second](./two.png)',
+      '',
+      '- 还有[示意图](./three.png)和 `[sample](./one.png)`。',
+    ].join('\n'))
+    const answer = page.locator('.code-agent-transcript-answer').last()
+    const paragraph = answer.locator('p').first()
+    const strip = paragraph.locator('.code-agent-transcript-markdown-image-strip')
+    const links = paragraph.locator('.code-agent-transcript-image-reference')
+    await expect(links).toHaveText(['直道远楼', '尾随过弯', '维修区'])
+    await expect(paragraph.locator('strong')).toHaveText('尾随过弯')
+    await expect(paragraph.locator('a')).toContainText('movie.mp4')
+    await expect(answer.locator('video')).toHaveCount(0)
+    await expect(strip.locator('img')).toHaveCount(3)
+    await expect(strip.locator('.code-agent-transcript-image-caption')).toHaveText(['直道远楼', '尾随过弯', '维修区'])
+    await expect(answer.locator('p').nth(1).locator('img')).toHaveCount(2)
+    await expect(answer.locator('li img')).toHaveCount(1)
+    await expect(answer.locator('li code')).toHaveText('[sample](./one.png)')
+    await paragraph.evaluate(p => p.closest('.code-agent-transcript-scroll')!.scrollTo({ top: 0, behavior: 'instant' }))
+    await expect(page.locator('.code-agent-transcript-sticky-turn:visible')).toHaveCount(0)
+    await expect.poll(() => strip.locator('img').evaluateAll(images =>
+      images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBeTruthy()
+    expect(await paragraph.evaluate(p => {
+      const row = p.querySelector('.code-agent-transcript-markdown-image-strip')!
+      return row.getBoundingClientRect().top >= p.querySelector('a')!.getBoundingClientRect().bottom
+        && p.scrollWidth <= p.clientWidth + 1
+    })).toBe(true)
+    for (const appearance of ['light', 'dark', 'paper']) {
+      await page.evaluate(value => {
+        document.documentElement.dataset.appearance = value
+        document.body.dataset.appearance = value
+      }, appearance)
+      await paragraph.screenshot({ path: info.outputPath('image-references-' + appearance + '.png'), animations: 'disabled' })
+    }
+    await links.nth(1).click()
+    const counter = page.getByTestId('code-agent-transcript-image-counter')
+    await expect(counter).toHaveText('2 / 3')
+    await page.keyboard.press('ArrowRight')
+    await expect(counter).toHaveText('3 / 3')
+    await page.keyboard.press('Escape')
+    await expect(links.nth(1)).toBeFocused()
+    await strip.locator('button').first().click()
+    await expect(counter).toHaveText('1 / 3')
+    await page.keyboard.press('Escape')
+  })
+
   test('renders workspace and external local image links as bounded inline previews', { tag: '@iphone-human' }, async ({ page, workspaceRoot }) => {
     const workspace = path.join(workspaceRoot, 'acp-local-image-link')
     fs.mkdirSync(workspace, { recursive: true })

@@ -24,6 +24,8 @@ for (const source of [
   '这是**「重点」**然后继续。',
   '前文**注意：**后文',
   '提示，**正常加粗**继续。',
+  '先看**[尾随过弯](./two.png)**和维修区。',
+  '还有**![示意图](./one.png)**供参考。',
 ]) {
   test(`Chinese punctuation permits paired strong: ${source}`, () => {
     assert.equal(strong(source).length, 1)
@@ -46,6 +48,8 @@ for (const source of [
   '__中文。__正文',
   '**English.**followed',
   'a**(English)**b',
+  'a**[English](./two.png)**b',
+  '看**(普通括号)**正文',
   '<span title="**中文。**正文">',
   '$**中文。**正文$',
   '**ordinary** and *emphasis* and ~~deleted~~',

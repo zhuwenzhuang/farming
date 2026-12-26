@@ -624,11 +624,11 @@ body.code-mode:not(.code-compact-layout) .code-agent-row:focus-within:has(.code-
   display: none !important;
 }
 
-.code-chat-browser-toggle {
+.code-agent-chat-browser-toggle {
   position: relative;
 }
 
-.code-chat-browser-toggle::after {
+.code-agent-chat-browser-toggle::after {
   content: '';
   position: absolute;
   top: 4px;
@@ -640,7 +640,7 @@ body.code-mode:not(.code-compact-layout) .code-agent-row:focus-within:has(.code-
   box-shadow: 0 0 0 1px var(--code-bg-inset);
 }
 
-.code-chat-browser-list {
+.code-agent-chat-browser-list {
   position: absolute;
   top: 52px;
   right: 18px;

@@ -4,7 +4,7 @@ import http from 'node:http'
 import path from 'node:path'
 import type { AddressInfo, Socket } from 'node:net'
 import { promisify } from 'node:util'
-import type { Locator, Page } from '@playwright/test'
+import { chromium, type Locator, type Page } from '@playwright/test'
 import { projectFilesWorkspaceId } from '../../src/lib/project-workspaces'
 import {
   expect,
@@ -684,6 +684,83 @@ test('deletes Agent-owned Browser resources when their Agent is archived', async
     const snapshot = await response.json() as { resources: Array<{ id: string }> }
     return snapshot.resources.some(resource => resource.id === browser.id)
   }, { timeout: 30_000 }).toBe(false)
+})
+
+test('Chrome Connector keeps the active tab while two Agents borrow and create pages', async ({ page, workspaceRoot }, info) => {
+  test.setTimeout(90_000)
+  const workspace = path.join(workspaceRoot, 'extension-focus')
+  fs.mkdirSync(workspace)
+  const api = page.request
+  const base = '/farming/api/browsers'
+  expect((await api.post('/farming/api/settings', { data: { browserExtensionEnabled: true } })).ok()).toBeTruthy()
+  const reader = await createBrowserOwnerAgent(page, workspace)
+  const writer = await createBrowserOwnerAgent(page, workspace)
+  const extension = path.resolve('extensions/browser/chrome-extension')
+  const profile = info.outputPath('isolated-connector')
+  const context = await chromium.launchPersistentContext(profile, {
+    channel: 'chromium', headless: true,
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+  })
+  try {
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker')
+    const setup = await context.newPage()
+    await setup.goto(new URL('sidepanel.html', worker.url()).href)
+    const pairing = await api.get(base + '/extension')
+    expect(pairing.ok()).toBeTruthy()
+    const paired = await setup.evaluate(async pairingString => {
+      const { chrome } = globalThis as unknown as { chrome: { runtime: { sendMessage(message: object): Promise<{ ok: boolean }> } } }
+      return (await chrome.runtime.sendMessage({ type: 'pair', pairingString, accessMode: 'all' })).ok
+    }, (await pairing.json()).pairingString)
+    expect(paired).toBeTruthy()
+
+    const source = targetUrl + '?borrowed'
+    const borrowed = await context.newPage()
+    await borrowed.goto(source)
+    const personal = await context.newPage()
+    await personal.goto(targetUrl + '?foreground')
+    await personal.bringToFront()
+    const tabs = async () => (await (await api.get(base + '/extension/tabs')).json()).tabs as { url: string; id: number }[]
+    await expect.poll(async () => (await tabs()).some(t => t.url === source)).toBeTruthy()
+    const id = (await tabs()).find(t => t.url === source)!.id
+    const active = await worker.evaluate(async () => {
+      const observer = globalThis as unknown as {
+        activated: number[]
+        chrome: { tabs: {
+          onActivated: { addListener(callback: (event: { tabId: number }) => void): void }
+          query(options: object): Promise<{ url: string }[]>
+        } }
+      }
+      observer.activated = []
+      observer.chrome.tabs.onActivated.addListener(e => observer.activated.push(e.tabId))
+      return (await observer.chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url
+    })
+    expect(active).toBe(personal.url())
+    const post = async (url: string, data = {}) => {
+      const response = await api.post(url, { data })
+      expect(response.ok(), response.ok() ? '' : await response.text()).toBeTruthy()
+      return response.json()
+    }
+    const create = async (agentId: string, options: { url: string } | { existingTabId: number }) => {
+      const { id } = await post(base, { agentId, rootId: projectFilesWorkspaceId(workspace), source: 'extension', ...options })
+      await post(base + '/' + id + '/start')
+      return id as string
+    }
+    const baseline = context.pages().length
+    const existing = await create(reader, { existingTabId: id })
+    const first = await create(writer, { url: targetUrl + '?first' })
+    const second = await create(writer, { url: targetUrl + '?second' })
+    await expect.poll(async () => (await tabs()).map(t => t.url))
+      .toEqual(expect.arrayContaining([source, targetUrl + '?first', targetUrl + '?second']))
+    expect(context.pages()).toHaveLength(baseline + 2)
+    for (const resource of [first, second, existing]) await post(base + '/' + resource + '/stop')
+    await expect.poll(() => context.pages().length).toBe(baseline)
+    expect(borrowed.isClosed()).toBe(false)
+    expect(borrowed.url()).toBe(source)
+    expect(await worker.evaluate(() => (globalThis as unknown as { activated: number[] }).activated)).toEqual([])
+  } finally {
+    await context.close()
+    fs.rmSync(profile, { recursive: true, force: true })
+  }
 })
 
 test('Chat browsers share one toolbar toggle without taking transcript space', async ({ page, workspaceRoot }, info) => {

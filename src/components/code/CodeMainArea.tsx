@@ -1215,7 +1215,7 @@ export function CodeMainArea({
   const browserLabel = language === 'zh' ? `浏览器（${activeBrowserPreviews.length}）` : `Browsers (${activeBrowserPreviews.length})`
   const chatActivity = showChatBrowsers ? {
     trigger: (
-      <button type="button" ref={browserButtonRef} className="code-chat-browser-toggle"
+      <button type="button" ref={browserButtonRef} className="code-agent-chat-browser-toggle"
         aria-expanded={browserListOpen} aria-label={browserLabel} title={browserLabel}
         data-testid="code-chat-browser-toggle"
         onClick={() => setExpandedAgentActivity(browserListOpen ? null : 'browsers')}>
@@ -1223,7 +1223,7 @@ export function CodeMainArea({
       </button>
     ),
     panel: browserListOpen ? (
-      <div ref={browserListRef} className="code-chat-browser-list" role="group" aria-label={browserLabel}>
+      <div ref={browserListRef} className="code-agent-chat-browser-list" role="group" aria-label={browserLabel}>
         {browserPreview}
       </div>
     ) : null,

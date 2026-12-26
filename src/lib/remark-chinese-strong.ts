@@ -4,9 +4,11 @@ import { attention } from 'micromark-core-commonmark'
 import type { Code, Construct, Token } from 'micromark-util-types'
 import type { Plugin } from 'unified'
 
-// Only Chinese punctuation inside an exact ** pair gets relaxed boundaries.
+// Relax exact ** boundaries for Chinese punctuation and adjacent Markdown links.
 // Keep CommonMark's tokenizer/resolver in charge of escaping, nesting and pairing.
 const chinesePunctuation = /^[，。！？；：、（）【】《》〈〉「」『』〔〕［］｛｝“”‘’…—]$/u
+const han = /^\p{Script=Han}$/u
+const linkMarker = /^(?:\[|!)$/u
 const word = /^[\p{L}\p{N}]$/u
 function matches(code: Code, pattern: RegExp): boolean {
   return code !== null && code > 0 && pattern.test(String.fromCodePoint(code))
@@ -16,6 +18,8 @@ const chineseStrong: Construct = {
   ...attention,
   tokenize(effects, ok, nok) {
     const previous = this.previous
+    const preceding = this.events[this.events.length - 1]
+    const afterLink = preceding?.[0] === 'exit' && (preceding[1].type === 'link' || preceding[1].type === 'image')
     let sequence: Token | undefined
     return attention.tokenize.call(this, {
       ...effects,
@@ -26,7 +30,11 @@ const chineseStrong: Construct = {
       },
     }, (next) => {
       if (sequence && this.sliceSerialize(sequence) === '**') {
-        if (matches(previous, chinesePunctuation) && matches(next, word)) {
+        if (afterLink && matches(next, han)) {
+          sequence._close = true
+        } else if (matches(previous, han) && matches(next, linkMarker)) {
+          sequence._open = true
+        } else if (matches(previous, chinesePunctuation) && matches(next, word)) {
           sequence._close = true
         } else if (matches(previous, word) && matches(next, chinesePunctuation)) {
           sequence._open = true
