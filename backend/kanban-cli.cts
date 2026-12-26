@@ -1,15 +1,18 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { isKanbanDocumentKey, kanbanDefaultDocument } from '../shared/kanban.js';
+import { kanbanBoardId } from '../shared/kanban-boards.js';
 import { claimAction, kanbanAction, kanbanFilters, recordRequest } from './kanban-actions.cjs';
 
-export const kanbanUsage = `farming kanban board | list | ready [--domain <text>] [--column <lane>] [--stage <stage>]
+export const kanbanUsage = `farming kanban board | list | ready [--issue-type <id>] [--domain <text>] [--column <lane>] [--stage <stage>]
     [--priority high|medium|low] [--tag <tag>] [--agent <id>] [--assignee <text>] [--q <text>] [--limit <n>]
-  farming kanban replay | agents [id] [--after <cursor>] | show <id>
+  farming kanban replay | agents [id] [--after <cursor>] | show <id> [--focus <step> [--incremental]]
   farming kanban import-replay --file <recording.json>
   farming kanban log <id> [--after <record-id>] [--limit <n>] [--kind note|evidence|correction|review]
     (paged immutable records and the readable activity timeline)
   farming kanban create <id> --title <text> [--file <item.json>]
-  farming kanban claim <id>|--next [--role author|reviewer|refine] [--focus <text>]
+  farming kanban claim --next [--issue-type <id>] [--role author|refine]
+  farming kanban claim <id> [--role author|reviewer|refine] [--focus <text> [--incremental]]
   farming kanban release <id>
   farming kanban stage <id> <stage> --reason <text> [--turns <n>] [--tokens <n>]
   farming kanban substep <id> <stage> <step> --status <status> --reason <text>
@@ -23,7 +26,7 @@ export const kanbanUsage = `farming kanban board | list | ready [--domain <text>
   farming kanban unlink <id> --ref <ref> | --rel <relation> --target <id>
   farming kanban pin|unpin <id>
   farming kanban mute|unmute <id> [--if-version <preference-version>] (personal; preference versions start at 0)
-  farming kanban doc <id> --type design|walkthrough|test_report [--body <markdown>|--body-file <path>]
+  farming kanban doc <id> --type <document> [--body <markdown>|--body-file <path>]
     [--version <n>] (without a body, read document history)
   farming kanban summaries <id> [--version <n>] | revisions <id>
   farming kanban move <id> <column> --reason <text>
@@ -33,13 +36,21 @@ export const kanbanUsage = `farming kanban board | list | ready [--domain <text>
   farming kanban guide-update <slug> --body <markdown>|--body-file <path> [--owner <owner>]
     [--if-rev <n> --if-sha256 <digest>] [--note <text>] | --reset
   farming kanban reference <relative-harness-path>
+  farming kanban boards [--project <path>]
+  farming kanban bind <board> --project <path> [--project <path> ...] --harness <relative-dir> [--owner <profile>] [--if-version <n>]
+  farming kanban submit <id> --ref <revision>
+  farming kanban review <id> <slot> --ref <revision> --status pass|reject --reason <evidence> --if-version <n>
+  farming kanban check <id> <slot> --ref <revision> --if-version <n> [--status pass|reject --reason <evidence>]
+  Select a board with --board <board> or --project <path>. Agents use their Project automatically.
   Add --agent-id <id> outside a Farming agent session. Use --if-version <n> to match an observed revision.`;
 
-type Request = <T>(path: string, options?: { method: string; body: unknown }) => Promise<T>;
+type Request = <T>(path: string, options?: { method?: string; body?: unknown; headers?: Record<string, string> }) => Promise<T>;
 
-export async function runKanbanCli(args: string[], request: Request) {
+export async function runKanbanCli(args: string[], send: Request) {
   const { positionals: [command, id, stage, step, ...extra], values } = parseArgs({ args, allowPositionals: true,
     options: {
+      'issue-type': { type: 'string' }, incremental: { type: 'boolean' },
+      board: { type: 'string' }, project: { type: 'string', multiple: true }, harness: { type: 'string' },
       after: { type: 'string' }, limit: { type: 'string' }, next: { type: 'boolean' }, title: { type: 'string' },
       file: { type: 'string' }, focus: { type: 'string' }, body: { type: 'string' }, 'body-file': { type: 'string' },
       role: { type: 'string' }, type: { type: 'string' }, reason: { type: 'string' }, status: { type: 'string' },
@@ -58,7 +69,7 @@ export async function runKanbanCli(args: string[], request: Request) {
   if (extra.length) throw new Error(kanbanUsage);
   const allow = (flags: string[], positionalCount = 1) => {
     if ([id, stage, step].slice(positionalCount).some(value => value !== undefined)
-      || Object.keys(values).some(key => !flags.includes(key))) throw new Error(kanbanUsage);
+      || Object.keys(values).some(key => !flags.includes(key) && key !== 'board' && key !== 'project')) throw new Error(kanbanUsage);
   };
   const number = (name: string, value: string | undefined, minimum = 0, maximum = Number.MAX_SAFE_INTEGER) => {
     if (value === undefined) return undefined;
@@ -83,7 +94,7 @@ export async function runKanbanCli(args: string[], request: Request) {
     return Object.fromEntries(Object.entries(parsed));
   };
   const filters = () => kanbanFilters.parse(Object.fromEntries(Object.entries({
-    domain: values.domain, column: values.column, stage: values.stage, priority: values.priority, outcome: values.outcome,
+    issue_type: values['issue-type'], domain: values.domain, column: values.column, stage: values.stage, priority: values.priority, outcome: values.outcome,
     tag: values.tag, agent: values.agent, assignee: values.assignee, q: values.q,
     limit: number('limit', values.limit, 1, 500), include_archived: values['include-archived'] ? 'true' : undefined,
   }).filter(([, value]) => value !== undefined)));
@@ -91,7 +102,37 @@ export async function runKanbanCli(args: string[], request: Request) {
     const search = new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]));
     return pathname + (search.size ? '?' + search : '');
   };
-  const filterFlags = ['domain', 'column', 'stage', 'priority', 'outcome', 'tag', 'agent', 'assignee', 'q', 'limit', 'include-archived', 'all'];
+  const prefix = '/api/kanban';
+  const agent = process.env.FARMING_AGENT_ID;
+  if (op === 'bind') {
+    allow(['harness', 'owner', 'if-version']);
+    if (!id || !kanbanBoardId.safeParse(id).success || !values.project?.length || !values.harness || values.board !== undefined) throw new Error(kanbanUsage);
+    return send(prefix + '/boards/' + id, { method: 'PUT', body: {
+      projects: await Promise.all(values.project.map(value => realpath(value))), harness: values.harness,
+      owner: values.owner, expected_version: number('if-version', values['if-version']) ?? 0,
+    } });
+  }
+  let board = values.board;
+  if (board !== undefined && board !== 'default' && !kanbanBoardId.safeParse(board).success || (values.project?.length || 0) > 1) throw new Error(kanbanUsage);
+  const workspace = values.project && await realpath(values.project[0]!);
+  if (op === 'boards') {
+    allow([], 0);
+    if (board !== undefined) throw new Error(kanbanUsage);
+    return send(queryPath(prefix + '/boards', { project: workspace }));
+  }
+  if (agent || values.project) {
+    const { boards } = await send<{ boards: { id: string }[] }>(
+      queryPath(prefix + '/boards', { agent, project: workspace }));
+    if (board ? !boards.some(b => b.id === board) && !(board === 'default' && !boards.length) : boards.length > 1)
+      throw new Error('Select a board with --board from: ' + boards.map(b => b.id).join(', '));
+    board ??= boards[0]?.id;
+  }
+  if (agent && values['agent-id'] && values['agent-id'] !== agent && board && board !== 'default')
+    throw new Error('Use the current Farming Agent identity');
+  const request: Request = (url, options) => board && board !== 'default'
+    ? send(prefix + '/boards/' + board + url.slice(prefix.length), agent ? { ...options, headers: { 'X-Farming-Agent-Id': agent } } : options)
+    : send(url, options);
+  const filterFlags = ['issue-type', 'domain', 'column', 'stage', 'priority', 'outcome', 'tag', 'agent', 'assignee', 'q', 'limit', 'include-archived', 'all'];
   if (op === 'board' || op === 'list' || op === 'ready') {
     allow(filterFlags, 0);
     return request(queryPath('/api/kanban/' + (op === 'list' ? 'items' : op), filters()));
@@ -161,17 +202,19 @@ export async function runKanbanCli(args: string[], request: Request) {
   }
   const path = '/api/kanban/items/' + id;
   if (op === 'show' || op === 'revisions') {
-    allow([]);
-    return request(path + (op === 'revisions' ? '/revisions' : ''));
+    allow(op === 'show' ? ['focus', 'incremental'] : []);
+    if (values.incremental && !values.focus) throw new Error('Incremental review requires --focus');
+    return request(op === 'revisions' ? path + '/revisions' : queryPath(path, { focus: values.focus, incremental: values.incremental }));
   }
   if (op === 'log') {
     allow(['after', 'limit', 'kind']);
     return request(queryPath(path + '/records', { after: values.after, limit: number('limit', values.limit, 1, 500), kind: values.kind }));
   }
   const documentType = values.type === 'test' ? 'test_report' : values.type === 'refine' ? 'walkthrough' : values.type;
+  if (op === 'doc' && (!isKanbanDocumentKey(documentType) || ((!board || board === 'default')
+    && !kanbanDefaultDocument.safeParse(documentType).success))) throw new Error('Expected a valid document --type for this board');
   if (op === 'summaries' || op === 'doc' && values.body === undefined && values['body-file'] === undefined) {
     allow(op === 'summaries' ? ['version'] : ['type', 'version']);
-    if (op === 'doc' && !['design', 'walkthrough', 'test_report'].includes(documentType || '')) throw new Error('Expected a document --type');
     return request(queryPath(path + (op === 'summaries' ? '/summaries' : '/docs/' + documentType), { version: number('version', values.version, 1) }));
   }
   if (op === 'create' || op === 'add') {
@@ -233,15 +276,19 @@ export async function runKanbanCli(args: string[], request: Request) {
     actionInput = { op, actor, body: await body(), through: values.through };
   } else {
     const flags: Record<string, string[]> = {
-      claim: ['focus', 'role'], release: [], stage: ['reason', 'turns', 'tokens'], substep: ['status', 'reason'],
+      submit: ['ref'], review: ['ref', 'status', 'reason'], check: ['ref', 'status', 'reason'],
+      claim: ['focus', 'role', 'incremental'], release: [], stage: ['reason', 'turns', 'tokens'], substep: ['status', 'reason'],
       comment: ['body', 'body-file', 'kind'], doc: ['body', 'body-file', 'type'], move: ['reason'],
       close: ['reason', 'outcome', 'duplicate-of'], reopen: ['reason', 'column'],
     };
     if (!op || !flags[op]) throw new Error(kanbanUsage);
-    allow([...mutationFlags, ...flags[op]], op === 'substep' ? 3 : op === 'stage' || op === 'move' ? 2 : 1);
-    actionInput = { op, actor,
-    stage, step, column: op === 'close' ? 'done' : op === 'reopen' ? 'backlog' : stage, type: values.type,
-    status: values.status, role: values.role, focus: values.focus, reason: values.reason, body: values.body,
+    allow([...mutationFlags, ...flags[op]], op === 'substep' ? 3 : ['stage', 'move', 'review', 'check'].includes(op) ? 2 : 1);
+    if ((op === 'review' || op === 'check') && !values['if-version']) throw new Error('Provide the observed --if-version');
+    if (values.incremental && (values.role !== 'reviewer' || !values.focus))
+      throw new Error('Incremental review requires --role reviewer and --focus');
+    actionInput = { op, actor, ref: values.ref, slot: stage, verdict: values.status, incremental: values.incremental,
+      stage, step, column: op === 'close' ? 'done' : op === 'reopen' ? 'backlog' : stage, type: values.type,
+      status: values.status, role: values.role, focus: values.focus, reason: values.reason, body: values.body,
       turns: number('turns', values.turns), tokens: number('tokens', values.tokens),
       ...(op === 'doc' || op === 'comment' ? { body: await body(), type: documentType, kind: values.kind } : {}),
       ...(op === 'close' ? { outcome: values.outcome || 'resolved', duplicate_of: values['duplicate-of'] } : {}),

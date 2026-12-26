@@ -159,7 +159,7 @@ export function renderStageRail(it, options = {}) {
         const ico = rs.status === 'done' ? '✓' : (rs.status === 'na' ? '–' : (rs.status === 'current' ? '◉' : (rs.status === 'gap' ? '!' : '○')));
         const cls = rs.status === 'done' ? 'is-done' : (rs.status === 'na' ? 'is-na' : (rs.status === 'current' ? 'is-cur' : (rs.status === 'gap' ? 'is-gap' : 'is-pending')));
         const stHint = options.stepHint?.(rs) || '';
-        const detail = [`${rs.owner_label || ''}${stHint}`, rs.description].filter(Boolean).join(' · ');
+        const detail = [rs.required === false && (zh ? '可选' : 'Optional'), `${rs.owner_label || ''}${stHint}`, rs.description].filter(Boolean).join(' · ');
         const tip = `${rs.index == null ? '' : rs.index + '. '}${rs.label}${detail ? ' · ' + detail : ''}${rs.note ? '\n' + rs.note : ''}`;
         const itemHtml = `<span class="kb-rstep-inline ${cls}" title="${esc(tip)}">${ico}${esc(compactStageLabel(rs.label))}</span>`;
         if (rIdx >= subList.length - 1) return itemHtml;

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { z } from 'zod'
 import { kanbanRevisions, type KanbanDataAdapter, type KanbanDetail } from '@/lib/kanban/adapter'
 import { KanbanDialog } from './KanbanDialog'
+import { cardDocumentTabs } from '@/lib/kanban/document-tabs'
 import { createTwoFilesPatch } from 'diff'
 
 function revisionDiff(previous: string, current: string, previousVersion: number, version: number) {
@@ -39,7 +40,7 @@ export function KanbanRevisions({ adapter, item, close, zh, markdown }: {
       <button className="kb-btn" disabled={!prior} onClick={() => setCompare(value => !value)}>{zh ? '对比上一版' : 'Compare previous'}</button>
       <pre className="kanban-revision-snapshot">{compare && prior ? revisionDiff(JSON.stringify(prior, null, 2), JSON.stringify(selected, null, 2), prior.version, selected.version) : JSON.stringify(selected, null, 2)}</pre>
     </>}
-    {(['design', 'walkthrough', 'test_report'] as const).map(kind => item.document_revisions?.[kind]?.length ? <details key={kind}><summary>{kind} · {item.document_revisions[kind]?.length} {zh ? '个版本' : 'revisions'}</summary>
+    {cardDocumentTabs(item, zh).map(({ kind, label }) => kind && item.document_revisions?.[kind]?.length ? <details key={kind}><summary>{label} · {item.document_revisions[kind]?.length} {zh ? '个版本' : 'revisions'}</summary>
       {item.document_revisions[kind]?.map(doc => {
         const previous = item.document_revisions?.[kind]?.find(value => value.version === doc.version - 1)
         const key = kind + ':' + doc.version

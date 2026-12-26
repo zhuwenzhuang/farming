@@ -2,7 +2,6 @@ import { KanbanAgents } from './KanbanAgents'
 import { updateMarkupControl } from './update-markup-control'
 import { KanbanActivity } from './KanbanActivity'
 import { KanbanDocumentEditor } from './KanbanDocumentEditor'
-import { docTabs, type DocumentKind } from '@/lib/kanban/document-editor'
 import { renderStageLedger } from '@/lib/kanban/stage-ledger.mjs'
 import '@/lib/kanban/detail-sections.css'
 import { boardHeader, boardGrid } from '@/lib/kanban/board-frame'
@@ -24,7 +23,7 @@ import { writeClipboardText } from '@/lib/clipboard'
 import type { KanbanColumn, KanbanDataAdapter, KanbanDetail } from '@/lib/kanban/adapter'
 import { detailFrame } from '@/lib/kanban/detail-frame'
 import '@/lib/kanban/detail-frame.css'
-import { cardDocuments, documentTabs, renderDocumentTabs, type DocumentTab } from '@/lib/kanban/document-tabs'
+import { cardDocumentTabs, renderDocumentTabs, type DocumentKind } from '@/lib/kanban/document-tabs'
 import '@/lib/kanban/documents.css'
 import '../../styles/kanban.css'
 
@@ -49,7 +48,7 @@ function visibleColumns(columns: KanbanColumn[], query: string, filter: string) 
     if (Boolean(card.muted) !== (filter === 'muted')) return false
     if (filter === 'active' && !card.active_agents?.some(agent => agent.alive !== false)) return false
     if (filter === 'blocked' && !card.is_blocked && !card.link_mismatch_count && !card.link_warnings?.length) return false
-    return !needle || [card.id, card.title, card.assignee, card.impact_metric, card.summary, card.flag, ...(card.tags || []), ...(card.participant_ids || [])]
+    return !needle || [card.id, card.title, card.issue_type, card.issue_type_name, card.assignee, card.impact_metric, card.summary, card.flag, ...(card.tags || []), ...(card.participant_ids || [])]
       .concat((card.active_agents || []).flatMap(agent => [agent.agent_id, agent.display_name]))
       .some(value => value?.toLowerCase().includes(needle))
   }) }))
@@ -77,9 +76,10 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
   cardIds: string[]
   paused: (value: boolean) => void; open: (id: string) => void; openAgent?: (id: string, cardId?: string) => void
 }) {
-  const documents = cardDocuments(item)
-  const [selected, select] = useState<DocumentTab>('human')
-  const body = documents[selected] || (selected === 'human' ? item.summary : '')
+  const documents = cardDocumentTabs(item, zh)
+  const [selected, select] = useState('human')
+  const current = documents.find(tab => tab.key === selected) || documents[0]!
+  const body = current.body || (current.kind ? '' : item.summary)
   const [editing, edit] = useState<DocumentKind | null>(null)
   const [controlsOpen, setControlsOpen] = useState(false)
   const [revisionsOpen, showRevisions] = useState(false)
@@ -91,13 +91,18 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
   useEffect(() => { paused(!!editing || controlsOpen || revisionsOpen) }, [editing, controlsOpen, revisionsOpen, paused])
   useEffect(() => () => paused(false), [paused])
   const saveDocument = adapter.saveDocument
-  const currentDoc = selected === 'agent' ? item.docs?.design : selected === 'walkthrough' ? item.docs?.walkthrough : selected === 'test' ? item.docs?.test_report : item.current_summary
+  const currentDoc = current.revision
+  function editDocument(kind: DocumentKind) {
+    const tab = documents.find(entry => entry.kind === kind && entry.writable)
+    if (tab) { select(tab.key); edit(kind) }
+  }
   const links = item.external_links || []
   const position = cardIds.indexOf(item.id)
   const previous = position > 0 ? cardIds[position - 1] : undefined
   const next = position >= 0 ? cardIds[position + 1] : undefined
   const duplicate = item.outcome === 'duplicate' ? item.relations?.find(link => link.rel === 'duplicates') : undefined
   const attributes = ([
+    [zh ? '类型' : 'Issue type', item.issue_type_name || item.issue_type],
     [zh ? '状态' : 'Status', item.column_label],
     [zh ? '关闭结论' : 'Outcome', item.outcome_label || item.outcome],
     [zh ? '关闭原因' : 'Close reason', item.close_reason],
@@ -124,7 +129,9 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
       <h2>{item.title}</h2>
       {item.impact_metric && <p>{item.impact_metric}</p>}
     </header>
-    <KanbanCardControls item={item} adapter={adapter} zh={zh} saved={saved} paused={setControlsOpen} />
+    {item.harness_error && <p role="alert">{zh ? '阶段指南暂时不可用。' : 'Stage guide unavailable. '}{item.harness_error}</p>}
+    <KanbanCardControls item={item} adapter={adapter} zh={zh} saved={saved} paused={setControlsOpen}
+      editDocument={saveDocument && !editing ? editDocument : undefined} />
     {adapter.revisions && <button className="kb-btn sm" onClick={() => showRevisions(true)}>{zh ? '历史版本记录' : 'Card revisions'}</button>}
     {revisionsOpen && <KanbanRevisions adapter={adapter} item={item} zh={zh} close={() => showRevisions(false)} markdown={value => <CardMarkdown body={value} />} />}
     {!!item.human_constraints?.length && <section className="kanban-constraints"><h3>{zh ? '补充说明与约束' : 'Constraints'}</h3>
@@ -133,16 +140,16 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
     {item.column !== 'review' && <KanbanStages budget={item.stage_budget} column={item.column || ''} zh={zh} />}
     <div onClick={event => {
       const target = event.target instanceof Element ? event.target.closest<HTMLElement>('button') : null
-      const tab = documentTabs.find(key => key === target?.dataset.detailTab)
-      if (tab) updateMarkupControl(event.currentTarget, 'data-detail-tab', tab, () => { select(tab); edit(null) })
+      const tab = documents.find(entry => entry.key === target?.dataset.detailTab)
+      if (tab) updateMarkupControl(event.currentTarget, 'data-detail-tab', tab.key, () => { select(tab.key); edit(null) })
       const type = target?.dataset.editDoc
-      if (type === 'design' || type === 'walkthrough' || type === 'test_report') edit(type)
-    }} dangerouslySetInnerHTML={{ __html: renderDocumentTabs(item, selected, zh, '', !!saveDocument && !editing) }} />
+      if (type && type === current.kind) editDocument(type)
+    }} dangerouslySetInnerHTML={{ __html: renderDocumentTabs(item, current.key, zh, '', !!saveDocument && !editing) }} />
     {currentDoc && <p className="kb-contribution-meta">{currentDoc.author || currentDoc.agent_id} · v{currentDoc.version} · {currentDoc.created_at}{currentDoc.through ? ` · ${zh ? '覆盖至' : 'Through'} ${currentDoc.through}` : ''}</p>}
-    {editing && saveDocument && docTabs[editing] === selected
+    {editing && saveDocument && editing === current.kind
       ? <KanbanDocumentEditor item={item} kind={editing} zh={zh} save={saveDocument} cancel={() => edit(null)}
         saved={value => { saved(value); edit(null) }} />
-      : body ? <CardMarkdown body={body} /> : selected !== 'human' && <p className="kb-empty">{zh ? '尚未提交该文档' : 'No document yet'}</p>}
+      : body ? <CardMarkdown body={body} /> : current.kind && <p className="kb-empty">{zh ? '尚未提交该文档' : 'No document yet'}</p>}
     {item.column === 'review' && <KanbanStages budget={item.stage_budget} column={item.column} zh={zh} />}
     {!!item.timeline?.length && <KanbanActivity entries={item.timeline} zh={zh} markdown={value => <CardMarkdown body={value} />} />}
     {adapter.records && <KanbanRecords adapter={adapter} item={item} zh={zh} markdown={value => <CardMarkdown body={value} />} />}
@@ -189,13 +196,15 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
 }
 
 /** The host owns routing and authentication, the surface owns the current read. */
-export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, storageKey, autoPlayReplay, onView }: {
+export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, storageKey, autoPlayReplay, onView, onRefresh, children }: {
   adapter: KanbanDataAdapter
   onView?: () => void
   id: string | null
   zh: boolean
   open: (id: string | null) => void
-  actions?: ReactNode
+  actions?: ReactNode | ((busy: boolean) => ReactNode)
+  onRefresh?: () => void
+  children?: ReactNode
   autoPlayReplay?: boolean
   openAgent?: (id: string, cardId?: string) => void
   storageKey?: string
@@ -247,6 +256,7 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
   const harnessTitle = adapter.harnessOverview
     ? (zh ? 'Harness 工作台' : 'Harness Workbench')
     : (zh ? '研发规范' : 'Workflow guides')
+  const busy = guidesOpen ? guidesBusy : (readingPaused || creating || agentsOpen)
   return <div className="kanban-surface" ref={scroll} onScroll={() => {
     if (id || guidesOpen) return
     boardTop.current = scroll.current?.scrollTop || 0
@@ -281,11 +291,13 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
         {!guidesOpen && !id && adapter.replay && <button className={replay ? 'kb-btn is-active' : 'kb-btn'} aria-pressed={!!replay} onClick={() => setReplay(value => !value)}>
           {replay ? (zh ? '返回实时看板' : 'Live board') : (zh ? '▶ 回放' : '▶ Replay')}</button>}
         {!guidesOpen && !id && !replay && adapter.create && <button className="kb-btn primary" onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
-        <button className="kb-btn" disabled={guidesOpen ? guidesBusy : (readingPaused || creating || agentsOpen)} aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => refresh(r => r + 1)}><RefreshGlyph /></button>{actions}
+        <button className="kb-btn" disabled={busy} aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => { onRefresh?.(); refresh(r => r + 1) }}><RefreshGlyph /></button>
+        {typeof actions === 'function' ? actions(busy) : actions}
       </>)}
+    {children}
     {!guidesOpen && agentsOpen && adapter.agents && adapter.agent && <KanbanAgents list={adapter.agents} detail={adapter.agent}
       open={select} close={() => showAgents(false)} markdown={value => <CardMarkdown body={value} />} zh={zh} />}
-    {!guidesOpen && creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} close={() => setCreating(false)} open={select} />}
+    {!guidesOpen && creating && adapter.create && <KanbanCreate zh={zh} create={adapter.create} issueTypes={adapter.issueTypes} close={() => setCreating(false)} open={select} />}
     {guidesOpen
       ? <KanbanGuides adapter={adapter} zh={zh} revision={revision} onBusyChange={setGuidesBusy} close={() => openHarness(false)} />
       : !id && replay && adapter.replay

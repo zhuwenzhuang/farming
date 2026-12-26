@@ -94,7 +94,7 @@ import {
   type WorkspaceShareTarget,
 } from '@/lib/workspace-share-target'
 import { importSharedReadingAnchor } from '@/lib/reading-anchor'
-import { kanbanReaderQuery } from '../../shared/kanban-reader-location'
+import { currentKanbanReaderQuery } from '../lib/kanban/source'
 import { COMPACT_VIEWPORT_QUERY, isCompactViewport, isIOSLikeTouchViewport, isTouchInputViewport } from '@/lib/responsive-mode'
 import {
   fetchWorkspaceFile,
@@ -1975,7 +1975,7 @@ export function CodeWorkspace({
     ? requestedResourceAgentId
     : null
   const shareTarget = useMemo<WorkspaceShareTarget | null>(() => {
-    if (activeView === 'kanban') return { kind: 'kanban', query: kanbanReaderQuery(window.location.search) }
+    if (activeView === 'kanban') return { kind: 'kanban', query: currentKanbanReaderQuery() }
     const historyProvider = previewedHistorySession?.provider
     const historySessionId = previewedHistorySession?.sessionId
     const historyHomeId = previewedHistorySession?.providerHomeId

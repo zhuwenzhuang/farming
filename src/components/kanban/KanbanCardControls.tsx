@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { cardDocumentTabs, type DocumentKind } from '@/lib/kanban/document-tabs'
 import { KanbanDialog } from './KanbanDialog'
 import { KanbanWriteError, type KanbanDataAdapter, type KanbanDetail, type KanbanMutation } from '@/lib/kanban/adapter'
 
@@ -13,7 +14,10 @@ const titles = { edit: ['编辑卡片', 'Edit card'], state: ['变更状态', 'C
 function field(fields: FormData, key: string) { return String(fields.get(key) || '').trim() }
 function priority(value: string): 'high' | 'medium' | 'low' { return value === 'high' || value === 'low' ? value : 'medium' }
 
-export function KanbanCardControls({ item, adapter, zh, saved, paused }: {
+type EditDocument = (kind: DocumentKind) => void
+
+export function KanbanCardControls({ item, adapter, zh, saved, paused, editDocument }: {
+  editDocument?: EditDocument
   item: KanbanDetail; adapter: KanbanDataAdapter; zh: boolean; saved: (item: KanbanDetail) => void; paused: (value: boolean) => void
 }) {
   const [mode, setMode] = useState<Mode | null>(null)
@@ -55,11 +59,12 @@ export function KanbanCardControls({ item, adapter, zh, saved, paused }: {
     </div>
     {busy && <p role="status">{zh ? '正在保存…' : 'Saving…'}</p>}
     {error && <p role="alert">{error}</p>}
-    {mode && <CardForm item={item} adapter={adapter} mode={mode} zh={zh} saved={saved} close={() => setMode(null)} />}
+    {mode && <CardForm item={item} adapter={adapter} mode={mode} zh={zh} saved={saved} editDocument={editDocument} close={() => setMode(null)} />}
   </>
 }
 
-function CardForm({ item, adapter, mode, zh, saved, close }: {
+function CardForm({ item, adapter, mode, zh, saved, close, editDocument }: {
+  editDocument?: EditDocument
   item: KanbanDetail; adapter: KanbanDataAdapter; mode: Mode; zh: boolean; saved: (item: KanbanDetail) => void; close: () => void
 }) {
   const [observed, setObserved] = useState(item)
@@ -70,6 +75,11 @@ function CardForm({ item, adapter, mode, zh, saved, close }: {
   const [linkType, setLinkType] = useState('artifact')
   const [stageKey, setStageKey] = useState(item.stage_budget?.current_stage || item.stage_budget?.stages?.[0]?.key || '')
   const [stepKey, setStepKey] = useState('')
+  const stage = observed.stage_budget?.stages?.find(entry => entry.key === stageKey)
+  const step = stage?.workflow && stage.substeps?.find(entry => entry.key === stepKey)
+  const doc = step?.document
+  const documentTab = doc ? cardDocumentTabs(observed, zh).find(tab => tab.kind === doc) : undefined
+  const documentName = documentTab?.label
   const pending = useRef(false)
   async function submit(action: KanbanMutation, finish = true) {
     if (!adapter.mutate || pending.current || uncertain) return
@@ -163,11 +173,24 @@ function CardForm({ item, adapter, mode, zh, saved, close }: {
           </select></label>
           <label className="kb-field">{zh ? '子步骤' : 'Workflow substep'}<select className="kb-select" value={stepKey} onChange={event => setStepKey(event.target.value)}>
             <option value="">{zh ? '推进整个阶段' : 'Advance whole stage'}</option>
-            {item.stage_budget?.stages?.find(stage => stage.key === stageKey)?.substeps?.map(step => <option key={step.key} value={step.key}>{step.label} · {step.status}</option>)}
+            {stage?.substeps?.map(step => <option key={step.key} value={step.key} disabled={!!stage.workflow && step.owner !== 'author'}>
+              {step.label} · {step.status}{step.required === false && (zh ? ' · 可选' : ' · Optional')}
+            </option>)}
           </select></label>
-          {stepKey && <label className="kb-field">{zh ? '子步骤状态' : 'Substep status'}<select className="kb-select" name="status" defaultValue="done">
-            {['pending', 'current', 'done', 'gap', 'na'].map(status => <option key={status}>{status}</option>)}
-          </select></label>}
+          {doc && <div className="kanban-action-row">
+            <span>{zh ? '保存「' + documentName + '」的新版本即可完成此步骤。' : 'Save a new version of ' + documentName + ' to complete this step.'}</span>
+            {editDocument && documentTab?.writable &&
+              <button className="kb-btn sm" type="button" onClick={() => { close(); editDocument(doc) }}>
+                {zh ? '编辑' : 'Edit '}{documentName}
+              </button>}
+          </div>}
+          {stepKey && <label className="kb-field">{zh ? '子步骤状态' : 'Substep status'}
+            <select key={stepKey} className="kb-select" name="status" defaultValue={doc ? 'current' : 'done'}>
+              {['pending', 'current', 'done', 'gap', 'na'].filter(status =>
+                !(status === 'na' && step && !step.allow_na || status === 'done' && doc)
+              ).map(status => <option key={status}>{status}</option>)}
+            </select>
+          </label>}
         </>}
         {mode === 'record' && <>
           <label className="kb-field">{zh ? '记录类型' : 'Record kind'}<select className="kb-select" name="kind">{['note', 'evidence', 'correction', 'review'].map(kind => <option key={kind}>{kind}</option>)}</select></label>

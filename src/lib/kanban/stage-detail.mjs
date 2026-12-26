@@ -40,12 +40,19 @@ export function renderStageDetail(it, options = {}) {
   const showSubstagePanel = Boolean(expandedStage && Array.isArray(expandedStage.substeps) && expandedStage.substeps.length > 0);
   let refinePanelHtml = '';
   if (showSubstagePanel) {
-    const metaParts = options.stageNotes?.(expandedStage) || [];
+    const metaParts = [...(options.stageNotes?.(expandedStage) || [])];
+    const flow = expandedStage.workflow;
+    if (flow?.revision) metaParts.push((zh ? '提交版本 ' : 'Revision ') + flow.revision);
     const substeps = expandedStage.substeps;
+    const required = substeps.filter(step => step.required !== false);
+    const total = expandedStage.substeps_total ?? required.length;
+    const done = expandedStage.substeps_done ?? required.filter(s => ['done','na'].includes(s.status)).length;
     const flowPreview = substeps.map((rs, i) => `${rs.label}${i < substeps.length - 1 ? (rs.join === '∥' ? ' ∥ ' : ' › ') : ''}`).join('');
     const tagTxt = expandedStage.substeps_has_gap
       ? (zh ? '存在待修缺口' : 'Missing steps')
-      : (expandedStage.substeps_all_done ? flowPreview : `${expandedStage.substeps_done ?? substeps.filter(s => ['done','na'].includes(s.status)).length}/${substeps.length} ${zh ? '完成' : 'complete'}`);
+      : total === 0 ? (zh ? '全部可选' : 'All optional')
+      : total < substeps.length ? `${done}/${total} ${zh ? '必做项已完成' : 'required steps complete'}`
+      : (expandedStage.substeps_all_done ? flowPreview : `${done}/${total} ${zh ? '完成' : 'complete'}`);
     const panelCls = expandedStage.substeps_has_gap
       ? 'has-gap'
       : ((it.column === 'doing' && sb.current_stage === expandedStage.key) ? 'is-active' : '');
@@ -59,11 +66,14 @@ export function renderStageDetail(it, options = {}) {
           ? (options.exemptLabel?.(rs) || (zh ? '不适用' : 'Not applicable'))
           : (rs.status === 'current' ? (zh ? '进行中' : 'In progress') : (rs.status === 'gap' ? (zh ? '待补' : 'Missing') : (zh ? '待开始' : 'Pending'))));
       const ownerCls = rs.owner === 'reviewer' ? 'is-rev' : (rs.owner === 'human' ? 'is-hum' : (rs.owner === 'machine' ? 'is-mac' : 'is-auth'));
-      const desc = rs.note || rs.description || '';
+      const approval = flow?.approvals.find(entry => entry.slot === rs.key);
+      const role = !flow ? '' : rs.owner === 'reviewer' ? (zh ? '评审' : 'Review')
+        : rs.owner === 'machine' ? (zh ? '检查' : 'Check') : (zh ? '作者' : 'Author');
+      const desc = [rs.required === false && (zh ? '可选' : 'Optional'), approval?.actor, rs.note || rs.description].filter(Boolean).join(' · ');
       const techChipsHtml = options.stepLinks?.(rs) || '';
       return `<div class="kb-refine-dim ${sCls}">
         <div class="kb-refine-dim-top">
-          <span class="kb-refine-dim-name"><span class="kb-refine-dot ${sCls}">${ico}</span>${esc(rs.index ?? index + 1)}. ${esc(rs.label)}<span class="kb-sub-owner-pill ${ownerCls}">${esc(rs.owner_label || '')}</span></span>
+          <span class="kb-refine-dim-name"><span class="kb-refine-dot ${sCls}">${ico}</span>${esc(rs.index ?? index + 1)}. ${esc(rs.label)}<span class="kb-sub-owner-pill ${ownerCls}">${esc(rs.owner_label || role)}</span></span>
           <span class="kb-refine-dim-tag ${sCls}">${esc(stLabel)}</span>
         </div>
         <div class="kb-refine-dim-desc">${esc(desc)}</div>
@@ -83,15 +93,18 @@ export function renderStageDetail(it, options = {}) {
           <button type="button" class="kb-subpanel-close" data-detail-stage="" aria-label="${zh ? '收起子阶段' : 'Close substeps'}" title="${zh ? '收起子阶段明细' : 'Close substeps'}">${zh ? '收起' : 'Close'}</button>
         </div>
       </div>
-      <div class="kb-refine-grid" data-sub-cols="${substeps.length}" style="--kb-sub-cols:${substeps.length}">${cardsHtml}</div>
+      <div class="kb-refine-grid">${cardsHtml}</div>
     </div>`;
   }
 
   const capRight = !zh ? (sb.current_label || '') : it.column === 'doing'
     ? `当前位于第 ${sb.current_index || 1} 阶段 · ${sb.current_label || ''}${sb.budget_turns ? `（${sb.current_turns || 0}/${sb.budget_turns}轮）` : ''} · 点任意阶段查子步骤`
     : (it.column === 'review' && sb.done_count >= sb.stages.length ? `全部 ${sb.stages.length} 阶段通过 · 点击上方任意阶段查看子步骤` : '点击任意阶段查看子步骤');
+  const heading = sb.stages.some(stage => stage.workflow)
+    ? (zh ? '工作流程' : 'Workflow')
+    : (zh ? '整体研发流程' : 'Development stages');
   return `<div class="kb-stage-zone">
-    <div class="kb-stage-zone-cap"><span>${zh ? `整体研发流程（${sb.stages.length} 阶段）` : `Development stages (${sb.stages.length})`}</span>${capRight ? `<span>${esc(capRight)}</span>` : ''}</div>
+    <div class="kb-stage-zone-cap"><span>${zh ? `${heading}（${sb.stages.length} 阶段）` : `${heading} (${sb.stages.length})`}</span>${capRight ? `<span>${esc(capRight)}</span>` : ''}</div>
     <div class="kb-stage-stepper" style="margin:0" role="group" aria-label="整体研发流程阶段与轮次进度">${stepsHtml}</div>
     ${refinePanelHtml}
   </div>${alertHtml}`;

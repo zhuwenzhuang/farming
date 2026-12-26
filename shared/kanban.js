@@ -1,7 +1,8 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.agentDirectory = exports.directoryAgent = exports.directoryAgentCounts = exports.directoryActiveIssue = exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanItemRevision = exports.kanbanRelation = exports.kanbanRecord = exports.kanbanSummaryRevision = exports.kanbanDocumentRevision = exports.kanbanColumn = exports.cardBadges = exports.kanbanArtifactLink = exports.kanbanLinkWarning = exports.kanbanArtifactCheck = void 0;
+exports.agentDirectory = exports.directoryAgent = exports.directoryAgentCounts = exports.directoryActiveIssue = exports.kanbanReplay = exports.replayCard = exports.kanbanDetail = exports.kanbanItemRevision = exports.kanbanRelation = exports.kanbanRecord = exports.kanbanSummaryRevision = exports.kanbanDocumentRevision = exports.kanbanColumn = exports.cardBadges = exports.kanbanDocumentKey = exports.kanbanDefaultDocument = exports.kanbanArtifactLink = exports.kanbanLinkWarning = exports.kanbanArtifactCheck = void 0;
+exports.isKanbanDocumentKey = isKanbanDocumentKey;
 const zod_1 = require("zod");
 const optionalText = zod_1.z.string().nullish();
 exports.kanbanArtifactCheck = zod_1.z.object({
@@ -25,20 +26,36 @@ const agent = zod_1.z.object({
         machine_count: zod_1.z.number().nullish(),
     })).nullish(),
 });
+exports.kanbanDefaultDocument = zod_1.z.enum(['design', 'walkthrough', 'test_report']);
+// The reader reserves its built-in tabs and the CLI keeps two legacy aliases.
+exports.kanbanDocumentKey = zod_1.z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).refine(key => !(key in Object.prototype) && !['human', 'agent', 'summary', 'test', 'refine'].includes(key), 'Reserved Kanban document name');
+function isKanbanDocumentKey(value) {
+    return exports.kanbanDocumentKey.safeParse(value).success;
+}
 const stage = zod_1.z.object({
+    workflow: zod_1.z.object({
+        guide: zod_1.z.string(), prompts: zod_1.z.record(zod_1.z.string(), zod_1.z.string()),
+        reviews: zod_1.z.array(zod_1.z.string()), checks: zod_1.z.array(zod_1.z.string()),
+        revision: zod_1.z.string().optional(), submission: zod_1.z.string().uuid().optional(), rejected: zod_1.z.number(),
+        inputs: zod_1.z.object({ documents: zod_1.z.array(zod_1.z.string()), artifacts: zod_1.z.array(zod_1.z.string()) }).optional(),
+        reports: zod_1.z.array(zod_1.z.string()).optional(), incremental: zod_1.z.record(zod_1.z.string(), zod_1.z.string()).optional(),
+        approvals: zod_1.z.array(zod_1.z.object({ slot: zod_1.z.string(), actor: zod_1.z.string() })),
+    }).optional(),
     key: zod_1.z.string(), label: zod_1.z.string(), status: zod_1.z.string(), exceeded: zod_1.z.boolean().optional(),
     short_label: optionalText,
     turns: zod_1.z.number().nullish(), budget_turns: zod_1.z.number().nullish(),
     index: zod_1.z.number().nullish(), progress: zod_1.z.number().nullish(), tokens: zod_1.z.number().nullish(),
-    substeps_done: zod_1.z.number().int().nonnegative().optional(), substeps_all_done: zod_1.z.boolean().optional(),
+    substeps_total: zod_1.z.number().int().nonnegative().optional(), substeps_done: zod_1.z.number().int().nonnegative().optional(), substeps_all_done: zod_1.z.boolean().optional(),
     substeps_has_gap: zod_1.z.boolean().optional(), just_done: zod_1.z.boolean().optional(), rewinds: zod_1.z.number().nullish(),
     substeps: zod_1.z.array(zod_1.z.object({
         key: zod_1.z.string(), label: zod_1.z.string(), status: zod_1.z.string(), join: optionalText,
+        reference: zod_1.z.string().optional(), document: exports.kanbanDocumentKey.optional(), required: zod_1.z.boolean().optional(), allow_na: zod_1.z.boolean().optional(),
         owner: optionalText, owner_label: optionalText, description: optionalText, note: optionalText,
         index: zod_1.z.number().nullish(),
     })).nullish(),
 });
 const stageBudget = zod_1.z.object({
+    writers: zod_1.z.array(zod_1.z.string()).optional(),
     stages: zod_1.z.array(stage).optional(), active_substage_stage: optionalText, current_stage: optionalText,
     current_label: optionalText, current_index: zod_1.z.number().int().positive().nullish(), current_progress: zod_1.z.number().nullish(), current_turns: zod_1.z.number().nullish(),
     current_tokens: zod_1.z.number().nullish(), budget_turns: zod_1.z.number().nullish(), exceeded: zod_1.z.boolean().optional(),
@@ -48,7 +65,7 @@ const stageBudget = zod_1.z.object({
 });
 const card = zod_1.z.object({
     id: zod_1.z.string().min(1), title: zod_1.z.string().min(1),
-    domain: optionalText,
+    domain: optionalText, issue_type: optionalText, issue_type_name: optionalText,
     flag: optionalText, participant_ids: zod_1.z.array(zod_1.z.string()).optional(),
     stage_label: optionalText, impact_metric: optionalText, assignee: optionalText, parent_id: optionalText,
     version: zod_1.z.number().int().optional(), stage_index: zod_1.z.number().nullish(), outcome_label: optionalText,
@@ -87,10 +104,15 @@ exports.kanbanItemRevision = zod_1.z.object({
 });
 const documentBody = exports.kanbanDocumentRevision.partial({ version: true }).extend({ through: optionalText, agent_id: optionalText }).nullish();
 exports.kanbanDetail = card.extend({
+    harness_error: zod_1.z.string().optional(),
     column_label: optionalText, review_md: optionalText, context_md: optionalText, branch: optionalText, flag: optionalText,
     historical_agents: zod_1.z.array(agent).optional(),
     human_constraints: zod_1.z.array(zod_1.z.object({ body_md: optionalText, author: optionalText })).optional(),
     timeline: zod_1.z.array(zod_1.z.object({
+        decision: zod_1.z.object({
+            stage: zod_1.z.string(), slot: zod_1.z.string(), ref: zod_1.z.string(), status: zod_1.z.enum(['pass', 'reject']),
+            submission: zod_1.z.string().uuid(), source: zod_1.z.enum(['report', 'review', 'manual']),
+        }).optional(),
         uid: zod_1.z.string(), source: optionalText, category: optionalText, kind: optionalText,
         agent_id: optionalText, provider: optionalText, model: optionalText, references: zod_1.z.array(zod_1.z.string()).optional(),
         is_unsummarized: zod_1.z.boolean().optional(), author: optionalText, kind_label: optionalText, body_md: optionalText, created_at: optionalText,
@@ -99,16 +121,13 @@ exports.kanbanDetail = card.extend({
     records: zod_1.z.array(exports.kanbanRecord).optional(), summaries: zod_1.z.array(exports.kanbanSummaryRevision).optional(),
     relations: zod_1.z.array(exports.kanbanRelation).optional(), incoming_relations: zod_1.z.array(exports.kanbanRelation.extend({ source: zod_1.z.string() })).optional(),
     revisions: zod_1.z.array(exports.kanbanItemRevision).optional(),
-    document_revisions: zod_1.z.object({
-        design: zod_1.z.array(exports.kanbanDocumentRevision).optional(), walkthrough: zod_1.z.array(exports.kanbanDocumentRevision).optional(),
-        test_report: zod_1.z.array(exports.kanbanDocumentRevision).optional(),
-    }).optional(),
-    docs: zod_1.z.object({ design: documentBody, walkthrough: documentBody, test_report: documentBody }).nullish(),
+    document_revisions: zod_1.z.record(exports.kanbanDocumentKey, zod_1.z.array(exports.kanbanDocumentRevision)).optional(),
+    docs: zod_1.z.record(exports.kanbanDocumentKey, documentBody).nullish(),
     external_links: zod_1.z.array(exports.kanbanArtifactLink).optional(),
 });
 // Historical frames retain only the fields needed to draw a board card.
 exports.replayCard = overviewCard.pick({
-    id: true, title: true, column: true, priority: true, priority_label: true, stage_label: true,
+    id: true, title: true, issue_type: true, issue_type_name: true, column: true, priority: true, priority_label: true, stage_label: true,
     stage_budget: true, active_agents: true, archived: true, outcome: true, outcome_label: true, tags: true,
 });
 exports.kanbanReplay = zod_1.z.object({

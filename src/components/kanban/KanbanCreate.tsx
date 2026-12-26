@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import { renderCreateDialog } from '@/lib/kanban/create-dialog.mjs'
 import { KanbanWriteError, type KanbanDataAdapter } from '@/lib/kanban/adapter'
 import '@/lib/kanban/dialog.css'
 
-export function KanbanCreate({ create, zh, close, open }: {
+export function KanbanCreate({ create, issueTypes, zh, close, open }: {
+  issueTypes?: KanbanDataAdapter['issueTypes']
   create: NonNullable<KanbanDataAdapter['create']>; zh: boolean; close: () => void; open: (id: string) => void
 }) {
   const pending = useRef(false)
@@ -12,9 +13,25 @@ export function KanbanCreate({ create, zh, close, open }: {
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const ref = useModalFocusScope<HTMLDivElement>({ open: true, onEscape: close, escapeEnabled: !busy })
+  useEffect(() => {
+    const hint = ref.current?.querySelector('#kb-create-id-hint')
+    if (!hint || !issueTypes) return
+    // Only update the description. Replacing the shared form loses a manual ID
+    // or draft entered while the project Harness is loading.
+    const controller = new AbortController()
+    issueTypes(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])).then(types => {
+      if (controller.signal.aborted) return
+      hint.textContent = types.map(type => type.name + ' (' + type.prefix + '-…)').join(' · ')
+      if (!types.length) hint.remove()
+    }).catch(() => {
+      if (!controller.signal.aborted) hint.textContent = zh ? '未能读取编号前缀，重新打开表单可重试。' : 'Could not read ID prefixes. Reopen the form to retry.'
+    })
+    return () => controller.abort()
+  }, [issueTypes, ref, zh])
   const markup = useMemo(() => ({
     __html: renderCreateDialog([
-      [{ name: 'id', label: zh ? '卡片编号' : 'Card ID', pattern: '[A-Za-z0-9_\\-]{1,128}', required: true }],
+      [{ name: 'id', label: zh ? '卡片编号' : 'Card ID', pattern: '[A-Za-z0-9_\\-]{1,128}', required: true,
+        hint: issueTypes ? (zh ? '正在读取编号前缀…' : 'Loading ID prefixes…') : undefined }],
       [{ name: 'title', label: zh ? '标题' : 'Title', required: true }],
       [{ name: 'summary', label: zh ? '摘要' : 'Summary', type: 'textarea' }],
       [{ name: 'assignee', label: zh ? '负责人' : 'Assignee' },
@@ -26,7 +43,7 @@ export function KanbanCreate({ create, zh, close, open }: {
       ] }, { name: 'target', label: zh ? '目标卡片' : 'Target card' }],
       [{ name: 'relation_note', label: zh ? '关系备注' : 'Relation note' }],
     ], { zh }),
-  }), [zh])
+  }), [zh, issueTypes])
   return <div ref={ref} aria-busy={busy} onClick={e => {
     if (!pending.current && e.target instanceof Element && e.target.closest('[data-close-modals]')) close()
   }} onSubmit={async e => {
@@ -53,6 +70,8 @@ export function KanbanCreate({ create, zh, close, open }: {
         relations: rel === 'related' || rel === 'blocked_by' || rel === 'subtask_of' || rel === 'discovered_from' || rel === 'duplicates'
           ? [{ rel, target, note: String(fields.get('relation_note') || '').trim() }] : [],
       })
+      // Back can unmount the submitting board while its PUT is in flight.
+      if (!ref.current?.isConnected) return
       open(id)
       close()
     } catch (reason) {

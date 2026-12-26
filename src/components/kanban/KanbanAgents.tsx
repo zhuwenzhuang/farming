@@ -1,3 +1,4 @@
+import { cardQuery } from '@/lib/kanban/board-card.mjs'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import type { KanbanDataAdapter } from '@/lib/kanban/adapter'
@@ -116,7 +117,7 @@ export function KanbanAgents({ list, detail, open, close, markdown, zh, initialF
           <div dangerouslySetInnerHTML={{ __html: body }} />
           {state.selected?.records?.length ? <div className="kb-agent-records">
             {state.selected.records.map(record => <div className="kb-comment-card" key={record.record_id}><div className="kb-comment-meta">
-              <a className="kb-agent-issue-pill" href={`?id=${encodeURIComponent(record.item_id)}`} data-open-item={record.item_id}>{record.item_id}</a>
+              <a className="kb-agent-issue-pill" href={cardQuery(record.item_id)} data-open-item={record.item_id}>{record.item_id}</a>
               <span>{record.created_at}</span></div>{markdown(record.body_md)}</div>)}
           </div> : null}
         </>}

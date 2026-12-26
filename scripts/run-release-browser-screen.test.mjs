@@ -300,11 +300,11 @@ test('opening, native child state, rich content, paths and model isolation selec
 test('Kanban, Review, background commands and timeline outbox select their owning product scenarios', async () => {
   const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const owners = [
-    ['kanban', 'kanban.spec.ts', ['shared/kanban.ts', 'shared/kanban.js', 'shared/kanban-guides.ts', 'backend/data/kanban/harness/profiles/default/verify.md', 'backend/kanban-router.cts',
+    ['kanban', 'kanban.spec.ts', ['shared/kanban-boards.ts', 'shared/kanban.ts', 'shared/kanban.js', 'shared/kanban-guides.ts', 'backend/data/kanban/harness/profiles/default/verify.md', 'backend/kanban-router.cts',
       'src/components/kanban/KanbanSurface.tsx', 'src/lib/kanban/board-element.mjs',
       'src/lib/kanban/stage-rail.d.mts', 'src/lib/kanban/replay-transport.css', 'src/styles/kanban.css',
       'src/App.tsx', 'src/components/IconGlyphs.tsx', 'src/components/markdown/MarkdownSurface.tsx', 'tests/e2e/kanban.spec.ts']],
-    ['kanban-auth', 'kanban.spec.ts', ['shared/kanban.ts', 'backend/kanban-router.cts', 'src/lib/kanban/adapter.ts', 'tests/e2e/kanban.spec.ts']],
+    ['kanban-auth', 'kanban.spec.ts', ['shared/kanban-boards.js', 'shared/kanban.ts', 'backend/kanban-router.cts', 'src/lib/kanban/adapter.ts', 'tests/e2e/kanban.spec.ts']],
     ['review', 'review.spec.ts', ['src/components/review/ReviewPage.tsx',
       'src/components/review/ReviewEndpointPicker.tsx', 'src/lib/review/adapter.ts',
       'src/lib/review/file-info.ts', 'src/styles/review.css', 'tests/e2e/review-selection.spec.ts', 'tests/e2e/review-isolation.spec.ts']],

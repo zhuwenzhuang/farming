@@ -39,7 +39,7 @@ const tasks: FastScreenTask[] = [
   },
   {
     name: 'native Kanban product CLI, card API and Harness interoperability',
-    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-cli-integration.ts'],
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-cli-integration.ts', 'backend/tests/test-kanban-board-workflow.ts'],
   },
   {
     name: 'native Harness revision, profile and reference isolation',

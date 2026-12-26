@@ -14,7 +14,7 @@ type StageReading = {
 
 export function projectKanbanStages(stages: KanbanStage[], lane: string, cursor?: string | null) {
   const facts = stages.map(s => [s.key, s.label, s.status, s.turns, s.tokens, s.budget_turns, s.progress, !!s.exceeded,
-    (s.substeps ?? []).map(step => [step.status, !!step.note])]);
+    (s.substeps ?? []).map(step => [step.status, !!step.note, step.required === false])]);
   const row = query.get({ stages: JSON.stringify(facts), lane, cursor: cursor ?? null }) as StageReading;
   const { substeps, exceeded, ...budget } = row;
   const counts: [number, number, number, number, number][] = JSON.parse(substeps);

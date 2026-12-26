@@ -1,9 +1,10 @@
-.kanban-setup {
-  display: grid;
-  gap: 16px;
-  width: min(360px, calc(100% - 32px));
-}
-.kanban-setup label { display: grid; gap: 8px; }
+.kanban-board-settings .kb-field { min-width: 0; margin: 0; }
+.kanban-board-settings .kanban-action-row > .kb-field { flex: 1; min-width: min(100%, 170px); }
+.kanban-board-settings .kanban-action-row { align-items: flex-end; }
+.kanban-board-settings p { margin: 0; overflow-wrap: anywhere; }
+.kanban-board-settings .kanban-facets { margin-bottom: 0; }
+.kanban-board-projects { display: grid; gap: 6px; max-height: 28vh; overflow: auto; }
+.kanban-board-projects label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .kanban-surface {
   align-self: stretch;
   flex: 1;

@@ -1,3 +1,4 @@
+import { createKanbanBoardsRouter } from './kanban-boards.cjs';
 import { createKanbanRouter } from './kanban-router.cjs';
 import { createKanbanGuideService, createKanbanGuidesRouter } from './kanban-guides.cjs';
 import { createHarnessLoopRouter } from './harness-loop-router.cjs';
@@ -1222,7 +1223,7 @@ app.use(routePath(BASE_PATH, '/api/computers'), recordOwnerRouteFeature('compute
   workspaceRootRegistry,
   agentManager as Parameters<typeof createComputerRouter>[2],
 ));
-app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(configManager.farmingDir, agentId => {
+const kanbanOptions: Parameters<typeof createKanbanRouter> = [configManager.farmingDir, agentId => {
   const state = agentManager.getAgentState(agentId);
   if (!state) return null;
   const alive = state.status === 'running' && state.runtimeObservation.phase !== 'exited';
@@ -1246,7 +1247,9 @@ app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(configManager.fa
 }, request => {
   const token = authEnabled ? tokenAuth.extractToken(request) : '';
   return authenticatedAccessScopeId(token, authEnabled ? tokenAuth.accessForToken(token) : 'owner');
-}, (action, source) => telemetryService.recordKanbanAction(action, source)));
+}, (action, source) => telemetryService.recordKanbanAction(action, source)];
+app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanBoardsRouter(kanbanOptions, () => configManager.getSettings().projectWorkspaces || []));
+app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(...kanbanOptions));
 app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanGuidesRouter(configManager.farmingDir));
 app.use(routePath(BASE_PATH, '/api/review-sessions'), recordOwnerRouteFeature('review', { triggerAction: 'review' }), createReviewSessionRouter(reviewSessionService));
 app.use(routePath(BASE_PATH, '/api/reviews'), (req: HttpRequest, _res: HttpResponse, next?: () => void) => {

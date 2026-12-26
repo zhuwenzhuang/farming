@@ -1,6 +1,6 @@
 import { expect, openFarming, test } from './fixtures'
 import type { Page } from '@playwright/test'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { kanbanDetail, type KanbanDetail } from '../../shared/kanban'
 
 async function nativeCard(page: Page, id: string) {
@@ -20,6 +20,12 @@ async function createNativeCard(page: Page, item: KanbanDetail) {
   const response = await page.request.put('/farming/api/kanban/items/' + item.id, { data: { expected_version: 0, item } })
   expect(response.ok(), await response.text()).toBe(true)
   return kanbanDetail.parse(await response.json())
+}
+
+async function connectSource(page: Page, path: string) {
+  await page.getByRole('button', { name: 'Source', exact: true }).click()
+  await page.getByLabel('Same-origin Kanban API path').fill(path)
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
 }
 
 for (const layout of ['desktop', 'compact'] as const) {
@@ -110,9 +116,7 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(page.getByTestId('code-share-button')).toBeFocused()
   await kanbanButton.click()
   await expect(kanbanButton).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('button', { name: 'Source', exact: true }).click()
-  await page.getByLabel('Same-origin Kanban API path').fill('/service/api/v1/kanban')
-  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await connectSource(page, '/service/api/v1/kanban')
   const card = page.getByRole('link', { name: /PERF-14/ })
   await expect(card).toBeVisible()
   const building = page.getByRole('link', { name: longId + ' · Reuse parsed manifests across builds', exact: true })
@@ -128,7 +132,7 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(building.locator('.kb-mini-readout')).toContainText('9/20')
   await building.getByRole('button', { name: /Implementation · current/ }).click()
   await expect(building.locator('.kb-refine-tray')).toContainText('∥')
-  await expect(page).toHaveURL(/\/kanban$/)
+  await expect(page).toHaveURL(/\/kanban\?kanbanSource=%2Fservice%2Fapi%2Fv1%2Fkanban$/)
   await building.getByRole('button', { name: 'Close substeps' }).click()
   await expect(building.locator('.kb-rstep-inline')).toHaveText('✓Spec')
   await expect(building.locator('.kb-rstep-inline')).toHaveAttribute('title', 'Specification')
@@ -144,7 +148,7 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(design).toBeFocused()
   await expect(building.locator('.kb-refine-tray')).toHaveCount(0)
   await building.locator('.kb-node-line').first().click()
-  await expect(page).toHaveURL(/\/kanban$/)
+  await expect(page).toHaveURL(/\/kanban\?kanbanSource=%2Fservice%2Fapi%2Fv1%2Fkanban$/)
   const board = page.getByRole('region', { name: 'Agent Kanban board' })
   for (const [width, columns] of [[1512, 4], [1090, 2], [620, 1]]) {
     await page.setViewportSize({ width, height: initialViewport.height })
@@ -264,7 +268,7 @@ test('Kanban opens sourced cards, keeps the filter on return and recovers from a
   await expect(page.getByRole('link', { name: /PERF-10/ })).toHaveCount(0)
   await page.getByRole('searchbox').fill('Alex')
   await card.click()
-  await expect(page).toHaveURL(/\/farming\/kanban\?id=PERF-14$/)
+  await expect(page).toHaveURL(/\/farming\/kanban\?kanbanSource=%2Fservice%2Fapi%2Fv1%2Fkanban&id=PERF-14$/)
   await page.goBack()
   await expect(page.getByRole('searchbox')).toHaveValue('Alex')
   await card.click()
@@ -549,7 +553,14 @@ test('native Kanban reconciles concurrent Agents without losing human drafts or 
       }
     }
     await page.setViewportSize(desktop)
+    // A later connection must not redirect the original Agent's return link.
+    await page.route('**/service/api/v1/kanban/board', route => route.fulfill({ json: { columns: [] } }))
+    await page.getByTestId('code-nav-kanban').click()
+    await connectSource(page, '/service/api/v1/kanban')
+    await expect(page.getByRole('button', { name: 'New card', exact: true })).toHaveCount(0)
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${writer}"]`).first().click()
     await page.getByRole('button', { name: 'Card ' + id, exact: true }).click()
+    await expect(page).toHaveURL(url => url.searchParams.get('kanbanSource') === 'native')
     await expect(page.getByRole('heading', { name: 'Human draft retained after concurrent review', exact: true })).toBeVisible()
     await page.getByRole('button', { name: /← Kanban/ }).click()
     await expect(page.getByRole('searchbox', { name: 'Search cards' })).toHaveValue(id)
@@ -764,6 +775,41 @@ test('native Kanban metadata, evidence, links, lifecycle and revision controls r
   await expect(properties.getByText('Follow the existing verified issue', { exact: true })).toBeVisible()
   await properties.getByRole('button', { name: target, exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Related verification', exact: true })).toBeVisible()
+})
+
+test('read-only Kanban shares keep their target when a legacy card finishes loading after the share button', async ({ page }) => {
+  test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires the authenticated Kanban acceptance lane')
+  await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
+  await expect(page.getByTestId('app-shell')).toBeVisible()
+  const id = 'LINK-' + crypto.randomUUID()
+  const created = await createNativeCard(page, { id, title: 'Share before the board mounts', column: 'backlog' })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let waiting = false
+  await page.route('**/KanbanPage-*.js', async route => {
+    waiting = true
+    await gate
+    await route.continue()
+  })
+  const ticketUrl = page.getByTestId('code-share-read-only-url')
+  let issued: string
+  let query: URLSearchParams
+  try {
+    await page.goto('/farming/kanban?id=' + id, { waitUntil: 'domcontentloaded' })
+    await expect.poll(() => waiting).toBe(true)
+    const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/share/qr-ticket'))
+    await page.getByTestId('code-share-button').click()
+    query = new URLSearchParams((await request).postDataJSON().target.query)
+    await expect(ticketUrl).not.toHaveValue('')
+    issued = await ticketUrl.inputValue()
+  } finally {
+    release()
+  }
+  await expect(page.getByRole('heading', { name: created.title, exact: true })).toBeVisible()
+  expect(query.get('id')).toBe(id)
+  expect(query.get('kanbanSource')).toBe('native')
+  await page.setViewportSize({ width: 1080, height: 800 })
+  await expect(ticketUrl).toHaveValue(issued)
 })
 
 test('read-only Kanban shares can mute only their own view without modifying shared cards', async ({ page, browser }) => {
@@ -1055,4 +1101,481 @@ test('native guides, reference reads and replay windows retain source and reader
   await expect(playback.getByRole('button', { name: '5×', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(playback.getByRole('button', { name: 'Card detail', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(playback.getByText(/Replay report/)).toHaveCount(0)
+})
+
+test('Kanban links isolate native and external cards across tabs without authorizing new sources', async ({ page }, info) => {
+  await openFarming(page)
+  const id = 'SOURCE-' + crypto.randomUUID()
+  const item = await createNativeCard(page, { id, title: 'Native card', column: 'backlog' })
+  const external = { ...item, title: 'External card' }
+  const context = page.context()
+  await context.route('**/service/api/v1/kanban/**', route => {
+    expect(route.request().method()).toBe('GET')
+    if (route.request().url().endsWith('/board')) return route.fulfill({ json: {
+      columns: [{ key: 'backlog', label: 'Backlog', items: [external] }],
+    } })
+    return route.fulfill({ json: external })
+  })
+  await page.goto('/farming/kanban')
+  const nativeLink = await page.getByRole('link', { name: id + ' · Native card' }).getAttribute('href')
+  await connectSource(page, '/service/api/v1/kanban')
+  const link = page.getByRole('link', { name: id + ' · External card' })
+  const externalLink = await link.getAttribute('href')
+  expect(nativeLink).not.toEqual(externalLink)
+  const other = await context.newPage()
+  try {
+    await other.goto(nativeLink!)
+    await expect(other.getByRole('heading', { name: 'Native card' })).toBeVisible()
+    // An older bookmark still resolves to the configured external service.
+    await other.goto('/farming/kanban?id=' + id)
+    await expect(other.getByRole('heading', { name: 'External card' })).toBeVisible()
+    await expect(other.getByRole('button', { name: 'Edit card', exact: true })).toHaveCount(0)
+    await connectSource(other, '/farming/api/kanban')
+    await expect(other.getByRole('button', { name: 'New card', exact: true })).toBeVisible()
+    const mismatch = other.getByRole('alert').filter({ hasText: 'different source' })
+    await other.goto(externalLink!)
+    await expect(mismatch).toBeVisible()
+    await expect(other.getByRole('heading', { name: 'Native card' })).toHaveCount(0)
+    for (const theme of ['light', 'dark', 'paper']) {
+      await other.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+      await other.locator('.kanban-surface').screenshot({ path: info.outputPath('source-mismatch-' + theme + '.png'), animations: 'disabled' })
+    }
+    const unknown: string[] = []
+    await other.route('**/unconfigured/kanban/**', route => {
+      unknown.push(route.request().url())
+      return route.abort()
+    })
+    await other.goto('/farming/kanban?kanbanSource=%2Funconfigured%2Fkanban&id=' + id)
+    await expect(mismatch).toBeVisible()
+    expect(unknown).toEqual([])
+    await other.getByRole('button', { name: 'Open default board' }).click()
+    await expect(other.getByRole('link', { name: id + ' · Native card' })).toBeVisible()
+    await link.click()
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'External card' })).toBeVisible()
+  } finally {
+    await other.close()
+  }
+})
+
+test('Project boards isolate same-ID issues across selection and history', async ({ page, workspaceRoot }, info) => {
+  await openFarming(page)
+  const mount = await page.request.post('/farming/api/projects/mount', { data: { workspace: workspaceRoot } })
+  expect(mount.ok(), await mount.text()).toBeTruthy()
+  for (const key of ['studio', 'analytics']) {
+    const root = workspaceRoot + '/' + key
+    await mkdir(root)
+    await writeFile(root + '/workflow.yaml', 'stages: [{ id: inspect, name: Inspect }]')
+    await writeFile(root + '/prime.md', '# Welcome')
+    await writeFile(root + '/inspect.md', '# Inspect')
+    const endpoint = '/farming/api/kanban/boards/' + key
+    const board = await page.request.put(endpoint, { data: { expected_version: 0, projects: [workspaceRoot], harness: key } })
+    expect(board.ok(), await board.text()).toBeTruthy()
+    const item = await page.request.put(endpoint + '/items/shot', { data: {
+      expected_version: 0, item: { id: 'shot', title: key + ' sample', column: 'backlog' },
+    } })
+    expect(item.ok(), await item.text()).toBeTruthy()
+  }
+  await page.goto('/farming/kanban?board=studio')
+  const picker = page.getByRole('combobox', { name: 'Select board' })
+  await expect(picker).toHaveValue('studio')
+  await expect(page.getByText('studio sample', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'shot · studio sample' })).toHaveAttribute('href', '/farming/kanban?board=studio&id=shot')
+  for (const theme of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+    await page.screenshot({ path: info.outputPath('boards-' + theme + '.png'), animations: 'disabled' })
+  }
+  await picker.selectOption('analytics')
+  await expect(page.getByText('analytics sample', { exact: true })).toBeVisible()
+  await expect(page.getByText('studio sample', { exact: true })).toHaveCount(0)
+  await page.goBack()
+  await expect(picker).toHaveValue('studio')
+  await expect(page.getByText('studio sample', { exact: true })).toBeVisible()
+
+  // Desktop Back may bypass a busy modal. A successful late PUT must not open
+  // the other board's same-ID card or add a new history entry.
+  const existing = await page.request.put('/farming/api/kanban/boards/studio/items/late', {
+    data: { expected_version: 0, item: { id: 'late', title: 'Original studio card', column: 'backlog' } },
+  })
+  expect(existing.ok(), await existing.text()).toBeTruthy()
+  await picker.selectOption('analytics')
+  const endpoint = '/farming/api/kanban/boards/analytics/items/late'
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let committed!: () => void
+  const ready = new Promise<void>(resolve => { committed = resolve })
+  await page.route('**' + endpoint, async route => {
+    const response = await route.fetch()
+    committed()
+    await gate
+    await route.fulfill({ response })
+  })
+  const completed = page.waitForResponse(response => response.url().endsWith(endpoint) && response.request().method() === 'PUT')
+  try {
+    await page.getByRole('button', { name: 'New card', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'New card' })
+    await dialog.getByLabel('Card ID').fill('late')
+    await dialog.getByLabel('Title', { exact: true }).fill('Analytics card')
+    await dialog.getByRole('button', { name: 'Create card' }).click()
+    await ready
+    await page.goBack()
+    await expect(picker).toHaveValue('studio')
+    await expect(page.getByRole('link', { name: 'late · Original studio card' })).toBeVisible()
+  } finally {
+    release()
+  }
+  const response = await completed
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await expect(page).toHaveURL(/\/kanban\?board=studio$/)
+  await page.goForward()
+  await expect(picker).toHaveValue('analytics')
+  await expect(page.getByRole('link', { name: 'late · Analytics card' })).toBeVisible()
+})
+
+async function mountBoardProject(page: Page, path: string) {
+  await mkdir(path, { recursive: true })
+  const mount = await page.request.post('/farming/api/projects/mount', { data: { workspace: path } })
+  expect(mount.ok(), await mount.text()).toBeTruthy()
+}
+
+async function writeBoardHarness(project: string) {
+  const root = project + '/harness'
+  await mkdir(root)
+  await writeFile(root + '/workflow.yaml', 'stages: [{ id: inspect, name: Inspect, reviews: [continuity, lighting] }]')
+  await writeFile(root + '/prime.md', '# Film')
+  await writeFile(root + '/inspect.md', '# Inspect')
+}
+
+test('Project boards bind a Harness and reconcile membership writes without replay', async ({ page, workspaceRoot }, info) => {
+  await openFarming(page)
+  const project = workspaceRoot + '/film'
+  const other = workspaceRoot + '/assets'
+  await mountBoardProject(page, project)
+  await mountBoardProject(page, other)
+  await writeBoardHarness(project)
+  await page.goto('/farming/kanban')
+  const settings = page.getByRole('button', { name: 'Source', exact: true })
+  const dialog = page.getByRole('dialog')
+  await settings.click()
+  await dialog.getByRole('button', { name: 'New board' }).click()
+  await dialog.getByLabel('Board ID').fill('film')
+  await dialog.getByLabel('Harness project').selectOption(project)
+  const member = dialog.getByRole('checkbox', { name: other })
+  await member.check()
+  await dialog.getByLabel('Harness directory').fill('missing')
+  await dialog.getByRole('button', { name: 'Create board' }).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(member).toBeChecked()
+  await dialog.getByLabel('Harness directory').fill('harness')
+  await dialog.getByRole('button', { name: 'Create board' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Select board' })).toHaveValue('film')
+  const endpoint = '/farming/api/kanban/boards/film'
+  await settings.click()
+  await expect(dialog).toContainText(project)
+  await expect(dialog).toContainText(other)
+  await dialog.getByRole('button', { name: 'Edit projects' }).click()
+  await member.uncheck()
+  const changed = await page.request.put(endpoint, { data: { projects: [project], harness: 'harness', expected_version: 1 } })
+  expect(changed.ok(), await changed.text()).toBeTruthy()
+  const save = dialog.getByRole('button', { name: 'Save projects' })
+  await save.click()
+  await expect(save).toBeDisabled()
+  await expect(dialog.getByRole('alert')).toContainText('Board changed')
+  await dialog.getByRole('button', { name: 'Reload boards' }).click()
+  await dialog.getByRole('button', { name: 'Edit projects' }).click()
+  await expect(member).not.toBeChecked()
+  await member.check()
+  let writes = 0
+  await page.route('**/api/kanban/boards/film', async route => {
+    writes++
+    const response = await route.fetch()
+    expect(response.ok()).toBeTruthy()
+    await route.abort('failed')
+  })
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('Save result unknown')
+  await expect(save).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Reload boards' }).click()
+  await expect(dialog).toContainText(other)
+  expect(writes).toBe(1)
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeFocused()
+
+  await settings.click()
+  await dialog.getByRole('button', { name: 'New board' }).click()
+  await dialog.getByLabel('Board ID').fill('trailer')
+  await dialog.getByLabel('Harness project').selectOption(project)
+  await expect(dialog.getByText(project, { exact: true })).toBeVisible()
+  await member.check()
+  for (const [width, height] of [[1440, 900], [393, 852]] as const) {
+    await page.setViewportSize({ width, height })
+    await expect(dialog).toBeVisible()
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+      await dialog.screenshot({ path: info.outputPath('project-settings-' + theme + '-' + width + '.png'), animations: 'disabled' })
+    }
+  }
+})
+
+test('read-only Kanban shares retain a project board, its selected issue and private preferences', async ({ page, browser, workspaceRoot }) => {
+  test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires the authenticated Kanban acceptance lane')
+  await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
+  await expect(page.getByTestId('app-shell')).toBeVisible()
+  await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+  const project = workspaceRoot + '/film'
+  await mountBoardProject(page, project)
+  await writeBoardHarness(project)
+  const endpoint = '/farming/api/kanban/boards/guest'
+  const binding = { expected_version: 0, projects: [project], harness: 'harness' }
+  const board = await page.request.put(endpoint, { data: binding })
+  expect(board.ok(), await board.text()).toBeTruthy()
+  const item = await page.request.put(endpoint + '/items/trailer', { data: {
+    expected_version: 0, item: { id: 'trailer', title: 'Review the trailer', column: 'backlog' },
+  } })
+  expect(item.ok(), await item.text()).toBeTruthy()
+  await page.goto('/farming/kanban?board=guest&id=trailer')
+  await expect(page.getByRole('heading', { name: 'Review the trailer' })).toBeVisible()
+  await page.getByTestId('code-share-button').click()
+  await expect(page.getByTestId('code-share-read-only-url')).not.toHaveValue('')
+  const share = await page.getByTestId('code-share-read-only-url').inputValue()
+  const reader = await browser.newContext()
+  try {
+    const guest = await reader.newPage()
+    await guest.goto(share)
+    await expect(guest.getByTestId('code-read-only-share-banner')).toBeVisible()
+    await expect(guest.getByRole('heading', { name: 'Review the trailer' })).toBeVisible()
+    await expect(guest.getByRole('combobox', { name: 'Select board' })).toHaveValue('guest')
+    const result = await guest.request.get('/farming/api/kanban/boards')
+    expect(await result.text()).not.toContain(workspaceRoot)
+    await guest.getByRole('button', { name: 'Source', exact: true }).click()
+    await expect(guest.getByRole('dialog')).toBeVisible()
+    await expect(guest.getByRole('button', { name: 'New board' })).toHaveCount(0)
+    await expect(guest.getByRole('button', { name: 'Edit projects' })).toHaveCount(0)
+    await guest.keyboard.press('Escape')
+    const denied = await guest.request.put(endpoint, { data: { ...binding, expected_version: 1 } })
+    expect(denied.status()).toBe(403)
+    await guest.getByRole('button', { name: 'Mute for me', exact: true }).click()
+    await guest.getByRole('button', { name: 'Unmute for me', exact: true }).waitFor()
+    await guest.reload()
+    await expect(guest.getByRole('button', { name: 'Unmute for me', exact: true })).toBeVisible()
+    const owner = await page.request.get(endpoint + '/items/trailer')
+    expect(kanbanDetail.parse(await owner.json()).muted).not.toBe(true)
+  } finally {
+    await reader.close()
+  }
+})
+
+test('Project boards use manual Issue prefixes, project documents and optional author steps', async ({ page, workspaceRoot }, info) => {
+  // Keep the entire modal and article inside the scrolling workspace for captures.
+  await page.setViewportSize({ width: 1440, height: 1200 })
+  await openFarming(page)
+  const project = workspaceRoot + '/studio'
+  await mountBoardProject(page, project)
+  await writeBoardHarness(project)
+  await writeFile(project + '/harness/publish.md', '# Publish')
+  await writeFile(project + '/harness/motion.md', '# Motion')
+  await writeFile(project + '/harness/workflow.yaml', `issue_types:
+  - id: asset
+    name: Core asset
+    prefix: ASSET
+    stages:
+      - id: inspect
+        name: Research
+        substeps:
+          - {id: notes, name: 'Light & texture', document: reference_notes}
+          - {id: extra, name: Extra angles, required: false}
+      - {id: publish, name: Publish}
+  - id: shot
+    name: Camera shot
+    prefix: SHOT
+    stages:
+      - id: motion
+        name: Motion
+        substeps: [{id: timing, name: Timing sheet, document: timing_sheet}]
+`)
+  const endpoint = '/farming/api/kanban/boards/production'
+  const binding = await page.request.put(endpoint, { data: { expected_version: 0, projects: [project], harness: 'harness' } })
+  expect(binding.ok(), await binding.text()).toBeTruthy()
+  await page.goto('/farming/kanban?board=production')
+  const dialog = page.getByRole('dialog')
+  const create = page.getByRole('button', { name: 'New card', exact: true })
+  const id = dialog.getByLabel('Card ID')
+  const title = dialog.getByLabel('Title', { exact: true })
+  async function capture(name: string, target: ReturnType<typeof page.locator>) {
+    await expect(target).toBeInViewport({ ratio: 0.99 })
+    expect(await target.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true)
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+      await target.screenshot({ path: info.outputPath('issue-types-' + name + '-' + theme + '.png'), animations: 'disabled' })
+    }
+  }
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  await page.route('**' + endpoint + '/prime', async route => { await ready; await route.continue() }, { times: 1 })
+  try {
+    await create.click()
+    await expect(id).toHaveValue('')
+    await id.fill('ASSET-7')
+    await title.fill('Pollen basket')
+  } finally { release() }
+  await expect(id).toHaveAccessibleDescription(/Core asset \(ASSET-.*Camera shot \(SHOT-/)
+  await expect(id).toHaveValue('ASSET-7')
+  await expect(title).toHaveValue('Pollen basket')
+  await capture('create', dialog)
+  await dialog.getByRole('button', { name: 'Create card' }).click()
+  await expect(page.getByRole('heading', { name: 'Pollen basket' })).toBeVisible()
+  await expect(page.getByText('Core asset', { exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Timing sheet' })).toHaveCount(0)
+  const claim = await page.request.post(endpoint + '/items/ASSET-7/actions', { data: {
+    expected_version: 1, action: { op: 'claim', actor: 'artist', role: 'author' },
+  } })
+  expect(claim.ok(), await claim.text()).toBeTruthy()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  const stage = page.getByRole('button', { name: 'Research · current', exact: true })
+  await expect(stage).toBeVisible()
+  const update = page.getByRole('button', { name: 'Update stage or substep', exact: true })
+  await update.click()
+  const step = dialog.getByLabel('Workflow substep')
+  await expect(step.locator('[value="extra"]')).toContainText('Optional')
+  await step.selectOption('extra')
+  await expect(dialog.getByLabel('Substep status').locator('option')).toHaveText(['pending', 'current', 'done', 'gap'])
+  await step.selectOption('notes')
+  await dialog.getByRole('button', { name: 'Edit Light & texture' }).click()
+  const editor = page.getByLabel('Light & texture (Markdown)')
+  await editor.fill('Soft highlights')
+  await page.getByRole('button', { name: 'Save new version' }).click()
+  await expect(page.getByRole('tab', { name: 'Light & texture (v1)' })).toBeVisible()
+  await page.getByRole('button', { name: 'Update Light & texture' }).click()
+  await expect(editor).toHaveValue('Soft highlights')
+  await editor.fill('Soft highlights with pollen grains')
+  await page.getByRole('button', { name: 'Save new version' }).click()
+  await expect(page.getByRole('tab', { name: 'Light & texture (v2)' })).toHaveAttribute('aria-selected', 'true')
+  if (await stage.getAttribute('aria-expanded') === 'false') await stage.click()
+  await expect(page.locator('.kb-refine-head-tag')).toContainText('1/1 required steps complete')
+  await expect(page.locator('.kb-refine-dim').filter({ hasText: 'Extra angles' })).toContainText('Optional')
+  await capture('documents', page.locator('.kanban-detail'))
+  await page.getByRole('button', { name: 'Card revisions', exact: true }).click()
+  await dialog.getByText('Light & texture · 2 revisions').click()
+  await dialog.getByRole('button', { name: 'Compare previous document' }).click()
+  await expect(dialog.locator('details .kanban-revision-snapshot')).toContainText('+Soft highlights with pollen grains')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await update.click()
+  await dialog.getByLabel('Workflow stage').selectOption('publish')
+  await dialog.getByLabel('Reason').fill('Research complete')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Research · done', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Update Light & texture' })).toHaveCount(0)
+  await page.getByRole('button', { name: /← Kanban/ }).click()
+  await create.click()
+  await id.fill('SHOT-7')
+  await title.fill('Takeoff')
+  await dialog.getByRole('button', { name: 'Create card' }).click()
+  await expect(page.getByRole('tab', { name: 'Timing sheet' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Light & texture' })).toHaveCount(0)
+  await page.getByRole('button', { name: /← Kanban/ }).click()
+  await expect(page.getByRole('link', { name: 'SHOT-7 · Takeoff' })).toContainText('Camera shot')
+  await expect(page.getByRole('link', { name: 'ASSET-7 · Pollen basket' })).toContainText('Core asset')
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await capture('board', page.locator('.kanban-surface'))
+})
+
+test('Project boards show a submitted revision and the independent reviews still due', async ({ page, workspaceRoot }, info) => {
+  await openFarming(page)
+  const project = workspaceRoot + '/review'
+  await mountBoardProject(page, project)
+  await writeBoardHarness(project)
+  await writeFile(project + '/harness/workflow.yaml',
+    'stages: [{ id: inspect, name: Inspect, substeps: [{ id: brief, name: Brief, document: design }], reviews: [continuity, lighting] }]')
+  const endpoint = '/farming/api/kanban/boards/screening'
+  const bind = await page.request.put(endpoint, { data: { expected_version: 0, projects: [project], harness: 'harness' } })
+  expect(bind.ok(), await bind.text()).toBeTruthy()
+  const card = endpoint + '/items/trailer'
+  const result = await page.request.put(card, { data: { expected_version: 0, item: {
+    id: 'trailer', title: 'Studio review', column: 'backlog',
+  } } })
+  expect(result.ok(), await result.text()).toBeTruthy()
+  const claimed = await page.request.post(card + '/actions', { data: {
+    expected_version: 1, action: { op: 'claim', actor: 'editor', role: 'author' },
+  } })
+  expect(claimed.ok(), await claimed.text()).toBeTruthy()
+  await page.goto('/farming/kanban?board=screening&id=trailer')
+  await page.getByRole('button', { name: 'Update stage or substep', exact: true }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Workflow substep').selectOption('brief')
+  await expect(form.getByLabel('Substep status').locator('option')).toHaveText(['pending', 'current', 'gap'])
+  await expect(form.getByLabel('Workflow substep').locator('[value="continuity"]')).toHaveJSProperty('disabled', true)
+  await form.getByRole('button', { name: 'Edit Design' }).click()
+  await page.getByLabel('Design (Markdown)').fill('Respect the lighting of the previous shot.')
+  await page.getByRole('button', { name: 'Save new version' }).click()
+  await expect(page.getByRole('tab', { name: 'Design (v1)' })).toBeVisible()
+  const operations = [
+    { op: 'submit', actor: 'editor', ref: 'edit-v4' },
+    { op: 'claim', actor: 'reviewer-a', role: 'reviewer', focus: 'continuity' },
+    { op: 'review', actor: 'reviewer-a', slot: 'continuity', ref: 'edit-v4', verdict: 'pass', reason: 'Matches previous shot' },
+  ]
+  for (const [i, action] of operations.entries()) {
+    const saved = await page.request.post(card + '/actions', { data: { expected_version: i + 3, action } })
+    expect(saved.ok(), await saved.text()).toBeTruthy()
+  }
+  await page.goto('/farming/kanban?board=screening&id=trailer')
+  const stage = page.getByRole('button', { name: 'Inspect · current', exact: true })
+  await expect(stage).toBeVisible()
+  if (await stage.getAttribute('aria-expanded') === 'false') await stage.click()
+  const details = page.locator('.kb-stage-zone')
+  await expect(details).toContainText('Revision edit-v4')
+  await expect(details.locator('.kb-refine-dim.is-done').filter({ hasText: 'continuity' })).toContainText('reviewer-a · Matches previous shot')
+  await expect(details.locator('.kb-refine-dim.is-pending')).toContainText('lighting')
+  await expect(page.getByRole('tab', { name: 'Reviews (1)', exact: true })).toBeVisible()
+  for (const [width, height] of [[1440, 900], [393, 852]] as const) {
+    await page.setViewportSize({ width, height })
+    await expect(details).toBeVisible()
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+      await details.locator('..').screenshot({ path: info.outputPath('stage-' + theme + '-' + width + '.png'), animations: 'disabled' })
+    }
+    expect(await details.locator('.kb-refine-dim').evaluateAll(cards =>
+      cards.every(card => card.scrollWidth <= card.clientWidth + 1))).toBe(true)
+    expect(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  }
+})
+
+test.describe('Touch project boards', () => {
+  test.use({ hasTouch: true, viewport: { width: 393, height: 852 } })
+
+  test('Back during binding keeps the form until the server confirms the board', async ({ page, workspaceRoot }) => {
+    await openFarming(page)
+    const project = workspaceRoot + '/touch'
+    await mountBoardProject(page, project)
+    await writeBoardHarness(project)
+    await page.goto('/farming/kanban')
+    const armed = () => page.evaluate(() => Boolean(history.state?.__farmingInteractionGuard))
+    await page.getByRole('button', { name: 'Source', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'New board' }).click()
+    await dialog.getByLabel('Board ID').fill('shorts')
+    await dialog.getByLabel('Harness project').selectOption(project)
+    await expect.poll(armed).toBe(true)
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/api/kanban/boards/shorts', async route => {
+      await pending
+      await route.continue()
+    })
+    try {
+      await dialog.getByRole('button', { name: 'Create board' }).click()
+      await expect(dialog).toHaveAttribute('aria-busy', 'true')
+      await page.goBack()
+      await expect.poll(armed).toBe(true)
+      await expect(dialog).toHaveAttribute('aria-busy', 'true')
+    } finally {
+      release()
+    }
+    await expect(dialog).toHaveCount(0)
+    await expect.poll(armed).toBe(false)
+    await expect(page.getByRole('combobox', { name: 'Select board' })).toHaveValue('shorts')
+    await expect(page).toHaveURL(/\/kanban\?board=shorts$/)
+  })
 })

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { type KanbanDetail, type KanbanParticipant } from '../shared/kanban.js';
+import { kanbanDefaultDocument, kanbanDocumentKey, type KanbanDetail, type KanbanParticipant } from '../shared/kanban.js';
 
 const text = z.string().trim().min(1);
 const usage = { turns: z.number().int().nonnegative().optional(), tokens: z.number().int().nonnegative().optional() };
@@ -18,7 +18,7 @@ export const recordRequest = z.object({
   expected_version: z.number().int().positive().optional(), ...usage,
 }).strict();
 export const kanbanFilters = z.object({
-  domain: text.optional(), column: z.enum(['backlog', 'doing', 'review', 'done']).optional(),
+  domain: text.optional(), issue_type: text.optional(), column: z.enum(['backlog', 'doing', 'review', 'done']).optional(),
   stage: text.optional(), priority: z.enum(['high', 'medium', 'low']).optional(), outcome: outcome.optional(),
   tag: text.optional(), agent: text.optional(), assignee: text.optional(), q: text.optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
@@ -34,10 +34,13 @@ const metadata = z.object({
 export const claimAction = z.object({
   op: z.literal('claim'), actor: text, focus: text.optional(),
   role: z.enum(['author', 'reviewer', 'refine']).default('author'),
-  filters: kanbanFilters.optional(),
+  filters: kanbanFilters.optional(), incremental: z.boolean().optional(),
 });
 export const kanbanAction = z.discriminatedUnion('op', [
   claimAction,
+  z.object({ op: z.literal('submit'), actor: text, ref: text.max(240) }),
+  z.object({ op: z.literal('review'), actor: text, slot: text, ref: text.max(240), verdict: z.enum(['pass', 'reject']), reason: body }),
+  z.object({ op: z.literal('check'), actor: text, slot: text, ref: text.max(240), verdict: z.enum(['pass', 'reject']).optional(), reason: body.optional() }),
   z.object({ op: z.literal('release'), actor: text }),
   z.object({ op: z.literal('stage'), actor: text, stage: text, reason: text, ...usage }),
   z.object({ op: z.literal('substep'), actor: text, stage: text, step: text,
@@ -45,7 +48,7 @@ export const kanbanAction = z.discriminatedUnion('op', [
   z.object({ op: z.literal('append'), actor: text, body, kind: z.enum(['note', 'evidence', 'correction', 'review']).default('note'),
     references: z.array(text).max(50).default([]), ...usage }),
   z.object({ op: z.literal('comment'), actor: text, body, kind: z.enum(['comment', 'review', 'human_constraint']).optional() }),
-  z.object({ op: z.literal('doc'), actor: text, type: z.enum(['design', 'walkthrough', 'test_report']), body }),
+  z.object({ op: z.literal('doc'), actor: text, type: kanbanDocumentKey, body }),
   z.object({ op: z.literal('update'), actor: text, patch: metadata, reason: text }),
   z.object({ op: z.literal('summarize'), actor: text, body, through: text }),
   z.object({ op: z.literal('link'), actor: text, rel: relation.optional(), target: text.optional(), note: z.string().max(1000).optional(),
@@ -57,9 +60,20 @@ export const kanbanAction = z.discriminatedUnion('op', [
 ]);
 export class KanbanConflict extends Error {}
 
+export function acceptsDocument(item: KanbanDetail, key: string) {
+  return kanbanDefaultDocument.safeParse(key).success
+    || !!item.stage_budget?.stages?.some(stage => stage.workflow && stage.substeps?.some(step => step.document === key));
+}
+
+export function hasApprovedReview(item: KanbanDetail, actor: string) {
+  return item.stage_budget?.stages?.some(({ workflow }) =>
+    workflow?.approvals.some(a => a.actor === actor && workflow.reviews.includes(a.slot))) ?? false;
+}
+
 export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.output<typeof kanbanAction>, context: {
   items?: KanbanDetail[]; recordId?: string; version?: number; idempotencyKey?: string;
   participant?: KanbanParticipant;
+  report?: { status: 'pass' | 'reject'; reason: string };
 } = {}) {
   // Called on a fresh record, inside the same serialized write as the version check.
   const agents = item.active_agents ?? [];
@@ -70,7 +84,8 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
   const participant = agents.find(a => a.agent_id === actor);
   const reviewing = action.op === 'claim' && action.role === 'reviewer';
   const humanSupervision = actor === 'user' && ['doc', 'stage', 'substep', 'move', 'close', 'reopen'].includes(action.op);
-  const reviewContribution = action.op === 'append' && action.kind === 'review' && participant?.role === 'reviewer';
+  const flow = current?.workflow;
+  const reviewContribution = (action.op === 'review' || (action.op === 'append' && action.kind === 'review')) && participant?.role === 'reviewer';
   if (!reviewing && !humanSupervision && !reviewContribution && writer && writer.agent_id !== actor
     && !['comment', 'release', 'update', 'link', 'unlink'].includes(action.op))
     throw new KanbanConflict('This item is claimed by another agent');
@@ -89,21 +104,88 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
     if (!found) throw new KanbanConflict('Relation target does not exist');
     return found;
   };
+  function invalidate(stage: typeof stages[number]) {
+    if (!stage.workflow) return;
+    delete stage.workflow.revision;
+    delete stage.workflow.submission;
+    delete stage.workflow.inputs;
+    stage.workflow.approvals = [];
+    for (const step of stage.substeps ?? []) {
+      if (step.owner !== 'author') { step.status = 'pending'; delete step.note; }
+    }
+  }
+  function rewind(target: typeof stages[number], repair = false) {
+    for (const stage of stages.slice(stages.indexOf(target))) {
+      invalidate(stage);
+      if (stage.workflow && (!repair || stage !== target)) stage.workflow.rejected = 0;
+      stage.status = stage === target ? 'current' : 'pending';
+      for (const step of stage.substeps ?? []) { step.status = 'pending'; delete step.note; }
+    }
+    target.rewinds = (target.rewinds || 0) + 1;
+    item.stage_budget!.current_stage = target.key;
+  }
+  const complete = (step: { status: string; required?: boolean }) =>
+    step.required === false || step.status === 'done' || step.status === 'na';
+  function requirePredecessors(stage: typeof stages[number], key: string) {
+    const list = stage.substeps!;
+    let first = list.findIndex(t => t.key === key), last = first;
+    if (first < 0) throw new KanbanConflict('Unknown workflow step');
+    while (first > 0 && list[first - 1]!.join === '∥') first--;
+    while (list[last]!.join === '∥') last++;
+    if (!list.slice(0, first).every(complete)) throw new KanbanConflict('Complete the preceding substeps first');
+    return list.slice(last + 1);
+  }
   const stepsDone = (stage: typeof stages[number]) =>
-    (stage.substeps ?? []).every(step => step.status === 'done' || step.status === 'na');
+    (!stage.workflow || [...stage.workflow.checks, ...stage.workflow.reviews].every(slot =>
+      stage.workflow!.revision && stage.workflow!.approvals.some(a => a.slot === slot))) &&
+    (stage.substeps ?? []).every(complete);
   const requireCompletedStages = () => {
     if (stages.some(stage => stage.status !== 'done' || !stepsDone(stage)))
       throw new KanbanConflict('Resolve all required stages and substeps before closing or reopening in Review');
   };
+  const managed = stages.some(s => s.workflow);
+  const authors = item.stage_budget?.writers || [];
+  const targetChanged = action.op === 'update' && (
+    action.patch.branch !== undefined && action.patch.branch !== (item.branch ?? '') ||
+    action.patch.flag !== undefined && action.patch.flag !== (item.flag ?? ''));
+  const artifactChange = targetChanged || action.op === 'doc' ||
+    (action.op === 'link' || action.op === 'unlink') && !!action.ref;
+  const authoring = artifactChange || ['submit', 'substep', 'stage', 'check'].includes(action.op);
+  if (managed && (authoring || action.op === 'claim' && !reviewing) && hasApprovedReview(item, actor))
+    throw new KanbanConflict('An approving reviewer cannot become an author on the same issue');
+  if (managed && authoring) {
+    if (actor !== 'user' && writer?.agent_id !== actor) throw new KanbanConflict('Claim the writer role first');
+    if (!authors.includes(actor)) item.stage_budget!.writers = [...authors, actor];
+  }
+  if (managed && artifactChange) {
+    if (item.column === 'review' || item.column === 'done') throw new KanbanConflict('Return to Doing before changing artifacts');
+    // A later stage may add its own evidence, but cannot replace an input that
+    // an earlier stage approved. Rewind explicitly to avoid silently losing work.
+    const earlier = stages.find(stage => {
+      if (stage.status !== 'done' || !stage.workflow?.approvals.length) return false;
+      const inputs = stage.workflow.inputs;
+      if (action.op === 'doc') return inputs?.documents.includes(action.type);
+      if (action.op === 'unlink' && action.ref) return inputs?.artifacts.includes(action.ref);
+      return targetChanged;
+    });
+    if (earlier) throw new KanbanConflict('Return to ' + earlier.key + ' before changing an approved input');
+    if (current) invalidate(current);
+  }
+  let decision: NonNullable<KanbanDetail['timeline']>[number]['decision'];
   let entry: string = action.op;
   switch (action.op) {
     case 'claim':
+      if (managed && reviewing && action.focus && !flow?.reviews.includes(action.focus))
+        throw new KanbanConflict('Choose a review slot on the current stage');
+      if (action.incremental && (!reviewing || !action.focus || !flow))
+        throw new KanbanConflict('Incremental review requires a focused reviewer claim');
       if (item.archived || item.column === 'done') throw new KanbanConflict('Reopen the item before claiming it');
       if (item.is_blocked) throw new KanbanConflict('The item is blocked');
       if (participant) throw new KanbanConflict('The agent already holds a claim on this item');
       item.active_agents = [...agents, { ...context.participant, agent_id: actor, role: action.role,
         mode: context.participant?.mode || 'working', focus: action.focus, updated_at: createdAt }];
       if (reviewing) { entry = action.focus || 'Reviewing'; break; }
+      if (managed && !authors.includes(actor)) item.stage_budget!.writers = [...authors, actor];
       if (item.column === 'backlog') item.column = 'doing';
       if (item.column === 'doing' && stages.length && !current) {
         const nextStage = stages.find(s => s.status !== 'done') || stages[stages.length - 1]!;
@@ -117,11 +199,61 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
       item.historical_agents = [...(item.historical_agents || []).filter(a => a.agent_id !== actor), participant!];
       item.active_agents = agents.filter(a => a.agent_id !== actor);
       break;
+    case 'submit': {
+      if (!flow || item.column !== 'doing' || !current?.substeps?.every(s => s.owner !== 'author' || complete(s)))
+        throw new KanbanConflict('Finish required substeps before submitting a revision');
+      if (flow.revision === action.ref) throw new KanbanConflict('Revision already submitted');
+      invalidate(current);
+      flow.revision = action.ref;
+      flow.submission = randomUUID();
+      flow.inputs = {
+        documents: Object.entries(item.docs || {}).filter(([, doc]) => !!doc).map(([key]) => key),
+        artifacts: (item.external_links || []).flatMap(link => link.ref ? [link.ref] : []),
+      };
+      entry = current.key + ' · ' + action.ref;
+      break;
+    }
+    case 'check':
+    case 'review': {
+      if (!flow || !current || item.column !== 'doing' || flow.revision !== action.ref)
+        throw new KanbanConflict('Read the current submitted revision before reporting results');
+      const review = action.op === 'review';
+      if (!(review ? flow.reviews : flow.checks).includes(action.slot) || flow.approvals.some(a => a.slot === action.slot))
+        throw new KanbanConflict('Unknown or completed gate');
+      if (review && participant?.focus && participant.focus !== action.slot)
+        throw new KanbanConflict('Use the claimed review slot or release the claim before changing focus');
+      if (review && (!reviewContribution || authors.includes(actor) ||
+        flow.approvals.some(a => flow.reviews.includes(a.slot) && a.actor === actor)))
+        throw new KanbanConflict('Each review needs an independent claimed reviewer');
+      requirePredecessors(current, action.slot);
+      const automated = flow.reports?.includes(action.slot);
+      const status = automated ? context.report?.status : action.verdict;
+      const reason = automated ? context.report?.reason : action.reason;
+      if (!status || !reason || !flow.submission) throw new KanbanConflict('Supply a verdict and supporting evidence for the current submission');
+      decision = { stage: current.key, slot: action.slot, ref: action.ref, status, submission: flow.submission,
+        source: review ? 'review' : automated ? 'report' : 'manual' };
+      entry = [current.key, action.ref, action.slot, status, reason].join(' · ');
+      if (status === 'pass') {
+        flow.approvals.push({ slot: action.slot, actor });
+        const step = current.substeps!.find(t => t.key === action.slot)!;
+        step.status = 'done';
+        step.note = reason.slice(0, 500);
+      } else {
+        flow.rejected++;
+        rewind(current, true);
+      }
+      break;
+    }
     case 'stage': {
       if (item.column !== 'doing') throw new KanbanConflict('Only a Doing item can advance a stage');
       const target = stages.find(s => s.key === action.stage);
       if (!target) throw new KanbanConflict('Unknown stage');
       const from = current ? stages.indexOf(current) : -1;
+      if (flow && stages.indexOf(target) < from) {
+        rewind(target);
+        entry = target.label + ' · ' + action.reason;
+        break;
+      }
       if (stages.indexOf(target) !== from + 1 || (current && !stepsDone(current)))
         throw new KanbanConflict('Finish the current stage and its required substeps before advancing');
       if (current) {
@@ -138,12 +270,32 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
       const stage = stages.find(s => s.key === action.stage);
       const step = stage?.substeps?.find(s => s.key === action.step);
       if (item.column !== 'doing' || !stage || !step || stage.status !== 'current') throw new KanbanConflict('Unknown substep or inactive stage');
+      if (stage.workflow) {
+        if (step.document && action.status === 'done')
+          throw new KanbanConflict('Publish the required document to complete this step');
+        if (step.owner !== 'author' || action.status === 'na' && !step.allow_na)
+          throw new KanbanConflict('Use check or review for gates. Required substeps cannot be skipped.');
+        const successors = requirePredecessors(stage, step.key);
+        if (action.status !== 'done' && action.status !== 'na') {
+          for (const later of successors) { later.status = 'pending'; delete later.note; }
+        }
+        invalidate(stage);
+      }
       step.status = action.status;
       step.note = action.reason;
       entry = step.label + ' · ' + action.status + ' · ' + action.reason;
       break;
     }
     case 'doc': {
+      if (!acceptsDocument(item, action.type)) throw new KanbanConflict('Unknown document for this Issue');
+      const owner = managed && stages.find(s => s.substeps?.some(t => t.document === action.type));
+      if (owner) {
+        if (owner !== current || item.column !== 'doing') throw new KanbanConflict('Return to ' + owner.key + ' to change this document');
+        const step = owner.substeps!.find(t => t.document === action.type)!;
+        for (const next of requirePredecessors(owner, step.key)) { next.status = 'pending'; delete next.note; }
+        step.status = 'done';
+        step.note = action.type;
+      }
       const previous = item.docs?.[action.type];
       const history = item.document_revisions?.[action.type] || (previous ? [{ ...previous, version: previous.version || 1 }] : []);
       const document = { body_md: action.body, version: (previous ? previous.version || 1 : 0) + 1, author: actor, created_at: createdAt };
@@ -273,6 +425,7 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
       if (item.column !== 'done' && !item.archived) throw new KanbanConflict('Only closed or archived items can be reopened');
       if (action.column !== 'backlog' && item.is_blocked) throw new KanbanConflict('The item is blocked');
       if (action.column === 'review') requireCompletedStages();
+      if (managed && action.column !== 'review' && !current) rewind(stages.find(s => s.status !== 'done') || stages.at(-1)!);
       item.archived = false;
       item.outcome = null;
       item.outcome_label = null;
@@ -291,6 +444,8 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
       const next: Record<string, string[]> = { backlog: ['doing'], doing: ['backlog', 'review'], review: ['doing', 'done'], done: ['backlog'] };
       if (!next[item.column || '']?.includes(action.column)) throw new KanbanConflict('Invalid column transition');
       if (item.is_blocked && ['doing', 'review', 'done'].includes(action.column)) throw new KanbanConflict('The item is blocked');
+      if (managed && !current && (item.column === 'review' && action.column === 'doing' || item.column === 'done'))
+        rewind(stages.find(s => s.status !== 'done') || stages.at(-1)!);
       if (action.column === 'done') requireCompletedStages();
       if (action.column === 'review') {
         if (stages.some(s => !stepsDone(s) || (s.status !== 'done' && s !== current)))
@@ -321,7 +476,7 @@ export function applyKanbanAction<T extends KanbanDetail>(item: T, action: z.out
       break;
     }
   }
-  item.timeline = [{ uid: randomUUID(), author: actor, kind_label: action.op,
+  item.timeline = [{ uid: randomUUID(), author: actor, kind_label: action.op, ...(decision && { decision }),
     ...(action.op === 'comment' && action.kind ? { kind: action.kind, source: 'comment', category: action.kind === 'human_constraint' ? 'record' : 'review' } : {}),
     body_md: entry, created_at: createdAt }, ...(item.timeline || [])];
   return item;

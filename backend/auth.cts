@@ -1477,10 +1477,10 @@ class TokenAuth {
         ) || (
           method === 'DELETE' && url.pathname.startsWith(`${shareTicketPath}/`)
         );
-        const readerPreferencePrefix = `${this.basePath}/api/kanban/preferences/`;
+        const readerPreferencePrefix = `${this.basePath}/api/kanban/`;
         const readOnlyReaderPreferenceMutation = method === 'PUT'
           && url.pathname.startsWith(readerPreferencePrefix)
-          && /^[\w-]{1,128}$/.test(url.pathname.slice(readerPreferencePrefix.length));
+          && /^(?:boards\/[a-z0-9][a-z0-9_-]{0,63}\/)?preferences\/[\w-]{1,128}$/.test(url.pathname.slice(readerPreferencePrefix.length));
         if (
           accessMode === 'read-only'
           && !SAFE_READ_ONLY_METHODS.has(method)

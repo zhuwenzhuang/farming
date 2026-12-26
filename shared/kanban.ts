@@ -24,20 +24,39 @@ const agent = z.object({
   })).nullish(),
 })
 export type KanbanParticipant = z.input<typeof agent>
+export const kanbanDefaultDocument = z.enum(['design', 'walkthrough', 'test_report'])
+// The reader reserves its built-in tabs and the CLI keeps two legacy aliases.
+export const kanbanDocumentKey = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).refine(
+  key => !(key in Object.prototype) && !['human', 'agent', 'summary', 'test', 'refine'].includes(key),
+  'Reserved Kanban document name',
+)
+export function isKanbanDocumentKey(value: unknown): value is string {
+  return kanbanDocumentKey.safeParse(value).success
+}
 const stage = z.object({
+  workflow: z.object({
+    guide: z.string(), prompts: z.record(z.string(), z.string()),
+    reviews: z.array(z.string()), checks: z.array(z.string()),
+    revision: z.string().optional(), submission: z.string().uuid().optional(), rejected: z.number(),
+    inputs: z.object({ documents: z.array(z.string()), artifacts: z.array(z.string()) }).optional(),
+    reports: z.array(z.string()).optional(), incremental: z.record(z.string(), z.string()).optional(),
+    approvals: z.array(z.object({ slot: z.string(), actor: z.string() })),
+  }).optional(),
   key: z.string(), label: z.string(), status: z.string(), exceeded: z.boolean().optional(),
   short_label: optionalText,
   turns: z.number().nullish(), budget_turns: z.number().nullish(),
   index: z.number().nullish(), progress: z.number().nullish(), tokens: z.number().nullish(),
-  substeps_done: z.number().int().nonnegative().optional(), substeps_all_done: z.boolean().optional(),
+  substeps_total: z.number().int().nonnegative().optional(), substeps_done: z.number().int().nonnegative().optional(), substeps_all_done: z.boolean().optional(),
   substeps_has_gap: z.boolean().optional(), just_done: z.boolean().optional(), rewinds: z.number().nullish(),
   substeps: z.array(z.object({
     key: z.string(), label: z.string(), status: z.string(), join: optionalText,
+    reference: z.string().optional(), document: kanbanDocumentKey.optional(), required: z.boolean().optional(), allow_na: z.boolean().optional(),
     owner: optionalText, owner_label: optionalText, description: optionalText, note: optionalText,
     index: z.number().nullish(),
   })).nullish(),
 })
 const stageBudget = z.object({
+  writers: z.array(z.string()).optional(),
   stages: z.array(stage).optional(), active_substage_stage: optionalText, current_stage: optionalText,
   current_label: optionalText, current_index: z.number().int().positive().nullish(), current_progress: z.number().nullish(), current_turns: z.number().nullish(),
   current_tokens: z.number().nullish(), budget_turns: z.number().nullish(), exceeded: z.boolean().optional(),
@@ -47,7 +66,7 @@ const stageBudget = z.object({
 })
 const card = z.object({
   id: z.string().min(1), title: z.string().min(1),
-  domain: optionalText,
+  domain: optionalText, issue_type: optionalText, issue_type_name: optionalText,
   flag: optionalText, participant_ids: z.array(z.string()).optional(),
   stage_label: optionalText, impact_metric: optionalText, assignee: optionalText, parent_id: optionalText,
   version: z.number().int().optional(), stage_index: z.number().nullish(), outcome_label: optionalText,
@@ -86,10 +105,15 @@ export const kanbanItemRevision = z.object({
 })
 const documentBody = kanbanDocumentRevision.partial({ version: true }).extend({ through: optionalText, agent_id: optionalText }).nullish()
 export const kanbanDetail = card.extend({
+  harness_error: z.string().optional(),
   column_label: optionalText, review_md: optionalText, context_md: optionalText, branch: optionalText, flag: optionalText,
   historical_agents: z.array(agent).optional(),
   human_constraints: z.array(z.object({ body_md: optionalText, author: optionalText })).optional(),
   timeline: z.array(z.object({
+    decision: z.object({
+      stage: z.string(), slot: z.string(), ref: z.string(), status: z.enum(['pass', 'reject']),
+      submission: z.string().uuid(), source: z.enum(['report', 'review', 'manual']),
+    }).optional(),
     uid: z.string(), source: optionalText, category: optionalText, kind: optionalText,
     agent_id: optionalText, provider: optionalText, model: optionalText, references: z.array(z.string()).optional(),
     is_unsummarized: z.boolean().optional(), author: optionalText, kind_label: optionalText, body_md: optionalText, created_at: optionalText,
@@ -98,11 +122,8 @@ export const kanbanDetail = card.extend({
   records: z.array(kanbanRecord).optional(), summaries: z.array(kanbanSummaryRevision).optional(),
   relations: z.array(kanbanRelation).optional(), incoming_relations: z.array(kanbanRelation.extend({ source: z.string() })).optional(),
   revisions: z.array(kanbanItemRevision).optional(),
-  document_revisions: z.object({
-    design: z.array(kanbanDocumentRevision).optional(), walkthrough: z.array(kanbanDocumentRevision).optional(),
-    test_report: z.array(kanbanDocumentRevision).optional(),
-  }).optional(),
-  docs: z.object({ design: documentBody, walkthrough: documentBody, test_report: documentBody }).nullish(),
+  document_revisions: z.record(kanbanDocumentKey, z.array(kanbanDocumentRevision)).optional(),
+  docs: z.record(kanbanDocumentKey, documentBody).nullish(),
   external_links: z.array(kanbanArtifactLink).optional(),
 })
 
@@ -116,7 +137,7 @@ export type KanbanDetail = z.input<typeof kanbanDetail>
 
 // Historical frames retain only the fields needed to draw a board card.
 export const replayCard = overviewCard.pick({
-  id: true, title: true, column: true, priority: true, priority_label: true, stage_label: true,
+  id: true, title: true, issue_type: true, issue_type_name: true, column: true, priority: true, priority_label: true, stage_label: true,
   stage_budget: true, active_agents: true, archived: true, outcome: true, outcome_label: true, tags: true,
 })
 export const kanbanReplay = z.object({

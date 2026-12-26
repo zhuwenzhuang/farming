@@ -23,7 +23,8 @@ Legacy cards stay with their existing writer until their workflow is migrated.
 
 The browser, `farming kanban board` and `farming kanban show <id>` use the
 same API. Create an item with `farming kanban create <id> --title <text>`.
-Supply ordered stages and substeps with `--file <item.json>`. An agent can
+On the default board, `--file <item.json>` can supply ordered stages and substeps.
+Project boards use the bound Harness described in section 5. An agent can
 claim, release, advance a stage or substep, append a work record, comment,
 publish a document, and move, close or reopen a card. Use `--agent-id` outside
 an agent session. Use `farming kanban ready` to inspect available cards and
@@ -289,48 +290,123 @@ Kanban incorporates a **declarative, project-configurable multi-stage Harness**
 so disciplined Agent workflows are native to Farming without hard-coding
 domain-specific stage names into core code.
 
-### 5.1 Harness Definition Model
-A Project (or global default) declares its Harness in version-controlled files
-(for example `.farming/harness/` or a host-configured root):
+### 5.1 Projects and boards
 
-- **`stages[]`**: Ordered stage pipeline where each stage defines:
-  - `id` and display `label`;
-  - `turn_budget` (soft/hard budget thresholds);
-  - `guide` Markdown path;
-  - `required_docs` (expected document slots such as `design`, `walkthrough`,
-    `verification`);
-  - `gates` (declarative entry/exit gates: `human_approval`,
-    `independent_strong_review`, `artifact_checks_clean`,
-    `redesign_circuit_breaker`).
-- **Four-layer guide composition**:
-  1. `common/` — shared team/project stage contracts and deliverable slots;
-  2. `profiles/<owner>/` — per-owner engineering principles and `profile.json`
-     budget overrides;
-  3. `references/` — on-demand domain/tag reference docs injected when matching
-     card domain or tags;
-  4. `overlay` — bounded runtime temporary edits for urgent adjustments before
-     persisting to Git.
-- Farming ships a lightweight default template for ordinary projects; domain
-  hosts supply their own stage definitions and reference sets with zero core
-  code forks.
+The Config owns board IDs and Project membership. Use **Kanban settings → New board**
+or run these commands from a mounted Project with an existing `harness/` directory.
 
-### 5.2 Runtime Coupling Inside Farming
-When running natively inside Farming (rather than as a detached web page), the
-Harness actively assists Agent orchestration:
-- **Context assembly on stage transition or dispatch**: Launching an Agent for a
-  stage automatically composes `common + profile + matching references` together
-  with the card's active design, constraints, and target metrics.
-- **Automatic progress & budget telemetry**: Farming's authoritative Agent
-  runtime feeds live turn counts, token usage, busy/waiting state, and Bee
-  status directly into the card's stage view instead of relying on manual CLI
-  self-reporting.
-- **Independent review & circuit-breaker gates**: Stages marked for independent
-  review can launch a fresh, isolated strong-model Agent against the exact
-  commit/diff; repeated rejections trigger a visible redesign gate on the stage
-  bar requiring explicit architectural reset or human sign-off.
-- **Built-in Harness viewer & eval slot**: Users can inspect active guides,
-  preview inline reference chips in an overlay drawer, edit temporary overlays,
-  and keep optional `eval/` regression suites alongside the Harness definition.
+```bash
+farming kanban bind studio --project "$PWD" --harness harness
+farming kanban boards
+farming kanban prime --board studio
+```
+
+Repeat `--project` at binding time to share a board. Filter the list with `boards --project <path>`. The first Project holds the Harness.
+Its path, Harness directory and profile (`--owner`, default `default`) stay fixed.
+Edit the other Projects in settings or repeat `bind` with the full list and
+`--if-version` from `boards`. A Project may belong to several boards.
+
+An Agent uses its Project's only matching board. Supply `--board` when more
+than one matches. Outside an Agent session, select by `--project` or `--board`.
+Unbound Projects keep the original Config board. Each named board has separate
+Issues, replay, reader preferences and guide edits. A link such as
+`/kanban?board=studio&id=A` preserves the selection. A same-origin external
+Kanban source keeps its own service and data. New links identify the source.
+A link to an external board opens only with a matching connection. Unrecognized
+sources cannot redirect a card ID to a different board.
+
+### 5.2 Project files
+
+Keep `workflow.yaml`, `prime.md` and one Markdown chapter per Stage in Git.
+The example also needs `plan.md`, `film.md`, `motion_review.md`, `motion_delta.md`
+and `repair.md`.
+
+```yaml
+stages:
+  - id: plan
+    name: Plan
+    substeps: [{id: brief, name: Brief, document: brief}, {parallel: [lighting, timing]}, {id: storyboard, name: Storyboard, required: false}]
+  - id: film
+    name: Film
+    substeps: [preview]
+    checks: [{id: decode, report: true}]
+    reviews: [picture, motion]
+    prompts: {motion: motion_review, repair: repair}
+    incremental: {motion: motion_delta}
+```
+
+For multiple Issue types on one board, replace the top-level `stages` with
+`issue_types`. Each type has its own `stages` in the same format.
+
+```yaml
+issue_types:
+  - id: asset
+    name: Asset
+    prefix: ASSET
+    stages: [{id: plan, name: Plan}]
+  - id: film
+    name: Film
+    prefix: FILM
+    stages: [{id: film, name: Film}]
+```
+
+The project sets numbering rules in `prime.md`. Enter an ID such as `ASSET-1`
+manually. Farming matches a unique case-sensitive prefix followed by a hyphen
+and a nonempty suffix. It rejects unknown or duplicate IDs. The server saves
+the type and workflow on creation. Edits to the file affect future Issues.
+`prime` lists each type and its Stages. Use `--issue-type asset` with `board`, `list`,
+`ready` or `claim --next` to select only that type, including during concurrent
+claims. An empty queue leaves the board unchanged.
+
+- The four Columns stay fixed. New Issues snapshot Stage and Substep definitions.
+  Chapters are read live. A Stage uses its ID as the chapter name unless it sets
+  `guide`. A root chapter takes precedence over `common/`. Farming appends the
+  selected `profiles/<owner>/` chapter, falling back to `profiles/default/`.
+- `prime` returns the entry chapter and ordered Stage IDs. `claim` and `stage`
+  return current guidance. `show <id> --focus <step>` requests a specific prompt.
+  `prompts` maps actions or step IDs to chapter names or Markdown files under
+  `profiles/<owner>/references/`. A Substep's `reference` supplies its specialist
+  guide. Prompts can use `{{item_id}}`, `{{role}}`, `{{head}}`, `{{guide_md}}`,
+  `{{previous_head}}` and `{{last_review_md}}`. Farming returns instructions to
+  the caller. A claim does not start another Agent.
+- Substeps run in order. Finish the required members of each `parallel` group
+  before continuing. Author steps with `required: false` may stay pending.
+  A step with `document: brief` completes when the author publishes
+  `doc <id> --type brief`. A project can name its documents and use the
+  step name as the tab label. The built-in `design`, `walkthrough` and
+  `test_report` remain available. `na` requires `allow_na: true` and a reason.
+  By default, checks follow author steps, then independent reviews run in
+  parallel. To choose another order, include every check and review as a
+  Substep after the author steps.
+
+### 5.3 Review, rework and recovery
+
+The writer calls `submit <id> --ref <revision>`. Each submission receives a
+fresh ID. Different Agent identities claim review slots with
+`claim <id> --role reviewer --focus <slot>`. A focused reviewer can only vote
+on that slot until they release the claim. Writers cannot approve their own
+work. Each `review` and `check` names the slot, `--ref` and observed
+`--if-version`. A manual verdict needs `--status pass|reject` and `--reason`.
+
+For `report: true`, the project runs its own validator and writes
+`reports/<submission>/<slot>.json` under the Harness. The file must contain
+`submission`, `slot`, `ref`, `status` (`pass` or `reject`) and `reason`.
+Farming verifies the match and rejects manual verdicts. It trusts the local
+producer and does not run repository commands or attest external service state.
+
+Rejection records the reason and resets the current Stage and its approvals.
+The project decides when a writer should use `stage` to return to an earlier
+Stage. This clears downstream work and reads the target's `redesign` prompt,
+when configured. Changing an approved input requires returning to its Stage.
+Reviewers get full guidance by default. Add `--incremental` to a focused
+`show` or reviewer `claim` only when the project permits it. Farming requires
+an incremental prompt and a review of that slot on the last rejected submission.
+Completing all required work permits Review, then resolution.
+
+The backend serializes writes and persists the revision and replay frame together.
+A rejected write leaves the Issue unchanged. A missing live chapter blocks
+progress while stored history and claim release remain available. After a conflict,
+lost response or restart, read the Issue before deciding whether to retry.
 
 ---
 

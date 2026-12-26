@@ -9,7 +9,8 @@ function fieldHtml(field) {
     if (field[key] === undefined || field[key] === false) return [];
     return [field[key] === true ? key : `${key}="${esc(field[key])}"`];
   }).join(' ');
-  const common = `id="${id}" name="${name}" ${attrs}`;
+  const hint = field.hint ? `<small id="${id}-hint" role="status" class="kb-contribution-meta">${esc(field.hint)}</small>` : '';
+  const common = `id="${id}" name="${name}" ${attrs}${hint ? ` aria-describedby="${id}-hint"` : ''}`;
   let control;
   if (field.options) {
     control = `<select class="kb-select" ${common}>${field.options.map(([value, label]) =>
@@ -19,7 +20,7 @@ function fieldHtml(field) {
   } else {
     control = `<input class="kb-input" type="${field.type === 'number' ? 'number' : 'text'}" ${common}>`;
   }
-  return `<div class="kb-field"><label for="${id}">${esc(field.label)}</label>${control}</div>`;
+  return `<div class="kb-field"><label for="${id}">${esc(field.label)}</label>${control}${hint}</div>`;
 }
 
 export function renderCreateDialog(groups, { busy = false, zh = true } = {}) {

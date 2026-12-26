@@ -1,3 +1,4 @@
+import { cardQuery } from './board-card.mjs';
 import { fmtShortTime, renderBeeRoleBadge } from './card-bees.mjs';
 import { agentModelShort, providerLabel, beeBadgeAvatar, beeStatusBadge, shortWorktree } from './agent-bee.mjs';
 
@@ -6,7 +7,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 }[c]));
 
 function issueLink(id, active = false) {
-  return `<a class="kb-agent-issue-pill${active ? ' is-active' : ''}" href="?id=${encodeURIComponent(id)}" data-open-item="${esc(id)}" title="${esc(id)}">${esc(id)}</a>`;
+  return `<a class="kb-agent-issue-pill${active ? ' is-active' : ''}" href="${esc(cardQuery(id))}" data-open-item="${esc(id)}" title="${esc(id)}">${esc(id)}</a>`;
 }
 
 function renderRowIssuesAndFocus(v, zh) {

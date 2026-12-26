@@ -1,6 +1,7 @@
 import type { WorkspaceFileOpenTarget } from './workspace-open-files'
 import type { WorkspaceFileEntry } from './workspace-files'
 import { kanbanReaderQuery } from '../../shared/kanban-reader-location'
+import { currentKanbanReaderQuery } from './kanban/source'
 import {
   encodeReadingAnchorForKey,
   readingAnchorAgentKey,
@@ -257,7 +258,7 @@ export function workspaceShareTargetFromSearch(search: string) {
 
 export function workspaceShareTargetWithCurrentReadingAnchor(target: WorkspaceShareTarget | null | undefined) {
   if (!target) return target
-  if (target.kind === 'kanban') return { ...target, query: kanbanReaderQuery(window.location.search) }
+  if (target.kind === 'kanban') return { ...target, query: currentKanbanReaderQuery() }
   if (target.kind === 'agent') {
     if (!target.readingSurface) return target
     const readingAnchor = encodeReadingAnchorForKey(readingAnchorAgentKey(target.agentId, target.readingSurface))

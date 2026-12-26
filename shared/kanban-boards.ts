@@ -1,0 +1,18 @@
+import { z } from 'zod'
+
+export const kanbanBoardId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'Use a lowercase board ID with letters, numbers, hyphens or underscores')
+  .refine(value => value !== 'default', 'The default board is reserved')
+const project = z.string().min(1).max(4096)
+export const kanbanBoardBinding = z.object({
+  id: kanbanBoardId,
+  projects: z.array(project).min(1).max(64),
+  harness: z.string().max(512).refine(value => value.split('/').every(part =>
+    /^(?:\.farming|[\p{L}\p{N}_-][\p{L}\p{N}_. -]*)$/u.test(part) && !/[ .]$/.test(part)),
+    'Use a relative Harness directory beneath the first Project'),
+  owner: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/).refine(value => !value.includes('..')).default('default'),
+  version: z.number().int().positive(),
+}).strict()
+export const kanbanBoardUpdate = kanbanBoardBinding.omit({ id: true, version: true })
+  .extend({ expected_version: z.number().int().nonnegative() })
+export const kanbanBoardsResponse = z.object({ boards: z.array(kanbanBoardBinding), projects: z.array(project) })
+export type KanbanBoardBinding = z.output<typeof kanbanBoardBinding>

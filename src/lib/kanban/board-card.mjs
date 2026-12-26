@@ -2,10 +2,22 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
+// Card anchors must also work when copied or opened in a new tab. Only carry
+// the board identity, never credentials or the source view's replay position.
+export function cardQuery(id) {
+  const params = new URLSearchParams(globalThis.location?.search);
+  const identity = new URLSearchParams();
+  if (params.has('board')) identity.set('board', params.get('board'));
+  else if (params.has('kanbanSource')) identity.set('kanbanSource', params.get('kanbanSource'));
+  identity.set('id', id);
+  return '?' + identity;
+}
+
 export function renderBoardCard(it, options) {
   const zh = options.zh !== false;
   const badge = (text, cls) => `<span class="kb-badge ${cls}">${esc(text)}</span>`;
   const badges = options.badges ?? [
+    (it.issue_type_name || it.issue_type) && badge(it.issue_type_name || it.issue_type, 'kb-prio-medium'),
     it.priority === 'high' && badge(zh ? '高优' : 'High', 'kb-prio-high'),
     ...(it.badges || []).map(b => badge(b.label, b.measured ? 'kb-out-resolved' : 'kb-prio-medium')),
     it.is_blocked && badge(zh ? '阻塞' : 'Blocked', 'kb-blocked'),
@@ -23,7 +35,7 @@ export function renderBoardCard(it, options) {
     : String(trText || it.summary || '').trim();
   const showStatusLine = Boolean(rawStatusLine) && (!it.active_agents?.length || isRework) && rawStatusLine !== it.title;
 
-  return `<a class="${cardCls}${options.effectClass || ''}${ribbonHtml ? ' has-live-toast' : ''}" href="${esc(options.path || location.pathname)}?id=${encodeURIComponent(it.id)}" aria-label="${esc(it.id + ' · ' + it.title)}" data-open-item="${esc(it.id)}">
+  return `<a class="${cardCls}${options.effectClass || ''}${ribbonHtml ? ' has-live-toast' : ''}" href="${esc(options.path || location.pathname)}${esc(cardQuery(it.id))}" aria-label="${esc(it.id + ' · ' + it.title)}" data-open-item="${esc(it.id)}">
     <div class="kb-card-top">
       <div class="kb-card-id-row">
         <span class="kb-id" title="${esc(it.id)}">${esc(it.id)}</span>

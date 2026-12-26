@@ -1,6 +1,6 @@
 -- Both backend hosts bind the same ordered stage facts, column and optional cursor.
 -- Each stage is [key, label, status, turns, tokens, budget, progress, exceeded, children].
--- Each child is [status, hasNote]. Domain-specific gates supply these facts.
+-- Each child is [status, hasNote, optional]. Older hosts omit the last flag.
 WITH stages AS (
   SELECT CAST(key AS INTEGER) AS position,
          json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS label,
@@ -10,14 +10,15 @@ WITH stages AS (
          json_extract(value, '$[8]') AS children
   FROM json_each(:stages)
 ), steps AS (
-  SELECT s.position, count(c.key) AS total,
+  SELECT s.position, count(c.key) AS total, json_array_length(s.children) AS listed,
          count(CASE WHEN json_extract(c.value, '$[0]') IN ('done','na') THEN 1 END) AS passed,
          count(CASE WHEN json_extract(c.value, '$[0]') = 'gap' THEN 1 END) > 0 AS gap,
          count(CASE WHEN json_extract(c.value, '$[0]') <> 'pending' OR json_extract(c.value, '$[1]') THEN 1 END) > 0 AS started
-  FROM stages s LEFT JOIN json_each(s.children) c ON 1 = 1 GROUP BY s.position
+  FROM stages s LEFT JOIN json_each(s.children) c ON NOT coalesce(json_extract(c.value, '$[2]'), 0)
+  GROUP BY s.position
 ), facts AS (
   SELECT s.*, t.total, t.passed, t.gap, t.started,
-         (t.total > 0 AND t.total = t.passed) AS all_done
+         (t.listed > 0 AND t.total = t.passed) AS all_done
   FROM stages s JOIN steps t USING (position)
 ), current AS (
   SELECT * FROM facts WHERE state = 'current' OR id = :cursor

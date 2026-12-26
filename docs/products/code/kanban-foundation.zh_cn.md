@@ -10,7 +10,7 @@
 
 从 Farming Code 左侧栏的蜜蜂打开看板。默认数据源是当前实例已鉴权的 `/api/kanban`，此前选定的同域旧数据源仍可通过设置访问。迁移前，存量事项继续由原服务写入。
 
-浏览器、`farming kanban board` 和 `farming kanban show <id>` 读取相同的总览和详情接口。用 `farming kanban create <id> --title <text>` 新建卡片，可通过 `--file <item.json>` 声明阶段和子阶段。Agent 可以认领、释放、推进阶段或子阶段、追加记录、评论、写文档、移动、关闭或重开卡片。用 `farming kanban ready` 查看可认领条目，用 `farming kanban claim --next` 原子地选取并认领第一张可用卡片。会话外通过 `--agent-id` 指定身份；需要匹配已读版本时使用 `--if-version`。并发冲突返回 409，由调用方重读后决定如何合并。后端按 Config 实例串行、原子地持久化，并从有序的阶段事实计算当前阶段、已完成和豁免的子阶段、缺口、轮数及 Token 汇总和默认展开项。
+浏览器、`farming kanban board` 和 `farming kanban show <id>` 读取相同的总览和详情接口。用 `farming kanban create <id> --title <text>` 新建卡片。默认看板可通过 `--file <item.json>` 声明阶段和子步骤。项目看板使用第 5 节的 Harness 配置。Agent 可以认领、释放、推进阶段或子阶段、追加记录、评论、写文档、移动、关闭或重开卡片。用 `farming kanban ready` 查看可认领条目，用 `farming kanban claim --next` 原子地选取并认领第一张可用卡片。会话外通过 `--agent-id` 指定身份；需要匹配已读版本时使用 `--if-version`。并发冲突返回 409，由调用方重读后决定如何合并。后端按 Config 实例串行、原子地持久化，并从有序的阶段事实计算当前阶段、已完成和豁免的子阶段、缺口、轮数及 Token 汇总和默认展开项。
 
 Agent 目录从已保存的卡片认领记录展示当前和历史参与者。打开个人条目可查看参与的卡片和贡献记录。用 `farming kanban agents` 列出参与者，使用 `--after <cursor>` 翻页，用 `farming kanban agents <id>` 查看个人详情。
 
@@ -139,23 +139,67 @@ Farming 负责两个宿主都能使用的软件协作能力，包括卡片标识
 
 Farming 看板内置**可配置、可声明的多阶段 Harness 引擎**，让多 Agent 工程纪律成为 Farming 原生能力，同时不把特定业务的阶段名写死进核心代码。
 
-### 5.1 声明式配置模型
-每个 Project（或全局默认）通过版本受控目录（如 `.farming/harness/` 或宿主指定目录）声明 Harness：
+### 5.1 项目与看板
 
-- **`stages[]`（有序阶段流水线）**：每个阶段定义 `id`、`label`、`turn_budget`（轮次预算）、`guide`（阶段指南文档）、`required_docs`（期望文档槽位如设计说明/代码导读/验证报告）以及 `gates`（声明式准入/准出闸门，如人工放行、独立强模型盲审、产物核验无冲突、重设计熔断）。
-- **四层合成机制**：
-  1. `common/`：团队/项目统一的阶段与交付槽位契约；
-  2. `profiles/<owner>/`：个人工程理念文档与 `profile.json` 阶段预算微调；
-  3. `references/`：按卡片域或标签按需注入的专项规范参考；
-  4. `overlay`：盘中临时应急覆盖层，验证稳定后再固化进 Git。
-- Farming 自带轻量的通用默认模板；具体业务宿主只需提供自己的阶段配置与规范文件，即可零硬编码运行完整流程。
+Config 保存看板 ID 及其关联项目。在**看板设置 → 新建看板**中选择项目，也可以在已挂载且已有 `harness/` 目录的项目下执行以下命令。
 
-### 5.2 与 Farming 运行时的深度联动
-看板成为 Farming 原生功能后，Harness 从「Agent 靠自觉查文档」升级为「运行时主动驱动」：
-- **阶段推进与派发自动装配上下文**：卡片推进到下一阶段或派发阶段 Agent 时，自动合成 `common + profile + 匹配 references`，连同本卡设计、置顶约束与目标指标一并注入新会话。
-- **实时轮次与小蜜蜂遥测**：Farming 权威运行态直接回填轮次消耗、Token、忙碌状态与小蜜蜂表现，不再依赖 Agent 手工上报。
-- **独立强模型盲审与熔断闸门**：声明了独立盲审的阶段可直接拉起冷启动隔离的强模型评审 Agent；连续打回触发重设计熔断时，在阶段条上直观亮出闸门等待人工确认或架构重做。
-- **内置规范浏览与评测槽位**：看板内直接浏览合成后的规范文档、点击文内参考芯片抽屉预览、编辑临时 overlay，并在同一目录结构下兼容挂载 `eval/` 规范回归评测集。
+```bash
+farming kanban bind studio --project "$PWD" --harness harness
+farming kanban boards
+farming kanban prime --board studio
+```
+
+绑定时重复传入 `--project` 可以让多个项目共用看板。用 `boards --project <路径>` 查看指定项目所关联的看板。首个项目提供 Harness，它的路径、Harness 目录和配置名称（`--owner`，默认 `default`）固定。其他项目可在设置中增减，也可以用 `boards` 返回的版本号和完整项目列表重新执行 `bind --if-version`。一个项目可关联多块看板。
+
+Agent 所属项目只关联一块看板时自动选中，多块时用 `--board` 指定。会话外可用 `--project` 或 `--board` 选择。未绑定的项目沿用原 Config 看板。各命名看板独立保存 Issue、回放、阅读偏好和指南编辑。分享链接如 `/kanban?board=studio&id=A` 会保留看板。原有同域外部看板仍使用自己的服务和数据。新链接标明数据源。外部看板链接需要与已经连接的数据源匹配，来源不明时不会转到其他看板的同名卡。
+
+### 5.2 项目文件
+
+用 Git 管理 `workflow.yaml`、主入口 `prime.md` 和各 Stage 的 Markdown 指南。下例还需准备 `plan.md`、`film.md`、`motion_review.md`、`motion_delta.md` 和 `repair.md`。
+
+```yaml
+stages:
+  - id: plan
+    name: Plan
+    substeps: [{id: brief, name: Brief, document: brief}, {parallel: [lighting, timing]}, {id: storyboard, name: Storyboard, required: false}]
+  - id: film
+    name: Film
+    substeps: [preview]
+    checks: [{id: decode, report: true}]
+    reviews: [picture, motion]
+    prompts: {motion: motion_review, repair: repair}
+    incremental: {motion: motion_delta}
+```
+
+一块板需要多种 Issue 时，顶层改用 `issue_types`，每种类型各自定义同样格式的 `stages`。
+
+```yaml
+issue_types:
+  - id: asset
+    name: Asset
+    prefix: ASSET
+    stages: [{id: plan, name: Plan}]
+  - id: film
+    name: Film
+    prefix: FILM
+    stages: [{id: film, name: Film}]
+```
+
+项目在 `prime.md` 规定手动编号规则。创建时手填 `ASSET-1` 等编号，Farming 按区分大小写的唯一前缀、连字符和非空后缀匹配类型，拒绝未知前缀和重复编号。服务端随卡保存类型和流程，后续修改只影响新卡。`prime` 列出每种类型及其阶段。`board`、`list`、`ready` 和 `claim --next` 可用 `--issue-type asset` 限定类型。并发认领时在同一次写入中筛选和认领，没有符合条件的卡时保持原状。
+
+- 四个 Column 固定。创建 Issue 时保存 Stage 和 Substep 定义，指南按使用时的内容读取。Stage 默认使用同名章节，可以用 `guide` 指定其他章节。根目录的章节优先于 `common/`，再附上 `profiles/<owner>/` 的同名章节，缺少个人章节时取 `profiles/default/`。
+- `prime` 返回主入口与 Stage 顺序。`claim` 和 `stage` 返回当前阶段指南。`show <id> --focus <step>` 可单独读取指定步骤的提示。`prompts` 把操作或步骤 ID 关联到章节名或 `profiles/<owner>/references/` 下的 Markdown 文件。Substep 的 `reference` 可指定专项指南。提示支持 `{{item_id}}`、`{{role}}`、`{{head}}`、`{{guide_md}}`、`{{previous_head}}` 和 `{{last_review_md}}` 等变量。指引随操作返回，认领本身不会启动新 Agent。
+- Substep 默认按顺序完成。`parallel` 组内可并行，必需项完成后即可继续。作者步骤设置 `required: false` 可留待处理。项目可自定义文档标识，例如绑定 `document: brief` 的步骤用 `doc <id> --type brief` 发布后完成，步骤名用作标签名。保留内置 `design`、`walkthrough` 和 `test_report`。标记 `na` 要求 `allow_na: true` 并说明理由。默认先完成作者步骤，再检查，最后并行评审。需要其他顺序时，在作者步骤之后把全部检查和评审显式列为 Substep。
+
+### 5.3 评审、返工与恢复
+
+作者通过 `submit <id> --ref <revision>` 送审，每次提交都有独立 ID。各评审用不同的 Agent 身份执行 `claim <id> --role reviewer --focus <slot>`。指定评审项后只能对该项投票，改评其他项需先释放认领。作者不能自批。`review` 和 `check` 都要求指定检查项、`--ref` 和已读到的 `--if-version`。人工登记结论还需要 `--status pass|reject` 和 `--reason`。
+
+配置 `report: true` 后，项目自行运行校验器，在 Harness 下写入 `reports/<submission>/<slot>.json`。文件包含 `submission`、`slot`、`ref`、`status`（`pass` 或 `reject`）和 `reason`。Farming 核对报告与当前送审版本，拒绝手填结论。报告依赖可信的本地生成方，Farming 不运行仓库命令，也不证明外部服务的实时状态。
+
+打回会保留原因并重置当前阶段的步骤和审批。项目规定何时由作者执行 `stage` 退回早前阶段，退回时清空后续进度并读取目标阶段的 `redesign` 提示（如已配置）。复审默认读取全量提示。项目允许增量时，在指定 `--focus` 的 `show` 或评审 `claim` 上显式加 `--incremental`。该项须配置增量提示且在最近被打回的提交中已有对应评审。更换早前已审过的输入，需先回到对应阶段。完成全部必需步骤后才能进入 Review，再以已解决结项。
+
+后端串行校验并一起保存版本和回放帧。写入被拒绝时 Issue 不变。缺少当前指南时暂停推进，仍可读取历史、释放认领。遇到并发冲突、响应丢失或服务重启，先重新读取 Issue 再决定是否重试。
 
 ---
 

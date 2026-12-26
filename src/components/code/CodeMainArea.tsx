@@ -755,14 +755,15 @@ export function CodeMainArea({
   renderSubagentComposer,
 }: CodeMainAreaProps) {
   const [compactRelatedActive, setCompactRelatedActive] = useState(true)
-  const [kanbanOrigin, setKanbanOrigin] = useState<{ agentId: string; cardId: string | null } | null>(null)
+  const [kanbanOrigin, setKanbanOrigin] = useState<{ agentId: string; cardId: string | null; board: string | null } | null>(null)
   const openKanbanAgent = useCallback((agentId: string, cardId?: string) => {
-    setKanbanOrigin({ agentId, cardId: cardId || new URLSearchParams(location.search).get('id') })
+    const params = new URLSearchParams(location.search)
+    setKanbanOrigin({ agentId, cardId: cardId || params.get('id'), board: params.get('board') })
     onOpenSearchAgent(agentId)
   }, [onOpenSearchAgent])
   function returnToKanban(card = false) {
     onOpenKanban()
-    replaceInteractionHistoryState(history.state, kanbanUrl(card ? kanbanOrigin?.cardId || undefined : undefined))
+    replaceInteractionHistoryState(history.state, kanbanUrl(card ? kanbanOrigin?.cardId || undefined : undefined, kanbanOrigin?.board))
   }
   const unreadSurfaceRef = useRef<HTMLDivElement | null>(null)
   const [relatedRatio, setRelatedRatio] = useState(() => {
