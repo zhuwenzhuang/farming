@@ -14,7 +14,7 @@ interface WorkspaceFileApiError extends Error {
   statusCode: number;
 }
 
-import { WorkspaceFileError } from './workspace-file-service.cjs';
+import { metadataFileVersion, videoPreviewMediaType, WorkspaceFileError } from './workspace-file-service.cjs';
 import { PreviewSessionManager } from './preview-session-manager.cjs';
 import { GLOBAL_WORKSPACE_FILES_AGENT_ID, GLOBAL_WORKSPACE_FILES_ROOT, GLOBAL_WORKSPACE_ROOT_ID, WorkspaceRootRegistry } from './workspace-root-registry.cjs';
 import type { WorkspaceRequest } from '../shared/browser-protocol.js';
@@ -72,7 +72,7 @@ interface TransportFileResult extends ResourceFileResult {
 interface WorkspaceFileServiceLike {
   resolveLinkPath(root: string, userPath: string, options?: ReadOptions): Promise<unknown>;
   fileLinkAccess(root: string, paths: string[], options?: ReadOptions): Promise<unknown>;
-  resolvePath(root: string, userPath: unknown): Promise<{ target: string }>;
+  resolvePath(root: string, userPath: unknown, options?: ReadOptions): Promise<{ target: string; relativePath: string }>;
   changesInventory(root: string, signal?: AbortSignal): Promise<unknown>;
   changesPage(root: string, options: { repositoryPath?: string; scope: 'tracked' | 'untracked'; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<unknown>;
   blamePage(root: string, userPath: unknown, revision?: string, cursor?: string, ifSnapshot?: string, signal?: AbortSignal): Promise<unknown>;
@@ -137,6 +137,8 @@ interface HttpRequest {
 }
 
 interface HttpResponse {
+  headersSent: boolean;
+  sendFile(filePath: string, options: { dotfiles: 'allow' }, callback: (error?: Error & { statusCode?: number }) => void): void;
   json(value: unknown): HttpResponse;
   send(value: unknown): HttpResponse;
   set(field: string, value: string): HttpResponse;
@@ -867,10 +869,32 @@ function createWorkspaceFileRouter(
       }
       const { root } = resolveRequestRoot(req.query);
       const transfer = req.query.transfer === '1';
-      const file = transfer
-        ? await fileService.readTransportFile(root, requestPath, readOptionsForAgent(agentManager, rootRef))
-        : await fileService.readPreviewFile(root, requestPath, readOptionsForAgent(agentManager, rootRef));
       const expectedSha1 = String(req.query.sha1 || '');
+      const readOptions = readOptionsForAgent(agentManager, rootRef);
+      const videoType = videoPreviewMediaType(requestPath);
+      if (videoType && !transfer) {
+        // Only pass the authorized, real path to Express. sendFile handles
+        // HEAD, byte ranges, backpressure and cancellation during a seek.
+        const { target, relativePath } = await fileService.resolvePath(root, requestPath, readOptions);
+        const stat = await fs.promises.stat(target);
+        if (!stat.isFile()) throw new WorkspaceFileError('path must be a file', 400);
+        const version = metadataFileVersion(relativePath, stat);
+        if (expectedSha1 && version !== expectedSha1) {
+          throw new WorkspaceFileError('file changed before video playback', 409);
+        }
+        res.type(videoType)
+          .set('Cache-Control', 'no-store')
+          .set('X-Content-Type-Options', 'nosniff')
+          .set('X-Workspace-File-Sha1', version);
+        res.sendFile(target, { dotfiles: 'allow' }, error => {
+          if (!error || res.headersSent) return;
+          res.status(error.statusCode || 500).send('');
+        });
+        return;
+      }
+      const file = transfer
+        ? await fileService.readTransportFile(root, requestPath, readOptions)
+        : await fileService.readPreviewFile(root, requestPath, readOptions);
       if (transfer && expectedSha1 && file.sha1 !== expectedSha1) {
         throw new WorkspaceFileError('file changed before transfer started', 409, {
           expectedSha1,

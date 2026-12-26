@@ -137,8 +137,10 @@ outline again. Large previews navigate from the section index and mount only nea
 
 Markdown supports safe GFM/math and bounded compatibility without rewriting source
 or executing arbitrary HTML. Static HTML uses the existing preview isolation.
-Images, PDFs and binary content remain read-only. Invalid or unsupported content
-stays explicit. Syntax diagnostics remain local; saved-file semantic analysis and
+Images, PDFs and binary content remain read-only. Video previews use native
+browser controls and versioned byte ranges. Opening a video does not start
+playback, and switching files stops playback. Codec support depends on the browser.
+Invalid or unsupported content stays explicit. Syntax diagnostics remain local; saved-file semantic analysis and
 navigation belong to the [Language Server](language-server.md). Dirty drafts do
 not present older disk-version semantic results as current.
 

@@ -8,6 +8,72 @@ import {
   test,
 } from './fixtures'
 
+test('plays and seeks workspace video and releases it on tab change', async ({ page, workspaceRoot }, info) => {
+  // Two seconds of silent solid-color VP8, independent of OS codecs and local tools.
+  const sample = Buffer.from(
+    'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIsEU2bdLpNu4tTq4QVSalmU6yBoU27i1Or'
+    + 'hBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggIW7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    + 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrX'
+    + 'sYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCG'
+    + 'hVZfVlA4g4EBI+ODhB3NZQDgkLCBoLqBWpqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSH'
+    + 'i0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMi4wMDAwMDAwMDAAH0O2dUCo54EAo9WBAACA8AUAnQEqoABa'
+    + 'AABHCIWFiIWEiAICAnWqA/gCBpoWpOevRl4jnr0ZeI569GXiOevRl4jnr0ZeI5QA/vtol/89M15g/yc//bkf7cj/bkf/tsIA'
+    + 'o5iBAfQAEQIABRCsABgAGFgv9AAIgIEAAACjmIED6AARAgAFEKwAGAAYWC/0AAiAgQAAAKOYgQXcABECAAUQrAAYABhYL/QA'
+    + 'CICBAAAAHFO7a5G7j7OBALeK94EB8YIBaPCBAw==', 'base64',
+  )
+  const source = process.env.FARMING_TEST_VIDEO_PATH
+  const movie = source ? path.basename(source) : '访花 01.webm'
+  if (source) fs.copyFileSync(source, path.join(workspaceRoot, movie))
+  else fs.writeFileSync(path.join(workspaceRoot, movie), sample)
+  fs.writeFileSync(path.join(workspaceRoot, 'broken.mp4'), 'invalid movie')
+  const mount = await page.request.post('/farming/api/projects/mount', { data: { workspace: workspaceRoot } })
+  expect(mount.ok()).toBe(true)
+  await openFarming(page)
+  const files = page.getByTestId('code-project-group').filter({ hasText: path.basename(workspaceRoot) }).getByTestId('code-files-section')
+  const toggle = files.locator('.code-files-title').first()
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  const response = page.waitForResponse(r => r.request().resourceType() === 'media'
+    && new URL(r.url()).searchParams.get('path') === movie)
+  await files.locator(`[data-file-path="${movie}"]`).dblclick()
+  expect((await response).status()).toBe(206)
+  const player = page.getByTestId('code-file-video-preview')
+  await expect(player).toHaveJSProperty('controls', true)
+  await expect(player).toHaveJSProperty('paused', true)
+  await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2)
+  await expect(player).toBeInViewport({ ratio: 1 })
+  const media = await player.evaluateHandle((v: HTMLVideoElement) => v)
+  await media.evaluate(async video => {
+    video.muted = true
+    video.currentTime = video.duration / 2
+    await video.play()
+  })
+  await expect.poll(() => media.evaluate(video => video.currentTime / video.duration)).toBeGreaterThan(.5)
+  if (source) {
+    await media.evaluate(video => video.pause())
+    for (const [appearance, width] of [['paper', 1440], ['dark', 960], ['light', 390]] as const) {
+      await page.setViewportSize({ width, height: 820 })
+      await page.evaluate(value => {
+        document.documentElement.dataset.appearance = value
+        document.body.dataset.appearance = value
+      }, appearance)
+      await expect(player).toBeInViewport({ ratio: 1 })
+      await player.hover()
+      await page.getByTestId('code-file-editor').screenshot({ path: info.outputPath('video-' + appearance + '.png'), animations: 'disabled' })
+    }
+    await page.setViewportSize({ width: 1440, height: 820 })
+    await media.evaluate(video => video.play())
+  }
+  await files.locator('[data-file-path="broken.mp4"]').dblclick()
+  await expect(page.getByTestId('code-file-preview-panel').getByRole('alert')).toBeVisible()
+  const retry = page.waitForResponse(r => r.request().resourceType() === 'media'
+    && new URL(r.url()).searchParams.get('path') === 'broken.mp4')
+  await page.getByTestId('code-file-preview-panel').getByRole('button', { name: 'Retry' }).click()
+  await retry
+  await expect(page.getByTestId('code-file-preview-panel').getByRole('alert')).toBeVisible()
+  await expect.poll(() => media.evaluate(video => video.paused && !video.hasAttribute('src'))).toBe(true)
+  await media.dispose()
+})
+
 test('opens image, PDF, spreadsheet, and binary files through their bounded viewers', async ({ page }, testInfo) => {
   const workspaceRoot = path.join(PLAYWRIGHT_WORKSPACE_ROOT, 'file-viewer-types')
   fs.rmSync(workspaceRoot, { recursive: true, force: true })

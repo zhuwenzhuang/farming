@@ -681,6 +681,7 @@ export interface CodeCopy {
   filesRefreshed: string
   filesRefreshFailed: string
   spreadsheetLoading: string
+  videoPlaybackFailed: string
   spreadsheetSheet: string
   spreadsheetFind: string
   spreadsheetFindPlaceholder: string
@@ -1619,6 +1620,7 @@ const EN_COPY: CodeCopy = {
   filesRefreshed: 'Files refreshed',
   filesRefreshFailed: 'Files refresh failed',
   spreadsheetLoading: 'Loading spreadsheet…',
+  videoPlaybackFailed: 'Could not play this video. The file may have changed or the browser may not support its encoding.',
   spreadsheetSheet: 'Sheet',
   spreadsheetFind: 'Find',
   spreadsheetFindPlaceholder: 'Find in sheet',
@@ -2591,6 +2593,7 @@ const ZH_COPY: CodeCopy = {
   filesRefreshed: '文件已刷新',
   filesRefreshFailed: '文件刷新失败',
   spreadsheetLoading: '正在加载表格…',
+  videoPlaybackFailed: '视频无法播放，文件可能已更改，或浏览器不支持该编码。',
   spreadsheetSheet: '工作表',
   spreadsheetFind: '查找',
   spreadsheetFindPlaceholder: '在工作表中查找',

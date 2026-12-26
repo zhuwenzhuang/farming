@@ -330,6 +330,18 @@ const IMAGE_PREVIEW_MEDIA_TYPES = new Map([
   ['.svg', 'image/svg+xml'],
 ]);
 const TEXT_IMAGE_PREVIEW_EXTENSIONS = new Set(['.svg']);
+const VIDEO_PREVIEW_MEDIA_TYPES = new Map([
+  ['.mp4', 'video/mp4'],
+  ['.m4v', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.mov', 'video/quicktime'],
+  ['.ogv', 'video/ogg'],
+]);
+
+function videoPreviewMediaType(filePath: unknown) {
+  return typeof filePath === 'string' ? VIDEO_PREVIEW_MEDIA_TYPES.get(path.extname(filePath).toLowerCase()) : undefined;
+}
+
 const IGNORED_NAMES = new Set([
   '.git',
   '.farming',
@@ -3247,7 +3259,10 @@ class WorkspaceFileService {
         ...(readOnly ? { readOnly: true } : {}),
       };
     }
-    if (await isProbablyBinaryFile(target)) {
+    // Videos use the binary metadata version. The browser fetches byte ranges
+    // separately, so opening a tab never buffers or hashes the entire movie.
+    const videoType = videoPreviewMediaType(relativePath);
+    if (videoType || await isProbablyBinaryFile(target)) {
       return {
         path: relativePath,
         content: '',
@@ -3255,7 +3270,7 @@ class WorkspaceFileService {
         mtimeMs: stat.mtimeMs,
         sha1: metadataFileVersion(relativePath, stat),
         binary: true,
-        preview: {
+        preview: videoType ? { kind: 'video', mediaType: videoType } : {
           kind: 'binary',
           mediaType: 'application/octet-stream',
         },
@@ -5175,6 +5190,8 @@ class WorkspaceFileService {
 export {
   WorkspaceFileService,
   WorkspaceFileError,
+  videoPreviewMediaType,
+  metadataFileVersion,
   DEFAULT_MAX_FILE_SIZE,
   DEFAULT_MAX_WRITE_SIZE,
   DEFAULT_WATCH_DEPTH,

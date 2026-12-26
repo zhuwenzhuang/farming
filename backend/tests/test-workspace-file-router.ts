@@ -340,6 +340,34 @@ async function run() {
       const binary = await fetchJson(baseUrl, '/api/files/raw?agentId=agent-main&path=binary.bin');
       assert.strictEqual(binary.response.status, 415);
 
+      // Larger than the buffered preview budget. A seek must read just its requested slice.
+      const movie = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+      const moviePath = '访花 01.MP4';
+      fs.writeFileSync(path.join(workspace, moviePath), movie);
+      const opened = await executeWorkspaceFileRequest(agentManager, service, {
+        operation: 'read-file', rootId: 'agent-main', path: moviePath,
+      });
+      assert.deepStrictEqual(opened.preview, { kind: 'video', mediaType: 'video/mp4' });
+      assert.strictEqual(opened.binary, true);
+      assert.strictEqual(opened.content, '');
+      const videoUrl = '/api/files/raw?rootId=agent-main&path=' + encodeURIComponent(moviePath) + '&sha1=' + opened.sha1;
+      const head = await fetchRaw(baseUrl, videoUrl, { method: 'HEAD' });
+      assert.strictEqual(head.response.headers.get('content-type'), 'video/mp4');
+      assert.strictEqual(head.response.headers.get('accept-ranges'), 'bytes');
+      assert.strictEqual(head.response.headers.get('content-length'), '256');
+      assert.strictEqual(head.response.headers.get('x-workspace-file-sha1'), opened.sha1);
+      const seek = (range: string) => fetchRaw(baseUrl, videoUrl, { headers: { Range: range } });
+      const part = await seek('bytes=32-47');
+      assert.strictEqual(part.response.status, 206);
+      assert.strictEqual(part.response.headers.get('content-range'), 'bytes 32-47/256');
+      assert.deepStrictEqual(part.buffer, movie.subarray(32, 48));
+      assert.deepStrictEqual((await seek('bytes=-8')).buffer, movie.subarray(-8));
+      assert.strictEqual((await seek('bytes=256-')).response.status, 416);
+      const outside = await fetchRaw(baseUrl, '/api/files/raw?rootId=agent-main&path=../outside.mp4');
+      assert.strictEqual(outside.response.status, 403);
+      fs.appendFileSync(path.join(workspace, moviePath), 'x');
+      assert.strictEqual((await seek('bytes=0-')).response.status, 409);
+
       fs.writeFileSync(path.join(workspace, 'diagram.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>');
       const svgRaw = await fetchRaw(baseUrl, '/api/files/raw?agentId=agent-main&path=diagram.svg');
       assert.strictEqual(svgRaw.response.status, 200);

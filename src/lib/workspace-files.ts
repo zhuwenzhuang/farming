@@ -40,6 +40,7 @@ export interface WorkspaceFile {
   binary?: boolean
   preview?: (
     | { kind: 'image'; mediaType: string }
+    | { kind: 'video'; mediaType: string }
     | { kind: 'pdf'; mediaType: string }
     | { kind: 'spreadsheet'; mediaType: string }
     | { kind: 'binary'; mediaType: string }

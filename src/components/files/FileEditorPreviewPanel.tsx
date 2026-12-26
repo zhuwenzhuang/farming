@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { RefreshGlyph } from '@/components/IconGlyphs'
 import { iconForFilePath } from '@/lib/file-icons'
 import {
   isWorkspaceHtmlFile,
@@ -33,6 +34,45 @@ const FileEditorSpreadsheetPreview = lazy(async () => {
   const module = await import('./FileEditorSpreadsheetPreview')
   return { default: module.FileEditorSpreadsheetPreview }
 })
+
+function VideoPreview({ src, label, copy }: { src: string; label: string; copy: CodeCopy }) {
+  const player = useRef<HTMLVideoElement>(null)
+  const [requestUrl, setRequestUrl] = useState<string | null>(src)
+  useEffect(() => {
+    const video = player.current
+    if (!video || !requestUrl) return
+    video.src = requestUrl
+    return () => {
+      // Stop audio and release any outstanding range request on tab change.
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+    }
+  }, [requestUrl])
+
+  // A fresh URL also clears the browser's failed media cache on retry.
+  if (!requestUrl) return (
+    <div className="code-file-diff-state error" role="alert">
+      <span>{copy.videoPlaybackFailed}</span>
+      <button type="button" className="code-file-editor-action reload" title={copy.retry}
+        aria-label={copy.retry} onClick={() => setRequestUrl(src + '&retry=' + Date.now())}>
+        <RefreshGlyph className="code-file-editor-action-svg" />
+      </button>
+    </div>
+  )
+  return (
+    <video
+      ref={player}
+      className="code-file-video-preview"
+      data-testid="code-file-video-preview"
+      aria-label={label}
+      controls
+      playsInline
+      preload="metadata"
+      onError={() => setRequestUrl(null)}
+    />
+  )
+}
 
 export function FileEditorPreviewPanel({
   openFile,
@@ -107,6 +147,21 @@ export function FileEditorPreviewPanel({
             draggable={false}
           />
         </div>
+      </section>
+    )
+  } else if (visible && filePreview?.kind === 'video') {
+    const src = rawWorkspaceFileUrl(openFile.agentId, openFile.file.path, openFile.file.sha1, {
+      exactExternal: openFile.exactExternal,
+    }) + '&previewRefresh=' + previewRefreshRevision
+    activePreview = (
+      <section
+        className="code-file-preview-panel video"
+        data-testid="code-file-preview-panel"
+        role="tabpanel"
+        aria-labelledby={activeTabDomId}
+        tabIndex={-1}
+      >
+        <VideoPreview key={src} src={src} label={copy.previewFor(openFile.file.path)} copy={copy} />
       </section>
     )
   } else if (visible && spreadsheetPreview) {
