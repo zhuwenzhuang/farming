@@ -630,6 +630,8 @@ async function run() {
 
   const legacyConfigDir = path.join(root, 'legacy-glibc');
   const legacyEnv: NodeJS.ProcessEnv = {
+    // A previously built musl Browser must not satisfy this cold-install case.
+    FARMING_PACKAGED_RUNTIME_ROOT: path.join(root, 'empty-package'),
     PATH: process.env.PATH,
     FARMING_CODEX_BIN: env.FARMING_CODEX_BIN,
     FARMING_CLAUDE_BIN: env.FARMING_CLAUDE_BIN,
