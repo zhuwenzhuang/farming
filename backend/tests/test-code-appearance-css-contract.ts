@@ -615,8 +615,6 @@ for (const [sourcePath, selector, property, expectedValue] of semanticStateContr
   }
 }
 
-console.log('test-code-appearance-css-contract passed')
-
 function luminance(color: string) {
   const channels = normalizedColor(color).slice(0, 3).map(channel => {
     const value = channel / 255
@@ -698,3 +696,5 @@ for (const source of ['sidebar', 'agent-list', 'sidebar-resources', 'files']) {
     if (paintsRowState) rule.walkDecls(/^background(?:-color)?$/, () => assert.fail(`${source}: ${rule.selector} must delegate row state paint to navigation-states`))
   })
 }
+
+console.log('test-code-appearance-css-contract passed')

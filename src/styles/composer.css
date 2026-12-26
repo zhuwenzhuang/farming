@@ -2582,7 +2582,7 @@
   white-space: normal;
   pointer-events: none;
 }
-.code-model-matrix-persistent:is(:hover, :focus) [role="tooltip"] { display: block; }
+.code-model-matrix-persistent:focus [role="tooltip"] { display: block; }
 
 .code-model-matrix-persistent:focus-visible:not(:disabled, [aria-pressed="true"]) {
   color: var(--code-text);
@@ -2590,6 +2590,8 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .code-model-matrix-persistent:hover [role="tooltip"] { display: block; }
+
   .code-model-matrix-persistent:hover:not(:disabled, [aria-pressed="true"]) {
     color: var(--code-text);
     background: var(--code-bg-hover-strong);
