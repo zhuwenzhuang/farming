@@ -15,7 +15,7 @@ export function freshCodexSessionConfigured(rendered: string, activity: string |
   // 0.178 replaces the help block with a logo and an Agent navigation footer.
   // 0.180 can replace the logo with a quota advisory after account data arrives.
   const quotaHome = /^\s*⚠ Heads up, you have less than \d+% of your weekly limit left\. Run \/status for a breakdown\.\s*$/m.test(rendered)
-    && /^\s*⚠ weekly limit: \d+% left · resets at .+ · \/status\s*$/m.test(rendered)
+    && /^\s*⚠ weekly limit: (?:only )?\d+% left · resets at .+ · \/status\s*$/m.test(rendered)
   const agentHome = /^\s*› Ask Codex to do anything\s*$/m.test(rendered)
     && /^\s*← for agents · \? for shortcuts(?:\s+⚠.*)?\s*$/m.test(rendered)
     && (quotaHome || /[\u2801-\u28ff]{6,}/u.test(rendered))

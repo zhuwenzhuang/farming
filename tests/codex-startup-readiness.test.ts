@@ -39,14 +39,20 @@ test('Codex 0.180 weekly warning can replace the home logo only on a complete id
   const quota = '  ⚠ weekly limit: 17% left · resets at 9:00 AM on 2 Jan · /status'
   const prompt = '› Ask Codex to do anything'
   const footer = '  ← for agents · ? for shortcuts      ⚠ 2 warnings · f2 to view'
-  const screen = [header, advisory, quota, prompt, '  GPT-6 Sol low · /workspace', footer].join('\n')
-  assert.equal(freshCodexSessionConfigured(screen, 'idle'), true)
-  assert.equal(freshCodexSessionConfigured(screen, 'working'), false)
-  for (const part of [header, advisory, quota, prompt, footer]) {
-    assert.equal(freshCodexSessionConfigured(screen.replace(part, ''), 'idle'), false)
-  }
   const overlay = 'Your 2026 Codex Recap\n› Watch now\nesc dismiss · type to continue'
-  assert.equal(freshCodexSessionConfigured(screen + '\n' + overlay, 'idle'), false)
+  for (const [warning, status] of [
+    [advisory, quota],
+    [advisory.replace('25%', '5%'), quota.replace('17% left', 'only 2% left')],
+  ] as const) {
+    const rendered = [header, warning, status, prompt, '  GPT-6 Sol low · /workspace', footer].join('\n')
+    assert.equal(freshCodexSessionConfigured(rendered, 'idle'), true)
+    assert.equal(freshCodexSessionConfigured(rendered, 'working'), false)
+    assert.equal(freshCodexSessionConfigured(rendered.replace(/\d+% left/, 'credits available'), 'idle'), false)
+    for (const part of [header, warning, status, prompt, footer]) {
+      assert.equal(freshCodexSessionConfigured(rendered.replace(part, ''), 'idle'), false)
+    }
+    assert.equal(freshCodexSessionConfigured(rendered + '\n' + overlay, 'idle'), false)
+  }
 })
 
 test('Codex Recap must be dismissed before a fresh session is ready', () => {
