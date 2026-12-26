@@ -10,6 +10,12 @@ import { run as runIsolated } from './run-playwright-isolated-lanes.mjs';
 
 const changed = ['src/components/files/FileEditorTouchSource.tsx',
   'src/components/code/CodeComposer.tsx', 'tests/e2e/acp-human-cases.spec.ts'];
+test('shared History requests select curation and project browsing', () => {
+  for (const source of ['backend/agent-session-inventory.cts', 'backend/agent-session-router.cts']) {
+    assert.deepEqual(selectBrowserScreen([source]).lanes.map(lane => lane.name), ['session-curation', 'history-projects']);
+  }
+});
+
 test('Computer Driver installation and schema changes select the owned Desktop browser lane', () => {
   const plan = selectBrowserScreen([
     'extensions/computer/backend/computer-constants.cts',
@@ -245,7 +251,8 @@ test('CRT transcript projection, Pi launch fixture and menu contract regressions
 test('opening, native child state, rich content, paths and model isolation select their actual browser scenarios', async () => {
   const owners = [
     ['browser-activity', 'browser-resources.spec.ts', ['extensions/browser/backend/agent-browser-runtime.cts',
-      'extensions/browser/backend/openclaw-relay/relay-bridge.cts', 'extensions/browser/bin/farming-browser']],
+      'extensions/browser/backend/openclaw-relay/relay-bridge.cts', 'extensions/browser/bin/farming-browser',
+      'tests/e2e/internal/real-browser-agent-use.spec.ts']],
     ['dynamic-pinning', 'dynamic-pinning.spec.ts', ['shared/agent-state-semantics.ts',
       'shared/agent-state-semantics.js', 'src/lib/agent-live-state.ts', 'src/components/code/CodeSidebar.tsx']],
     ['communication', 'agent-read-state.spec.ts', ['shared/agent-state-semantics.ts',

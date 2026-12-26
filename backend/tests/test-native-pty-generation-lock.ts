@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   allocateNativePtyControllerGeneration,
@@ -25,7 +25,6 @@ async function verify(kind: 'controller' | 'runtime') {
   const renameSync = fs.renameSync;
   const entered = deferred();
   const resume = deferred();
-  const contender = deferred();
   const pending: Promise<number>[] = [];
   let firstWrite = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -47,26 +46,34 @@ async function verify(kind: 'controller' | 'runtime') {
     const holder = await fs.promises.readFile(path.join(lock, 'owner.json'), 'utf8');
     const old = new Date(Date.now() - 31_000);
     await fs.promises.utimes(lock, old, old);
+    let publications = 0;
     fs.renameSync = (source, target) => {
-      try { return renameSync(source, target); }
-      finally { if (target === lock) contender.resolve(); }
+      if (target === lock) publications++;
+      return renameSync(source, target);
     };
-    let secondSettled = false;
-    const second = allocate(root).then(value => { secondSettled = true; return value; });
-    pending.push(second);
-    await Promise.race([contender.promise, deadline]);
-    assert.equal(secondSettled, false, 'age cannot evict a paused live owner');
+    for (let i = 1; i < 16; i++) pending.push(allocate(root));
+    const independent = kind === 'controller' ? allocateNativePtyRuntimeGeneration : allocateNativePtyControllerGeneration;
+    assert.equal(await Promise.race([independent(root), deadline]), 1, 'another counter can progress');
+    assert.equal(publications, 0, 'local waiters should not contend with their own process');
+    const modulePath = path.resolve(__dirname, '..', 'process-owned-file-lock.cjs');
+    execFileSync(process.execPath, ['-e', `
+      const { acquireProcessFileLock, UPDATE_STATE_LOCK_ERROR_CODE } = require(process.argv[1]);
+      require('node:assert/strict').throws(
+        () => acquireProcessFileLock(process.argv[2], { lockTimeoutMs: 0 }),
+        error => error.code === UPDATE_STATE_LOCK_ERROR_CODE && error.message.includes('live PID')
+      );
+    `, modulePath, lock.slice(0, -'.lock'.length)], { timeout: 3000 });
     assert.equal(await fs.promises.readFile(path.join(lock, 'owner.json'), 'utf8'), holder);
     resume.resolve();
-    assert.deepEqual(await Promise.all(pending), [1, 2]);
-    assert.equal(Number(await fs.promises.readFile(file, 'utf8')), 2);
+    assert.deepEqual(await Promise.all(pending), Array.from({ length: 16 }, (_, index) => index + 1));
+    assert.equal(publications, 15, 'each waiter still publishes its own file claim exactly once');
+    assert.equal(Number(await fs.promises.readFile(file, 'utf8')), 16);
     assert.equal(fs.existsSync(lock), false);
     clearTimeout(timer);
     fs.promises.rename = rename;
     fs.renameSync = renameSync;
 
     // A killed owner is recovered from its exact recorded identity, not age.
-    const modulePath = path.resolve(__dirname, '..', 'process-owned-file-lock.cjs');
     const child = spawn(process.execPath, ['-e', `
       require(process.argv[1]).acquireProcessFileLock(process.argv[2]);
       process.stdout.write('ready');
@@ -82,18 +89,35 @@ async function verify(kind: 'controller' | 'runtime') {
       ]);
       child.kill('SIGKILL');
       await exited;
-      assert.equal(await allocate(root), 3);
+      assert.equal(await allocate(root), 17);
     } finally {
       clearTimeout(readyTimer);
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       await exited;
     }
 
+    let failOnce = true;
+    fs.promises.rename = async (source, target) => {
+      if (failOnce && target === file) {
+        failOnce = false;
+        throw new Error('injected generation write failure');
+      }
+      return rename(source, target);
+    };
+    const failed = assert.rejects(allocate(root), /injected generation write failure/);
+    const next = allocate(root);
+    pending.push(next);
+    await failed;
+    assert.equal(await next, 18, 'an earlier failed write must not block the next allocation');
+    fs.promises.rename = rename;
     await fs.promises.mkdir(lock);
     await fs.promises.utimes(lock, old, old);
-    await assert.rejects(allocate(root), /Unverifiable legacy/);
+    await Promise.all([
+      assert.rejects(allocate(root), /Unverifiable legacy/),
+      assert.rejects(allocate(root), /Timed out allocating native PTY generation/),
+    ]);
     assert.equal(fs.existsSync(lock), true, 'legacy unknown owner is not deleted');
-    assert.equal(Number(await fs.promises.readFile(file, 'utf8')), 3);
+    assert.equal(Number(await fs.promises.readFile(file, 'utf8')), 18);
   } finally {
     clearTimeout(timer);
     resume.resolve();

@@ -210,6 +210,7 @@ type BrowserBinding = {
   latestFrame: BrowserMessage | null;
   pendingViewerResize: { geometry: ViewerGeometry; viewer: BrowserViewer } | null;
   session: BrowserSession;
+  supersededTabTitle?: string;
   tabId: string;
   viewerGeometries: Map<BrowserViewer, ViewerGeometry>;
   viewerResizeTimer: NodeJS.Timeout | null;
@@ -2660,7 +2661,13 @@ class BrowserResourceManager extends EventEmitter {
   action(id: string, input: BrowserMessage): Promise<unknown> {
     this.requireEnabled();
     const kind = String(input?.kind || '').trim();
-    if (kind === 'snapshot') return this.withRuntime(id, runtime => runtime.snapshot());
+    if (kind === 'snapshot' || (kind === 'get' && input.what === 'title')) {
+      return this.withRuntime(id, async (runtime, binding) => {
+        const result = await (kind === 'snapshot' ? runtime.snapshot() : runtime.get(input));
+        this.observePageTitle(binding, result);
+        return result;
+      });
+    }
     if (kind === 'screenshot') {
       const resource = this.requireStored(id);
       return this.withRuntime(id, async runtime => {
@@ -2816,10 +2823,18 @@ class BrowserResourceManager extends EventEmitter {
       return () => {};
     }
     if (!binding || resource.status !== 'running') return () => {};
+    const firstViewer = binding.viewers.size === 0;
     binding.viewers.add(ws);
     this.updateViewerDemand(binding.session);
     if (binding.latestFrame) ws.send(JSON.stringify(binding.latestFrame));
-    void this.withRuntime(id, () => {}).catch(error => {
+    void this.withRuntime(id, async runtime => {
+      // A tab listing may still contain the navigation-time title. Read the
+      // selected page once when the user opens it, without polling folded tabs.
+      if (firstViewer && binding.viewers.size && runtime.get) {
+        const result = await runtime.get({ what: 'title' }).catch(() => null);
+        if (binding.viewers.size) this.observePageTitle(binding, result);
+      }
+    }).catch(error => {
       if (ws.readyState === 1) {
         ws.send(JSON.stringify({ type: 'browser-error', message: errorMessage(error) || 'Browser tab failed' }));
       }
@@ -3792,6 +3807,11 @@ class BrowserResourceManager extends EventEmitter {
       if (!binding) continue;
       const current = this.store.get(binding.id);
       if (!current || current.status !== 'running') continue;
+      // The runtime may repeat its navigation-time tab list long after a page
+      // has changed document.title. A new title or navigation supersedes it.
+      if (current.url === tab.url && binding.supersededTabTitle !== undefined
+        && binding.supersededTabTitle === tab.title) continue;
+      binding.supersededTabTitle = undefined;
       if (current.url !== tab.url || current.title !== tab.title) {
         const updated = this.store.update(binding.id, {
           url: tab.url || current.url,
@@ -3861,12 +3881,28 @@ class BrowserResourceManager extends EventEmitter {
     }
   }
 
+  private observePageTitle(binding: BrowserBinding, result: unknown): void {
+    const { title } = recordValue(result);
+    if (typeof title !== 'string' || this.runtimes.get(binding.id) !== binding
+      || binding.session.runtime.activeTabId !== binding.tabId || this.stopAdmissions.has(binding.id)) return;
+    const current = this.store.get(binding.id);
+    if (current?.status !== 'running' || current.generation !== binding.generation
+      || current.browserSource === 'desktop' || current.title === title) return;
+    const superseded = binding.supersededTabTitle ?? current.title;
+    this.updateMetadata(binding, { title });
+    binding.supersededTabTitle = superseded;
+  }
+
   updateMetadata(binding: BrowserBinding, metadata: BrowserMetadata | null | undefined): void {
     const current = this.store.get(binding.id);
     if (!current || current.generation !== binding.generation || !metadata) return;
+    binding.supersededTabTitle = undefined;
+    const url = String(metadata.url || current.url);
+    const title = String(metadata.title || '');
     const next = this.store.update(binding.id, {
-      url: String(metadata.url || current.url),
-      title: String(metadata.title || ''),
+      url,
+      title,
+      ...(current.autoName ? { name: tabResourceName({ tabId: binding.tabId, title, url }) } : {}),
     });
     this.emitResource(next);
     this.broadcastRuntimeState(binding);

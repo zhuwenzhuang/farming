@@ -1020,7 +1020,7 @@ async function resolvePackagedRuntime(
     if ((process as NodeJS.Process & { pkg?: unknown }).pkg) return null;
   }
   if (dependency.managedProbe !== false) {
-    const verification = await verifyExecutable(
+    const probe = () => verifyExecutable(
       realExecutablePath,
       dependency.reportedVersion || dependency.version,
       {
@@ -1029,6 +1029,13 @@ async function resolvePackagedRuntime(
         useConfiguredLoader: managedRuntimeUsesConfiguredLoader(id, platformKey),
       },
     );
+    let verification = await probe();
+    // On a cold start a single failed launch should not force an offline
+    // installation to download its bundled CLI. Never retry a version mismatch.
+    if (artifact.installedPackage && verification.error && !verification.version) {
+      await delay(100);
+      verification = await probe();
+    }
     if (!verification.valid) return null;
   }
   return {

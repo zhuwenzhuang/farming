@@ -26,7 +26,7 @@ test.afterAll(async () => {
   })
 })
 
-test('keeps another Browser preview above the Composer beside the current Browser', async ({
+test('keeps another Browser preview in the Terminal toolbar beside the current Browser', async ({
   page,
   workspaceRoot,
 }, testInfo) => {
@@ -88,11 +88,17 @@ test('keeps another Browser preview above the Composer beside the current Browse
   await expect(main).toHaveClass(/resource-agent-side-open/)
 
   const preview = page.getByTestId('farming-browser-activity-preview')
+  const browserMenu = page.getByTestId('code-terminal-browser-toggle')
+  await expect(browserMenu).toHaveAccessibleName('Browsers (1)')
+  await expect(preview).toHaveCount(0)
+  await browserMenu.click()
   const previewCards = preview.getByTestId('farming-browser-activity-preview-card')
   await expect(previewCards).toHaveCount(1)
   await expect(preview.locator(`[data-browser-resource-id="${currentBrowserId}"]`)).toHaveCount(0)
   const otherBrowserCard = preview.locator(`[data-browser-resource-id="${previewBrowserId}"]`)
   await expect(otherBrowserCard).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(preview).toHaveCount(0)
 
   const resizer = page.getByTestId('code-resource-agent-resizer')
   const mainBox = await main.boundingBox()
@@ -138,11 +144,12 @@ test('keeps another Browser preview above the Composer beside the current Browse
   )).toBe(releasedPanelWidth)
   await page.mouse.up()
 
+  await browserMenu.click()
   await otherBrowserCard.locator('.farming-browser-activity-title').click()
   await expect(otherBrowserCard.locator('.farming-browser-activity-frame')).toBeVisible()
   const geometry = await main.evaluate(element => {
     const panel = element.querySelector<HTMLElement>('[data-testid="code-terminal-grid"]')
-    const dock = element.querySelector<HTMLElement>('[data-testid="code-agent-activity-dock"]')
+    const dock = element.querySelector<HTMLElement>('[data-testid="code-browser-preview-list"]')
     const card = element.querySelector<HTMLElement>('[data-testid="farming-browser-activity-preview-card"]')
     const composer = element.querySelector<HTMLElement>(':scope > .code-composer-shell')
     if (!panel || !dock || !card || !composer) {

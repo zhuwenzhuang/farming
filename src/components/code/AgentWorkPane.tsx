@@ -33,7 +33,7 @@ interface AgentWorkPaneProps {
   active: boolean
   runtimeSwitchVisible: boolean
   terminalActivity?: ReactNode
-  chatActivity?: { trigger: ReactNode; panel: ReactNode }
+  browserActivity?: { trigger: ReactNode; panel: ReactNode }
   viewportLayoutKey: string
   switching: boolean
   switchingKind: 'permission' | 'runtime' | null
@@ -89,7 +89,7 @@ export const AgentWorkPane = memo(function AgentWorkPane({
   active,
   runtimeSwitchVisible,
   terminalActivity,
-  chatActivity,
+  browserActivity,
   viewportLayoutKey,
   switching,
   switchingKind,
@@ -130,7 +130,6 @@ export const AgentWorkPane = memo(function AgentWorkPane({
   const chatMode = acpChat
   const showRuntimeSwitch = runtimeSwitchVisible && supportsAgentRuntimeSwitch(agent)
   const showChatWidthToggle = runtimeSwitchVisible && chatMode
-  const browserActivity = active && chatMode ? chatActivity : undefined
   const runtimeIdentityReady = canSwitchAgentRuntime(agent)
   const runtimeSwitchDisabled = switching || isAgentTurnActive(agent) || !runtimeIdentityReady
   const runtimeSwitchReason = runtimeIdentityReady ? undefined : copy.runtimeSwitchIdentityUnavailable

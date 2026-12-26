@@ -206,6 +206,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-native-pty-connection-admission.ts'],
   },
   {
+    name: 'concurrent PTY generation allocation and process ownership',
+    args: ['--import', 'tsx', 'backend/tests/test-native-pty-generation-lock.ts'],
+  },
+  {
     name: 'terminal checkpoint native and alternate buffer state',
     args: ['--import', 'tsx', 'backend/tests/test-terminal-screen-state.ts'],
   },
@@ -265,6 +269,14 @@ const tasks: FastScreenTask[] = [
   {
     name: 'control API and delegated review',
     args: ['--import', 'tsx', 'backend/tests/test-control-api.ts'],
+  },
+  {
+    name: 'shared session inventory and abandoned readers',
+    args: ['--import', 'tsx', 'backend/tests/test-agent-inventories.ts'],
+  },
+  {
+    name: 'session history requests and disconnects',
+    args: ['--import', 'tsx', 'backend/tests/test-agent-session-router.ts'],
   },
   {
     name: 'ACP SDK production exports and optional peers',

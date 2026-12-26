@@ -60,7 +60,7 @@ interface AgentSessionRouterPort {
   getSettings(): AgentSessionRouterSettings;
   invalidate(): void;
   listDisplayRecords(): readonly AgentSessionDisplayRecord[];
-  listSessions(): Promise<AgentSession[]>;
+  listSessions(signal?: AbortSignal): Promise<AgentSession[]>;
   historyPage?(waitForRefresh: boolean): AgentSession[] | null;
   recentHistory?(): Promise<AgentSession[]>;
   publishStateMetadata(state: { mainPageSessionKeys: string[] }): void;
@@ -87,6 +87,8 @@ interface ExpressRequest {
 }
 
 interface ExpressResponse {
+  readonly writableEnded: boolean;
+  once(event: 'close', listener: () => void): void;
   json(value: unknown): ExpressResponse;
   setHeader(name: string, value: string): void;
   status(code: number): ExpressResponse;
@@ -174,12 +176,12 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
 
   // Only the History view opts in. Publish an early page while slower Homes
   // finish, then let its follow-up request join the same authoritative scan.
-  async function historyList(mode: 'recent' | 'complete' | 'page') {
+  async function historyList(mode: 'recent' | 'complete' | 'page', signal: AbortSignal) {
     if (mode !== 'recent') {
       const cached = service.historyPage?.(mode === 'complete');
       if (cached) return { sessions: cached, partial: false };
     }
-    const scan = service.listSessions();
+    const scan = service.listSessions(signal);
     if (mode !== 'recent' || !service.recentHistory) return { sessions: await scan, partial: false };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -196,6 +198,11 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
   }
 
   router.get('/agent-sessions', async (req, res) => {
+    const reader = new AbortController();
+    res.once('close', () => {
+      // A normally completed partial page still needs the shared scan.
+      if (!res.writableEnded) reader.abort();
+    });
     try {
       res.setHeader('Cache-Control', 'no-store');
       const requestedLimit = Number(req.query.limit);
@@ -204,8 +211,10 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
       if (req.query.force === '1') service.invalidate();
       const mode = req.query.history;
       const history = (mode === 'recent' || (req.query.force !== '1' && (mode === 'complete' || mode === 'page')))
-        ? await historyList(mode) : null;
-      const allSessions = applyProviderSessionDisplayStates(history?.sessions ?? await service.listSessions(), service.listDisplayRecords());
+        ? await historyList(mode, reader.signal) : null;
+      const rows = history?.sessions ?? await service.listSessions(reader.signal);
+      if (reader.signal.aborted) return;
+      const allSessions = applyProviderSessionDisplayStates(rows, service.listDisplayRecords());
       const projectMap = new Map<string, { updatedAt: number; count: number; other?: boolean }>();
       if (history && !cursor && !req.query.project) {
         const homeDir = os.homedir();
@@ -250,6 +259,7 @@ function createAgentSessionRouter(service: AgentSessionRouterPort): ExpressRoute
         total: sessions.length,
       });
     } catch (caught) {
+      if (reader.signal.aborted) return;
       const error = caughtError(caught);
       console.error('Failed to read agent sessions:', error);
       res.status(500).json({ error: error.message || 'Failed to read agent sessions' });

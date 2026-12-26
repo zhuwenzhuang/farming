@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { execFile } from 'child_process';
@@ -158,6 +159,26 @@ function sessionForResource(id: unknown, generation: unknown): string {
     .digest('hex')
     .slice(0, 16);
   return `fb-${digest}`;
+}
+
+function configureBrowserSocketDir(env: NodeJS.ProcessEnv, namespace: string, session: string): void {
+  if (!process.getuid || env.AGENT_BROWSER_SOCKET_DIR) return;
+  // agent-browser appends the full namespace even when the session is short.
+  // Keep both identities intact, including for multibyte login names.
+  const base = env.XDG_RUNTIME_DIR
+    ? path.join(env.XDG_RUNTIME_DIR, 'agent-browser')
+    : path.join(env.HOME || os.homedir(), '.agent-browser');
+  const socket = path.join(base, 'namespaces', namespace, 'run', `${session}.sock`);
+  if (Buffer.byteLength(socket) <= (process.platform === 'linux' ? 107 : 103)) return;
+
+  const uid = process.getuid();
+  const directory = `/tmp/farming-browser-${uid}`;
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(directory);
+  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
+    throw new Error('Browser socket directory must be private and owned by the current user');
+  }
+  env.AGENT_BROWSER_SOCKET_DIR = directory;
 }
 
 function externalTabLabel(id: unknown, generation: unknown): string {
@@ -556,6 +577,7 @@ class AgentBrowserRuntime extends EventEmitter {
         AGENT_BROWSER_PROFILE: this.profileDir,
       } : {}),
     };
+    configureBrowserSocketDir(env, this.namespace, this.session);
     const execute = () => this.runCommand(
       this.agentBrowserPath,
       [...this.baseArgs(), ...args, '--json'],

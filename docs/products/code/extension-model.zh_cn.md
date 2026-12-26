@@ -47,8 +47,8 @@ Viewer 并回到完整 Agent 界面。Project-owned Resource 和没有存活 Sou
 Viewer 时继续生效。不具备展示条件的 Viewer 只隐藏窄栏，不能清除该 Preference。
 在窄栏支持的全部宽度范围内，Transcript Turn 使用带紧凑 Inset 的可用内容宽度，不保留完整
 Agent Surface 的居中阅读栏宽度。Composer 保留完整 Agent Surface 的收起交互。
-Chat 的目标与计划位于 Composer 上方，浏览器预览从工具栏的单一入口打开。在 Terminal 中，Dock 悬浮于终端右上角，
-如有 Runtime 切换按钮则位于其下方。展开或关闭预览时，PTY 尺寸及底部提示符区域保持稳定。已经在相邻 Viewer 中打开的
+Chat 的目标与计划位于 Composer 上方。Chat 和 Terminal 都通过工具栏的浏览器按钮打开页面列表。
+展开或关闭预览时，PTY 尺寸及底部提示符区域保持稳定。已经在相邻 Viewer 中打开的
 Browser 不再重复显示为 Activity Preview。窄栏分隔线支持指针与键盘调整；Workspace
 变窄时会先回收窄栏宽度，不让相邻 Viewer 低于其支持的最小宽度。
 手动调整前，窄栏默认占主工作区可用宽度的 40%，目标范围为 480–600 CSS 像素，
@@ -57,11 +57,11 @@ Browser 不再重复显示为 Activity Preview。窄栏分隔线支持指针与�
 指针或键盘调整后，当前 Workspace View 保留用户偏好宽度；后续容器变窄时约束
 实际显示宽度，空间恢复后恢复偏好值。
 
-Core 统一协调计划、目标和浏览器预览。Chat 浏览器列表按需展开，按 Escape、点击外部或最后一项消失时收起。Terminal 保留悬浮 Dock。
+Core 统一协调计划、目标和浏览器预览。浏览器列表按需展开，按 Escape、点击外部或最后一项消失时收起。
 每项 Activity 始终保留可识别的紧凑 Header，但同一时刻最多只展开一个 Activity Body；
 选择另一项时折叠前一项，而不是把两块 Surface 横向推到 Transcript 上。只有已展开的
-Browser Preview 维持 Live Viewer Stream；折叠的 Preview 保留最后一帧，并在再次展开时
-恢复连接。
+Browser Preview 维持 Live Viewer Stream。读取页面快照或标题、打开首个 Viewer 时刷新当前标签页标题。
+收起预览后不轮询页面。
 Agent 详情 Preview 使用紧凑图标按类型汇总其拥有的 Resource 数量，让用户无需展开各个
 Resource Section 也能判断资源使用规模。
 

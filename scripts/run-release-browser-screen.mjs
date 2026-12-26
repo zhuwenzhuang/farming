@@ -72,7 +72,8 @@ export function selectBrowserScreen(files) {
     if (['tests/e2e/onboarding-report-fixes.spec.ts', 'src/components/code/acp/AcpAuthenticationCard.tsx',
       'shared/agent-state-wire.ts', 'tests/e2e/fixtures.ts'].includes(filename)) select(['onboarding']);
     if (/^extensions\/browser\/(?:backend\/|bin\/farming-browser$)/.test(filename)
-      || ['tests/e2e/browser-resources.spec.ts', 'tests/e2e/resource-agent-activity-side-panel.spec.ts'].includes(filename)) select(['browser-activity']);
+      || ['tests/e2e/browser-resources.spec.ts', 'tests/e2e/resource-agent-activity-side-panel.spec.ts',
+        'tests/e2e/internal/real-browser-agent-use.spec.ts'].includes(filename)) select(['browser-activity']);
     if (['src/components/code/AgentTranscriptPane.tsx', 'src/lib/remark-chinese-strong.ts', 'src/styles/markdown.css',
       'src/styles/transcript.css', 'tests/e2e/acp-human-cases.spec.ts',
       'tests/e2e/markdown-chinese-strong.spec.ts'].includes(filename)) select(['conversation-images']);
@@ -168,6 +169,7 @@ export function selectBrowserScreen(files) {
     if (filename === 'src/components/code/types.ts') select(['search-checkpoints', 'interaction']);
     if (/^src\/(components\/kanban\/|lib\/kanban\/|styles\/kanban\.css$)|^shared\/kanban(?:-boards|-guides|-reader-location)?\.(ts|js)$|^backend\/kanban-.*\.cts$|^backend\/data\/kanban\/harness\/|^tests\/e2e\/kanban\.spec\.ts$/.test(filename)) select(['kanban', 'kanban-auth']);
     if (/^(backend\/harness-|shared\/(harness-loop|session-archive)\.|src\/components\/(kanban\/(KanbanGuides|KanbanHarnessEvolution)\.tsx|harness\/)|src\/styles\/harness-workbench\.css$|tests\/e2e\/harness-loop\.spec\.ts$)/.test(filename)) select(['harness']);
+    if (/^backend\/agent-session-(inventory|router)\.cts$/.test(filename)) select(['session-curation', 'history-projects']);
     if (/^shared\/session-curation\.|^src\/components\/code\/(HistorySessionPreviewPane|SessionCurationBar|SessionTags|agent-session-inventory|useAgentSessionInventoryController)\.|^tests\/e2e\/history-session-preview\.spec\.ts$/.test(filename)) select(['session-curation']);
     if (/^shared\/provider-session-identity\.(ts|js)$|^src\/components\/code\/HistoryPanel\.tsx$|^src\/lib\/shared-now\.ts$|^tests\/e2e\/history-projects\.spec\.ts$/.test(filename)) select(['history-projects']);
     if (/^frontend\/skins\/crt\/billing-controller\.|^src\/components\/code\/(UsagePanel|QuotaStrip)\.tsx$|^src\/lib\/shared-now\.ts$|^tests\/e2e\/usage-statistics\.spec\.ts$/.test(filename)) select(['usage']);

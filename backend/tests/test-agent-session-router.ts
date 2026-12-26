@@ -94,6 +94,7 @@ async function run(): Promise<void> {
   const publishedMetadata: unknown[] = [];
   let mainPageSessionKeys: string[] = [encodeProviderSessionKey('codex', 'session-alpha', 'work')];
   let slowList: Promise<SessionRecord[]> | undefined;
+  let observeRead: ((signal?: AbortSignal) => void) | undefined;
   let useCachedHistoryPage = false;
   let listFailure: Error | null = null;
   let listPending = false;
@@ -148,8 +149,9 @@ async function run(): Promise<void> {
     },
     historyPage: () => (useCachedHistoryPage ? sessions : null),
     recentHistory: async () => sessions.slice(1),
-    async listSessions(): Promise<SessionRecord[]> {
+    async listSessions(signal?: AbortSignal): Promise<SessionRecord[]> {
       events.push('list');
+      observeRead?.(signal);
       if (slowList) return slowList;
       if (listFailure) throw listFailure;
       if (listPending) return new Promise<SessionRecord[]>(() => {});
@@ -236,6 +238,26 @@ async function run(): Promise<void> {
       availableTags: [],
     });
     assert.deepStrictEqual(events, ['list', 'display']);
+
+    const client = new AbortController();
+    const readStarted = new Promise<AbortSignal | undefined>(resolve => { observeRead = resolve; });
+    let rejectRead!: (reason: Error) => void;
+    slowList = new Promise((_, reject) => { rejectRead = reject; });
+    const abandoned = fetch(baseUrl, { signal: client.signal });
+    const reader = await readStarted;
+    assert.ok(reader);
+    const closed = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('reader did not detach')), 3000);
+      reader.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+    client.abort();
+    await assert.rejects(abandoned, { name: 'AbortError' });
+    await closed;
+    rejectRead(new Error('obsolete scan'));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.strictEqual(loggedErrors.length, 0, 'a disconnected reader cannot receive a 500');
+    observeRead = undefined;
+    slowList = undefined;
 
     events.length = 0;
     useCachedHistoryPage = false;

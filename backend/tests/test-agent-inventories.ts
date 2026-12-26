@@ -462,6 +462,38 @@ async function run() {
   assert.strictEqual(await joinCurrent, latest);
   assert.strictEqual(latest.authoritativeHomes[0].homeId, 'home-3');
 
+  // A background page may disappear while a provider scan is in flight.
+  // Don't retry its obsolete work unless a live reader shares the scan.
+  for (const otherReader of ['none', 'page', 'recovery']) {
+    const controller = new AbortController();
+    let loads = 0;
+    const shared = new AgentSessionInventory({
+      cacheFile: path.join(root, 'cache', `abandoned-${otherReader}.json`),
+      listSessions: async () => {
+        if (++loads === 1) {
+          controller.abort();
+          shared.invalidate();
+        }
+        return [{ provider: 'codex', id: sessionId, title: `scan-${loads}` }];
+      },
+    });
+    caches.push(shared);
+    const original = shared.snapshot(metadata, controller.signal);
+    if (otherReader === 'none') {
+      await assert.rejects(original, { name: 'AbortError' });
+      assert.strictEqual(loads, 1);
+      assert.strictEqual(shared.historyPage(true), null);
+      assert.strictEqual((await shared.snapshot(metadata)).sessions[0].title, 'scan-2');
+    } else {
+      const joined = shared.snapshot(metadata, otherReader === 'page' ? new AbortController().signal : undefined);
+      const snapshot = await joined;
+      assert.strictEqual(await original, snapshot);
+      assert.ok(loads > 1);
+      assert.strictEqual(snapshot.sessions[0].title, `scan-${loads}`);
+      assert.strictEqual(snapshot.authoritativeHomes.length, 1);
+    }
+  }
+
   // Git worktree sessions resolve their History project group to the main repo
   // while keeping their original worktree workspace intact for resuming.
   const mainRepo = path.join(root, 'repo-main');

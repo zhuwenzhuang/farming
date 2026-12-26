@@ -150,6 +150,32 @@ async function run() {
     assert.strictEqual(packagedRuntimeRoot(artifact, {}, app), app);
     assert.strictEqual(packagedRuntimeRoot(artifact, { FARMING_PACKAGED_RUNTIME_ROOT: root }, app), root);
   }
+  if (process.platform !== 'win32') {
+    const codex = MANIFEST.dependencies.codex;
+    const installed = codex.artifacts[runtimePlatformKey()].installedPackage;
+    assert.ok(installed);
+    const moduleDir = path.join(app, 'node_modules', installed.name);
+    const bin = path.join(moduleDir, installed.entry);
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    fs.writeFileSync(path.join(moduleDir, 'package.json'), JSON.stringify({ version: installed.version }));
+    const prepareOffline = () => prepareRuntimeDependencies({
+      configDir: path.join(root, 'bundled-codex'),
+      dependencyIds: ['codex'],
+      env: { PATH: '', FARMING_PACKAGED_RUNTIME_ROOT: app, FARMING_RUNTIME_DOWNLOAD_POLICY: 'forbid' },
+      fetch: async () => { throw new Error('offline startup must not fetch'); },
+    });
+    const program = (body: string) => fs.writeFileSync(bin, '#!/bin/sh\necho probe >> "$0.log"\n' + body + '\n', { mode: 0o755 });
+    const attempts = () => fs.readFileSync(bin + '.log', 'utf8').trim().split('\n').length;
+    program(`if [ ! -f "$0.ready" ]; then : > "$0.ready"; exit 75; fi\necho codex-cli ${codex.reportedVersion || codex.version}`);
+    assert.strictEqual((await prepareOffline()).dependencies[0].executablePath, fs.realpathSync(bin));
+    assert.strictEqual(attempts(), 2);
+    program('echo codex-cli 0.0.0');
+    await assert.rejects(prepareOffline, /missing or corrupt/);
+    assert.strictEqual(attempts(), 3, 'wrong versions must not be retried');
+    program('exit 75');
+    await assert.rejects(prepareOffline, /missing or corrupt/);
+    assert.strictEqual(attempts(), 5, 'a broken executable gets only one retry');
+  }
   // A different aggregate manifest must not invalidate unchanged artifacts.
   for (const id of ['codex', 'claude', 'agentBrowser']) {
     const configDir = path.join(root, `upgrade-${id}`);

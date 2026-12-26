@@ -839,7 +839,7 @@ test('Chat browsers share one toolbar toggle without taking transcript space', a
   await expect.poll(measure).toEqual(before)
 })
 
-test('folds active-Agent Browser previews into the shared activity dock and opens the selected Viewer on demand', async ({
+test('folds active-Agent Browser previews into the Terminal toolbar and opens the selected Viewer on demand', async ({
   page,
   workspaceRoot,
 }, testInfo) => {
@@ -913,13 +913,22 @@ test('folds active-Agent Browser previews into the shared activity dock and open
   }).not.toBe('')
 
   const preview = page.getByTestId('farming-browser-activity-preview')
+  const browserMenu = page.getByTestId('code-terminal-browser-toggle')
+  await expect(browserMenu).toHaveAccessibleName('Browsers (2)')
+  await expect(browserMenu).toHaveAttribute('aria-expanded', 'false')
+  await expect(preview).toHaveCount(0)
+  await expect(page.getByTestId('code-agent-activity-dock')).toHaveCount(0)
+  await expect.poll(activePreviewResourceIds).toEqual([])
+  expect(await terminalSize()).toEqual(originalSize)
+  await browserMenu.click()
   await expect(preview).toBeVisible({ timeout: 30_000 })
   const previewCards = preview.getByTestId('farming-browser-activity-preview-card')
   await expect(previewCards).toHaveCount(2)
   await expect(previewCards.locator('.farming-browser-activity-frame')).toHaveCount(0)
   await expect.poll(activePreviewResourceIds).toEqual([])
   const pane = await terminalHost.boundingBox()
-  const folded = await preview.boundingBox()
+  const folded = await browserMenu.boundingBox()
+  expect(folded!.width).toBeLessThanOrEqual(32)
   expect(Math.abs(folded!.y - pane!.y)).toBeLessThan(32)
   expect(Math.abs(folded!.x + folded!.width - pane!.x - pane!.width)).toBeLessThan(32)
   expect(await terminalSize()).toEqual(originalSize)
@@ -955,10 +964,18 @@ test('folds active-Agent Browser previews into the shared activity dock and open
     })
   }
   await firstBrowserCard.locator('.farming-browser-activity-title').press('Escape')
-  await expect(previewCards.locator('.farming-browser-activity-frame')).toHaveCount(0)
+  await expect(preview).toHaveCount(0)
+  await expect(browserMenu).toBeFocused()
   await expect.poll(activePreviewResourceIds).toEqual([])
 
+  const titleChanged = await page.request.post(`/farming/api/browsers/${createdBrowser.id}/action`, {
+    data: { kind: 'eval', expression: 'document.title = "Reviewed result"' },
+  })
+  expect(titleChanged.ok()).toBeTruthy()
+  await browserMenu.click()
   await firstBrowserCard.locator('.farming-browser-activity-title').click()
+  await expect(firstBrowserCard.locator('.farming-browser-activity-title')).toHaveText('Reviewed result')
+  await expect(secondBrowserCard.locator('.farming-browser-activity-title')).toHaveText('Popup destination')
   await firstBrowserCard.locator('.farming-browser-activity-frame').click()
   const viewer = page.getByTestId('farming-browser-viewer')
   await expect(viewer).toBeVisible()
@@ -973,6 +990,8 @@ test('folds active-Agent Browser previews into the shared activity dock and open
   )).toBeVisible()
   await expect(viewer.getByRole('textbox', { name: 'Browser address' })).toHaveValue(targetUrl)
   await viewer.getByRole('button', { name: 'Back to Agent' }).click()
+  await expect(browserMenu).toHaveAttribute('aria-expanded', 'false')
+  await browserMenu.click()
   await expect(preview).toBeVisible()
   await expect.poll(activePreviewResourceIds).toEqual([])
   await firstBrowserCard.getByRole('button', { name: 'Hide browser preview' }).click()
@@ -1038,6 +1057,8 @@ test('removes terminated Browser activity without confusing owner, reconnect, or
   const activityCard = page.locator(
     `[data-testid="farming-browser-activity-preview-card"][data-browser-resource-id="${resource.id}"]`,
   )
+  const browserMenu = page.getByTestId('code-terminal-browser-toggle')
+  await browserMenu.click()
   await expect(activityCard).toBeVisible({ timeout: 30_000 })
   await activityCard.locator('.farming-browser-activity-title').click()
   await expect(activityCard.locator('img')).toBeVisible({ timeout: 30_000 })
@@ -1050,10 +1071,14 @@ test('removes terminated Browser activity without confusing owner, reconnect, or
 
   await otherRow.click()
   await expect(activityCard).toHaveCount(0)
+  await expect(browserMenu).toHaveCount(0)
   await ownerRow.click()
+  await expect(browserMenu).toHaveAttribute('aria-expanded', 'false')
+  await browserMenu.click()
   await expect(activityCard).toBeVisible()
 
   const resourcesToggle = ownerRow.getByTestId('code-agent-children-toggle')
+  await ownerRow.hover()
   if (await resourcesToggle.getAttribute('aria-expanded') !== 'true') await resourcesToggle.click()
   const browserRow = page.locator(
     `[data-testid="farming-browser-row"][data-browser-id="${resource.id}"]`,
@@ -1077,6 +1102,7 @@ test('removes terminated Browser activity without confusing owner, reconnect, or
 
   await viewer.getByRole('button', { name: 'Back to Agent' }).click()
   await expect(activityCard).toHaveCount(0)
+  await expect(browserMenu).toHaveCount(0)
   await page.reload()
   await expect(ownerRow).toBeVisible({ timeout: 30_000 })
   await ownerRow.click()
@@ -1084,6 +1110,7 @@ test('removes terminated Browser activity without confusing owner, reconnect, or
 
   const restartResponse = await page.request.post(`/farming/api/browsers/${resource.id}/start`)
   expect(restartResponse.ok()).toBeTruthy()
+  await browserMenu.click()
   await expect(activityCard).toBeVisible({ timeout: 30_000 })
   const archiveResponse = await page.request.patch(`/farming/api/agents/${ownerAgentId}`, {
     data: { archived: true },

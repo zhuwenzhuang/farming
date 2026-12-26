@@ -856,12 +856,15 @@ function requestedProviderHome(provider: string, rawHomeId: unknown) {
     : { error: `Unknown ${provider} Agent Home: ${homeId}`, home: null, status: 404 };
 }
 
-async function currentAgentSessions(): Promise<AgentSession[]> {
+async function currentAgentSessions(signal?: AbortSignal): Promise<AgentSession[]> {
   const snapshot = await agentSessionInventory.snapshot(
     () => configuredProviderMetadata() as AgentSessionInventoryMetadata,
+    signal,
   );
+  signal?.throwIfAborted();
   try {
     await agentManager.recoveryGate.wait();
+    if (signal?.aborted) return snapshot.sessions;
     agentManager.reconcileAuthoritativeProviderSessions(
       snapshot.sessions,
       snapshot.authoritativeHomes,
@@ -1754,7 +1757,7 @@ app.use(routePath(BASE_PATH, '/api'), createAgentSessionRouter({
     agentSessionSearchIndex.invalidateSourceCache();
   },
   listDisplayRecords: () => configManager.listAgentSessionRecords(),
-  listSessions: () => currentAgentSessions(),
+  listSessions: currentAgentSessions,
   historyPage: waitForRefresh => agentSessionInventory.historyPage(waitForRefresh),
   recentHistory: () => agentSessionInventory.recentHistory(),
   sessionExists: async (provider, sessionId, providerHomeId) => {

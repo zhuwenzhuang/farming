@@ -176,6 +176,11 @@ class FakeBrowserRuntime extends EventEmitter {
     return { url: this.startedUrl, title: 'Fake Browser', elements: [{ ref: 'e1', role: 'button' }] };
   }
 
+  async get(input) {
+    assert.strictEqual(input.what, 'title');
+    return { title: 'All read' };
+  }
+
   async screenshot() {
     return { mimeType: 'image/png', data: 'cG5n' };
   }
@@ -1021,9 +1026,26 @@ async function testBrowserResourceManager() {
     manager.isEnabled = () => true;
     assert.deepStrictEqual(transitions.slice(-2), ['starting', 'running']);
     assert.strictEqual(runtimes[0].startedUrl, 'http://localhost:3000/');
+    assert.strictEqual((await manager.action(created.id, { kind: 'get', what: 'title' })).title, 'All read');
+    assert.strictEqual(manager.get(created.id).title, 'All read');
+    const afterTitle = manager.store.revision;
+    await manager.action(created.id, { kind: 'get', what: 'title' });
+    assert.strictEqual(manager.store.revision, afterTitle, 'unchanged titles do not republish the resource');
+    const currentSession = manager.runtimes.get(created.id).session;
+    const tabs = await runtimes[0].listTabs();
+    await manager.reconcileTabs(currentSession, { tabs });
+    assert.strictEqual(manager.get(created.id).title, 'All read', 'a stale tab listing cannot undo a page observation');
+    assert.strictEqual(manager.store.revision, afterTitle);
+    await manager.reconcileTabs(currentSession, { tabs: [{ ...tabs[0], title: 'Next event' }] });
+    assert.strictEqual(manager.get(created.id).title, 'Next event', 'a new tab title is still observed');
+    await manager.action(created.id, { kind: 'get', what: 'title' });
+    await manager.reconcileTabs(currentSession, { tabs: [{ ...tabs[0], title: 'Next event', url: 'https://next.example/' }] });
+    assert.strictEqual(manager.get(created.id).title, 'Next event', 'navigation invalidates old observations');
+    await manager.reconcileTabs(currentSession, { tabs });
     assert.deepStrictEqual((await manager.action(created.id, { kind: 'snapshot' })).elements, [
       { ref: 'e1', role: 'button' },
     ]);
+    assert.strictEqual(manager.get(created.id).title, 'Fake Browser');
     await manager.action(created.id, { kind: 'hover', selector: '#menu' });
     assert.deepStrictEqual(
       await manager.action(created.id, { kind: 'eval', expression: 'document.title' }),

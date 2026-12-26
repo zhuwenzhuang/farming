@@ -217,6 +217,22 @@ async function run(configDir) {
   assert.strictEqual(commandEnvironments[0].AGENT_BROWSER_NO_AUTO_DIALOG, 'true');
   assert.strictEqual(commandEnvironments[0].AGENT_BROWSER_STREAM_QUALITY, '90');
 
+  if (process.getuid) {
+    const env = { HOME: '/Users/' + '用'.repeat(10), XDG_RUNTIME_DIR: '', AGENT_BROWSER_SOCKET_DIR: '' };
+    const info = ['session', 'info'];
+    await runtime.command(info, { env });
+    const shortDir = commandEnvironments.at(-1).AGENT_BROWSER_SOCKET_DIR;
+    const stat = fs.lstatSync(shortDir);
+    assert.ok(stat.isDirectory() && stat.uid === process.getuid() && !(stat.mode & 0o077));
+    assert.ok(Buffer.byteLength(path.join(shortDir, 'namespaces', runtime.namespace, 'run', expectedSession + '.sock')) <= 103);
+    await runtime.command(info, { env: { ...env, XDG_RUNTIME_DIR: '/run/user/1' } });
+    assert.strictEqual(commandEnvironments.at(-1).AGENT_BROWSER_SOCKET_DIR, '', 'keep short native paths');
+    await runtime.command(info, { env: { ...env, AGENT_BROWSER_SOCKET_DIR: '/custom' } });
+    assert.strictEqual(commandEnvironments.at(-1).AGENT_BROWSER_SOCKET_DIR, '/custom', 'respect explicit socket paths');
+    await runtime.command(info, { env: { ...env, XDG_RUNTIME_DIR: '/run/' + 'x'.repeat(80) } });
+    assert.strictEqual(commandEnvironments.at(-1).AGENT_BROWSER_SOCKET_DIR, shortDir);
+  }
+
   const callsBeforeNavigation = calls.length;
   assert.deepStrictEqual(
     await runtime.navigate('https://navigation.example/'),

@@ -657,6 +657,8 @@ class AgentSessionInventory {
   private readonly cache: AuthoritativeInventoryCache<AgentSession[]>;
   private readonly listSessions: typeof listAgentSessions;
   private pendingSnapshot: Promise<AgentSessionInventorySnapshot> | null = null;
+  // Signal-free callers include recovery. Their scans must survive a page closing.
+  private readonly readers = new Set<AbortSignal | undefined>();
   private revision = 0;
   private requestedRevision = 0;
   private scanGeneration = 0;
@@ -710,7 +712,10 @@ class AgentSessionInventory {
 
   snapshot(
     metadata: () => AgentSessionInventoryMetadata,
+    signal?: AbortSignal,
   ): Promise<AgentSessionInventorySnapshot> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    this.readers.add(signal);
     this.requestedRevision = this.revision;
     if (this.pendingSnapshot) return this.pendingSnapshot;
     const scanGeneration = ++this.scanGeneration;
@@ -719,11 +724,17 @@ class AgentSessionInventory {
     const clearPending = () => {
       if (this.pendingSnapshot === pending) {
         this.pendingSnapshot = null;
+        this.readers.clear();
         this.completedGroups = [];
       }
     };
     void pending.then(clearPending, clearPending);
     return pending;
+  }
+
+  private hasReaders(): boolean {
+    for (const signal of this.readers) if (!signal?.aborted) return true;
+    return false;
   }
 
   private async load(
@@ -768,15 +779,24 @@ class AgentSessionInventory {
             watchPaths: [],
             sourceMayChangeDuringLoad: policy.sourceMayChangeDuringLoad === true,
             validate: (value: unknown): value is AgentSession[] => Array.isArray(value),
-            load: () => this.listSessions({
-              providers: [provider],
-              providerHomes: { [provider]: [home] },
-              providerSessionBindings: bindings,
-              limit: INVENTORY_LIMIT,
-              providerLimit: INVENTORY_LIMIT,
-              scanLimit: INVENTORY_LIMIT,
-              ...(source.listOptions || {}),
-            }),
+            load: () => {
+              // Skip per-Home retries for an abandoned revision. Drain all
+              // groups before deciding whether a new reader joined below.
+              if (revision !== this.revision && !this.hasReaders()) {
+                throw Object.assign(new Error('Obsolete session inventory read'), {
+                  code: 'INVENTORY_CHANGED_DURING_READ',
+                });
+              }
+              return this.listSessions({
+                providers: [provider],
+                providerHomes: { [provider]: [home] },
+                providerSessionBindings: bindings,
+                limit: INVENTORY_LIMIT,
+                providerLimit: INVENTORY_LIMIT,
+                scanLimit: INVENTORY_LIMIT,
+                ...(source.listOptions || {}),
+              });
+            },
           });
           if (policy.enrichWithAppendOnlyActivity !== true) {
             const sessions = await cached;
@@ -831,6 +851,7 @@ class AgentSessionInventory {
           throw caught;
         });
       }));
+      if (!this.hasReaders()) throw new DOMException('Session inventory read cancelled', 'AbortError');
       if (sourceIdentityChanged) continue;
       if (revision !== this.revision) continue;
       await this.cache.retain(activeKeys);

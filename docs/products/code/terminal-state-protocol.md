@@ -30,7 +30,9 @@ state revisions identify an authoritative cut. These values are transport
 cursors, not another Agent lifecycle.
 
 Controller and runtime generation counters serialize under exact-process file
-claims. A paused live owner cannot lose its claim because of elapsed time; only
+claims. Local requests for one counter enter a FIFO queue, so only the head
+competes for its file claim. Local and cross-process waits share one deadline.
+A paused live owner cannot lose its claim because of elapsed time; only
 a proven-dead identity permits recovery. Allocation waits asynchronously within
 a bounded deadline and releases only its exact claim. Unverifiable legacy locks
 fail visibly without deletion; mixed old allocators are outside this claim

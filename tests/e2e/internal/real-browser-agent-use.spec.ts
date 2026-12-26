@@ -158,7 +158,9 @@ test.describe('real low-cost Agent uses Farming Browser', () => {
     expect(owned[0].url).toBe(targetUrl)
 
     const preview = page.getByTestId('farming-browser-activity-preview')
+    await page.getByTestId('code-chat-browser-toggle').click()
     await expect(preview).toBeVisible({ timeout: 30_000 })
+    await preview.locator('.farming-browser-activity-title').click()
     await expect(preview.locator('img')).toBeVisible({ timeout: 30_000 })
     const screenshotPath = testInfo.outputPath('real-browser-agent-use.png')
     await page.screenshot({ path: screenshotPath, fullPage: true, animations: 'disabled' })
