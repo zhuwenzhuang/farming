@@ -182,7 +182,8 @@ if glibc_runtime_requested; then
   fi
   log "Adding legacy glibc 2.28 runtime ..."
   mkdir -p "${APP_DIR}/vendor"
-  cp "$(resolve_glibc_runtime_bundle)" "${APP_DIR}/vendor/glibc228-lib.tar.gz"
+  glibc_bundle="$(resolve_glibc_runtime_bundle)"
+  cp "$glibc_bundle" "${APP_DIR}/vendor/glibc228-lib.tar.gz"
 fi
 
 if [ "${BUNDLE_NODE_MODULES}" != "0" ]; then

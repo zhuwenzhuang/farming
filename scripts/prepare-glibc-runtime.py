@@ -31,7 +31,10 @@ def verify(path):
 
 
 def download(source, destination):
-    subprocess.run(['curl', '-fsSL', '--connect-timeout', '20', '--max-time', '300',
+    # Retry transient HTTP errors within the existing subprocess deadline.
+    # A successful transfer with a wrong digest must never be retried.
+    subprocess.run(['curl', '-fsSL', '--retry', '3', '--retry-max-time', '60',
+                    '--connect-timeout', '20', '--max-time', '300',
                     source['url'], '-o', str(destination)], check=True, timeout=310)
     if digest(destination) != source['sha256']:
         raise RuntimeError('Compatibility runtime source checksum mismatch')

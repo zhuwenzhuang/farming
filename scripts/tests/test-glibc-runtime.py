@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Offline regression for compatibility source ownership and cache integrity."""
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import io
 import os
@@ -9,7 +11,9 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNER = ROOT / 'scripts/prepare-glibc-runtime.py'
@@ -86,6 +90,41 @@ class RuntimeTests(unittest.TestCase):
             rejected = subprocess.run(command, env=env, capture_output=True, timeout=10)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn(b'no matching identity', rejected.stderr)
+
+    def test_transient_download_retries_but_checksum_mismatch_is_terminal(self):
+        payload = b'pinned library fixture'
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                if len(requests) == 1:
+                    self.send_error(503)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.TemporaryDirectory() as directory:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                output = Path(directory) / 'library'
+                source = {'url': 'http://127.0.0.1:%d/pin' % server.server_port,
+                          'sha256': hashlib.sha256(payload).hexdigest()}
+                with patch.dict(os.environ, {'no_proxy': '127.0.0.1'}):
+                    runtime.download(source, output)
+                    self.assertEqual(output.read_bytes(), payload)
+                    self.assertEqual(requests, ['/pin', '/pin'])
+                    with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+                        runtime.download({**source, 'sha256': '0' * 64}, output)
+                    self.assertEqual(len(requests), 3)
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_glibc_never_comes_from_gcc_carrier(self):
         with tempfile.TemporaryDirectory(prefix='farming-glibc-owner-') as directory:
