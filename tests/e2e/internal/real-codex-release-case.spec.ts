@@ -288,7 +288,18 @@ async function continueWithoutUntrustedHooks(page: Page, agentId: string) {
 
     await input.focus()
     if (startupState === 'recap') {
+      // A first Escape can dismiss a Farming layer before xterm receives it.
+      // Only send another if the terminal recorded no input and still owns this prompt.
+      const sent = () => page.evaluate(id => window.__farmingTerminalTest?.getInputCount(id), agentId)
+      const recapVisible = async () => codexRecapPrompt((await codeRows(page, agentId)).join('\n'))
+      const before = await sent()
+      if (!(await recapVisible())) continue
       await input.press('Escape')
+      if (before !== undefined && (await sent()) === before && await recapVisible()) {
+        await expect(input).toBeFocused()
+        await page.keyboard.press('Escape')
+      }
+      await expect.poll(recapVisible, { timeout: 10_000 }).toBe(false)
       recapDismissed = true
       continue
     }

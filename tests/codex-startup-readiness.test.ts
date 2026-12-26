@@ -33,6 +33,22 @@ test('Codex 0.178 waits for the full idle Agent home screen', () => {
   assert.equal(freshCodexSessionConfigured(`Model selection is disabled until startup completes.\n${home}`, 'idle'), false)
 })
 
+test('Codex 0.180 weekly warning can replace the home logo only on a complete idle screen', () => {
+  const header = '>_ OpenAI Codex (v0.180.0)\n  /workspace'
+  const advisory = '⚠ Heads up, you have less than 25% of your weekly limit left. Run /status for a breakdown.'
+  const quota = '  ⚠ weekly limit: 17% left · resets at 9:00 AM on 2 Jan · /status'
+  const prompt = '› Ask Codex to do anything'
+  const footer = '  ← for agents · ? for shortcuts      ⚠ 2 warnings · f2 to view'
+  const screen = [header, advisory, quota, prompt, '  GPT-6 Sol low · /workspace', footer].join('\n')
+  assert.equal(freshCodexSessionConfigured(screen, 'idle'), true)
+  assert.equal(freshCodexSessionConfigured(screen, 'working'), false)
+  for (const part of [header, advisory, quota, prompt, footer]) {
+    assert.equal(freshCodexSessionConfigured(screen.replace(part, ''), 'idle'), false)
+  }
+  const overlay = 'Your 2026 Codex Recap\n› Watch now\nesc dismiss · type to continue'
+  assert.equal(freshCodexSessionConfigured(screen + '\n' + overlay, 'idle'), false)
+})
+
 test('Codex Recap must be dismissed before a fresh session is ready', () => {
   const prompt = 'Your 2026 Codex Recap\n› Watch now\n  Don’t ask again for 2026\n↑↓ choose · enter select · esc dismiss · type to continue'
   const home = '>_ OpenAI Codex (v0.180.0)\n⠈⠙⠛⠿⠿⠿⠿⠛⠉\n› Ask Codex to do anything\n  ← for agents · ? for shortcuts'
