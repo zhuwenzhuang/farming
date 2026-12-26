@@ -50,6 +50,8 @@ type PendingExtensionCommand = {
 
 type TabState = {
   info: RelayTabInfo;
+  /** Only set for pages explicitly created for a managed extension session. */
+  owner?: symbol;
   /** Set while chrome.debugger is attached: real CDP targetId + synthetic root sessionId. */
   attached?: { targetId: string; sessionId: string };
   attaching?: Promise<{ targetId: string; sessionId: string }>;
@@ -61,6 +63,7 @@ type CdpClientState = {
   discoverTargets: boolean;
   /** Null means the legacy all-tabs endpoint; scoped clients only see these tabs. */
   allowedTabIds: Set<number> | null;
+  owner?: symbol;
   /** Session ids this client has been told about (root and child sessions). */
   announcedSessions: Set<string>;
 };
@@ -128,6 +131,40 @@ export class ExtensionRelayBridge {
   /** Identity of the paired browser, when connected. */
   get identity(): ExtensionIdentity | null {
     return this.extension?.identity ?? null;
+  }
+
+  private async createTab(url: string, options: { background: boolean; focus: boolean }, owner?: symbol) {
+    const extension = this.extension;
+    const existing = new Set(this.tabs.keys());
+    const created = await this.callExtension({ type: "createTab", url, ...options }) as { tabId?: unknown } | null;
+    const tabId = created?.tabId;
+    if (typeof tabId !== "number" || !Number.isSafeInteger(tabId) || tabId < 0 || existing.has(tabId)) {
+      throw new Error("extension did not return a new tabId for createTab");
+    }
+    if (this.extension !== extension) throw new Error("Chrome extension disconnected");
+    const tab: TabState = this.tabs.get(tabId) ?? { info: { tabId, url, title: "", active: false } };
+    tab.owner = owner;
+    this.tabs.set(tabId, tab);
+    return tabId;
+  }
+
+  async createBackgroundTab() {
+    const extension = this.extension;
+    const owner = Symbol("Farming browser session");
+    const tabId = await this.createTab("about:blank", { background: true, focus: false }, owner);
+    return {
+      tabId,
+      close: async () => {
+        // Resources can be stopped in any order. Release only pages created
+        // on this connection, even if the initial page is already gone.
+        for (const [id, tab] of this.tabs) {
+          if (extension !== this.extension) return;
+          if (tab.owner !== owner) continue;
+          await this.callExtension({ type: "closeTab", tabId: id });
+          tab.owner = undefined;
+        }
+      },
+    };
   }
 
   /** Tabs currently reported as accessible by the extension. */
@@ -597,6 +634,7 @@ export class ExtensionRelayBridge {
       socket,
       autoAttach: false,
       discoverTargets: false,
+      owner: options.allowedTabId !== undefined ? this.tabs.get(options.allowedTabId)?.owner : undefined,
       allowedTabIds: options.allowedTabId !== undefined
         ? new Set([options.allowedTabId])
         : options.newTabsOnly
@@ -745,6 +783,18 @@ export class ExtensionRelayBridge {
     if (!route || !this.clientCanAccessTab(client, route.tabId)) {
       this.respondError(client, request, `Session not found: ${sessionId}`, -32001);
       return;
+    }
+    // Selecting a target inside a Farming Resource must never raise the user's
+    // Chrome window. Keep routing and access checks above this boundary.
+    if (client.allowedTabIds !== null) {
+      if (request.method === "Page.bringToFront") {
+        this.respond(client, request, {});
+        return;
+      }
+      if (request.method === "Target.activateTarget" || request.method === "Target.createTarget") {
+        await this.handleBrowserScopedRequest(client, request);
+        return;
+      }
     }
     const result = await this.callExtension({
       type: "cdp",
@@ -952,18 +1002,11 @@ export class ExtensionRelayBridge {
       }
       case "Target.createTarget": {
         const url = typeof request.params?.url === "string" ? request.params.url : "about:blank";
-        const createParams = resolveCreateTargetParams(request.params);
-        const command = { type: "createTab", url, ...createParams } as const;
-        const created = (await this.callExtension(command)) as { tabId?: unknown } | null;
-        if (typeof created?.tabId !== "number") {
-          this.respondError(client, request, "extension did not return a tabId for createTab");
-          return;
-        }
-        const tabId = created.tabId;
+        const createParams = client.allowedTabIds === null
+          ? resolveCreateTargetParams(request.params)
+          : { background: true, focus: false };
+        const tabId = await this.createTab(url, createParams, client.owner);
         client.allowedTabIds?.add(tabId);
-        if (!this.tabs.has(tabId)) {
-          this.tabs.set(tabId, { info: { tabId, url, title: "", active: false } });
-        }
         const attached = await this.ensureTabAttached(tabId);
         // Announce before responding, mirroring Chrome's event-then-result order.
         this.announceAttachedTab(tabId, attached.targetId, attached.sessionId, {
@@ -989,6 +1032,7 @@ export class ExtensionRelayBridge {
           return;
         }
         await this.callExtension({ type: "closeTab", tabId: found.tabId });
+        found.tab.owner = undefined;
         this.respond(client, request, { success: true });
         return;
       }
@@ -1004,7 +1048,11 @@ export class ExtensionRelayBridge {
           );
           return;
         }
-        await this.callExtension({ type: "activateTab", tabId: found.tabId });
+        // agent-browser selects the logical tab itself. Only legacy, unscoped
+        // clients also control the physical Chrome foreground.
+        if (client.allowedTabIds === null) {
+          await this.callExtension({ type: "activateTab", tabId: found.tabId });
+        }
         this.respond(client, request, {});
         return;
       }

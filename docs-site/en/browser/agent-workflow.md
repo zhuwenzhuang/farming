@@ -33,11 +33,14 @@ farming browser list
 
 Prefer a matching Browser already owned by the current Agent. Create another Resource only for a separate page or Profile.
 
-If the task needs a page or signed-in session already open in the user's Chrome:
+Open ordinary links in Farming first. If the user requests an existing Chrome page
+or the task requires its signed-in state, use a separate named session. Keep
+subsequent Chrome commands on that session.
 
 ```bash
 farming browser tabs
-farming browser attach <chrome-tab-id>
+farming browser attach <chrome-tab-id> --session chrome
+farming browser --session chrome snapshot
 ```
 
 The Agent selects the matching page by its title and URL. Stopping or deleting

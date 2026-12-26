@@ -493,6 +493,32 @@ async function run(configDir) {
   await external.close();
   assert(externalCalls.some(command => command[0] === 'tab' && command[1] === 'close'));
 
+  processActive = true;
+  externalCalls.length = 0;
+  let released = 0;
+  const newTabsOnly = new AgentBrowserRuntime({
+    id: 'browser_new_tab',
+    generation: 1,
+    configDir,
+    profileDir: path.join(configDir, 'new-tab-profile'),
+    agentBrowserPath: '/managed/agent-browser',
+    externalCdpUrl: 'http://127.0.0.1:9222?tabId=new',
+    createExtensionTab: async () => ({
+      cdpUrl: 'http://127.0.0.1:9222?tabId=43',
+      close: async () => { released++; },
+    }),
+    runCommand: external.runCommand,
+    createWebSocket: () => new FakeStream(),
+    readProcessIdentity: external.readProcessIdentity,
+    wait: async () => {},
+  });
+  await newTabsOnly.start('about:blank');
+  assert(!externalCalls.some(command => command[0] === 'tab' && command[1] === 'new'));
+  assert.deepStrictEqual(externalCalls[0], ['connect', 'http://127.0.0.1:9222?tabId=43']);
+  await newTabsOnly.close();
+  assert(!externalCalls.some(command => command[0] === 'tab' && command[1] === 'close'));
+  assert.strictEqual(released, 1);
+
   const borrowedCalls = [];
   processActive = true;
   const borrowedStream = new FakeStream();

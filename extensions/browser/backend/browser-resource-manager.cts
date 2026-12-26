@@ -263,6 +263,7 @@ type IsolatedBrowserProvider = {
 type BrowserExtensionRelayProvider = {
   capability(): Record<string, unknown>;
   cdpUrl(tabId?: number | 'new'): string;
+  createBackgroundTab?(): Promise<{ cdpUrl: string; close: () => Promise<void> }>;
   pairingString(relayUrl: string): string;
   prepare(): Record<string, unknown>;
   remove(): Record<string, unknown>;
@@ -1480,6 +1481,7 @@ class BrowserResourceManager extends EventEmitter {
       const legacy = resources
         .filter(candidate => (
           !candidate.sessionName
+          && (candidate.browserSource !== 'extension' || requestedSource === 'extension' || requestedTabId !== null)
           && (requestedTabId === null || candidate.existingTabId === requestedTabId)
           && (!requestedSource || candidate.browserSource === requestedSource)
           && (!requestedExecutablePath || candidate.browserExecutablePath === requestedExecutablePath)
@@ -1799,6 +1801,9 @@ class BrowserResourceManager extends EventEmitter {
             agentBrowserPath,
             executablePath: executable.path,
             externalCdpUrl,
+            createExtensionTab: executable.kind === 'chrome-extension' && resource.existingTabId === null
+              ? this.browserExtensionRelay?.createBackgroundTab?.bind(this.browserExtensionRelay)
+              : undefined,
             ...(resource.existingTabId !== null ? {
               selectInitialExternalTab: tabs => this.matchExtensionRuntimeTab(
                 tabs,

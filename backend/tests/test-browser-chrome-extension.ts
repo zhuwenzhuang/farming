@@ -497,11 +497,18 @@ async function run() {
 
   const scopedBridge = new ExtensionRelayBridge();
   const scopedRelayMessages = [];
+  let nextTabId = 43;
   let scopedExtension;
   const scopedExtensionSocket = {
     send: message => {
       const parsed = JSON.parse(message);
       scopedRelayMessages.push(parsed);
+      if (parsed.type === 'createTab' || parsed.type === 'closeTab') {
+        const result = parsed.type === 'createTab' ? { tabId: nextTabId++ } : {};
+        setImmediate(() => scopedExtension.onMessage(JSON.stringify({
+          type: 'result', seq: parsed.seq, result,
+        })));
+      }
       if (parsed.type === 'attach') {
         setImmediate(() => scopedExtension.onMessage(JSON.stringify({
           type: 'result',
@@ -541,6 +548,19 @@ async function run() {
     [42],
     'a scoped CDP client must not initialize unrelated Chrome pages',
   );
+  const scopedCall = async (id: number, method: string, params = {}, sessionId?: string) => {
+    scopedCdp.onMessage(JSON.stringify({ id, method, params, sessionId }));
+    await waitFor(() => scopedCdpMessages.some(m => m.id === id));
+    return scopedCdpMessages.find(m => m.id === id);
+  };
+  const selectedTab = { targetId: 'target-42' };
+  const session = (await scopedCall(11, 'Target.attachToTarget', selectedTab)).result.sessionId;
+  assert.deepStrictEqual((await scopedCall(12, 'Target.activateTarget', selectedTab)).result, {});
+  assert.deepStrictEqual((await scopedCall(13, 'Page.bringToFront', {}, session)).result, {});
+  assert.deepStrictEqual((await scopedCall(14, 'Target.activateTarget', selectedTab, session)).result, {});
+  assert((await scopedCall(15, 'Target.activateTarget', { targetId: 'target-41' })).error);
+  assert((await scopedCall(16, 'Page.bringToFront', {}, 'missing-session')).error);
+  assert(!scopedRelayMessages.some(m => m.type === 'activateTab' || m.method === 'Page.bringToFront'));
   scopedCdp.onMessage(JSON.stringify({ id: 4, method: 'Target.setDiscoverTargets', params: { discover: true } }));
   await waitFor(() => scopedCdpMessages.some(message => message.id === 4));
   assert.deepStrictEqual(scopedCdpMessages.filter(message => message.method === 'Target.targetCreated')
@@ -558,8 +578,38 @@ async function run() {
     .map(message => message.params.targetId), ['target-42']);
   assert.deepStrictEqual(scopedRelayMessages.filter(message => message.type === 'attach').map(message => message.tabId),
     [42], 'passive discovery must not create additional debugger attachments');
+  const newTabMessages = [];
+  const newTabClient = scopedBridge.attachCdpClientSocket({
+    send: message => newTabMessages.push(JSON.parse(message)), close: () => {},
+  }, { newTabsOnly: true });
+  newTabClient.onMessage(JSON.stringify({ id: 17, method: 'Target.createTarget',
+    params: { url: 'about:blank', background: false, focus: true } }));
+  await waitFor(() => newTabMessages.some(m => m.id === 17));
+  assert.strictEqual(newTabMessages.find(m => m.id === 17).result.targetId, 'target-43');
+  const creation = scopedRelayMessages.find(m => m.type === 'createTab');
+  assert.strictEqual(creation.background, true);
+  assert.strictEqual(creation.focus, false);
+  newTabClient.onClose();
   scopedCdp.onClose();
+  const owned = await scopedBridge.createBackgroundTab();
+  assert.strictEqual(owned.tabId, 44);
+  const request = scopedRelayMessages.at(-1);
+  assert.strictEqual(request.background, true);
+  assert.strictEqual(request.focus, false);
+  const ownedMessages = [];
+  const ownedClient = scopedBridge.attachCdpClientSocket({
+    send: message => ownedMessages.push(JSON.parse(message)), close: () => {},
+  }, { allowedTabId: owned.tabId });
+  ownedClient.onMessage(JSON.stringify({ id: 18, method: 'Target.createTarget', params: {} }));
+  await waitFor(() => ownedMessages.some(m => m.id === 18));
+  assert.strictEqual(ownedMessages.find(m => m.id === 18).result.targetId, 'target-45');
+  ownedClient.onClose();
+  await owned.close();
+  await owned.close();
+  const detached = await scopedBridge.createBackgroundTab();
   scopedExtension.onClose();
+  await detached.close();
+  assert.deepStrictEqual(scopedRelayMessages.filter(m => m.type === 'closeTab').map(m => m.tabId), [44, 45]);
   scopedBridge.dispose();
 
   const extensionTestRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-browser-extension-'));

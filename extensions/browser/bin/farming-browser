@@ -58,7 +58,9 @@ const TOPIC_HELP = Object.freeze({
   3. Take a snapshot, then act through snapshot refs
   4. Wait and snapshot again after page changes
   5. Use --session <name> only when another independent Browser is required
-  6. Use tabs + attach when the task needs a page already open in the user's Chrome
+  6. Prefer Farming's own Browser for ordinary URLs, even if a Chrome tab matches.
+     For a requested Chrome page or required sign-in, use tabs + attach <id> --session chrome.
+     Keep Chrome work on the named Session. Navigation failure alone is not a reason to switch.
   7. Use inspection or debugging commands only when the normal flow is insufficient
 
 Use \`farming browser help <lifecycle|navigation|interaction|inspection|debugging|state|files>\`
@@ -367,6 +369,7 @@ function commandUsage(command) {
   if (command === 'attach') {
     return `Usage: farming browser attach <chrome-tab-id> [--session <name>] [--workspace <path>] [--name <name>]
 
+Prefer --session chrome to keep the default independent.
 Binds the default or named Browser Session to an existing page from
 \`farming browser tabs\`. Reuses the binding when it already targets that tab.
 Stopping or deleting the Browser Resource leaves the user's Chrome tab open.
@@ -602,7 +605,7 @@ async function resolveBrowserSession(sessionName) {
   }
   if (exact[0]) return exact[0];
   if (sessionName === 'default') {
-    const legacy = preferredLegacyResource(resources.filter(resource => !resource.sessionName));
+    const legacy = preferredLegacyResource(resources.filter(resource => !resource.sessionName && resource.browserSource !== 'extension'));
     if (legacy) return legacy;
   }
   throw new Error(`Browser session ${sessionName} does not exist; run farming browser${sessionName === 'default' ? '' : ` --session ${sessionName}`} open`);

@@ -59,9 +59,16 @@ Browser ID and continue on the same Session. A task that genuinely needs another
 independent Browser selects a stable name with `--session <name>`; explicit
 Browser IDs remain available for compatibility and resource administration.
 
-When the task needs a page or signed-in session already open in the user's
-Chrome, the Agent uses `farming browser tabs` and `farming browser attach
-<chrome-tab-id>` to bind that page to the default or named Session. Reattaching
+Open ordinary URLs in Farming's own browser first. A failed navigation or
+matching Chrome tab alone does not justify using the user's profile. When the
+user requests an existing Chrome page or the task requires its signed-in state,
+use `farming browser tabs` and `farming browser attach <chrome-tab-id> --session chrome`.
+Keep Chrome work in that named Session to preserve the independent default.
+Scoped Connector clients create background tabs and select automation targets
+without activating the user's tab or focusing their window. A new-tabs-only
+connection reuses its own startup tab. An existing user tab remains borrowed.
+An unbound Connector resource is never adopted implicitly for an ordinary
+Agent session. Reattaching
 the same Session and Chrome tab reuses the existing Resource; a conflicting
 source or tab fails explicitly instead of creating another Resource.
 

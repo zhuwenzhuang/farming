@@ -132,6 +132,14 @@ class BrowserExtensionRelay {
     return tabId === undefined ? base : `${base}?tabId=${tabId}`;
   }
 
+  async createBackgroundTab() {
+    const handle = this.handle;
+    if (!handle) throw new Error('Chrome extension relay is unavailable');
+    const tab = await handle.bridge.createBackgroundTab();
+    if (this.handle !== handle) throw new Error('Chrome extension relay disconnected');
+    return { cdpUrl: this.cdpUrl(tab.tabId), close: tab.close };
+  }
+
   capability() {
     const integrity = extensionIntegrity(this.extensionSource, this.extensionPath);
     return {

@@ -48,8 +48,11 @@ open [url] → snapshot → 通过 Snapshot Reference 操作 → wait → verify
 Browser 时，才通过 `--session <name>` 选择稳定名称；显式 Browser ID 继续用于兼容和
 Resource 管理。
 
-任务需要使用用户 Chrome 中已经打开的页面或登录状态时，Agent 使用 `farming browser tabs`
-查找页面，再用 `farming browser attach <chrome-tab-id>` 将页面绑定到默认或命名 Session。
+普通网址优先用 Farming 自己的浏览器打开。导航失败或已有同名标签页都不足以切换到用户的 Chrome。
+用户明确指定已有页面或任务确实需要其登录状态时，先用 `farming browser tabs` 查找页面，
+再用 `farming browser attach <chrome-tab-id> --session chrome` 绑定单独的命名会话，保留独立的默认会话。
+Connector 中限定标签页范围的自动化连接在后台创建标签页，切换操作目标时不激活用户标签页或聚焦窗口。
+仅允许新建标签页的连接复用自己启动时创建的页面，已有页面始终只借用。普通 Agent 会话不隐式接管未命名的 Connector 资源。
 同一 Session 重复接入同一个 Chrome Tab 会复用现有 Resource；Source 或 Tab 冲突时显式
 失败，不能再创建一个 Resource。
 

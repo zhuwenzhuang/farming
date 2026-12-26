@@ -33,7 +33,8 @@ import type { ComputerResource } from '../../../extensions/computer/frontend/typ
 import type { ComputerResourcesController } from '../../../extensions/computer/frontend/useComputerResources'
 import { AgentWorkPane } from './AgentWorkPane'
 import { SubagentBody } from './SubagentBody'
-import { CloseGlyph } from '../IconGlyphs'
+import { BrowserGlyph, CloseGlyph } from '../IconGlyphs'
+import { useDismissiblePopover } from './useDismissiblePopover'
 import { CommunicationPeerNavigation, communicationPeer, communicationAgentPeer, RelatedSessionNavigation, SubagentNavigation, type RelatedSessionTarget } from './related-session-navigation'
 import { RelatedSessionPanel } from './RelatedSessionPanel'
 import { AgentPlanActivityPreview, AgentGoalActivityPreview } from './AgentActivityDock'
@@ -1081,10 +1082,11 @@ export function CodeMainArea({
       setExpandedAgentActivity(null)
       return
     }
-    if (expandedBrowserResourceId && !expandedBrowserAvailable) {
+    if ((expandedAgentActivity === 'browsers' && (!activeBrowserPreviews.length || !agentSurfaceVisible || !acpComposerActive))
+      || (expandedBrowserResourceId && (!expandedBrowserAvailable || !agentSurfaceVisible))) {
       setExpandedAgentActivity(null)
     }
-  }, [expandedAgentActivity, expandedBrowserAvailable, expandedBrowserResourceId, visibleActivePlan, visibleGoal])
+  }, [activeBrowserPreviews.length, acpComposerActive, agentSurfaceVisible, expandedAgentActivity, expandedBrowserAvailable, expandedBrowserResourceId, visibleActivePlan, visibleGoal])
 
   const goalCompletionDeadline = goalPreview?.completedUntil
   useEffect(() => {
@@ -1188,7 +1190,45 @@ export function CodeMainArea({
     })
   }
 
-  const activityDock = agentSurfaceVisible && (visibleGoal || visibleActivePlan || activeBrowserPreviews.length > 0) ? (
+  const browserPreview = activeBrowserPreviews.length > 0 ? (
+    <BrowserActivityPreview
+      resources={activeBrowserPreviews}
+      language={language}
+      expandedResourceId={expandedBrowserResourceId}
+      onToggle={resource => setExpandedAgentActivity(current => {
+        const key = `browser:${resource.id}`
+        return current === key ? (acpComposerActive ? 'browsers' : null) : key
+      })}
+      onOpen={onOpenBrowserResource}
+      onDismiss={resource => setDismissedBrowserPreviewKeys(current => {
+        const next = new Set(current)
+        next.add(`${resource.id}:${resource.generation}`)
+        return next
+      })}
+    />
+  ) : null
+  const browserButtonRef = useRef<HTMLButtonElement>(null)
+  const browserListRef = useRef<HTMLDivElement>(null)
+  const showChatBrowsers = agentSurfaceVisible && acpComposerActive && !!browserPreview && !isCompactViewport()
+  const browserListOpen = showChatBrowsers && (expandedAgentActivity === 'browsers' || !!expandedBrowserResourceId)
+  useDismissiblePopover(browserListOpen, browserListRef, browserButtonRef, () => setExpandedAgentActivity(null))
+  const browserLabel = language === 'zh' ? `浏览器（${activeBrowserPreviews.length}）` : `Browsers (${activeBrowserPreviews.length})`
+  const chatActivity = showChatBrowsers ? {
+    trigger: (
+      <button type="button" ref={browserButtonRef} className="code-chat-browser-toggle"
+        aria-expanded={browserListOpen} aria-label={browserLabel} title={browserLabel}
+        data-testid="code-chat-browser-toggle"
+        onClick={() => setExpandedAgentActivity(browserListOpen ? null : 'browsers')}>
+        <BrowserGlyph />
+      </button>
+    ),
+    panel: browserListOpen ? (
+      <div ref={browserListRef} className="code-chat-browser-list" role="group" aria-label={browserLabel}>
+        {browserPreview}
+      </div>
+    ) : null,
+  } : undefined
+  const activityDock = agentSurfaceVisible && (visibleGoal || visibleActivePlan || (!acpComposerActive && browserPreview)) ? (
     <section
       className="code-agent-activity-dock"
       data-testid="code-agent-activity-dock"
@@ -1209,23 +1249,7 @@ export function CodeMainArea({
           onToggle={() => setExpandedAgentActivity(current => current === 'plan' ? null : 'plan')}
         />
       ) : null}
-      {activeBrowserPreviews.length > 0 ? (
-        <BrowserActivityPreview
-          resources={activeBrowserPreviews}
-          language={language}
-          expandedResourceId={expandedBrowserResourceId}
-          onToggle={resource => setExpandedAgentActivity(current => {
-            const key = `browser:${resource.id}`
-            return current === key ? null : key
-          })}
-          onOpen={onOpenBrowserResource}
-          onDismiss={resource => setDismissedBrowserPreviewKeys(current => {
-            const next = new Set(current)
-            next.add(`${resource.id}:${resource.generation}`)
-            return next
-          })}
-        />
-      ) : null}
+      {!acpComposerActive && browserPreview}
     </section>
   ) : null
 
@@ -1571,6 +1595,7 @@ export function CodeMainArea({
             mounted={(agentSurfaceVisible || resourceWorkspaceVisible) && agent.id === activeTerminalId}
             active={agentSurfaceVisible && agent.id === activeTerminalId && (!relatedSessionVisible || relatedSessionFits || !compactRelatedActive)}
             runtimeSwitchVisible={!resourceAgentPanelVisible}
+            chatActivity={agent.id === activeTerminalId ? chatActivity : undefined}
             terminalActivity={!acpComposerActive && agent.id === activeTerminalId ? activityDock : undefined}
             viewportLayoutKey={`${resourceAgentPanelVisible ? 'agent-side' : 'agent-full'}:${composerCollapsed ? 'composer-collapsed' : 'composer-expanded'}`}
             switching={agent.id === permissionSwitchingAgentId}

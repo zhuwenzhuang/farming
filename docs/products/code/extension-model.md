@@ -56,7 +56,7 @@ without clearing that preference.
 Across the pane's supported width range, Transcript turns use the available
 content width with compact insets instead of retaining the full Agent surface's
 centered reading column. The Composer retains its full-surface collapse
-interaction. Chat activity previews sit above the Composer. In Terminal, the
+interaction. Chat keeps Goal and Plan above the Composer. Browser previews open from a single toolbar control. In Terminal, the
 dock overlays the upper-right of the terminal pane below any runtime switch.
 Expanding or dismissing a preview preserves the PTY dimensions and prompt area.
 A Browser already open in the adjacent Viewer is
@@ -70,8 +70,9 @@ Browser and sidebar resizing recompute that default. Pointer or keyboard resizin
 sets a preferred width for the current workspace view; later container resizing
 clamps its displayed width and restores the preference when space returns.
 
-Live Agent activity such as the current Plan and Browser previews shares one
-core-owned right-side dock. Every activity keeps a compact identifiable header,
+Core coordinates Plan, Goal and Browser activity. The Chat browser list
+opens on demand, dismisses on Escape or outside press and disappears with
+its last visible Resource. Terminal retains its overlay dock. Every activity keeps a compact identifiable header,
 while at most one activity body is expanded. Selecting another activity folds
 the previous body instead of moving both surfaces across the transcript. Only
 the expanded Browser preview maintains a live Viewer stream; collapsed previews

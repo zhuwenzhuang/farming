@@ -460,8 +460,9 @@ an idempotent request identity for explicit reconciliation after timeout or relo
 Repeated activation while pending observes the same request. Errors retain the
 draft and offer a bounded result check, without automatically replaying creation.
 
-Goal, current plan and Browser activity take space between the transcript and
-composer of the pane that shows them. The activity area scrolls when content exceeds
+Goal and current plan take space between the transcript and composer.
+Chat groups browser previews behind one toolbar control. Opening, closing or
+updating that list does not resize the transcript or move the composer. The activity area scrolls when content exceeds
 its height limit, keeping the transcript and composer independently usable.
 Goal and plan state comes from that pane's transcript.
 

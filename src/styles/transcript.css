@@ -3527,6 +3527,12 @@ body.code-mode:not(.code-compact-layout) .code-agent-transcript.wide-layout {
 body.code-mode:not(.code-compact-layout) .code-agent-work-pane.has-chat-width-toggle .code-agent-transcript {
   --code-transcript-controls-space: 98px;
 }
+body.code-mode:not(.code-compact-layout) .code-agent-work-pane:has(.code-chat-browser-toggle) .code-agent-transcript {
+  --code-transcript-controls-space: 38px;
+}
+body.code-mode:not(.code-compact-layout) .code-agent-work-pane.has-chat-width-toggle:has(.code-chat-browser-toggle) .code-agent-transcript {
+  --code-transcript-controls-space: 128px;
+}
 
 /* Process actions remain discoverable without emulating hover on wide touch
  * layouts; completed-answer actions already stay visible in every layout. */

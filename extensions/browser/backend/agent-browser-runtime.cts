@@ -85,6 +85,7 @@ interface RuntimeOptions {
   requiredVersion?: string;
   executablePath?: string;
   externalCdpUrl?: string;
+  createExtensionTab?: () => Promise<{ cdpUrl: string; close: () => Promise<void> }>;
   selectInitialExternalTab?: (
     tabs: ExternalTabCandidate[]
   ) => ExternalTabCandidate | Promise<ExternalTabCandidate>;
@@ -442,6 +443,8 @@ class AgentBrowserRuntime extends EventEmitter {
   requiredVersion: string;
   executablePath: string;
   externalCdpUrl: string;
+  readonly createExtensionTab: RuntimeOptions['createExtensionTab'];
+  private closeExtensionTab?: () => Promise<void>;
   selectInitialExternalTab: ((
     tabs: ExternalTabCandidate[]
   ) => ExternalTabCandidate | Promise<ExternalTabCandidate>) | null;
@@ -497,6 +500,7 @@ class AgentBrowserRuntime extends EventEmitter {
     this.requiredVersion = options.requiredVersion || AGENT_BROWSER_VERSION;
     this.executablePath = options.executablePath || '';
     this.externalCdpUrl = options.externalCdpUrl || '';
+    this.createExtensionTab = options.createExtensionTab;
     this.selectInitialExternalTab = options.selectInitialExternalTab || null;
     this.profileDir = options.profileDir;
     this.namespace = options.namespace || namespaceForResource(
@@ -570,14 +574,24 @@ class AgentBrowserRuntime extends EventEmitter {
     const url = initialUrl || 'about:blank';
     try {
       fs.mkdirSync(path.dirname(this.profileDir), { recursive: true, mode: 0o700 });
+      // Preallocate a single scoped page. Connecting to an empty scope makes
+      // agent-browser open an extra page, and it refuses to close its last tab.
+      if (this.createExtensionTab) {
+        const tab = await this.createExtensionTab();
+        this.externalCdpUrl = tab.cdpUrl;
+        this.closeExtensionTab = tab.close;
+      }
       if (this.externalCdpUrl) {
         await this.command(['connect', this.externalCdpUrl]);
         this.connectedCdp = true;
-        if (this.selectInitialExternalTab) {
+        if (this.selectInitialExternalTab || this.closeExtensionTab) {
           const connectedTabs = await this.listTabs();
-          const selected = await this.selectInitialExternalTab(connectedTabs);
+          const selected = this.selectInitialExternalTab
+            ? await this.selectInitialExternalTab(connectedTabs)
+            : connectedTabs.length === 1 ? connectedTabs[0] : null;
           if (!selected?.tabId) throw new Error('The selected Chrome page is unavailable');
           await this.command(['tab', selected.tabId]);
+          if (this.closeExtensionTab && url !== 'about:blank') await this.command(['open', url]);
         } else {
           const created = commandData(await this.command([
             'tab', 'new', '--label', this.tabLabel, 'about:blank',
@@ -865,7 +879,8 @@ class AgentBrowserRuntime extends EventEmitter {
       || tabs.at(-1);
     if (!tab) throw new Error('agent-browser did not report the new tab');
     this.knownTabIds = new Set(tabs.map(candidate => candidate.tabId));
-    this.ownedTabIds.add(tab.tabId);
+    // A managed extension session releases all its pages through the relay.
+    if (!this.closeExtensionTab) this.ownedTabIds.add(tab.tabId);
     await this.switchTab(tab.tabId);
     return tab;
   }
@@ -1398,6 +1413,10 @@ class AgentBrowserRuntime extends EventEmitter {
       const cleanupErrors = [];
       try {
         await this.closeSession();
+        if (this.closeExtensionTab) {
+          await this.closeExtensionTab();
+          this.closeExtensionTab = undefined;
+        }
         const processIdentity = this.processIdentity;
         if (!await waitForIdentityExit(processIdentity, {
           readProcessIdentity: this.readProcessIdentity,

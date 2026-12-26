@@ -33,11 +33,12 @@ farming browser list
 
 优先复用当前 Agent 已经拥有、且用途匹配的 Browser。需要独立页面或独立 Profile 时，再显式创建新资源。
 
-任务需要使用用户 Chrome 中已经打开的页面或登录状态时：
+普通链接优先用 Farming 自己的浏览器打开。用户指定现有 Chrome 页面或任务确实需要其登录状态时，单独创建命名会话，后续操作沿用该会话。
 
 ```bash
 farming browser tabs
-farming browser attach <chrome-tab-id>
+farming browser attach <chrome-tab-id> --session chrome
+farming browser --session chrome snapshot
 ```
 
 Agent 根据标题和 URL 选择匹配页面。停止或删除 Resource 不会关闭用户原来的 Chrome 标签页。

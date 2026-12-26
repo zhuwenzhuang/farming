@@ -1968,6 +1968,15 @@ async function testAgentBrowserNamedSessionEnsure() {
   };
   try {
     await manager.init();
+    const detachedOwner = { ...owner, ownerAgentId: 'agent_unbound' };
+    const chrome = manager.create({ ...detachedOwner, browserSource: 'extension' });
+    const ordinary = manager.ensureSession({ ...detachedOwner, sessionName: 'default' });
+    assert.notStrictEqual(ordinary.id, chrome.id);
+    assert.strictEqual(ordinary.browserSource, 'system');
+    assert.strictEqual(manager.get(chrome.id).sessionName, '');
+    await manager.delete(ordinary.id);
+    await manager.delete(chrome.id);
+
     const older = manager.create({ ...owner, name: 'Older' });
     const running = manager.create({ ...owner, name: 'Running' });
     await manager.start(running.id);

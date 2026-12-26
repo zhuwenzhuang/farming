@@ -686,6 +686,82 @@ test('deletes Agent-owned Browser resources when their Agent is archived', async
   }, { timeout: 30_000 }).toBe(false)
 })
 
+test('Chat browsers share one toolbar toggle without taking transcript space', async ({ page, workspaceRoot }, info) => {
+  const workspace = path.join(workspaceRoot, 'chat-browser-placement')
+  fs.mkdirSync(workspace, { recursive: true })
+  const enable = await page.request.post('/farming/api/settings', { data: { browserExtensionEnabled: true } })
+  expect(enable.ok(), enable.ok() ? '' : await enable.text()).toBeTruthy()
+  const agent = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'codex', agentRuntimeMode: 'chat', workspace },
+  })
+  expect(agent.ok()).toBeTruthy()
+  const { agentId } = await agent.json()
+  await openFarming(page)
+  const row = (id: string) => page.locator(`[data-testid="code-agent-row"][data-agent-id="${id}"]`)
+  await row(agentId).click()
+  const chat = page.getByTestId('code-agent-chat-view').filter({ visible: true })
+  const input = page.getByTestId('code-acp-composer-input')
+  await input.fill('markdown typography')
+  await page.getByTestId('code-acp-composer-send').click()
+  await expect(chat.getByText('Typography baseline.')).toBeVisible()
+  await expect(page.getByTestId('code-agent-activity-dock')).toHaveCount(0)
+  const measure = () => page.getByTestId('code-main').evaluate(el => {
+    const view = el.querySelector('.code-agent-work-pane.active .code-agent-transcript-scroll')!.getBoundingClientRect()
+    const composer = el.querySelector(':scope > .code-composer-shell')!.getBoundingClientRect()
+    return [view.top, view.bottom, composer.top, composer.height]
+  })
+  const before = await measure()
+  const button = page.getByTestId('code-chat-browser-toggle')
+  await expect(button).toHaveCount(0)
+  const created = await page.request.post('/farming/api/browsers', {
+    data: { rootId: projectFilesWorkspaceId(workspace), agentId, url: targetUrl },
+  })
+  expect(created.ok()).toBeTruthy()
+  const { id } = await created.json()
+  const started = await page.request.post(`/farming/api/browsers/${id}/start`)
+  expect(started.ok(), started.ok() ? '' : await started.text()).toBeTruthy()
+  await expect(button).toHaveAccessibleName('Browsers (1)')
+  const popup = await page.request.post(`/farming/api/browsers/${id}/action`, {
+    data: { kind: 'click', selector: '#new-tab' },
+  })
+  expect(popup.ok()).toBeTruthy()
+  await expect(button).toHaveAccessibleName('Browsers (2)')
+  const cards = page.getByTestId('farming-browser-activity-preview-card')
+  await expect(cards).toHaveCount(0)
+  await expect.poll(measure).toEqual(before)
+  for (const appearance of ['dark', 'light', 'paper']) {
+    await page.evaluate(value => { document.body.dataset.appearance = value; document.documentElement.dataset.appearance = value }, appearance)
+    await page.getByTestId('code-main').screenshot({ animations: 'disabled', path: info.outputPath('browsers-' + appearance + '.png') })
+    await button.click()
+    await expect(cards).toHaveCount(2)
+    await expect(cards.locator('.farming-browser-activity-frame')).toHaveCount(0)
+    await cards.first().locator('.farming-browser-activity-title').click()
+    await expect(cards.locator('img')).toBeVisible()
+    expect(await measure()).toEqual(before)
+    await page.getByTestId('code-main').screenshot({ animations: 'disabled', path: info.outputPath('preview-' + appearance + '.png') })
+    await page.keyboard.press('Escape')
+    await expect(button).toBeFocused()
+    await expect(cards).toHaveCount(0)
+  }
+  await button.click()
+  await input.click()
+  await expect(cards).toHaveCount(0)
+  await expect(input).toBeFocused()
+  const other = await createBrowserOwnerAgent(page, workspace)
+  await row(agentId).click()
+  await button.click()
+  await row(other).click()
+  await expect(button).toHaveCount(0)
+  await row(agentId).click()
+  await expect(button).toHaveAttribute('aria-expanded', 'false')
+  await button.click()
+  await cards.first().getByRole('button', { name: 'Hide browser preview' }).click()
+  await expect(button).toHaveAccessibleName('Browsers (1)')
+  await cards.first().getByRole('button', { name: 'Hide browser preview' }).click()
+  await expect(button).toHaveCount(0)
+  await expect.poll(measure).toEqual(before)
+})
+
 test('folds active-Agent Browser previews into the shared activity dock and opens the selected Viewer on demand', async ({
   page,
   workspaceRoot,

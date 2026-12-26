@@ -624,6 +624,33 @@ body.code-mode:not(.code-compact-layout) .code-agent-row:focus-within:has(.code-
   display: none !important;
 }
 
+.code-chat-browser-toggle {
+  position: relative;
+}
+
+.code-chat-browser-toggle::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--code-success);
+  box-shadow: 0 0 0 1px var(--code-bg-inset);
+}
+
+.code-chat-browser-list {
+  position: absolute;
+  top: 52px;
+  right: 18px;
+  z-index: 9;
+  width: min(286px, calc(100% - 36px));
+  max-height: min(50dvh, calc(100% - 64px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .code-agent-activity-dock {
   position: relative;
   flex: 0 0 auto;

@@ -33,6 +33,7 @@ interface AgentWorkPaneProps {
   active: boolean
   runtimeSwitchVisible: boolean
   terminalActivity?: ReactNode
+  chatActivity?: { trigger: ReactNode; panel: ReactNode }
   viewportLayoutKey: string
   switching: boolean
   switchingKind: 'permission' | 'runtime' | null
@@ -88,6 +89,7 @@ export const AgentWorkPane = memo(function AgentWorkPane({
   active,
   runtimeSwitchVisible,
   terminalActivity,
+  chatActivity,
   viewportLayoutKey,
   switching,
   switchingKind,
@@ -128,6 +130,7 @@ export const AgentWorkPane = memo(function AgentWorkPane({
   const chatMode = acpChat
   const showRuntimeSwitch = runtimeSwitchVisible && supportsAgentRuntimeSwitch(agent)
   const showChatWidthToggle = runtimeSwitchVisible && chatMode
+  const browserActivity = active && chatMode ? chatActivity : undefined
   const runtimeIdentityReady = canSwitchAgentRuntime(agent)
   const runtimeSwitchDisabled = switching || isAgentTurnActive(agent) || !runtimeIdentityReady
   const runtimeSwitchReason = runtimeIdentityReady ? undefined : copy.runtimeSwitchIdentityUnavailable
@@ -168,15 +171,16 @@ export const AgentWorkPane = memo(function AgentWorkPane({
 
   return (
     <section
-      className={`code-agent-work-pane ${active ? 'active' : ''} ${origin ? 'has-origin' : ''} ${showRuntimeSwitch || showChatWidthToggle ? 'runtime-switchable' : ''} ${showChatWidthToggle ? 'has-chat-width-toggle' : ''}`}
+      className={`code-agent-work-pane ${active ? 'active' : ''} ${origin ? 'has-origin' : ''} ${showRuntimeSwitch || showChatWidthToggle || browserActivity ? 'runtime-switchable' : ''} ${showChatWidthToggle ? 'has-chat-width-toggle' : ''}`}
       data-testid="code-agent-work-pane"
       data-agent-id={agent.id}
       hidden={!active}
       aria-busy={switching}
     >
       {origin}
-      {showRuntimeSwitch || showChatWidthToggle ? (
+      {showRuntimeSwitch || showChatWidthToggle || browserActivity ? (
         <div className={`code-terminal-mode-toggle ${!showRuntimeSwitch ? 'chat-width-only' : ''}`} data-testid="code-terminal-mode-toggle" title={runtimeSwitchReason} onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}>
+          {browserActivity?.trigger}
           {showChatWidthToggle ? <ChatWidthToggle copy={copy} /> : null}
           {showRuntimeSwitch ? <>
           <button type="button" className={chatMode ? 'active' : ''} aria-pressed={chatMode} aria-label={copy.transcriptView} title={runtimeSwitchReason || copy.transcriptView} disabled={runtimeSwitchDisabled} onClick={() => !chatMode && onRuntimeModeChange?.(agent.id, 'chat')}>
@@ -188,6 +192,7 @@ export const AgentWorkPane = memo(function AgentWorkPane({
           </> : null}
         </div>
       ) : null}
+      {browserActivity?.panel}
       {!chatMode && mounted ? (
         <div
           key="terminal"
