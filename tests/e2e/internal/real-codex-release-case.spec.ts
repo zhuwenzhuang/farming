@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { Page, TestInfo } from '@playwright/test'
 import type { SessionBootstrapState } from '../../../src/lib/terminal-bootstrap'
 import { expect, openFarming, test } from '../fixtures'
-import { freshCodexSessionConfigured } from './codex-startup-readiness'
+import { codexRecapPrompt, freshCodexSessionConfigured } from './codex-startup-readiness'
 import { codexTerminalReportsModel } from './codex-model-status'
 import { releaseModelProfile } from './release-model-profile'
 
@@ -259,12 +259,15 @@ async function continueWithoutUntrustedHooks(page: Page, agentId: string) {
   let directoryTrustAccepted = false
   let hooksAccepted = false
   let modelNoticeAccepted = false
-  for (let transition = 0; transition < 4; transition += 1) {
+  let recapDismissed = false
+  for (let transition = 0; transition < 5; transition += 1) {
     let startupState = 'waiting'
     await expect.poll(async () => {
       const rendered = (await codeRows(page, agentId)).join('\n')
       const current = await agent(page, agentId)
-      if (!modelNoticeAccepted && rendered.includes('Meet GPT-6 Luna')
+      if (!recapDismissed && codexRecapPrompt(rendered)) {
+        startupState = 'recap'
+      } else if (!modelNoticeAccepted && rendered.includes('Meet GPT-6 Luna')
         && rendered.includes('Use existing model')) {
         startupState = 'model-notice'
       } else if (!hooksAccepted && rendered.includes('Hooks need review')) {
@@ -280,10 +283,15 @@ async function continueWithoutUntrustedHooks(page: Page, agentId: string) {
         startupState = 'waiting'
       }
       return startupState
-    }, { timeout: 60_000 }).toMatch(/^(ready|model-notice|directory-trust|hooks)$/)
+    }, { timeout: 60_000 }).toMatch(/^(ready|recap|model-notice|directory-trust|hooks)$/)
     if (startupState === 'ready') return
 
     await input.focus()
+    if (startupState === 'recap') {
+      await input.press('Escape')
+      recapDismissed = true
+      continue
+    }
     if (startupState === 'model-notice') {
       const options = ['Try new model', 'Use existing model'] as const
       const selectedOption = async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { freshCodexSessionConfigured } from './e2e/internal/codex-startup-readiness'
+import { codexRecapPrompt, freshCodexSessionConfigured } from './e2e/internal/codex-startup-readiness'
 
 test('fresh Codex waits for SessionConfigured help after the early idle Composer', () => {
   const header = '>_ OpenAI Codex (v0.163.0)\n  /workspace'
@@ -31,4 +31,14 @@ test('Codex 0.178 waits for the full idle Agent home screen', () => {
   assert.equal(freshCodexSessionConfigured(home, 'working'), false)
   assert.equal(freshCodexSessionConfigured(home, 'idle'), true)
   assert.equal(freshCodexSessionConfigured(`Model selection is disabled until startup completes.\n${home}`, 'idle'), false)
+})
+
+test('Codex Recap must be dismissed before a fresh session is ready', () => {
+  const prompt = 'Your 2026 Codex Recap\n› Watch now\n  Don’t ask again for 2026\n↑↓ choose · enter select · esc dismiss · type to continue'
+  const home = '>_ OpenAI Codex (v0.180.0)\n⠈⠙⠛⠿⠿⠿⠿⠛⠉\n› Ask Codex to do anything\n  ← for agents · ? for shortcuts'
+  assert.equal(codexRecapPrompt(prompt), true)
+  assert.equal(codexRecapPrompt(prompt.replace('esc dismiss', '')), false)
+  assert.equal(codexRecapPrompt(prompt.replace('› Watch now', 'Watch now')), false)
+  assert.equal(freshCodexSessionConfigured(prompt + '\n' + home, 'idle'), false)
+  assert.equal(freshCodexSessionConfigured(home, 'idle'), true)
 })
