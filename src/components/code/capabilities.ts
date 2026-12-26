@@ -249,13 +249,16 @@ export function agentMenuAvailability(
   environment: AgentMenuEnvironment = {},
 ): AgentMenuAvailability {
   const capabilities = capabilitiesForAgent(agent)
+  // Side chats stay under their parent and only support structured Chat.
+  const sideChat = Boolean(agent?.subagentParentSessionKey)
   return {
     ...capabilities.actions,
+    pin: !sideChat && capabilities.actions.pin,
     newSubagent: canCreateSubagent(agent),
     handoff: Boolean(agent?.providerSessionProvider),
-    createBrowser: environment.canCreateBrowser === true,
-    createDesktop: environment.canCreateDesktop === true,
-    switchRuntime: supportsAgentRuntimeSwitch(agent),
+    createBrowser: !sideChat && environment.canCreateBrowser === true,
+    createDesktop: !sideChat && environment.canCreateDesktop === true,
+    switchRuntime: !sideChat && supportsAgentRuntimeSwitch(agent),
   }
 }
 

@@ -3428,6 +3428,7 @@ function AgentRow({
     {childAgents
       .map(child => <AgentRow key={child.providerSessionKey || child.id} agent={child}
         active={relatedRows.activeId === child.id} now={now}
+        onOpenAgentMenu={onOpenAgentMenu}
         onOpenAgent={onOpenAgent} onUpdateAgentFlags={onUpdateAgentFlags}
         onShowPreview={onShowPreview} onHidePreview={onHidePreview} copy={copy} />)}
     {liveAgent && !liveAgent.subagentParentSessionKey && relatedRows.onOpen ? <NativeRelatedRows parent={liveAgent} copy={copy}
