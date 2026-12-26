@@ -163,6 +163,7 @@ export interface DeleteAgentOptions extends BaseLifecycleOptions {
 }
 
 export interface ArchiveAgentOptions extends DeleteAgentOptions {
+  reviewedAttentionSeq?: number;
   scheduleProviderArchive?: boolean;
 }
 

@@ -26,7 +26,9 @@ farming list --config-dir /path/to/farming-config --json
 | `farming capabilities [--json]` | 读取 Browser 与实验性 Computer 的当前能力 |
 | `farming list [--json] [--parent <agentId>]` | 列出 Agent，可按 Parent 过滤 |
 | `farming spawn [options] -- <command...>` | 在指定 Workspace 启动 Agent 或命令 |
-| `farming output <agentId> [--tail <chars>]` | 读取 Agent 最近输出 |
+| `farming output <agentId> [--tail <chars>] [--json]` | 读取 Agent 最近输出 |
+| `farming mark-read <agentId> [--through <attentionSeq>]` | 确认已读到指定序号 |
+| `farming archive <agentId> [--through <attentionSeq>]` | 归档已验收的空闲 Agent，保留历史 |
 | `farming send <agentId> <text...>` | 向 Agent 输入发送一行文本 |
 | `farming title <concise-title...>` | 在当前 Agent Runtime 内更新自己的标题 |
 | `farming kill <agentId>` | 停止并删除目标 Agent |
@@ -100,6 +102,19 @@ farming title "修复 History 请求乱序"
 ```
 
 `title` 只能在当前 Farming Agent Runtime 内使用，用来更新自己的简洁标题。外部 Shell 缺少 Agent ID 或标题 Token 时会失败。
+
+## 子任务验收
+
+启动子任务的 Agent 负责收集结果。`farming spawn` 默认从 `FARMING_AGENT_ID` 读取父 ID。直接使用控制接口时请显式传入 `parentAgentId`。用 `farming list --parent "$FARMING_AGENT_ID" --json` 查看直接派出的任务。进程存活不代表任务仍在执行。检查 `runtimeObservation.phase` 和 `chatTurn.status`。用 `output --json` 读取 Chat 最近一轮的助手回复或终端输出。若 `truncated` 为真，增大 `--tail` 后重新检查。验收通过后，用返回的同一 `attentionSeq` 确认已读并归档。
+
+```bash
+farming output agent-123 --json
+# attentionSeq = 7
+farming mark-read agent-123 --through 7
+farming archive agent-123 --through 7
+```
+
+从 Agent 内执行这两个命令时必须传入 `--through`，且只能处理自己直接派出的任务。若任务更新或命令超时，先重新检查状态。保留失败、等待确认或需要跟进的任务。归档会停止对应运行时并保留会话历史。
 
 ## kill
 

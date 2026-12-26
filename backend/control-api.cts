@@ -1,3 +1,5 @@
+import { acpLastAssistantText } from './acp-turn-summary.cjs';
+import type { ArchiveAgentOptions } from './agent-manager-lifecycle-types.js';
 import { terminalInputReady } from './terminal-status.cjs';
 import type { ComposerSubmissionStatus } from '../shared/composer-submission.js';
 import { prepareAgentHandoff } from './agent-handoff.cjs';
@@ -146,13 +148,10 @@ interface AgentManager {
   composerSubmissionStatus?(agentId: string, requestId: string): Promise<ComposerSubmissionStatus>;
   archiveAgent(
     agentId: string,
-    options: {
-      reason: string;
-      recordHistory: false;
-      requireEngineExit: true;
-      scheduleProviderArchive: false;
-    },
-  ): Promise<{ error?: string } | null>;
+    options: ArchiveAgentOptions,
+  ): Promise<{ error?: string; archived?: boolean } | null>;
+  updateAgentFlags(agentId: string, flags: Record<string, unknown>): Record<string, unknown>;
+  getAcpTranscript(agentId: string, options: { maxTurns: number }): Promise<Record<string, unknown>>;
   agentSupportsTerminalInput?(agentId: string): boolean;
   clearAgentSessionBuffer(
     agentId: string,
@@ -830,18 +829,82 @@ function createControlRouter(
   router.get('/agents/:agentId/output', async (req, res) => {
     const agentId = req.params.agentId;
     const state = agentManager.getState();
-    if (!findAgent(state, agentId)) {
+    const agent = findAgent(state, agentId);
+    if (!agent) {
       res.status(404).json({ error: 'agent not found' });
       return;
     }
-
-    const output = await agentManager.getAgentSessionText(agentId);
-    const tail = normalizeTail(req.query.tail);
-    const text = tail > 0 ? String(output || '').slice(-tail) : String(output || '');
-
-    res.type('text/plain');
-    res.send(text);
+    const attentionSeq = Number(agent.attentionSeq || 0);
+    const epoch = agent.runtimeEpoch;
+    try {
+      const output = runtimeKind(agent) === 'acp'
+        ? acpLastAssistantText((await agentManager.getAcpTranscript(agentId, { maxTurns: 1 })).transcript)
+        : String(await agentManager.getAgentSessionText(agentId) || '');
+      const tail = normalizeTail(req.query.tail);
+      const text = tail > 0 ? output.slice(-tail) : output;
+      if (req.query.json === '1') {
+        const latest = findAgent(agentManager.getState(), agentId);
+        if (!latest || latest.runtimeEpoch !== epoch || Number(latest.attentionSeq || 0) !== attentionSeq) {
+          res.status(409).json({ error: 'Agent changed during read. Read output again.' });
+          return;
+        }
+        res.json({ agentId, attentionSeq, output: text, truncated: text.length < output.length,
+          runtimeObservation: latest.runtimeObservation, chatTurn: latest.chatTurn });
+        return;
+      }
+      res.type('text/plain').send(text);
+    } catch (error) {
+      res.status(409).json({ error: errorMessage(error, 'Unable to read Agent output') });
+    }
   });
+
+  for (const action of ['mark-read', 'archive']) {
+    router.post(`/agents/:agentId/${action}`, async (req, res) => {
+      const { agentId } = req.params;
+      const state = agentManager.getState();
+      const agent = findAgent(state, agentId);
+      if (!agent) return void res.status(404).json({ error: 'Agent not found' });
+      const { parentAgentId, through } = req.body || {};
+      if (agent.isMain || state.mainAgentId === agentId || (parentAgentId !== undefined
+        && (!parentAgentId || parentAgentId === agentId || parentAgentId !== agent.parentAgentId || agent.source !== 'control-cli'))) {
+        return void res.status(403).json({ error: 'Only a directly delegated Agent can be handled by its parent' });
+      }
+      const seq = Number(agent.attentionSeq || 0);
+      if (through !== undefined && (!Number.isSafeInteger(through) || Number(through) < 0)) {
+        return void res.status(400).json({ error: 'Invalid attention sequence' });
+      }
+      if (parentAgentId && through === undefined) {
+        return void res.status(409).json({ error: 'Read output --json first and pass --through <attentionSeq>' });
+      }
+      const phase = isRecord(agent.runtimeObservation) ? agent.runtimeObservation.phase : '';
+      const turn = isRecord(agent.chatTurn) ? agent.chatTurn : null;
+      const exitCode = agent.terminalStatus?.lastExitCode;
+      const incomplete = (runtimeKind(agent) === 'acp' && turn?.status !== 'completed')
+        || (typeof exitCode === 'number' && exitCode !== 0);
+      if ((through !== undefined && through !== seq) || (phase !== 'idle' && phase !== 'exited')
+        || turn?.status === 'active' || turn?.status === 'cancelling'
+        || (parentAgentId && (incomplete || (agent.attentionReason === 'manual-unread' && agent.unread)))) {
+        return void res.status(409).json({ error: 'Agent is busy, incomplete, manually flagged or changed. Check its latest output.' });
+      }
+      if (action === 'mark-read') {
+        const result = agentManager.updateAgentFlags(agentId, { readAttentionSeq: seq });
+        res.status(result.error ? 409 : 200).json(result);
+        return;
+      }
+      if (agent.unread || agent.pinned || agent.followUp || incomplete || (turn && turn.status !== 'completed')) {
+        return void res.status(409).json({ error: 'Review unread, failed or flagged work before archiving' });
+      }
+      try {
+        const result = await agentManager.archiveAgent(agentId, { reason: 'control-archive', reviewedAttentionSeq: seq });
+        if (result?.error || result?.archived !== true) {
+          return void res.status(409).json({ error: result?.error || 'Archive was not confirmed' });
+        }
+        res.json({ agentId, archived: true });
+      } catch (error) {
+        res.status(409).json({ error: errorMessage(error, 'Unable to archive Agent') });
+      }
+    });
+  }
 
   router.delete('/agents/:agentId', async (req, res) => {
     const agentId = req.params.agentId;

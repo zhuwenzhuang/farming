@@ -404,7 +404,7 @@ assert.deepStrictEqual(projectAgentSummaries([
     agentCount: 2,
     followUpCount: 1,
     maxAttentionScore: PROJECT_ATTENTION_SCORE_MAX,
-    unreadCount: 1,
+    unreadCount: 0,
     workspace: '/alpha',
     zombieCount: 1,
   },

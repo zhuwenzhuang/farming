@@ -2,6 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { Agent, ProjectAgentSummary } from '@/types/agent'
 import {
   agentTurnActiveFromState,
+  agentUnreadVisible,
   PROJECT_ATTENTION_SCORE_MAX,
   projectWorkspaceFromAgentState,
 } from '../../shared/agent-state-semantics.js'
@@ -207,7 +208,7 @@ function agentProjectContribution(
     active: agentTurnActiveFromState(liveState),
     attentionScore: normalizedProjectAttentionScore(liveState.attentionScore),
     followUp: liveState.followUp === true,
-    unread: liveState.unread === true,
+    unread: agentUnreadVisible(liveState),
     workspace: membership.workspace,
     zombie: liveState.isZombie === true,
   }
@@ -276,7 +277,7 @@ function dynamicPinProjectionChanged(
   next: AgentLiveState | null | undefined,
 ) {
   if (!previous || !next) return previous !== next
-  if (previous.unread !== next.unread) return true
+  if (previous.unread !== next.unread || agentUnreadVisible(previous) !== agentUnreadVisible(next)) return true
   const previousAttention = agentHasCurrentDynamicPinAttention(previous)
   const nextAttention = agentHasCurrentDynamicPinAttention(next)
   if (previousAttention !== nextAttention) return true

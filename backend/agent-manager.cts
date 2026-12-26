@@ -11260,6 +11260,29 @@ class AgentManager extends EventEmitter {
   ): Promise<ArchiveAgentResult> {
     const agent = this.agents.get(agentId);
     if (!agent) return { error: 'Agent not found' };
+    // Recheck at journal admission, after any recovery wait or lifecycle handoff.
+    if (options.reviewedAttentionSeq !== undefined) {
+      if ([...this.agents.values()].some(child => child.parentAgentId === agentId && child.source === 'control-cli')) {
+        return { error: 'Review and archive delegated children first' };
+      }
+      const parentKey = agent.providerSessionKey;
+      if (parentKey && !agent.subagentParentSessionKey && (
+        [...this.agents.values()].some(child => child.subagentParentSessionKey === parentKey)
+        || this.configManager?.listAgentSessionRecords?.().some(record =>
+          canonicalProviderSessionKey(record.subagentParentSessionKey) === parentKey
+          && (!record.archived || activeLifecycleOperation(record)))
+      )) return { error: 'Review and archive related sessions individually first' };
+      const phase = deriveRuntimeObservation(agent).phase;
+      const chat = runtimeBindingOf(agent, 'acp');
+      if (finiteNonNegativeInteger(agent.attentionSeq) !== options.reviewedAttentionSeq || agentAttentionUnread(agent)
+        || (phase !== 'idle' && phase !== 'exited') || agent.followUp || agent.pinned
+        || (!chat && typeof agent.shellLastExitCode === 'number' && agent.shellLastExitCode !== 0)
+        || (chat && (agent.chatTurn?.status !== 'completed' || agent.chatTurn.backgroundCommands
+          || chat.pendingPermission || chat.pendingElicitation || chat.pendingPermissions?.length
+          || chat.pendingElicitations?.length || chat.activeElicitations?.length || chat.detachedCommands || chat.scheduledTasks))) {
+        return { error: 'Agent is not ready to archive. Review the latest result and pending work.' };
+      }
+    }
     const admission = this.lifecycleJournalService.begin(agent, 'archive', 'archive', {
       reason: options.reason || 'manual-archive',
       structuredProcessProofRequired: runtimeKind(agent) === 'acp',

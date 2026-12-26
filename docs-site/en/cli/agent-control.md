@@ -26,7 +26,9 @@ farming list --config-dir /path/to/farming-config --json
 | `farming capabilities [--json]` | Read Browser and experimental Computer capability |
 | `farming list [--json] [--parent <agentId>]` | List Agents, optionally by Parent |
 | `farming spawn [options] -- <command...>` | Start an Agent or command in a Workspace |
-| `farming output <agentId> [--tail <chars>]` | Read recent Agent output |
+| `farming output <agentId> [--tail <chars>] [--json]` | Read recent Agent output |
+| `farming mark-read <agentId> [--through <attentionSeq>]` | Acknowledge reviewed output |
+| `farming archive <agentId> [--through <attentionSeq>]` | Archive a reviewed, idle Agent and keep its history |
 | `farming send <agentId> <text...>` | Send one line of input |
 | `farming title <concise-title...>` | Update the current Runtime's title |
 | `farming kill <agentId>` | Stop and delete an Agent |
@@ -72,6 +74,19 @@ farming title "Fix History request ordering"
 ```
 
 `title` works only inside the current Farming Agent Runtime, where Agent identity and title authorization are available.
+
+## Review delegated work
+
+The spawning Agent collects results. `farming spawn` defaults the parent to `FARMING_AGENT_ID`. Pass `parentAgentId` explicitly when using the Control API directly. Use `farming list --parent "$FARMING_AGENT_ID" --json` to find its direct children. Check `runtimeObservation.phase` and `chatTurn.status` for actual work. Read the latest Chat reply or terminal output with `output --json`. Increase `--tail` if `truncated` is true. After verifying the result, use the same returned `attentionSeq` for both commands.
+
+```bash
+farming output agent-123 --json
+# attentionSeq = 7
+farming mark-read agent-123 --through 7
+farming archive agent-123 --through 7
+```
+
+Inside an Agent, both commands require `--through` and only apply to direct delegations. Recheck state after a conflict or timeout. Leave failures, pending decisions and follow-up work open. Archive stops the runtime while retaining session history.
 
 ## kill
 

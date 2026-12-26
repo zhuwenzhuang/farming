@@ -1,3 +1,4 @@
+import { agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
 import type { Agent } from '@/types/agent'
 import { agentDisplayName, agentRowTitle, formatRelativeAge } from '@/lib/format'
 import { inferAgentTerminalState } from './capabilities'
@@ -191,7 +192,7 @@ function agentRowStateFromAgent(
       && agent.runtimeObservation.phase === 'working' ? 1000 : 0,
     statusIndicatorKey: `${agent.id}:${agent.runtimeEpoch || ''}:${agent.terminalStatus?.runningCommandStartedAt ?? agent.shellCommandStartedAt ?? ''}`,
     pinned: agent.pinned === true,
-    unread: agent.unread === true,
+    unread: agentUnreadVisible(agent),
     forkedToNewWorktree: isNewWorktreeForkAgent(agent),
     requiresResume: false,
     scheduled: liveScheduled,

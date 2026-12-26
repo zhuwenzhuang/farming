@@ -151,7 +151,7 @@ function run() {
       turnActive: true,
       statusIndicatorVisible: true,
       pinned: true,
-      unread: true,
+      unread: false,
       forkedToNewWorktree: true,
       requiresResume: false,
       ageLabel: '2d',

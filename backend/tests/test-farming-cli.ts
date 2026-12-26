@@ -322,6 +322,17 @@ async function test() {
   let lifecycleOut = '';
   try {
     const io = { stdout: { write(chunk) { lifecycleOut += chunk; } } };
+    await run(['output', 'child', '--json'], io);
+    assert.strictEqual(lastControlRequests[0].path, '/api/control/agents/child/output?tail=4000&json=1');
+    for (const action of ['mark-read', 'archive']) {
+      assert.throws(() => parseArgs([action, 'child', '--through', '-1']), /attentionSeq/);
+      await run([action, 'child', '--through', '8'], io);
+      assert.deepStrictEqual(lastControlRequests.at(-1), {
+        method: 'POST', path: '/api/control/agents/child/' + action,
+        body: { parentAgentId: 'agent-main', through: 8 },
+      });
+    }
+    lastControlRequests = [];
     await run(['spawn', '--workspace', '/tmp/release-lane', '--ephemeral-project', '--', 'bash'], io);
     await run(['kill', 'agent-ephemeral', '--remove-project'], io);
     await run(['project', 'remove', '/tmp/release-lane'], io);

@@ -334,6 +334,34 @@ async function run() {
     assert.strictEqual(list.response.status, 200);
     assert.strictEqual(list.body.agents.length, 1);
 
+    const review = {
+      id: 'delegated', source: 'control-cli', parentAgentId: 'agent-main',
+      runtimeObservation: { phase: 'idle' }, attentionSeq: 7,
+    };
+    const attempt = async (action: string, changes = {}, body: Record<string, unknown> = {}) => {
+      agents.set(review.id, { ...review, ...changes });
+      const result = await fetchJson(baseUrl, '/api/control/agents/delegated/' + action, {
+        method: 'POST', body: JSON.stringify({ parentAgentId: review.parentAgentId, through: 7, ...body }),
+      });
+      return result.response.status;
+    };
+    for (const action of ['mark-read', 'archive']) {
+      assert.strictEqual(await attempt(action, {}, { parentAgentId: 'different' }), 403);
+      assert.strictEqual(await attempt(action, { source: 'user' }), 403);
+      assert.strictEqual(await attempt(action, { isMain: true }), 403);
+      assert.strictEqual(await attempt(action, {}, { through: undefined }), 409);
+      assert.strictEqual(await attempt(action, {}, { through: 6 }), 409);
+      assert.strictEqual(await attempt(action, {}, { through: -1 }), 400);
+      assert.strictEqual(await attempt(action, { runtimeObservation: { phase: 'waiting' } }), 409);
+      assert.strictEqual(await attempt(action, { attentionReason: 'manual-unread', unread: true }), 409);
+      assert.strictEqual(await attempt(action, { terminalStatus: { lastExitCode: 1 } }), 409);
+      assert.strictEqual(await attempt(action, { runtimeBinding: { kind: 'acp' }, chatTurn: { status: 'failed' } }), 409);
+    }
+    for (const flag of ['pinned', 'followUp', 'unread']) {
+      assert.strictEqual(await attempt('archive', { [flag]: true }), 409);
+    }
+    agents.delete(review.id);
+
     const output = await fetch(`${baseUrl}/api/control/agents/${created.body.agentId}/output?tail=7`);
     assert.strictEqual(output.status, 200);
     assert.strictEqual(await output.text(), 'agent-1');

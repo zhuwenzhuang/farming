@@ -1,3 +1,4 @@
+import { agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { agentWithCurrentLiveState, useDynamicPinProjectionRevision } from '@/lib/agent-live-state'
@@ -35,7 +36,7 @@ export function MobileUnreadNavigation({ projects, activeAgentId, enabled, surfa
     if (!current.enabled || !fresh) return
     if (fresh.kind === 'agent') {
       const agent = agentWithCurrentLiveState(fresh.agent)
-      if (!agent.unread || agent.archived) return
+      if (!agentUnreadVisible(agent) || agent.archived) return
     }
     setPrevious({ agentId: current.activeAgentId })
     current.onOpen(fresh)

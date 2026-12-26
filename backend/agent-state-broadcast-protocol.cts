@@ -1,5 +1,6 @@
 import {
   agentTurnActiveFromState,
+  agentUnreadVisible,
   PROJECT_ATTENTION_SCORE_MAX,
   projectWorkspaceFromAgentState,
 } from '../shared/agent-state-semantics.js';
@@ -141,7 +142,7 @@ function accumulateProjectAgentSummary(
   summary.agentCount += 1;
   if (agentTurnActiveFromState(agent)) summary.activeCount += 1;
   if (agent.followUp === true) summary.followUpCount += 1;
-  if (agent.unread === true) summary.unreadCount += 1;
+  if (agentUnreadVisible(agent)) summary.unreadCount += 1;
   if (agent.isZombie === true) summary.zombieCount += 1;
   const attentionScore = Number(agent.attentionScore);
   if (Number.isFinite(attentionScore)) {

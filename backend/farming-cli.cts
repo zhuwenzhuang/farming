@@ -106,7 +106,8 @@ type ParsedArgs =
         childCommand: string;
       };
     }
-  | { command: 'output'; options: { agentId: string; tail: number } }
+  | { command: 'output'; options: { agentId: string; tail: number; json: boolean } }
+  | { command: 'mark-read' | 'archive'; options: { agentId: string; through?: number } }
   | { command: 'send'; options: { agentId: string; input: string } }
   | { command: 'title'; options: { title: string } }
   | { command: 'kill'; options: { agentId: string; removeProject: boolean } }
@@ -121,6 +122,8 @@ const CONTROL_COMMANDS = new Set([
   'list',
   'spawn',
   'output',
+  'mark-read',
+  'archive',
   'send',
   'title',
   'kill',
@@ -143,7 +146,9 @@ function usage(): string {
   farming capabilities [--json]
   farming list [--json] [--parent <agentId>]
   farming spawn [--workspace <path>] [--task <text>] [--parent <agentId>] [--ephemeral-project] [--json] -- <command...>
-  farming output <agentId> [--tail <chars>]
+  farming output <agentId> [--tail <chars>] [--json]
+  farming mark-read <agentId> [--through <attentionSeq>]
+  farming archive <agentId> [--through <attentionSeq>]
   farming send <agentId> <text...>  (raw Terminal input)
   farming message send <agentId> --id <requestId> [--context <contextId>] [--reply-to <taskId>] -- <text...>
   farming message get <agentId> <taskId>
@@ -314,9 +319,10 @@ function parseArgs(argv: string[]): ParsedArgs {
   if (command === 'output') {
     const agentId = rest[0] || '';
     if (!agentId) throw new Error('output requires an agent id');
-    const options = { agentId, tail: 4000 };
+    const options = { agentId, tail: 4000, json: false };
     for (let i = 1; i < rest.length; i++) {
-      if (rest[i] === '--tail') {
+      if (rest[i] === '--json') options.json = true;
+      else if (rest[i] === '--tail') {
         options.tail = Number(splitOptionValue(rest, i, '--tail'));
         i++;
       } else {
@@ -324,6 +330,16 @@ function parseArgs(argv: string[]): ParsedArgs {
       }
     }
     return { command, options };
+  }
+
+  if (command === 'mark-read' || command === 'archive') {
+    const [agentId, flag, sequence] = rest;
+    if (!agentId || agentId.startsWith('-')) throw new Error(`${command} requires an agent id`);
+    if (rest.length === 1) return { command, options: { agentId } };
+    if (rest.length !== 3 || flag !== '--through' || !/^\d+$/.test(sequence) || !Number.isSafeInteger(Number(sequence))) {
+      throw new Error('Expected --through <attentionSeq>');
+    }
+    return { command, options: { agentId, through: Number(sequence) } };
   }
 
   if (command === 'send') {
@@ -623,9 +639,24 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
   }
 
   if (parsed.command === 'output') {
-    const output = await request<string>(`/api/control/agents/${encodeURIComponent(parsed.options.agentId)}/output?tail=${parsed.options.tail}`);
+    const path = `/api/control/agents/${encodeURIComponent(parsed.options.agentId)}/output?tail=${parsed.options.tail}`;
+    if (parsed.options.json) {
+      io.stdout.write(`${JSON.stringify(await request(path + '&json=1'))}\n`);
+      return 0;
+    }
+    const output = await request<string>(path);
     io.stdout.write(output);
     if (!String(output).endsWith('\n')) io.stdout.write('\n');
+    return 0;
+  }
+
+  if (parsed.command === 'mark-read' || parsed.command === 'archive') {
+    const { agentId, through } = parsed.options;
+    const parentAgentId = process.env.FARMING_AGENT_ID || undefined;
+    await request(`/api/control/agents/${encodeURIComponent(agentId)}/${parsed.command}`, {
+      method: 'POST', body: { parentAgentId, through },
+    });
+    io.stdout.write(`${parsed.command === 'archive' ? 'Archived' : 'Marked read'} ${agentId}\n`);
     return 0;
   }
 

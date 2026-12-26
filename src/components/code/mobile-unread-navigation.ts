@@ -1,3 +1,4 @@
+import { agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
 import type { Agent } from '@/types/agent'
 import { agentTitle } from '@/lib/format'
 import { isOpenableAgent } from './agent-selection'
@@ -29,7 +30,7 @@ export function unreadAgentTargets(projects: ProjectGroup[], activeAgentId: stri
   return rotated.filter(row => {
     if (row.key === `agent:${activeAgentId}` || seen.has(row.key)) return false
     seen.add(row.key)
-    return row.kind === 'agent' ? row.agent.unread === true : row.session.unread === true
+    return row.kind === 'agent' ? agentUnreadVisible(row.agent) : row.session.unread === true
   })
 }
 

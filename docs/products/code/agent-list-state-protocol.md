@@ -281,6 +281,14 @@ ordering, or structural flag updates.
 
 An active, visible Chat acknowledges an empty history only after its authoritative complete snapshot has settled. Loading, failed, partial or hidden history does not count as read. Explicitly marking the current Agent unread remains protected until the user leaves it; merely focusing the page cannot undo that choice.
 
+While a runtime is starting or working, suppress the unread dot and exclude
+the row from unread counts and navigation. Keep the attention cursors intact.
+Waiting for permission or input and settled turns expose outstanding attention.
+The delegating Agent reviews each completed child's output, acknowledges the
+observed attention sequence and archives accepted, idle work. A newer result,
+active turn, pending decision or failed child prevents unattended archival.
+A failed or uncertain command requires a fresh inventory read before retry.
+
 ## Mobile unread navigation
 
 Compact Code exposes an auxiliary text action above Composer when another

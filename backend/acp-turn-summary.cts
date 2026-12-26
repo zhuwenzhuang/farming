@@ -24,10 +24,11 @@ function agentNotificationSummary(value: unknown, limit = 240): string {
   return sentence || `${characters.slice(0, limit - 1).join('')}…`;
 }
 
-function acpLastAssistantNotificationSummary(transcript: unknown): string {
+function acpLastAssistantText(transcript: unknown, summarize = false): string {
   if (!isRecord(transcript) || !Array.isArray(transcript.entries)) return '';
   for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {
     const entry = transcript.entries[index];
+    if (!summarize && isRecord(entry) && entry.type === 'message' && entry.role === 'user') break;
     if (
       !isRecord(entry)
       || entry.type !== 'message'
@@ -35,15 +36,22 @@ function acpLastAssistantNotificationSummary(transcript: unknown): string {
       || entry.internal === true
       || !Array.isArray(entry.content)
     ) continue;
+    if (!summarize && entry.transcriptContentTruncated === true) {
+      throw new Error('Assistant response exceeds the transcript limit. Review the full result in Chat.');
+    }
     const text = entry.content
       .filter(isRecord)
       .filter(content => content.type === 'text')
       .map(content => String(content.text || ''))
       .join(' ');
-    const summary = agentNotificationSummary(text);
+    const summary = summarize ? agentNotificationSummary(text) : text.trim();
     if (summary) return summary;
   }
   return '';
+}
+
+function acpLastAssistantNotificationSummary(transcript: unknown): string {
+  return acpLastAssistantText(transcript, true);
 }
 
 function acpTurnHandleIsNewer(candidate: unknown, current: unknown): boolean {
@@ -63,4 +71,4 @@ function acpTurnHandleIsNewer(candidate: unknown, current: unknown): boolean {
   return nextSequence > previousSequence;
 }
 
-export { acpLastAssistantNotificationSummary, acpTurnHandleIsNewer, agentNotificationSummary };
+export { acpLastAssistantText, acpLastAssistantNotificationSummary, acpTurnHandleIsNewer, agentNotificationSummary };

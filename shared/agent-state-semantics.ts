@@ -33,3 +33,10 @@ export function agentTurnActiveFromState(value: unknown): boolean {
     || phase === 'waiting'
     || (phase === 'starting' && binding?.kind === 'terminal')
 }
+
+// Suppression only affects presentation. Waiting for a user decision stays actionable.
+export function agentUnreadVisible(value: unknown): boolean {
+  if (!agentStateLike(value) || value.unread !== true) return false
+  const phase = agentStateLike(value.runtimeObservation) ? value.runtimeObservation.phase : undefined
+  return phase !== 'working' && phase !== 'starting' && value.status !== 'pending'
+}

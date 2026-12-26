@@ -24,6 +24,11 @@ async function run() {
   assert(!skills.includes('farming memory report'));
   assert(skills.includes('attention steward'));
   assert(skills.includes('farming list --json'));
+  for (const command of ['mark-read', 'archive']) {
+    assert(skills.includes('farming ' + command + ' <agent-id> --through <attentionSeq>'));
+    assert(renderCanonicalAgentsFile().includes('farming ' + command));
+    assert(require('../farming-agent-bootstrap.cjs').renderFarmingAgentSystemPrompt().includes('farming ' + command));
+  }
   assert(skills.includes('farming browser help workflow'));
   assert(!skills.includes('farming browser snapshot <browser-id>'));
   assert(skills.includes('Do not spawn child agents just because you can'));

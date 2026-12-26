@@ -1,3 +1,4 @@
+import { agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
 type UnreadRow = { unread?: boolean; archived?: boolean; isMain?: boolean }
 type UnreadProject = {
   agents: readonly UnreadRow[]
@@ -8,7 +9,7 @@ type UnreadProject = {
 // Membership has already been deduplicated by the main-page inventory owner.
 // Consume it before search, collapsed groups and session pagination.
 export function browserTabUnreadCount(projects: readonly UnreadProject[], inventoryComplete: boolean): number {
-  const unread = (row: UnreadRow) => row.unread === true && row.archived !== true && row.isMain !== true
+  const unread = (row: UnreadRow) => agentUnreadVisible(row) && row.archived !== true && row.isMain !== true
   return projects.reduce((total, project) => total
     + (!inventoryComplete && project.agentSummary
       ? project.agentSummary.unreadCount

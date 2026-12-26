@@ -1,3 +1,4 @@
+import { agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
 import { useAgentSidebarDisclosure } from './AgentSidebarDisclosure'
 import { useScheduledCountdownNow } from '@/lib/shared-now'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
@@ -645,7 +646,7 @@ export const CodeSidebar = memo(function CodeSidebar({
     item.kind === 'agent' ? [item.agent.id] : []
   )))
   const hasUnread = liveAgents.some(agent => (
-    agent.isMain !== true && agent.archived !== true && agent.unread === true
+    agent.isMain !== true && agent.archived !== true && agentUnreadVisible(agent)
   )) || displayedProjects.some(project => (
     project.agentSessions.some(session => session.archived !== true && session.unread === true)
   ))
@@ -2018,7 +2019,7 @@ function projectHeaderMetrics(
       agent,
     }, now).turnActive).length
     followUpCount = agents.filter(agent => agent.followUp === true).length
-    unreadCount = agents.filter(agent => agent.unread === true).length
+    unreadCount = agents.filter(agentUnreadVisible).length
     zombieCount = agents.filter(agent => agent.isZombie === true).length
     maxAttentionScore = agents.reduce((maximum, agent) => (
       Math.max(maximum, Number.isFinite(agent.attentionScore) ? agent.attentionScore : 0)

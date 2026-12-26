@@ -4,6 +4,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PROJECT_ATTENTION_SCORE_MAX = void 0;
 exports.projectWorkspaceFromAgentState = projectWorkspaceFromAgentState;
 exports.agentTurnActiveFromState = agentTurnActiveFromState;
+exports.agentUnreadVisible = agentUnreadVisible;
 exports.PROJECT_ATTENTION_SCORE_MAX = 100;
 function agentStateLike(value) {
     return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -34,4 +35,11 @@ function agentTurnActiveFromState(value) {
     return phase === 'working'
         || phase === 'waiting'
         || (phase === 'starting' && binding?.kind === 'terminal');
+}
+// Suppression only affects presentation. Waiting for a user decision stays actionable.
+function agentUnreadVisible(value) {
+    if (!agentStateLike(value) || value.unread !== true)
+        return false;
+    const phase = agentStateLike(value.runtimeObservation) ? value.runtimeObservation.phase : undefined;
+    return phase !== 'working' && phase !== 'starting' && value.status !== 'pending';
 }

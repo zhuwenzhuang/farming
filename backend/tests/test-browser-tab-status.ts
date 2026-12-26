@@ -12,6 +12,14 @@ const projects = [{
 }]
 assert.equal(browserTabUnreadCount(projects, true), 3, 'count unread rows, excluding Main and archived rows')
 assert.equal(browserTabUnreadCount(projects, false), 8, 'partial Agent inventory uses the authoritative summary without double-counting loaded Agents')
+const busy = { unread: true, runtimeObservation: { phase: 'working' } }
+const batch = [{ agents: [busy], agentSessions: [] }]
+assert.equal(browserTabUnreadCount(batch, true), 0)
+assert.equal(busy.unread, true)
+busy.runtimeObservation.phase = 'waiting'
+assert.equal(browserTabUnreadCount(batch, true), 1)
+busy.runtimeObservation.phase = 'idle'
+assert.equal(browserTabUnreadCount(batch, true), 1)
 assert.equal(browserTabUnreadCount([], true), 0)
 assert.equal(browserTabUnreadCount([{ agents: [], agentSessions: [] }], false), 0)
 assert.equal(browserTabTitle('Example', 0, codeCopyForLanguage('en').browserTabUnread), 'Example · Farming Code')
