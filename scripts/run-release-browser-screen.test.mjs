@@ -189,7 +189,7 @@ test('read acknowledgement owners select interaction and mobile unread screens',
   const plan = selectBrowserScreen(['src/components/CodeWorkspace.tsx',
     'src/components/code/AgentTranscriptPane.tsx', 'tests/e2e/terminal-state-protocol.spec.ts']);
   assert.deepEqual(plan.unmapped, []);
-  assert.deepEqual(plan.lanes.map(lane => lane.name), ['interaction', 'sticky-runway', 'mobile-viewport']);
+  assert.deepEqual(plan.lanes.map(lane => lane.name), ['interaction', 'sticky-runway', 'mobile-viewport', 'conversation-images']);
 });
 
 test('structured documents, quoted child preparation and attention pinning retain owning scenarios', () => {
@@ -242,6 +242,14 @@ test('CRT transcript projection, Pi launch fixture and menu contract regressions
 
 test('opening, native child state, rich content, paths and model isolation select their actual browser scenarios', async () => {
   const owners = [
+    ['browser-activity', 'browser-resources.spec.ts', ['extensions/browser/backend/agent-browser-runtime.cts',
+      'extensions/browser/backend/openclaw-relay/relay-bridge.cts', 'extensions/browser/bin/farming-browser']],
+    ['communication', 'agent-read-state.spec.ts', ['shared/agent-state-semantics.ts',
+      'shared/agent-state-semantics.js', 'tests/e2e/agent-read-state.spec.ts']],
+    ['conversation-images', 'acp-human-cases.spec.ts', ['src/components/code/AgentTranscriptPane.tsx',
+      'src/lib/remark-chinese-strong.ts', 'src/styles/markdown.css']],
+    ['model-isolation', 'agent-home-defaults.spec.ts', ['src/components/InputDialog.tsx',
+      'tests/e2e/agent-home-defaults.spec.ts-snapshots/home-defaults-paper-chromium-darwin.png']],
     ['file-viewers', 'file-viewer-types.spec.ts', ['src/components/files/FileEditorBlendPreview.tsx',
       'src/workers/blend-preview.worker.ts', 'tests/e2e/fixtures/icosahedron.blend', 'tests/e2e/file-viewer-types.spec.ts']],
     ['onboarding', 'onboarding-report-fixes.spec.ts', ['shared/agent-state-wire.ts', 'tests/e2e/fixtures.ts', 'tests/e2e/onboarding-report-fixes.spec.ts']],

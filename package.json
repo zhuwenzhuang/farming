@@ -1,6 +1,6 @@
 {
   "name": "farming-code",
-  "version": "2.2.113",
+  "version": "2.2.114",
   "farmingUserInstall": 1,
   "description": "Farming Code is a self-hosted browser workspace for running and supervising AI coding agents",
   "main": "backend/server.cjs",
@@ -168,7 +168,9 @@
     "check": "npm run test:behavior:contracts && npm run typecheck && npm run lint && npm test",
     "test:e2e:playwright:isolated:matrix": "node scripts/run-playwright-full-matrix.mjs",
     "release:fast-screen:touch-files": "playwright test tests/e2e/file-touch-selection.spec.ts tests/e2e/mobile-files-human-story.spec.ts tests/e2e/mobile-human-story.spec.ts --project=iphone-webkit --project=iphone-human-webkit --project=android-human-chromium --workers=1 --retries=0 --grep 'shared context Paste|native line actions preserve Git inspection|uses touch to inspect Git History|touch-accessible blame|phone source wraps long lines'",
-    "release:fast-screen:communication": "playwright test tests/e2e/a2a-plugin.spec.ts tests/e2e/acp-peer-messages.spec.ts tests/e2e/shared-config-plugin.spec.ts --project=chromium --workers=1 --retries=0",
+    "release:fast-screen:browser-activity": "playwright test tests/e2e/browser-resources.spec.ts tests/e2e/resource-agent-activity-side-panel.spec.ts --project=chromium --grep 'Chrome Connector keeps|Chat browsers share|folds active-Agent Browser|keeps another Browser preview'",
+    "release:fast-screen:conversation-images": "playwright test tests/e2e/acp-human-cases.spec.ts tests/e2e/markdown-chinese-strong.spec.ts --project=chromium --project=iphone-human-webkit --grep 'keeps image references in prose|Chinese strong punctuation'",
+    "release:fast-screen:communication": "playwright test tests/e2e/a2a-plugin.spec.ts tests/e2e/acp-peer-messages.spec.ts tests/e2e/shared-config-plugin.spec.ts tests/e2e/agent-read-state.spec.ts --project=chromium --workers=1 --retries=0",
     "release:fast-screen:ui-boundaries": "playwright test tests/e2e/mobile-navigation-modal.spec.ts tests/e2e/sidebar-focus-appearance.spec.ts tests/e2e/browser-tab-status.spec.ts --project=chromium --grep 'mobile share owns focus and Escape without closing the underlying view|uses one surface-based sidebar focus language across Light, Dark, and Paper|browser tab follows unread inventory|Chrome selects the actual dynamic favicon'",
     "release:fast-screen:mobile-viewport": "playwright test tests/e2e/mobile-unread-navigation.spec.ts tests/e2e/iphone-mobile-layout.spec.ts --project=iphone-webkit --grep 'mobile unread navigation previews, cancels and preserves drafts across appearances|settles the standalone composer at its product-defined viewport gap'",
     "release:fast-screen:identity-files": "playwright test tests/e2e/project-subdirectory-scope.spec.ts tests/e2e/transcript-file-links.spec.ts --project=chromium --grep 'groups symlink and real directory Agents in one Project|keeps explicit and inferred file references stable'",

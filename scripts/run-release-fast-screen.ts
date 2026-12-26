@@ -273,6 +273,14 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-release-notes-format.ts'],
   },
   {
+    name: 'Scoped Chrome automation and focus isolation',
+    args: ['--import', 'tsx', 'backend/tests/test-browser-chrome-extension.ts'],
+  },
+  {
+    name: 'Browser page ownership and cleanup',
+    args: ['--import', 'tsx', 'backend/tests/test-agent-browser-runtime.ts'],
+  },
+  {
     name: 'Browser lifecycle regression',
     args: ['--import', 'tsx', 'backend/tests/test-browser-extension.ts'],
   },
