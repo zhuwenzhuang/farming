@@ -123,10 +123,14 @@ test('unconfigured reminder shows its invitation in narrow layouts', async ({ pa
   await makeRestReminderInvitationReady(page)
   await openFarming(page)
 
-  await expect(page.getByTestId('pet-rest-invitation')).toBeVisible()
+  const invitation = page.getByTestId('pet-rest-invitation')
+  await expect(invitation).toBeAttached()
+  await expect(invitation).not.toBeInViewport()
   await page.getByTestId('code-mobile-menu').click()
   await expect(page.getByTestId('code-sidebar')).toBeVisible()
-  await expect(page.getByTestId('pet-rest-invitation')).toBeVisible()
+  await expect(invitation).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 320, height: 844 })
+  await expect(invitation).toBeInViewport({ ratio: 1 })
 })
 
 test('mobile reminder settings keep the value input clear of the slider', async ({ page }) => {
@@ -1411,10 +1415,7 @@ test('choosing not to use reminders persists the reminder as off', async ({ page
   await expect(page.getByTestId('pet-rest-invitation')).toHaveCount(0)
 })
 
-test('closing a due reminder cancels only the current break', async ({ page }) => {
-  await page.request.post('/farming/api/settings', {
-    data: { restReminderIntervalSeconds: 60 },
-  })
+async function seedDueReminder(page: Page) {
   await page.addInitScript(({ settingsKey, runtimeKey }) => {
     const now = Date.now()
     localStorage.setItem(settingsKey, JSON.stringify({
@@ -1436,7 +1437,54 @@ test('closing a due reminder cancels only the current break', async ({ page }) =
       },
     }))
   }, { settingsKey: SETTINGS_KEY, runtimeKey: RUNTIME_KEY })
+}
 
+test('due reminder stays actionable over the collapsed and pinned sidebar', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.request.post('/farming/api/settings', {
+    data: { restReminderIntervalSeconds: 60, language: 'zh', appearance: 'paper' },
+  })
+  await seedDueReminder(page)
+  await openFarming(page)
+  const reminder = page.getByTestId('pet-rest-reminder')
+  await expect(reminder).toBeInViewport({ ratio: 1 })
+  await page.getByTestId('code-sidebar-pin-toggle').click()
+  await page.getByTestId('code-sidebar-toggle').click()
+  const sidebar = page.getByTestId('code-sidebar')
+  await expect(sidebar).toHaveClass(/collapsed/)
+  for (const [width, height, appearance] of [[1280, 800, 'paper'], [600, 375, 'dark'], [393, 800, 'light']] as const) {
+    await page.setViewportSize({ width, height })
+    if (width < 768) await expect(page.getByTestId('code-workspace')).toHaveClass(/pinned-sidebar-rail/)
+    await page.evaluate(value => {
+      document.documentElement.dataset.appearance = value
+      document.body.dataset.appearance = value
+    }, appearance)
+    await page.mouse.move(width - 5, 10)
+    await expect(reminder).toBeInViewport({ ratio: 1 })
+    await expect(page.getByTestId('code-sidebar-options')).toBeInViewport({ ratio: 1 })
+    await page.screenshot({
+      path: info.outputPath(`reminder-${appearance}.png`),
+      animations: 'disabled',
+      clip: { x: 0, y: height - 260, width: 360, height: 260 },
+    })
+    await expect.poll(() => reminder.evaluate(bubble => {
+      const { right, top, height } = bubble.getBoundingClientRect()
+      return bubble.contains(document.elementFromPoint(right - 4, top + height / 2))
+    })).toBe(true)
+    for (const name of ['开始休息', '10 分钟后', '取消本次休息']) {
+      await reminder.getByRole('button', { name }).click({ trial: true })
+    }
+  }
+  await reminder.getByRole('button', { name: '10 分钟后' }).click()
+  await expect(reminder).toHaveCount(0)
+  await expect(page.getByTestId('code-sidebar-options')).toBeInViewport()
+})
+
+test('closing a due reminder cancels only the current break', async ({ page }) => {
+  await page.request.post('/farming/api/settings', {
+    data: { restReminderIntervalSeconds: 60 },
+  })
+  await seedDueReminder(page)
   await openFarming(page)
   const reminder = page.getByTestId('pet-rest-reminder')
   await expect(reminder).toBeVisible()

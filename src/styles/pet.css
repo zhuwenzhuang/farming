@@ -1,4 +1,5 @@
 .code-product-pet-anchor {
+  --pet-bubble-limit: 100%;
   min-width: 0;
   position: relative;
   display: flex;
@@ -6,8 +7,22 @@
   gap: 7px;
 }
 
+/* Keep the bubble in the footer flow, but let it extend past a visible rail.
+   The closed mobile drawer must still clip its contents offscreen. */
+.code-sidebar.collapsed:not([inert]):has(.code-pet-bubble) {
+  overflow: visible;
+}
+
+.code-sidebar.collapsed .code-pet-bubble {
+  --pet-bubble-limit: calc(100vw - 28px);
+  margin-left: 7px;
+  box-shadow: none;
+  filter: var(--code-pet-canvas-filter);
+}
+
 .code-pet-bubble {
-  width: min(286px, calc(100vw - 28px));
+  width: var(--pet-bubble-limit);
+  max-width: min(286px, var(--pet-bubble-limit));
   position: relative;
   z-index: 85;
   align-self: stretch;
@@ -588,8 +603,7 @@
 }
 
 .code-pet-about-invite {
-  width: fit-content;
-  max-width: min(286px, calc(100vw - 28px));
+  width: max-content;
   gap: 2px;
   padding: 9px 36px 9px 13px;
 }
