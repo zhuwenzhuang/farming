@@ -22,8 +22,17 @@ async function createNativeCard(page: Page, item: KanbanDetail) {
   return kanbanDetail.parse(await response.json())
 }
 
+function boardTrigger(page: Page) {
+  return page.locator('.kb-title-group button[aria-haspopup="menu"]')
+}
+
+async function openBoardSettings(page: Page) {
+  await boardTrigger(page).click()
+  await page.getByRole('menuitem', { name: 'Kanban settings' }).click()
+}
+
 async function connectSource(page: Page, path: string) {
-  await page.getByRole('button', { name: 'Source', exact: true }).click()
+  await openBoardSettings(page)
   await page.getByLabel('Same-origin Kanban API path').fill(path)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
 }
@@ -40,7 +49,7 @@ for (const layout of ['desktop', 'compact'] as const) {
       await page.getByTestId('code-empty-workspace').screenshot({ path: info.outputPath(`home-${layout}-${theme}.png`), animations: 'disabled' })
     }
     await button.click()
-    await expect(page.getByRole('heading', { name: 'Agent Kanban', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Default board', exact: true })).toBeVisible()
   })
 }
 
@@ -1158,6 +1167,40 @@ test('Kanban links isolate native and external cards across tabs without authori
   }
 })
 
+test('Chinese board title and menu render before the settings request resolves', async ({ page, workspaceRoot }, info) => {
+  await openFarming(page)
+  const project = workspaceRoot + '/garden'
+  await mountBoardProject(page, project)
+  await writeBoardHarness(project)
+  const board = await page.request.put('/farming/api/kanban/boards/garden', {
+    data: { expected_version: 0, projects: [project], harness: 'harness' },
+  })
+  expect(board.ok(), await board.text()).toBeTruthy()
+  const settings = await page.request.post('/farming/api/settings', { data: { language: 'zh', appearance: 'paper' } })
+  expect(settings.ok()).toBeTruthy()
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/settings', async route => { await pending; await route.continue() })
+  try {
+    await page.goto('/farming/kanban?board=garden')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh')
+    await expect(boardTrigger(page)).toHaveAccessibleName('garden 看板')
+    await expect(page.getByRole('button', { name: '新建条目' })).toBeVisible()
+    for (const width of [1440, 393]) {
+      await page.setViewportSize({ width, height: 852 })
+      expect(await boardTrigger(page).locator('.kanban-board-name').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await boardTrigger(page).click()
+      await expect(page.getByRole('menuitem', { name: '看板设置' })).toBeVisible()
+      await expect(page.getByRole('menuitemradio', { name: 'garden' })).toBeChecked()
+      await page.screenshot({ path: info.outputPath('garden-' + width + '.png'), animations: 'disabled' })
+      await page.getByRole('searchbox', { name: '搜索卡片' }).click()
+      await expect(boardTrigger(page)).toHaveAttribute('aria-expanded', 'false')
+    }
+  } finally {
+    release()
+  }
+})
+
 test('Project boards isolate same-ID issues across selection and history', async ({ page, workspaceRoot }, info) => {
   await openFarming(page)
   const mount = await page.request.post('/farming/api/projects/mount', { data: { workspace: workspaceRoot } })
@@ -1177,19 +1220,37 @@ test('Project boards isolate same-ID issues across selection and history', async
     expect(item.ok(), await item.text()).toBeTruthy()
   }
   await page.goto('/farming/kanban?board=studio')
-  const picker = page.getByRole('combobox', { name: 'Select board' })
-  await expect(picker).toHaveValue('studio')
+  const picker = boardTrigger(page)
+  await expect(picker).toHaveAccessibleName('studio board')
+  await expect(page.getByRole('heading', { name: 'studio board' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Select board' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Source', exact: true })).toHaveCount(0)
   await expect(page.getByText('studio sample', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'shot · studio sample' })).toHaveAttribute('href', '/farming/kanban?board=studio&id=shot')
   for (const theme of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
     await page.screenshot({ path: info.outputPath('boards-' + theme + '.png'), animations: 'disabled' })
   }
-  await picker.selectOption('analytics')
+  await picker.press('ArrowDown')
+  await expect(page.getByRole('menuitemradio', { name: 'studio' })).toBeChecked()
+  await expect(page.getByRole('menuitemradio', { name: 'studio' })).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(page.getByRole('menuitem', { name: 'Kanban settings' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeFocused()
+  await picker.click()
+  const analytics = page.getByRole('menuitemradio', { name: 'analytics' })
+  await expect(analytics).toBeVisible()
+  for (const theme of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+    await page.screenshot({ path: info.outputPath('board-menu-' + theme + '.png'), animations: 'disabled' })
+  }
+  await analytics.click()
+  await expect(picker).toHaveAccessibleName('analytics board')
   await expect(page.getByText('analytics sample', { exact: true })).toBeVisible()
   await expect(page.getByText('studio sample', { exact: true })).toHaveCount(0)
   await page.goBack()
-  await expect(picker).toHaveValue('studio')
+  await expect(picker).toHaveAccessibleName('studio board')
   await expect(page.getByText('studio sample', { exact: true })).toBeVisible()
 
   // Desktop Back may bypass a busy modal. A successful late PUT must not open
@@ -1198,7 +1259,8 @@ test('Project boards isolate same-ID issues across selection and history', async
     data: { expected_version: 0, item: { id: 'late', title: 'Original studio card', column: 'backlog' } },
   })
   expect(existing.ok(), await existing.text()).toBeTruthy()
-  await picker.selectOption('analytics')
+  await picker.click()
+  await analytics.click()
   const endpoint = '/farming/api/kanban/boards/analytics/items/late'
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -1219,7 +1281,7 @@ test('Project boards isolate same-ID issues across selection and history', async
     await dialog.getByRole('button', { name: 'Create card' }).click()
     await ready
     await page.goBack()
-    await expect(picker).toHaveValue('studio')
+    await expect(picker).toHaveAccessibleName('studio board')
     await expect(page.getByRole('link', { name: 'late · Original studio card' })).toBeVisible()
   } finally {
     release()
@@ -1229,7 +1291,7 @@ test('Project boards isolate same-ID issues across selection and history', async
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await expect(page).toHaveURL(/\/kanban\?board=studio$/)
   await page.goForward()
-  await expect(picker).toHaveValue('analytics')
+  await expect(picker).toHaveAccessibleName('analytics board')
   await expect(page.getByRole('link', { name: 'late · Analytics card' })).toBeVisible()
 })
 
@@ -1255,12 +1317,13 @@ test('Project boards bind a Harness and reconcile membership writes without repl
   await mountBoardProject(page, other)
   await writeBoardHarness(project)
   await page.goto('/farming/kanban')
-  const settings = page.getByRole('button', { name: 'Source', exact: true })
   const dialog = page.getByRole('dialog')
-  await settings.click()
+  await openBoardSettings(page)
   await dialog.getByRole('button', { name: 'New board' }).click()
-  await dialog.getByLabel('Board ID').fill('film')
+  await dialog.getByLabel('Harness project').selectOption(other)
+  await expect(dialog.getByLabel('Board ID')).toHaveValue('assets')
   await dialog.getByLabel('Harness project').selectOption(project)
+  await expect(dialog.getByLabel('Board ID')).toHaveValue('film')
   const member = dialog.getByRole('checkbox', { name: other })
   await member.check()
   await dialog.getByLabel('Harness directory').fill('missing')
@@ -1270,9 +1333,9 @@ test('Project boards bind a Harness and reconcile membership writes without repl
   await dialog.getByLabel('Harness directory').fill('harness')
   await dialog.getByRole('button', { name: 'Create board' }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(page.getByRole('combobox', { name: 'Select board' })).toHaveValue('film')
+  await expect(boardTrigger(page)).toHaveAccessibleName('film board')
   const endpoint = '/farming/api/kanban/boards/film'
-  await settings.click()
+  await openBoardSettings(page)
   await expect(dialog).toContainText(project)
   await expect(dialog).toContainText(other)
   await dialog.getByRole('button', { name: 'Edit projects' }).click()
@@ -1301,12 +1364,13 @@ test('Project boards bind a Harness and reconcile membership writes without repl
   await expect(dialog).toContainText(other)
   expect(writes).toBe(1)
   await page.keyboard.press('Escape')
-  await expect(settings).toBeFocused()
+  await expect(boardTrigger(page)).toBeFocused()
 
-  await settings.click()
+  await openBoardSettings(page)
   await dialog.getByRole('button', { name: 'New board' }).click()
   await dialog.getByLabel('Board ID').fill('trailer')
   await dialog.getByLabel('Harness project').selectOption(project)
+  await expect(dialog.getByLabel('Board ID')).toHaveValue('trailer')
   await expect(dialog.getByText(project, { exact: true })).toBeVisible()
   await member.check()
   for (const [width, height] of [[1440, 900], [393, 852]] as const) {
@@ -1347,10 +1411,10 @@ test('read-only Kanban shares retain a project board, its selected issue and pri
     await guest.goto(share)
     await expect(guest.getByTestId('code-read-only-share-banner')).toBeVisible()
     await expect(guest.getByRole('heading', { name: 'Review the trailer' })).toBeVisible()
-    await expect(guest.getByRole('combobox', { name: 'Select board' })).toHaveValue('guest')
+    await expect(boardTrigger(guest)).toHaveAccessibleName('guest board')
     const result = await guest.request.get('/farming/api/kanban/boards')
     expect(await result.text()).not.toContain(workspaceRoot)
-    await guest.getByRole('button', { name: 'Source', exact: true }).click()
+    await openBoardSettings(guest)
     await expect(guest.getByRole('dialog')).toBeVisible()
     await expect(guest.getByRole('button', { name: 'New board' })).toHaveCount(0)
     await expect(guest.getByRole('button', { name: 'Edit projects' })).toHaveCount(0)
@@ -1552,7 +1616,7 @@ test.describe('Touch project boards', () => {
     await writeBoardHarness(project)
     await page.goto('/farming/kanban')
     const armed = () => page.evaluate(() => Boolean(history.state?.__farmingInteractionGuard))
-    await page.getByRole('button', { name: 'Source', exact: true }).click()
+    await openBoardSettings(page)
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('button', { name: 'New board' }).click()
     await dialog.getByLabel('Board ID').fill('shorts')
@@ -1575,7 +1639,7 @@ test.describe('Touch project boards', () => {
     }
     await expect(dialog).toHaveCount(0)
     await expect.poll(armed).toBe(false)
-    await expect(page.getByRole('combobox', { name: 'Select board' })).toHaveValue('shorts')
+    await expect(boardTrigger(page)).toHaveAccessibleName('shorts board')
     await expect(page).toHaveURL(/\/kanban\?board=shorts$/)
   })
 })

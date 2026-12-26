@@ -261,7 +261,7 @@ function stripAnsi(value: unknown): string {
 
 function codexServiceTierFromFooter(previewText: unknown): CodexServiceTier | null {
   const footer = codexTerminalIdleFooter(previewText);
-  const speed = footer.match(/\s+(?:minimal|low|medium|high|xhigh|extra\s+high|max|ultra)\s+(ultrafast|fast)[ \t]*[·•][ \t]*[~/]/i)?.[1]?.toLowerCase();
+  const speed = footer.match(/\s+(?:minimal|low|medium|high|xhigh|extra\s+high|max|ultra|persistent)\s+(ultrafast|fast)[ \t]*[·•][ \t]*[~/]/i)?.[1]?.toLowerCase();
   return speed === 'ultrafast' ? 'ultrafast' : speed === 'fast' ? 'priority' : null;
 }
 
@@ -466,7 +466,7 @@ function codexTerminalProfileFromPreview(
   if (catalog.length > 0) {
     const footer = codexTerminalIdleFooter(text);
     const footerMatch = footer.match(
-      /^[ \t]*(.+?)[ \t]+(minimal|low|medium|high|xhigh|extra\s+high|max|ultra)(?:[ \t]+(?:ultrafast|fast))?[ \t]*[·•][ \t]*(?:~|\/)/i,
+      /^[ \t]*(.+?)[ \t]+(minimal|low|medium|high|xhigh|extra\s+high|max|ultra|persistent)(?:[ \t]+(?:ultrafast|fast))?[ \t]*[·•][ \t]*(?:~|\/)/i,
     );
     if (footerMatch) {
       const resolvedModel = resolveCatalogModelLabel(footerMatch[1], catalog);
@@ -480,7 +480,7 @@ function codexTerminalProfileFromPreview(
     }
   }
   const matches = Array.from(text.matchAll(
-    /\b([A-Za-z0-9][A-Za-z0-9._:/-]*-[A-Za-z0-9._-]+)\s+(minimal|low|medium|high|xhigh|extra\s+high|max|ultra)\b/gi
+    /\b([A-Za-z0-9][A-Za-z0-9._:/-]*-[A-Za-z0-9._-]+)\s+(minimal|low|medium|high|xhigh|extra\s+high|max|ultra|persistent)\b/gi
   ));
   const match = matches[matches.length - 1];
   if (!match) return null;
@@ -496,7 +496,7 @@ function codexTerminalProfileFromOutput(
 ): CodexTerminalProfile | null {
   const text = stripAnsi(outputText).replace(/\r/g, '\n');
   const matches = Array.from(text.matchAll(
-    /(?:^|\n)\s*[•●]\s+Model changed to\s+([A-Za-z0-9][A-Za-z0-9._:/-]*-[A-Za-z0-9._-]+)\s+(minimal|low|medium|high|xhigh|extra\s+high|max|ultra)\b/gi
+    /(?:^|\n)\s*[•●]\s+Model changed to\s+([A-Za-z0-9][A-Za-z0-9._:/-]*-[A-Za-z0-9._-]+)\s+(minimal|low|medium|high|xhigh|extra\s+high|max|ultra|persistent)\b/gi
   ));
   const match = matches.at(-1);
   if (!match) return null;

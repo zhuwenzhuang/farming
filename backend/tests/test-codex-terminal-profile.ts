@@ -258,6 +258,11 @@ async function run() {
   }), /not at its idle composer/);
 
   assert.deepStrictEqual(
+    codexTerminalProfileFromPreview('gpt-6.3-astra persistent fast · /workspace'),
+    { model: 'gpt-6.3-astra', effort: 'persistent', serviceTier: 'priority' }
+  );
+  assert.equal(codexTerminalProfileFromOutput('• Model changed to gpt-6.3-astra persistent')?.effort, 'persistent');
+  assert.deepStrictEqual(
     codexTerminalProfileFromPreview('gpt-5.6-sol xhigh fast · ~/git/farming'),
     { model: 'gpt-5.6-sol', effort: 'xhigh', serviceTier: 'priority' }
   );

@@ -4,6 +4,13 @@ import { bindKanbanBoard, kanbanSourcePath, KanbanWriteError, type KanbanBoardRe
 import { projectNameForWorkspace } from '../code/model'
 import { KanbanDialog } from './KanbanDialog'
 
+function suggestedBoardId(project: string) {
+  if (!project) return ''
+  const name = projectNameForWorkspace(project).toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 64)
+  return name === 'default' ? 'default-board' : name
+}
+
 type SettingsProps = {
   zh: boolean; board: string; source: string; manage: boolean
   settings?: KanbanBoardRegistry['settings']; failed: boolean; reload: () => void
@@ -17,6 +24,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
   const [busy, setBusy] = useState(false)
   const [needsReload, setNeedsReload] = useState(false)
   const [project, setProject] = useState('')
+  const [customId, setCustomId] = useState<string | null>(null)
   const active = settings?.boards.find(b => b.id === board)
   const binding = mode === 'edit' ? active : undefined
   const root = binding?.projects[0] || project
@@ -41,6 +49,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
     setError('')
     setNeedsReload(false)
     setMode(next)
+    setCustomId(null)
     setProject(projects.length === 1 ? projects[0]! : '')
   }
   async function submit(form: HTMLFormElement) {
@@ -126,9 +135,6 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
       }}>
         <fieldset className="kanban-form" disabled={busy || needsReload}>
           {binding ? <p><strong>{binding.id}</strong> · {root}/{binding.harness}</p> : <>
-            <label className="kb-field">{zh ? '看板 ID' : 'Board ID'}
-              <input className="kb-input" name="id" placeholder="studio" required maxLength={64} />
-            </label>
             <label className="kb-field">{zh ? 'Harness 项目' : 'Harness project'}
               <select className="kb-select" title={root} required value={root} onChange={event => setProject(event.target.value)}>
                 <option value="" disabled>{zh ? '选择项目' : 'Choose a project'}</option>
@@ -139,6 +145,10 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
               </select>
             </label>
             {root && <p className="kb-subtitle">{root}</p>}
+            <label className="kb-field">{zh ? '看板 ID' : 'Board ID'}
+              <input className="kb-input" name="id" placeholder="studio" required maxLength={64}
+                value={customId ?? suggestedBoardId(root)} onChange={event => setCustomId(event.target.value)} />
+            </label>
             <div className="kanban-facets">
               <label className="kb-field">{zh ? 'Harness 相对目录' : 'Harness directory'}
                 <input className="kb-input" name="harness" defaultValue="harness" required maxLength={512} />

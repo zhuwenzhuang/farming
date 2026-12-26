@@ -14,8 +14,53 @@
   background: var(--kb-bg);
   container-type: inline-size;
 }
-.kanban-surface .kb-title-group h1 { display: inline-flex; align-items: center; gap: 8px; }
-.kanban-surface .kb-title-group h1 svg { width: 22px; height: 22px; }
+.kanban-surface .kb-title-group { max-width: 100%; align-items: center; }
+.kanban-surface .kb-title-group h1 { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
+.kanban-surface .kb-title-group .farming-bee svg { width: 22px; height: 22px; }
+.kanban-board-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: var(--code-field-height);
+  padding: 0 6px;
+  position: relative;
+  inset-inline-start: -6px;
+  border: 0;
+  border-radius: var(--code-field-radius);
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.kanban-board-trigger > :is(svg, .farming-bee) { flex: none; }
+.kanban-board-trigger > svg { color: var(--kb-text-secondary); }
+.kanban-board-trigger[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.kanban-board-trigger:is([aria-expanded="true"], :focus-visible, :active) { background: var(--code-active-item-surface); }
+@media (hover: hover) and (pointer: fine) {
+  .kanban-board-trigger:hover:not(:disabled) { background: var(--code-active-item-surface); }
+}
+.kanban-board-trigger:disabled { color: var(--code-text-disabled); cursor: default; }
+.kanban-board-name, .kanban-board-menu button > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kanban-board-menu {
+  position: fixed;
+  z-index: 10008;
+  width: 224px;
+  overscroll-behavior: contain;
+}
+.kanban-board-menu button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: var(--code-ui-icon-size) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.kanban-board-menu svg { display: block; }
 .kanban-surface .kb-controls select { width: auto; max-width: 145px; }
 .kanban-detail h2 { margin: 0; }
 .kanban-detail-layout h3 { margin: 0; font-size: 13px; }

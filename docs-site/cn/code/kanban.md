@@ -23,7 +23,7 @@ pageClass: wide-showcase-page
 
 ## 使用项目里的 Harness
 
-打开**看板设置 → 新建看板**，选择已挂载的项目，填写 Harness 相对目录，按需勾选共用这块看板的其他项目。也可以在项目根目录执行以下命令。
+点击左上角的看板标题可以切换看板。选择**看板设置 → 新建看板**，再选择已挂载的项目。看板 ID 默认取自项目名，可以修改。填写 Harness 相对目录，按需勾选共用这块看板的其他项目。也可以在项目根目录执行以下命令。
 
 ```bash
 farming kanban bind studio --project "$PWD" --harness harness

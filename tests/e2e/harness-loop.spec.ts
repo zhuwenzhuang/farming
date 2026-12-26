@@ -118,7 +118,7 @@ test('Kanban Guides surfaces archived traces, distilled proposals, sandbox A/B e
 
   // 3. Open Kanban -> dedicated Harness Workbench page and verify all 4 tabs
   await page.getByTestId('code-empty-home-kanban').click()
-  await expect(page.getByRole('heading', { name: 'Agent Kanban', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Default board', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Harness', exact: true }).click()
 
   const workbench = page.getByRole('region', { name: 'Harness Workbench', exact: true })
@@ -166,5 +166,5 @@ test('Kanban Guides surfaces archived traces, distilled proposals, sandbox A/B e
 
   // Return to Kanban via the dedicated page back button
   await page.getByRole('button', { name: '← Kanban', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Agent Kanban', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Default board', exact: true })).toBeVisible()
 })

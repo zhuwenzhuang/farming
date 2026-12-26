@@ -266,7 +266,7 @@ function sessionConfigOptions(id: string): SessionConfigOption[] {
       type: 'select',
       currentValue: state.model,
       options: (modelMatrix
-        ? ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2']
+        ? ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-6.3-astra']
         : ['gpt-5.5', 'gpt-5.6-luna'])
         .filter(value => value !== omittedModel)
         .map(value => ({ value, name: value })),
@@ -278,7 +278,7 @@ function sessionConfigOptions(id: string): SessionConfigOption[] {
       type: 'select',
       currentValue: state.effort,
       options: (modelMatrix
-        ? ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+        ? ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', ...(state.model === 'gpt-6.3-astra' ? ['persistent'] : [])]
         : ['high', 'ultra']).map(value => ({ value, name: value })),
     },
   ];
@@ -288,7 +288,10 @@ function sessionConfigOptions(id: string): SessionConfigOption[] {
     options: permission.availableModes.map(mode => ({ value: mode.id, name: mode.name })),
   });
   if (!omitFastOption) {
-    options.push({ id: 'fast-mode', name: 'Fast mode', type: 'boolean', currentValue: state.fast });
+    options.push(state.model === 'gpt-6.3-astra'
+      ? { id: 'fast-mode', name: 'Service tier', type: 'select', currentValue: state.fast ? 'priority' : 'default',
+        options: [{ value: 'default', name: 'Standard' }, { value: 'priority', name: 'Fast' }] }
+      : { id: 'fast-mode', name: 'Fast mode', type: 'boolean', currentValue: state.fast });
   }
   return options;
 }
@@ -577,6 +580,11 @@ class FakeAgent {
       return { configOptions };
     }
     if (params.configId === 'fast-mode') {
+      if (state.model === 'gpt-6.3-astra') {
+        if (params.value !== 'priority' && params.value !== 'default') throw new Error('Invalid service tier');
+        state.fast = params.value === 'priority';
+        return { configOptions: sessionConfigOptions(params.sessionId) };
+      }
       if (typeof params.value !== 'boolean') {
         throw new Error('Fast config requires a boolean value');
       }

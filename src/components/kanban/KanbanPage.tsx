@@ -9,7 +9,7 @@ import { kanbanUrl } from '@/lib/kanban/navigation'
 import { reportClientTelemetry } from '@/lib/telemetry-client'
 import { KanbanSettings } from './KanbanSettings'
 import { KanbanSurface } from './KanbanSurface'
-import { SettingsGlyph } from '../IconGlyphs'
+import { KanbanBoardMenu } from './KanbanBoardMenu'
 
 function boardId() { return new URLSearchParams(location.search).get('board') || '' }
 function cardId() { return new URLSearchParams(location.search).get('id') || null }
@@ -90,21 +90,12 @@ export function KanbanPage({ zh, openAgent, readOnly = false }: { zh: boolean; o
       : (zh ? '看板 ID 无效。' : 'Invalid board ID.')}</p>
     <button className="kb-btn" onClick={() => switchBoard('')}>{zh ? '返回默认看板' : 'Open default board'}</button>
   </div>
-  const ids = registry?.ids || []
   return <KanbanSurface key={scope} adapter={adapter} id={id} zh={zh} open={open} openAgent={native ? openAgent : undefined}
       onView={native && !readOnly ? () => reportClientTelemetry({ kind: 'kanban_view', action: id ? 'card_viewed' : 'board_opened' }) : undefined}
       storageKey={'farming.kanban.view:' + scope} onRefresh={native ? reload : undefined}
-      actions={busy => <>
-        {native && (ids.length > 0 || board) && <select className="code-field" aria-label={zh ? '选择看板' : 'Select board'}
-          value={board} disabled={busy} title={board || (zh ? '默认看板' : 'Default board')} onChange={event => switchBoard(event.target.value)}>
-          <option value="">{zh ? '默认看板' : 'Default board'}</option>
-          {board && !ids.includes(board) && <option value={board}>{board}</option>}
-          {ids.map(name => <option key={name} value={name}>{name}</option>)}
-        </select>}
-        {native && failed && <button className="kb-btn" onClick={reload}>{zh ? '重试加载看板列表' : 'Retry board list'}</button>}
-        <button className="kb-btn" disabled={busy} aria-label={zh ? '数据源' : 'Source'} title={zh ? '看板设置' : 'Kanban settings'}
-          onClick={() => { if (native && !readOnly) reload(); edit(true) }}><SettingsGlyph /></button>
-      </>}>
+      boardMenu={busy => <KanbanBoardMenu zh={zh} board={board} busy={busy} ids={native ? registry?.ids ?? [] : undefined}
+        select={switchBoard} retry={native && failed ? reload : undefined}
+        settings={() => { if (native && !readOnly) reload(); edit(true) }} />}>
     {editing && <KanbanSettings zh={zh} board={board} source={source} close={() => edit(false)}
       manage={native && !readOnly} settings={registry?.settings} failed={failed} reload={reload}
       connect={path => path === source ? edit(false) : switchBoard('', path)}

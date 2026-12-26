@@ -196,13 +196,13 @@ function CardDetail({ item, cardIds, zh, adapter, saved, paused, open, openAgent
 }
 
 /** The host owns routing and authentication, the surface owns the current read. */
-export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, storageKey, autoPlayReplay, onView, onRefresh, children }: {
+export function KanbanSurface({ adapter, id, zh, open, boardMenu, openAgent, storageKey, autoPlayReplay, onView, onRefresh, children }: {
   adapter: KanbanDataAdapter
   onView?: () => void
   id: string | null
   zh: boolean
   open: (id: string | null) => void
-  actions?: ReactNode | ((busy: boolean) => ReactNode)
+  boardMenu?: (busy: boolean) => ReactNode
   onRefresh?: () => void
   children?: ReactNode
   autoPlayReplay?: boolean
@@ -264,7 +264,8 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
       try { localStorage.setItem(storageKey, JSON.stringify({ query, filter, top: boardTop.current })) } catch { return }
     }
   }}>
-    {boardHeader(reactBoardElement, guidesOpen
+    {boardHeader(reactBoardElement, <>
+      {guidesOpen
         ? <div className="kb-harness-page-nav">
             <button type="button" className="kb-btn" disabled={guidesBusy} onClick={() => openHarness(false)}>← {zh ? '返回看板' : 'Kanban'}</button>
             <span className="hw-divider-v" aria-hidden="true" />
@@ -272,7 +273,10 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
           </div>
         : id
           ? <button className="kb-btn" onClick={() => select(null)}>← {zh ? '看板' : 'Kanban'}</button>
-          : <h1><KanbanBee />{zh ? 'Agent 看板' : 'Agent Kanban'}</h1>, <>
+          : null}
+      {guidesOpen || id ? boardMenu?.(busy)
+        : <h1>{boardMenu ? boardMenu(busy) : <><KanbanBee />{zh ? '默认看板' : 'Default board'}</>}</h1>}
+    </>, <>
         {!guidesOpen && !id && !replay && <>
           <select className="code-field" aria-label={zh ? '筛选卡片' : 'Filter cards'} value={filter} onChange={e => setFilter(e.target.value)}>
             <option value="all">{zh ? '全部条目' : 'All cards'}</option>
@@ -292,7 +296,6 @@ export function KanbanSurface({ adapter, id, zh, open, actions, openAgent, stora
           {replay ? (zh ? '返回实时看板' : 'Live board') : (zh ? '▶ 回放' : '▶ Replay')}</button>}
         {!guidesOpen && !id && !replay && adapter.create && <button className="kb-btn primary" onClick={() => setCreating(true)}>{zh ? '新建条目' : 'New card'}</button>}
         <button className="kb-btn" disabled={busy} aria-label={zh ? '刷新' : 'Refresh'} title={zh ? '刷新' : 'Refresh'} onClick={() => { onRefresh?.(); refresh(r => r + 1) }}><RefreshGlyph /></button>
-        {typeof actions === 'function' ? actions(busy) : actions}
       </>)}
     {children}
     {!guidesOpen && agentsOpen && adapter.agents && adapter.agent && <KanbanAgents list={adapter.agents} detail={adapter.agent}

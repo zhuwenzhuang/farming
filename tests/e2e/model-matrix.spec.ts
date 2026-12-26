@@ -352,6 +352,96 @@ test('model matrix follows the advertised catalog across generations and appeara
   await expect(matrix).toHaveAttribute('data-advanced', 'closed')
 })
 
+test('Persistent mode follows the ACP model and restores the previous effort', async ({ page, workspaceRoot }, info) => {
+  const workspace = path.join(workspaceRoot, 'persistent')
+  fs.mkdirSync(workspace)
+  fs.writeFileSync(path.join(workspace, '.fake-acp-model-matrix'), '')
+  const agentId = await createAcpAgent(page, workspace, 'codex')
+  await openFarming(page)
+  await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+  const picker = page.getByTestId('code-acp-model-picker')
+  await picker.click()
+  const matrix = page.getByTestId('code-model-matrix-picker')
+  const persistent = matrix.getByRole('button', { name: 'Persistent mode' })
+  const fast = matrix.getByRole('button', { name: 'Fast mode', exact: true })
+  const high = matrix.getByRole('radio', { name: 'gpt-6.3-astra, high', exact: true })
+  const ultra = matrix.getByRole('button', { name: 'Ultra reasoning', exact: true })
+  await expect(persistent).toHaveCount(0)
+  await high.click()
+  await expect(persistent).toHaveAttribute('aria-pressed', 'false')
+  await expect(matrix.getByRole('radio', { name: /persistent/i })).toHaveCount(0)
+  await persistent.click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gpt-6.3-astra:persistent')
+  await expect(picker).toBeEnabled()
+  await expect(picker).toContainText('∞ Persistent')
+  await expect(high).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await picker.click()
+  await expect(persistent).toHaveAttribute('aria-pressed', 'true')
+  await fast.click()
+  await expect(fast).toHaveAttribute('aria-pressed', 'true')
+  await expect(picker).toBeEnabled()
+  const response = await page.request.get(`/farming/api/agents/${agentId}/acp-session?includeEntries=0`)
+  expect((await response.json()).session.configOptions).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'reasoning', currentValue: 'persistent' }),
+    expect.objectContaining({ id: 'fast-mode', currentValue: 'priority' }),
+  ]))
+  const trace = persistent.locator('.code-persistent-trace')
+  const fill = matrix.locator('.code-model-matrix-fill')
+  const stars = () => fill.evaluate(el => getComputedStyle(el, '::after').animationName)
+  await expect(matrix.locator('.code-model-matrix-thumb svg')).toBeVisible()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(trace).toHaveCSS('animation-name', 'none')
+  expect(await stars()).toBe('none')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  expect(await stars()).toBe('code-persistent-stars')
+  await expect(trace).toHaveCSS('animation-name', /code-persistent-loop/)
+  await expect(trace).toHaveCSS('animation-iteration-count', /infinite/)
+  const offsets = await trace.evaluate(el => {
+    const animation = el.getAnimations()[0]!
+    const duration = Number(animation.effect!.getTiming().duration)
+    animation.pause()
+    const samples = [0, .5, 1].map(phase => {
+      animation.currentTime = phase * duration
+      return getComputedStyle(el).strokeDashoffset
+    })
+    animation.play()
+    return samples
+  })
+  expect(offsets[0]).not.toBe(offsets[1])
+  expect(offsets[0]).toBe(offsets[2])
+  for (const appearance of ['light', 'dark', 'paper']) {
+    await page.setViewportSize({ width: appearance === 'paper' ? 393 : 1440, height: 852 })
+    await page.evaluate(value => {
+      document.documentElement.dataset.appearance = value
+      document.body.dataset.appearance = value
+    }, appearance)
+    await expect(persistent).toBeInViewport()
+    const loopBox = (await persistent.boundingBox())!
+    const fastBox = (await fast.boundingBox())!
+    expect(loopBox.y).toBeCloseTo(fastBox.y, 0)
+    expect(loopBox.height).toEqual(fastBox.height)
+    expect(fastBox.x - loopBox.x - loopBox.width).toBeGreaterThan(0)
+    expect(fastBox.x - loopBox.x - loopBox.width).toBeLessThan(14)
+    await page.getByTestId('code-acp-model-menu').screenshot({ path: info.outputPath('persistent-' + appearance + '.png'), animations: 'disabled' })
+  }
+  await persistent.click()
+  await expect(trace).toHaveCount(0)
+  await expect(matrix.locator('.code-model-matrix-thumb svg')).toHaveCount(0)
+  await page.getByTestId('code-acp-model-menu').screenshot({ path: info.outputPath('persistent-off.png'), animations: 'disabled' })
+  await expect(fast).toHaveAttribute('aria-pressed', 'true')
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gpt-6.3-astra:high')
+  await expect(high).toBeChecked()
+  await ultra.click()
+  await expect(ultra).toHaveAttribute('aria-pressed', 'true')
+  await persistent.click()
+  await expect(ultra).toHaveAttribute('aria-pressed', 'false')
+  await expect(persistent).toHaveAttribute('aria-pressed', 'true')
+  await matrix.getByRole('radio', { name: 'gpt-6-astra, high', exact: true }).click()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', 'gpt-6-astra:high')
+  await expect(persistent).toHaveCount(0)
+})
+
 test('Ultrafast is selectable independently of reasoning across appearances', async ({ page, workspaceRoot }, testInfo) => {
   const agentId = await createAcpAgent(page, workspaceRoot, 'codex')
   const sol = 'gpt-6.2-sol'

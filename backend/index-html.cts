@@ -60,12 +60,12 @@ function appendWebAppManifestToken(manifest: unknown, token: unknown): unknown {
   return personalized;
 }
 
-function applyIndexHtmlAppearance(html: unknown, appearance: unknown): string {
+function applyIndexHtmlAppearance(html: unknown, appearance: unknown, language?: unknown): string {
   const appearanceValue = typeof appearance === 'string' ? appearance : '';
   const normalizedAppearance = ['light', 'dark', 'paper'].includes(appearanceValue)
     ? appearanceValue
     : 'system';
-  let source = String(html || '');
+  let source = String(html || '').replace(/(<html\b[^>]*?\s)lang="[^"]*"/i, `$1lang="${language === 'zh' ? 'zh' : 'en'}"`);
   if (/\bdata-appearance-preference="[^"]*"/i.test(source)) {
     source = source.replace(
       /\bdata-appearance-preference="[^"]*"/i,

@@ -97,6 +97,8 @@ function run() {
   );
 
   const productIndex = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+  assert.match(applyIndexHtmlAppearance(productIndex, 'paper', 'zh'), /<html lang="zh" data-appearance-preference="paper"/);
+  assert.match(applyIndexHtmlAppearance(productIndex, 'dark', 'unexpected'), /<html lang="en"/);
   const mainSource = fs.readFileSync(path.join(repoRoot, 'src/main.tsx'), 'utf8');
   const serverSource = fs.readFileSync(path.join(repoRoot, 'backend/server.cts'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'public/farming-2/site.webmanifest'), 'utf8'));

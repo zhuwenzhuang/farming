@@ -295,7 +295,7 @@ async function resultFor(method, params) {
   }
   if (method === 'model/list') {
     return {
-      data: (process.env.FARMING_TEST_MODEL_MATRIX === '1' ? ['gpt-5.6', 'gpt-6-astra', 'gpt-6.2-sol'] : ['gpt-5.6']).map(model => ({
+      data: (process.env.FARMING_TEST_MODEL_MATRIX === '1' ? ['gpt-5.6', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.3-astra'] : ['gpt-5.6']).map(model => ({
         id: model,
         model,
         upgrade: null,
@@ -305,7 +305,8 @@ async function resultFor(method, params) {
         description: 'test model',
         hidden: false,
         supportedReasoningEfforts: (process.env.FARMING_TEST_MODEL_MATRIX === '1' && model === 'gpt-5.6'
-          ? ['medium', 'high'] : ['medium']).map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort })),
+          ? ['medium', 'high'] : model === 'gpt-6.3-astra' ? ['medium', 'high', 'ultra', 'persistent'] : ['medium'])
+          .map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort })),
         defaultReasoningEffort: 'medium',
         inputModalities: ['text', 'image'],
         supportsPersonality: false,

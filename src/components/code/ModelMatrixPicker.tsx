@@ -86,6 +86,15 @@ export interface ModelMatrixReasoningOption {
   label: string
 }
 
+// These are explicit choices, never candidates for the nearest ordinary effort.
+export function isSpecialEffort(value: string) {
+  return value === 'ultra' || value === 'persistent'
+}
+
+function isMatrixStep(option: ModelMatrixReasoningOption) {
+  return !isSpecialEffort(option.value)
+}
+
 export interface ModelMatrixModelOption {
   value: string
   label: string
@@ -114,6 +123,28 @@ interface MatrixPointerGesture {
 const MATRIX_DRAG_THRESHOLD = 4
 const MATRIX_STAGE_TRANSITION_MS = 240
 
+const INFINITY_PATH = 'M3 7A4.5 4.5 0 0 1 7.5 2.5C12.5 2.5 17.5 11.5 22.5 11.5'
+  + 'A4.5 4.5 0 0 0 27 7A4.5 4.5 0 0 0 22.5 2.5C17.5 2.5 12.5 11.5 7.5 11.5A4.5 4.5 0 0 1 3 7Z'
+
+// Overlapping strokes feather the ink along the curve, including the crossover.
+const inkBands = Array.from({ length: 12 }, (_, i) => {
+  const inset = i * 2.5
+  return `0 ${inset} ${60 - 2 * inset} ${40 + inset}`
+})
+
+function PersistentLoop({ active = false }: { active?: boolean }) {
+  return (
+    <svg viewBox="0 0 30 14" width="20" height="10" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d={INFINITY_PATH} strokeOpacity={active ? .42 : 1} />
+      {active && (
+        <g className="code-persistent-trace" strokeOpacity=".19">
+          {inkBands.map(dash => <path key={dash} d={INFINITY_PATH} pathLength="100" strokeDasharray={dash} />)}
+        </g>
+      )}
+    </svg>
+  )
+}
+
 export function ComposerSpeedIndicator({ label }: { label?: string }) {
   return (
     <span className={`code-composer-speed-active ${label ? 'has-label' : ''}`} aria-hidden="true">
@@ -138,7 +169,7 @@ export function modelMatrixFamily(models: ModelMatrixModelOption[], currentModel
   // become an allowlist or restrict the picker to the current model generation.
   const rows: MatrixFamilyModel[] = models
     .filter(model => (
-      model.reasoning.some(option => option.value !== 'ultra')
+      model.reasoning.some(isMatrixStep)
       || /\borchestrator\b/i.test(model.label)
     ))
     .map(model => {
@@ -160,8 +191,9 @@ export function modelMatrixFamily(models: ModelMatrixModelOption[], currentModel
       row.shortLabel = compactMatrixModelLabel(row.label, true) || row.value
     }
   }
-  const reasoningRowCount = rows.filter(model => model.reasoning.some(option => option.value !== 'ultra')).length
-  return reasoningRowCount >= 2 && rows.some(model => model.value === currentModel) ? rows : null
+  const reasoningRowCount = rows.filter(model => model.reasoning.some(isMatrixStep)).length
+  const active = rows.find(model => model.value === currentModel)
+  return active && (reasoningRowCount >= 2 || active.reasoning.some(option => option.value === 'persistent')) ? rows : null
 }
 
 function MatrixRocker({
@@ -308,8 +340,9 @@ export function ModelMatrixPicker({
   const groupedCatalog = family ? groupOrchestratorMatrixRows(family) : null
   const hasOrchestrator = Boolean(groupedCatalog?.hasOrchestrator)
   const hasQuantumScope = Boolean(family && isQuantumElementCatalog(family))
-  const hasAnyUltra = Boolean(family?.some(model => model.reasoning.some(option => option.value === 'ultra')))
-  const showBoostControls = !hasQuantumScope || hasAnyUltra || fastAvailable
+  const hasSpecialEffort = family?.some(model => model.reasoning.some(option => isSpecialEffort(option.value)))
+  const supportsPersistent = family?.some(model => model.reasoning.some(option => option.value === 'persistent'))
+  const showBoostControls = !hasQuantumScope || hasSpecialEffort || fastAvailable
   const resolvedLanguage: 'en' | 'zh' = language
     ?? (family?.some(model => model.reasoning.some(option => /[\u4e00-\u9fff]/.test(option.label))) ? 'zh' : 'en')
   const serviceTierCount = serviceTiers?.options.length ?? 0
@@ -469,21 +502,23 @@ export function ModelMatrixPicker({
   if (!family || !groupedCatalog) return advanced
 
   const current = family.find(model => model.value === currentModel) ?? family[0]!
-  const reasoning = current.reasoning.filter(option => option.value !== 'ultra')
-  if (currentReasoning !== 'ultra' && reasoning.some(option => option.value === currentReasoning)) {
+  const reasoning = current.reasoning.filter(isMatrixStep)
+  if (reasoning.some(option => option.value === currentReasoning)) {
     rememberedMap.set(current.value, currentReasoning)
   }
-  const baseReasoning = rememberedMap.get(current.value)
-    || reasoning[reasoning.length - 1]?.value
-    || currentReasoning
-  const effectiveReasoning = currentReasoning === 'ultra' ? baseReasoning : currentReasoning
+  function baseEffort(model: MatrixFamilyModel) {
+    const steps = model.reasoning.filter(isMatrixStep)
+    return steps.find(option => option.value === rememberedMap.get(model.value))?.value
+      ?? steps[steps.length - 1]?.value ?? ''
+  }
+  const effectiveReasoning = isSpecialEffort(currentReasoning) ? baseEffort(current) : currentReasoning
   const currentReasoningIndex = Math.max(0, reasoning.findIndex(option => option.value === effectiveReasoning))
   const currentReasoningLabel = current.reasoning.find(option => option.value === currentReasoning)?.label || currentReasoning
 
   function selectCell(model: MatrixFamilyModel, effort: string) {
     if (disabled) return
     setPendingProfile({ model: model.value, reasoning: effort, startedAt: Date.now() })
-    if (effort) rememberedMap.set(model.value, effort)
+    if (effort && !isSpecialEffort(effort)) rememberedMap.set(model.value, effort)
     onSelect(model.value, effort)
   }
 
@@ -507,7 +542,7 @@ export function ModelMatrixPicker({
       base: group.base,
       orchestrator: group.orchestrator,
       model,
-      reasoning: model.reasoning.filter(option => option.value !== 'ultra'),
+      reasoning: model.reasoning.filter(isMatrixStep),
     }
   })
   const headerReasoning = buildHeaderReasoning(matrixRows)
@@ -579,16 +614,16 @@ export function ModelMatrixPicker({
     ? family.find(model => model.value === pendingProfile.model) ?? current
     : current
   const controlReasoning = pendingProfile?.reasoning ?? currentReasoning
-  const controlStandardReasoning = controlModel.reasoning.filter(option => option.value !== 'ultra')
   const ultraOption = controlModel.reasoning.find(option => option.value === 'ultra')
-  const controlBaseReasoning = rememberedMap.get(controlModel.value)
-    || controlStandardReasoning[controlStandardReasoning.length - 1]?.value
-    || controlReasoning
+  const persistentOption = controlModel.reasoning.find(option => option.value === 'persistent')
+  const persistentActive = Boolean(persistentOption) && controlReasoning === 'persistent'
+  const showPersistentTrack = persistentActive && !dragSelection
+  const persistentLabel = resolvedLanguage === 'zh' ? '持续模式' : 'Persistent mode'
   const controlReasoningLabel = controlModel.reasoning.find(option => option.value === controlReasoning)?.label
     || controlReasoning
   const ultraActive = Boolean(ultraOption) && controlReasoning === 'ultra'
   const visibleFast = pendingFast ? pendingFast.value : fast
-  const activeNeonGlow = Boolean(activeScopeState?.neonGlow && !ultraActive)
+  const activeNeonGlow = Boolean(activeScopeState?.neonGlow && !ultraActive && !persistentActive)
   const orchestratorUnavailable = hasOrchestrator && !activeGroup.orchestrator
   const orchestratorLocked = hasOrchestrator && Boolean(activeGroup.orchestrator) && !activeGroup.base
   const orchestratorTitle = orchestratorUnavailable
@@ -696,25 +731,17 @@ export function ModelMatrixPicker({
     onFastChange(value)
   }
 
-  function changeUltra(value: boolean) {
-    if (disabled || !ultraOption || ultraActive === value) return
-    const reasoningValue = value ? ultraOption.value : controlBaseReasoning
-    setPendingProfile({ model: controlModel.value, reasoning: reasoningValue, startedAt: Date.now() })
-    if (!value) rememberedMap.set(controlModel.value, reasoningValue)
-    onSelect(controlModel.value, reasoningValue)
-  }
-
   function changeOrchestrator(enabled: boolean) {
     if (disabled || !hasOrchestrator || orchestratorActive === enabled) return
     const targetModel = enabled ? activeGroup.orchestrator : activeGroup.base
     if (!targetModel) return
-    const targetOptions = targetModel.reasoning.filter(option => option.value !== 'ultra')
+    const targetOptions = targetModel.reasoning.filter(isMatrixStep)
     if (targetOptions.length === 0) {
       selectCell(targetModel, '')
       return
     }
     const remembered = rememberedMap.get(targetModel.value)
-    const desiredEffort = remembered || (controlReasoning === 'ultra' ? controlBaseReasoning : controlReasoning)
+    const desiredEffort = remembered || baseEffort(controlModel)
     if (!desiredEffort) {
       selectCell(targetModel, '')
       return
@@ -808,6 +835,7 @@ export function ModelMatrixPicker({
       data-advanced={advancedOpen ? 'open' : 'closed'}
       data-fast={visibleFast ? 'on' : 'off'}
       data-ultra={ultraActive ? 'on' : 'off'}
+      data-persistent={supportsPersistent ? (showPersistentTrack ? 'on' : 'off') : undefined}
       data-quantum={hasQuantumScope ? 'on' : 'off'}
       data-boosts={showBoostControls ? 'shown' : 'hidden'}
       data-orchestrator={hasOrchestrator ? (orchestratorActive ? 'on' : 'off') : 'none'}
@@ -990,7 +1018,7 @@ export function ModelMatrixPicker({
                     const positioned = row === visibleSelection.row && column === visibleColumn
                     const committed = row === committedSelection.row
                       && column === Math.min(committedSelection.column, Math.max(0, rowReasoning.length - 1))
-                    const selected = committed && !ultraActive
+                    const selected = committed && !ultraActive && !persistentActive
                     return (
                       <button
                         key={`${model.value}:${option.value}`}
@@ -1002,6 +1030,7 @@ export function ModelMatrixPicker({
                         data-testid={`code-model-matrix-cell-${model.variant === 'neutral' ? model.value : model.variant}-${option.value}`}
                         data-model={model.value}
                         data-effort={option.value}
+                        data-persistent-row={showPersistentTrack && row === visibleSelection.row ? true : undefined}
                         aria-label={`${model.label}, ${option.label}`}
                         aria-checked={selected}
                         disabled={disabled}
@@ -1030,7 +1059,9 @@ export function ModelMatrixPicker({
                   })
                 })}
               </div>
-              <span className="code-model-matrix-thumb" data-variant={visibleRow.model.variant} aria-hidden="true" />
+              <span className="code-model-matrix-thumb" data-variant={visibleRow.model.variant} aria-hidden="true">
+                {showPersistentTrack && <PersistentLoop />}
+              </span>
             </div>
             {showBoostControls && (
               <div className="code-model-matrix-rockers">
@@ -1040,17 +1071,10 @@ export function ModelMatrixPicker({
                   disabled={disabled}
                   unavailable={!ultraOption}
                   unavailableReason="Ultra is not offered for this model by the active Codex CLI."
-                  onChange={changeUltra}
+                  onChange={enabled => selectCell(controlModel, enabled ? 'ultra' : baseEffort(controlModel))}
                 />
               </div>
             )}
-            {showBoostControls && !serviceTiers && <FastBoost
-              active={fastAvailable && visibleFast}
-              available={fastAvailable}
-              disabled={disabled}
-              unavailableReason="Fast is not offered for this model by the active Codex CLI."
-              onChange={changeFast}
-            />}
             {hasOrchestrator && (
               <button
                 type="button"
@@ -1071,15 +1095,32 @@ export function ModelMatrixPicker({
                 </span>
               </button>
             )}
-            <span className="code-model-matrix-current" aria-live="polite">
-              {dragSelection
-                ? formatCurrentCaption(visibleRow.model.label, visibleReasoning?.label || '')
-                : isHoverPreview
-                  ? formatCurrentCaption(scopeRow.model.label, scopeReasoning?.label || '')
-                : pendingProfile
-                  ? formatCurrentCaption(controlModel.label, controlReasoningLabel)
-                : formatCurrentCaption(current.label, currentReasoningLabel || reasoning[currentReasoningIndex]?.label || '')}
-            </span>
+            <div className="code-model-matrix-current">
+              <span aria-live="polite">
+                {dragSelection
+                  ? formatCurrentCaption(visibleRow.model.label, visibleReasoning?.label || '')
+                  : isHoverPreview
+                    ? formatCurrentCaption(scopeRow.model.label, scopeReasoning?.label || '')
+                  : persistentActive
+                    ? <>{controlModel.label} · <span className="code-persistent-caption">{resolvedLanguage === 'zh' ? '持续' : 'Persistent'}</span></>
+                  : pendingProfile
+                    ? formatCurrentCaption(controlModel.label, controlReasoningLabel)
+                  : formatCurrentCaption(current.label, currentReasoningLabel || reasoning[currentReasoningIndex]?.label || '')}
+              </span>
+              {persistentOption && <button type="button" className="code-model-matrix-persistent"
+                aria-label={persistentLabel} aria-pressed={persistentActive} disabled={disabled}
+                title={resolvedLanguage === 'zh' ? '持续模式，允许模型更长时间处理同一任务' : 'Persistent mode gives the model more time to work on one task'}
+                onClick={() => selectCell(controlModel, persistentActive ? baseEffort(controlModel) : persistentOption.value)}>
+                <PersistentLoop active={persistentActive} />
+              </button>}
+            </div>
+            {showBoostControls && !serviceTiers && <FastBoost
+              active={fastAvailable && visibleFast}
+              available={fastAvailable}
+              disabled={disabled}
+              unavailableReason="Fast is not offered for this model by the active Codex CLI."
+              onChange={changeFast}
+            />}
             {serviceTiers && (
               <div className="code-model-matrix-tiers" role="group" aria-label={serviceTiers.label}>
                 <div className="code-model-menu-header" aria-hidden="true">{serviceTiers.label}</div>

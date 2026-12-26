@@ -23,8 +23,9 @@ The board organizes cards across four lanes — **Backlog**, **Doing**, **Review
 
 ## Use a Project Harness
 
-Open **Kanban settings → New board**. Choose a mounted Project, the
-relative path to its Harness and any other Projects sharing the board.
+Click the board title to switch boards or choose **Kanban settings → New board**.
+Select a mounted Project. Its name supplies the suggested board ID, which you can edit.
+Enter the relative path to its Harness and select any other Projects sharing the board.
 You can also run these commands from the Project root.
 
 ```bash

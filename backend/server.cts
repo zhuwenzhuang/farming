@@ -1512,9 +1512,10 @@ app.get([
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', authEnabled ? 'no-store' : 'no-cache');
+    const settings = configManager.getSettings();
     const rewrittenHtml = applyIndexHtmlAppearance(
       rewriteIndexHtmlForBasePath(html, BASE_PATH),
-      configManager.getSettings().appearance
+      settings.appearance, settings.language
     );
     const requestUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const requestToken = requestUrl.searchParams.has('token') ? tokenAuth.extractToken(req) : '';

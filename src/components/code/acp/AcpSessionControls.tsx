@@ -8,7 +8,7 @@ import type {
   AcpSessionConfigSelectOption,
   AcpSessionSnapshot,
 } from './types'
-import { ComposerSpeedIndicator, ModelMatrixPicker, modelMatrixFamily } from '../ModelMatrixPicker'
+import { ComposerSpeedIndicator, isSpecialEffort, ModelMatrixPicker, modelMatrixFamily } from '../ModelMatrixPicker'
 import { isQuantumElementCatalog } from '../ModelMatrixQuantumScope'
 
 export type AcpComposerMenu = 'commands' | 'mode' | 'model' | null
@@ -324,7 +324,7 @@ export function AcpModelControl({
       if (currentOptions.length >= observed.widestOptions.length) {
         observed.widestOptions = currentOptions
       }
-      if (confirmedReasoning.currentValue && confirmedReasoning.currentValue !== 'ultra') {
+      if (confirmedReasoning.currentValue && !isSpecialEffort(confirmedReasoning.currentValue)) {
         observed.rememberedEffort.set(confirmedModel.currentValue, confirmedReasoning.currentValue)
       }
     } else {
@@ -332,6 +332,10 @@ export function AcpModelControl({
     }
   }
   const selectedTier = currentSelectOption(tier)
+  // Codex advertises its two-speed picker as a select, not a boolean.
+  const speeds = tier ? selectOptions(tier) : []
+  const binarySpeed = speeds.length === 2 && speeds.some(item => item.value === 'default')
+    && speeds.some(item => item.value === 'priority')
   const selectedTierLabel = selectedTier && copy.serviceTierLabel(selectedTier.value, selectedTier.name)
   const extraOptions = session.configOptions.filter(option => (
     option !== model
@@ -344,9 +348,11 @@ export function AcpModelControl({
   const quantumCatalog = modelCandidates.length >= 2 && isQuantumElementCatalog(
     modelCandidates.map(candidate => ({ value: candidate.value, label: candidate.name })),
   )
-  const fallbackReasoningOptions = observed.widestOptions.length > 0
+  // Never infer Persistent support from a different model's catalog.
+  const fallbackReasoningOptions = (observed.widestOptions.length > 0
     ? observed.widestOptions
-    : (confirmedReasoning ? selectOptions(confirmedReasoning) : DEFAULT_QUANTUM_REASONING)
+    : (confirmedReasoning ? selectOptions(confirmedReasoning) : DEFAULT_QUANTUM_REASONING))
+    .filter(option => option.value !== 'persistent')
   const matrixModels = model && (confirmedReasoning || reasoning || quantumCatalog)
     ? modelCandidates.map(candidate => {
       const explicit = modelExplicitReasoningOptions(candidate)
@@ -423,8 +429,12 @@ export function AcpModelControl({
           ? <ComposerSpeedIndicator label={selectedTierLabel || undefined} /> : null}
         <span className="code-composer-model-label desktop">{compactModelLabel(currentModel?.name || activeModelValue || 'Model')}</span>
         <span className="code-composer-model-label mobile">{compactModelLabel(currentModel?.name || activeModelValue || 'Model')}</span>
-        {currentReasoningOption ? <span className="code-composer-model-picker-muted desktop">{currentReasoningOption.name}</span> : null}
-        {currentReasoningOption ? <span className="code-composer-model-picker-muted mobile">{currentReasoningOption.name}</span> : null}
+        {activeReasoningValue === 'persistent'
+          ? <span className="code-composer-model-picker-muted is-persistent">∞ {copy.reasoningOptionLabel('persistent', 'Persistent')}</span>
+          : currentReasoningOption && <>
+            <span className="code-composer-model-picker-muted desktop">{currentReasoningOption.name}</span>
+            <span className="code-composer-model-picker-muted mobile">{currentReasoningOption.name}</span>
+          </>}
         <span className="code-chevron" aria-hidden="true"><ChevronDownGlyph /></span>
       </button>
       {open ? (
@@ -435,12 +445,12 @@ export function AcpModelControl({
             currentReasoning={activeReasoningValue}
             rememberedReasoning={observed.rememberedEffort}
             updating={Boolean(updatingId)}
-            fastAvailable={Boolean(fastMode)}
-            fast={fastMode?.currentValue === true}
+            fastAvailable={binarySpeed || Boolean(fastMode)}
+            fast={binarySpeed ? tier?.currentValue === 'priority' : fastMode?.currentValue === true}
             language={copy.modelAndReasoning === '模型与推理' ? 'zh' : 'en'}
-            serviceTiers={tier ? {
+            serviceTiers={tier && !binarySpeed ? {
               label: copy.speed, value: tier.currentValue,
-              options: selectOptions(tier).map(option => ({ value: option.value, label: copy.serviceTierLabel(option.value, option.name) })),
+              options: speeds.map(option => ({ value: option.value, label: copy.serviceTierLabel(option.value, option.name) })),
               onChange: value => onSetSpeedInline(tier.id, value),
             } : undefined}
             disabled={disabled}
@@ -454,7 +464,8 @@ export function AcpModelControl({
               onSetProfile(model.id, modelValue, targetReasoningId, reasoningValue)
             }}
             onFastChange={value => {
-              if (fastMode) onSetSpeedInline(fastMode.id, value)
+              if (tier && binarySpeed) onSetSpeedInline(tier.id, value ? 'priority' : 'default')
+              else if (fastMode) onSetSpeedInline(fastMode.id, value)
             }}
             advanced={(
               <>

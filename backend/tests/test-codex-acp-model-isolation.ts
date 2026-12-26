@@ -96,6 +96,28 @@ async function run() {
     assert.equal(lastResume(historical.sessionId).model, undefined, 'a historical session without an override keeps the native model');
     await runtime.setSessionConfigOption('model-side', 'model', 'gpt-6-astra');
     assert.equal(speed(), undefined);
+    const setEffort = (value: string) => runtime.setSessionConfigOptions('model-side', [
+      { configId: 'model', value: 'gpt-6.3-astra' }, { configId: 'reasoning_effort', value },
+    ]);
+    await setEffort('persistent');
+    await runtime.restartAgentConnection('model-side');
+    const effort = () => runtime.requireBinding('model-side').configOptions.find(option => option.id === 'reasoning_effort');
+    assert.equal(effort()?.currentValue, 'persistent');
+    const prompt = async (expected: string) => {
+      await runtime.submitMessage('model-side', [{ type: 'text', text: 'Check reasoning' }], { delivery: 'prompt' });
+      const log = fs.readFileSync(path.join(root, 'requests.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      const last = log.filter(entry => entry.method === 'turn/start' && !entry.params.outputSchema).at(-1);
+      assert.equal(last.params.model, 'gpt-6.3-astra');
+      assert.equal(last.params.effort, expected);
+    };
+    await prompt('persistent');
+    await setEffort('high');
+    await prompt('high');
+    await setEffort('persistent');
+    await runtime.setSessionConfigOption('model-side', 'model', 'gpt-6-astra');
+    assert.equal(effort()?.currentValue, 'medium');
+    await assert.rejects(runtime.setSessionConfigOption('model-side', 'reasoning_effort', 'persistent'));
+    assert.equal(effort()?.currentValue, 'medium');
   } finally {
     await runtime.dispose();
     fs.rmSync(root, { recursive: true, force: true });

@@ -73,6 +73,10 @@ identity; authentication recovery and strict-review notices remain visible.
 Account/project/queue inventories and model configuration are not Agent activity.
 
 The native profile transaction selects exact model, reasoning and speed identities.
+When the current ACP model offers `persistent`, the Composer shows **∞** to the left of Fast in the two-speed picker.
+It selects Persistent as the reasoning effort. Turning it off restores the last
+ordinary effort remembered for that model, or the last ordinary option in the catalog.
+Selecting Ultra or an ordinary effort also exits Persistent. Speed stays independent.
 Chat and Terminal offer the service tiers advertised for the selected model.
 Ultrafast is a separate speed tier and can be combined with any supported reasoning effort.
 For models that advertise Ultrafast, the Composer matrix exposes the available

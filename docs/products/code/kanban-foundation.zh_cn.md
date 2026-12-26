@@ -141,7 +141,7 @@ Farming 看板内置**可配置、可声明的多阶段 Harness 引擎**，让�
 
 ### 5.1 项目与看板
 
-Config 保存看板 ID 及其关联项目。在**看板设置 → 新建看板**中选择项目，也可以在已挂载且已有 `harness/` 目录的项目下执行以下命令。
+Config 保存看板 ID 及其关联项目。点击看板标题可切换看板或打开设置。在**看板设置 → 新建看板**中选择 Harness 项目，看板 ID 默认取自项目名，手动修改后保留填写的值。也可以在已挂载且已有 `harness/` 目录的项目下执行以下命令。
 
 ```bash
 farming kanban bind studio --project "$PWD" --harness harness

@@ -260,6 +260,7 @@ export function App() {
   const [contextWindowByAgentId, setContextWindowByAgentId] = useState<Record<string, AgentContextWindowUsage>>({})
   const [uiPreferences, setUiPreferences] = useState<UiPreferences>(() => ({
     ...DEFAULT_UI_PREFERENCES,
+    language: normalizeUiLanguage(typeof document === 'undefined' ? undefined : document.documentElement.lang),
     appearance: normalizeUiAppearance(
       typeof document === 'undefined'
         ? undefined
@@ -313,6 +314,7 @@ export function App() {
 
   const effectiveDialog = dialog
   const copy = useMemo(() => codeCopyForLanguage(uiPreferences.language), [uiPreferences.language])
+  useEffect(() => { document.documentElement.lang = uiPreferences.language }, [uiPreferences.language])
   const metadataMutations = useAgentMetadataMutations(ws.agents, uncertain => {
     setAppNotice({ id: Date.now(), kind: 'recovering', message: uncertain ? copy.changesUnconfirmed : copy.changesRestored })
   })

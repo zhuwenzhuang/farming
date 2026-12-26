@@ -2306,6 +2306,7 @@ const ZH_COPY: CodeCopy = {
     high: '高',
     xhigh: '超高',
     max: '最高',
+    persistent: '持续',
   }[value] ?? fallback),
   serviceTierLabel: (value, fallback) => ({
     default: '标准',
