@@ -109,18 +109,26 @@ test('projects recent attention into Pinned without turning it into a manual pin
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
   await expect(pinnedRow).toBeVisible()
 
+  const observation = (phase: 'working' | 'idle') => ({
+    kind: 'shell',
+    phase,
+    confidence: 'authoritative',
+    source: 'structured-runtime',
+    observerVersion: 'dynamic-pinning-test',
+    observedAt: Date.now(),
+  })
   await updateAgentLiveState(page, unreadTargetId, {
     attentionUpdatedAt: Date.now(),
     unread: true,
-    runtimeObservation: {
-      kind: 'shell',
-      phase: 'working',
-      confidence: 'authoritative',
-      source: 'structured-runtime',
-      observerVersion: 'dynamic-pinning-test',
-      observedAt: Date.now(),
-    },
+    runtimeObservation: observation('working'),
   })
+  await expect(unreadPinnedRow).toBeVisible()
+  await expect(unreadPinnedRow.locator('.code-agent-unread')).toHaveCount(0)
+  await expect(page.getByTestId('code-pinned-dynamic-unread')).toHaveCount(0)
+
+  // Finishing the turn alone must reveal the same unread attention on both surfaces.
+  await updateAgentLiveState(page, unreadTargetId, { runtimeObservation: observation('idle') })
+  await expect(unreadPinnedRow.locator('.code-agent-unread')).toBeVisible()
   await expect(page.getByTestId('code-pinned-dynamic-unread')).toBeVisible()
   await saveSidebarScreenshot(page, testInfo, 'light-unread-and-recent.png')
 
@@ -211,7 +219,9 @@ for (const appearance of ['light', 'dark', 'paper']) {
     }
     await expect(pinned.locator('.code-agent-dot.pending')).toHaveCount(1)
     await expect(project.locator('.code-agent-dot.pending:not(.turn-active)')).toHaveCount(2)
-    await expect(page.getByTestId('code-pinned-dynamic-unread')).toBeVisible()
+    const unreadBell = page.getByTestId('code-pinned-dynamic-unread')
+    await expect(project.locator('.code-agent-unread')).toHaveCount(0)
+    await expect(unreadBell).toHaveCount(0)
     await saveSidebarScreenshot(page, testInfo, `${appearance}-pending-in-project.png`)
     // Reconnect reconstructs eligibility from structural lifecycle state.
     recovering.delete(recent)
@@ -223,6 +233,13 @@ for (const appearance of ['light', 'dark', 'paper']) {
     await pinned.getByTestId('code-pinned-dynamic-toggle').click()
     await pinned.getByTestId('code-pinned-dynamic-toggle').click()
     await expect.poll(() => agentIds(pinned)).toEqual([manual])
+    await expect(unreadBell).toHaveCount(0)
+
+    // Recovery only changes the lifecycle. The unread receipt must still be there.
+    await updateAgentLiveState(page, unread, { status: 'running' })
+    const recovered = pinned.locator(`[data-agent-id="${unread}"][data-testid="code-agent-row"]`)
+    await expect(recovered.locator('.code-agent-unread')).toBeVisible()
+    await expect(unreadBell).toBeVisible()
   })
 }
 

@@ -244,6 +244,8 @@ test('opening, native child state, rich content, paths and model isolation selec
   const owners = [
     ['browser-activity', 'browser-resources.spec.ts', ['extensions/browser/backend/agent-browser-runtime.cts',
       'extensions/browser/backend/openclaw-relay/relay-bridge.cts', 'extensions/browser/bin/farming-browser']],
+    ['dynamic-pinning', 'dynamic-pinning.spec.ts', ['shared/agent-state-semantics.ts',
+      'shared/agent-state-semantics.js', 'src/lib/agent-live-state.ts', 'src/components/code/CodeSidebar.tsx']],
     ['communication', 'agent-read-state.spec.ts', ['shared/agent-state-semantics.ts',
       'shared/agent-state-semantics.js', 'tests/e2e/agent-read-state.spec.ts']],
     ['conversation-images', 'acp-human-cases.spec.ts', ['src/components/code/AgentTranscriptPane.tsx',

@@ -383,6 +383,10 @@ test('a real mobile offline transition retains draft input and requires an expli
 
     const command = "printf 'ONLINE_AFTER_RECOVERY\\n' > offline-marker.txt"
     const composer = page.getByTestId('code-composer-input')
+    // A visible pane can still be waiting for the first terminal snapshot.
+    // This case interrupts an established session, not the initial mount.
+    await page.waitForFunction(id => Boolean(window.__farmingTerminalTest?.isReady(id)), agentId)
+    await expect(composer).toBeEditable()
     await context.setOffline(true)
     const disconnectResponse = await fetch(new URL('/farming/api/control/e2e/close-websockets', page.url()), {
       method: 'POST',
@@ -402,6 +406,7 @@ test('a real mobile offline transition retains draft input and requires an expli
     await context.setOffline(false)
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
     await expect(page.getByTestId('connection-status')).toHaveCount(0, { timeout: 12_000 })
+    await page.waitForFunction(id => Boolean(window.__farmingTerminalTest?.isReady(id)), agentId)
     await expect(composer).toHaveValue(command)
     expect(fs.existsSync(markerPath)).toBe(false)
     await send.click()

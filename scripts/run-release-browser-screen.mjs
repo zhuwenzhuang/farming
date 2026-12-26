@@ -120,7 +120,9 @@ export function selectBrowserScreen(files) {
     if (/^shared\/composer-document\.|^src\/components\/code\/(ComposerRichInput|ComposerDocumentContent|composer-document-editor|composer-input-element)\.|^tests\/e2e\/(composer-rich-document|acp-goal)\.spec\.ts$/.test(filename)) select(['structured-composer']);
     if (/^src\/components\/code\/(QuotedContextCard|SubagentBody|SubagentPreparation|useSubagentOpening)\.|^tests\/e2e\/quoted-side-flow\.spec\.ts$/.test(filename)) select(['quoted-side']);
     if (['src/hooks/useWebSocket.ts', 'src/types/messages.ts'].includes(filename)) select(['interaction', 'wire-state', 'quoted-side']);
-    if (['src/lib/dynamic-pinning.ts', 'tests/e2e/dynamic-pinning.spec.ts'].includes(filename)) select(['dynamic-pinning']);
+    if (['src/lib/dynamic-pinning.ts', 'tests/e2e/dynamic-pinning.spec.ts', 'src/lib/agent-live-state.ts',
+      'shared/agent-state-semantics.ts', 'shared/agent-state-semantics.js',
+      'src/components/code/CodeSidebar.tsx'].includes(filename)) select(['dynamic-pinning']);
     if (filename.startsWith('tests/e2e/agent-opening-flow.spec.ts-snapshots/') || ['src/components/code/AgentOpeningPane.tsx', 'src/components/code/useAgentOpeningController.ts',
       'tests/e2e/agent-opening-flow.spec.ts'].includes(filename)) select(['agent-opening']);
     if (['src/components/code/NativeRelatedRows.tsx', 'src/components/code/RelatedSessionPanel.tsx',
