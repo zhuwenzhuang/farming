@@ -75,7 +75,12 @@ Account/project/queue inventories and model configuration are not Agent activity
 The native profile transaction selects exact model, reasoning and speed identities.
 The Codex matrix keeps **∞** beside Fast for models with Ultra.
 If the active profile or model omits `persistent`, hover or focus the unavailable
-control to see why. Farming never borrows capabilities from another profile.
+control to see why. In a project Chat on a non-default Codex Home with no
+Persistent options, clicking **∞** checks the default Home's catalog on demand.
+Only an exact match for the same model and effort offers a new Chat dialog
+with that Home preselected. Closing the picker or changing the target discards
+the result. A failed check can be retried. The original Session stays on its
+own Home and nothing is sent or created without confirmation.
 When the active model offers `persistent`, the control is enabled.
 It selects Persistent as the reasoning effort. Turning it off restores the last
 ordinary effort remembered for that model, or the last ordinary option in the catalog.

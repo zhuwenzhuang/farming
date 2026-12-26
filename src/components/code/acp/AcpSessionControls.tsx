@@ -1,4 +1,5 @@
-import type { RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
+import { requestCodexModelCatalog } from '../useCodexModelCatalog'
 import { CheckGlyph, ChevronDownGlyph, ChevronRightGlyph, HandGlyph, SpeedGlyph } from '@/components/IconGlyphs'
 import type { CodeCopy } from '../copy'
 import type {
@@ -271,7 +272,51 @@ export function AcpModeControl({
   )
 }
 
+function PersistentProfileCheck({ model, label, zh, onCreate }: {
+  model: string
+  label: string
+  zh: boolean
+  onCreate: () => void
+}) {
+  const [status, setStatus] = useState<'checking' | 'available' | 'missing' | 'failed'>('checking')
+  useEffect(() => {
+    if (status !== 'checking') return
+    const controller = new AbortController()
+    void requestCodexModelCatalog('default', fetch, controller.signal).then(catalog => {
+      if (controller.signal.aborted) return
+      const match = catalog.find(item => item.value === model)
+      const supported = match?.reasoningLevels?.some(level => level.value === 'persistent')
+      setStatus(!catalog.length ? 'failed' : supported ? 'available' : 'missing')
+    }).catch(() => {
+      if (!controller.signal.aborted) setStatus('failed')
+    })
+    return () => controller.abort()
+  }, [model, status])
+
+  return (
+    <div className="code-model-profile-check" role="status">
+      {status === 'checking' && (zh ? '正在检查默认配置…' : 'Checking the default profile…')}
+      {status === 'missing' && (zh ? '当前配置和默认配置均未提供该模型的持久模式。'
+        : 'Neither the current nor the default profile offers Persistent for this model.')}
+      {status === 'failed' && <>
+        {zh ? '无法检查默认配置。' : 'Could not check the default profile.'}
+        <button type="button" className="code-feedback-action" onClick={() => setStatus('checking')}>
+          {zh ? '重试' : 'Retry'}
+        </button>
+      </>}
+      {status === 'available' && <>
+        <span>{zh ? `新建后选择 ${label}，再点 ∞ 开启持久模式。`
+          : `The default profile supports Persistent. In the new Agent, select ${label} and click ∞.`}</span>
+        <button type="button" className="code-feedback-action" onClick={onCreate}>
+          {zh ? '用默认配置新建 Agent' : 'New Agent with default profile'}
+        </button>
+      </>}
+    </div>
+  )
+}
+
 export function AcpModelControl({
+  onNewDefaultAgent,
   anchorRef,
   triggerRef,
   session,
@@ -288,6 +333,7 @@ export function AcpModelControl({
   onSetProfile,
   onSetSpeedInline,
 }: {
+  onNewDefaultAgent?: () => void
   anchorRef?: RefObject<HTMLDivElement | null>
   triggerRef?: RefObject<HTMLButtonElement | null>
   session: ComposerControls
@@ -442,6 +488,10 @@ export function AcpModelControl({
         <div className={`code-menu-surface code-model-picker-menu code-composer-menu ${hasMatrix ? 'has-matrix' : ''}`} role="menu" data-testid="code-acp-model-menu">
           <ModelMatrixPicker
             models={matrixModels}
+            persistentHelp={onNewDefaultAgent && (target => (
+              <PersistentProfileCheck key={target.value} model={target.value} label={target.label}
+                zh={copy.modelAndReasoning === '模型与推理'} onCreate={onNewDefaultAgent} />
+            ))}
             currentModel={activeModelValue}
             currentReasoning={activeReasoningValue}
             rememberedReasoning={observed.rememberedEffort}

@@ -108,12 +108,17 @@ export interface StartAgentOptions {
   customTitle?: string
 }
 
-interface InputDialogProps {
+export type NewAgentPreset = {
+  initialCustomTitle?: string
+  initialHomeId?: string
+  initialRuntimeMode?: RuntimeChoice
+}
+
+interface InputDialogProps extends NewAgentPreset {
   open: boolean
   mustStartMain: boolean
   initialWorkspace?: string
   initialCommand?: string
-  initialCustomTitle?: string
   showWorkflowTaskFields?: boolean
   handoff?: boolean
   handoffSourceName?: string
@@ -165,6 +170,8 @@ export function InputDialog({
   mustStartMain,
   initialWorkspace,
   initialCommand,
+  initialHomeId,
+  initialRuntimeMode,
   initialCustomTitle,
   showWorkflowTaskFields = true,
   handoff = false,
@@ -298,8 +305,8 @@ export function InputDialog({
         const nextSelectedAgent = !mustStartMain ? initialAgent : null
         if (nextSelectedAgent) {
           setSelectedAgent(nextSelectedAgent)
-          setSelectedHomeId(nextSelectedAgent.launchDefaults?.homeId || 'default')
-          setAgentRuntimeMode(runtimeChoiceForAgent(nextSelectedAgent, preferredRuntimeRef.current))
+          setSelectedHomeId(initialHomeId || nextSelectedAgent.launchDefaults?.homeId || 'default')
+          setAgentRuntimeMode(runtimeChoiceForAgent(nextSelectedAgent, initialRuntimeMode ?? preferredRuntimeRef.current))
           setStep('workspace')
         }
       })
@@ -346,7 +353,7 @@ export function InputDialog({
     return () => {
       cancelled = true
     }
-  }, [open, mustStartMain, initialWorkspace, initialCommand, handoff])
+  }, [open, mustStartMain, initialWorkspace, initialCommand, initialHomeId, initialRuntimeMode, handoff])
 
   useEffect(() => {
     if (!open || !mustStartMain) return

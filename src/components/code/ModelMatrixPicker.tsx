@@ -308,6 +308,7 @@ export function ModelMatrixPicker({
   currentModel,
   currentReasoning,
   rememberedReasoning,
+  persistentHelp,
   updating,
   fastAvailable,
   fast,
@@ -322,6 +323,7 @@ export function ModelMatrixPicker({
   currentModel: string
   currentReasoning: string
   rememberedReasoning?: Map<string, string>
+  persistentHelp?: (model: ModelMatrixModelOption) => ReactNode
   updating?: boolean
   fastAvailable: boolean
   fast: boolean
@@ -355,6 +357,7 @@ export function ModelMatrixPicker({
       || currentFamilyModel.reasoning.some(option => option.value === currentReasoning)
     )
   )
+  const [helpModel, setHelpModel] = useState<string | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(!matrixSupportsCurrent)
   const [dragSelection, setDragSelection] = useState<MatrixSelection | null>(null)
   const [hoverSelection, setHoverSelection] = useState<MatrixSelection | null>(null)
@@ -518,6 +521,7 @@ export function ModelMatrixPicker({
 
   function selectCell(model: MatrixFamilyModel, effort: string) {
     if (disabled) return
+    setHelpModel(null)
     setPendingProfile({ model: model.value, reasoning: effort, startedAt: Date.now() })
     if (effort && !isSpecialEffort(effort)) rememberedMap.set(model.value, effort)
     onSelect(model.value, effort)
@@ -621,12 +625,17 @@ export function ModelMatrixPicker({
   const showPersistentTrack = persistentActive && !dragSelection
   const persistentLabel = resolvedLanguage === 'zh' ? '持久模式' : 'Persistent mode'
   const showPersistent = supportsPersistent || (controlModel.hasModelConfig && Boolean(ultraOption))
+  const canCheckProfile = Boolean(showPersistent && !supportsPersistent && !disabled && persistentHelp)
+  const helpOpen = Boolean(canCheckProfile && !advancedOpen && helpModel === controlModel.value)
   const persistentHint = persistentOption
     ? (resolvedLanguage === 'zh' ? '持久模式，允许模型更长时间处理同一任务' : 'Persistent mode gives the model more time to work on one task')
-    : supportsPersistent
-      ? (resolvedLanguage === 'zh' ? '当前模型不支持持久模式' : 'Persistent mode is unavailable for this model.')
-      : (resolvedLanguage === 'zh' ? '当前配置未提供持久模式。请用支持此模式的 Codex 配置新建 Agent。'
-        : 'This profile does not offer Persistent mode. Start a new Agent with a Codex profile that supports it.')
+    : canCheckProfile
+      ? (resolvedLanguage === 'zh' ? '当前配置不支持持久模式。点击检查默认配置。'
+        : 'This profile does not offer Persistent mode. Click to check the default profile.')
+      : supportsPersistent
+        ? (resolvedLanguage === 'zh' ? '当前模型不支持持久模式' : 'Persistent mode is unavailable for this model.')
+        : (resolvedLanguage === 'zh' ? '当前配置未提供持久模式。请用支持此模式的 Codex 配置新建 Agent。'
+          : 'This profile does not offer Persistent mode. Start a new Agent with a Codex profile that supports it.')
   const controlReasoningLabel = controlModel.reasoning.find(option => option.value === controlReasoning)?.label
     || controlReasoning
   const ultraActive = Boolean(ultraOption) && controlReasoning === 'ultra'
@@ -833,6 +842,7 @@ export function ModelMatrixPicker({
 
   function toggleAdvanced() {
     previousStageHeightRef.current = matrixStageRef.current?.getBoundingClientRect().height ?? null
+    setHelpModel(null)
     setAdvancedOpen(value => !value)
   }
 
@@ -1116,18 +1126,20 @@ export function ModelMatrixPicker({
                   : formatCurrentCaption(current.label, currentReasoningLabel || reasoning[currentReasoningIndex]?.label || '')}
               </span>
               {showPersistent && <button type="button" className="code-model-matrix-persistent"
-                aria-label={persistentLabel} aria-pressed={persistentActive} disabled={disabled}
-                aria-disabled={!persistentOption || disabled} aria-description={persistentHint}
+                aria-label={persistentLabel} aria-pressed={canCheckProfile ? undefined : persistentActive} disabled={disabled}
+                aria-expanded={canCheckProfile ? helpOpen : undefined}
+                aria-disabled={(!persistentOption && !canCheckProfile) || disabled} aria-description={persistentHint}
                 title={persistentOption ? persistentHint : undefined}
                 onClick={event => {
                   if (!persistentOption) {
+                    if (canCheckProfile) setHelpModel(helpOpen ? null : controlModel.value)
                     event.currentTarget.focus({ preventScroll: true })
                     return
                   }
                   selectCell(controlModel, persistentActive ? baseEffort(controlModel) : persistentOption.value)
                 }}>
                 <PersistentLoop active={persistentActive} />
-                {!persistentOption && <span role="tooltip">{persistentHint}</span>}
+                {!persistentOption && !helpOpen && <span role="tooltip">{persistentHint}</span>}
               </button>}
             </div>
             {showBoostControls && !serviceTiers && <FastBoost
@@ -1173,6 +1185,7 @@ export function ModelMatrixPicker({
           {advanced}
         </div>
       </div>
+      {helpOpen && persistentHelp?.(controlModel)}
       <button
         type="button"
         className="code-model-matrix-advanced-toggle"

@@ -2559,7 +2559,27 @@
   transition: transform 150ms var(--matrix-motion), background 180ms ease, color 180ms ease;
 }
 
-.code-model-matrix-persistent[aria-disabled="true"] {
+.code-model-profile-check {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 6px;
+  color: var(--code-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.code-model-profile-check .code-feedback-action {
+  background: var(--code-bg-hover-strong);
+  color: var(--code-model-matrix-persistent-label);
+  font-weight: 600;
+}
+
+.code-model-matrix-persistent[aria-disabled="true"],
+.code-model-matrix-persistent[aria-expanded] {
   cursor: help;
   color: var(--code-text-muted);
   background: transparent;

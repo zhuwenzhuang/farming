@@ -22,12 +22,15 @@ type CodexModelCatalogRequest = (url: string, init?: RequestInit) => Promise<{
 export async function requestCodexModelCatalog(
   homeId: string,
   request: CodexModelCatalogRequest = fetch,
+  signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ homeId })
   const controller = new AbortController()
   const timer = globalThis.setTimeout(() => controller.abort(), 20_000)
   try {
-    const response = await request(appPath(`/api/codex/models?${params.toString()}`), { signal: controller.signal })
+    const response = await request(appPath(`/api/codex/models?${params.toString()}`), {
+      signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+    })
     const data = await response.json().catch(() => ({})) as CodexModelCatalogResponse
     if (!response.ok) throw new Error(data.error || `${CATALOG_LOAD_ERROR} (${response.status})`)
     return normalizeModelCatalog(data)

@@ -37,7 +37,8 @@ export interface SubagentComposerController {
 
 /** Both panes share the durable draft store and admission owner, but every
  * action closes over this exact child identity, never the selected parent. */
-export function SubagentComposer({ agent: structuralAgent, active, controller, renderTranscript, copy }: {
+export function SubagentComposer({ agent: structuralAgent, active, controller, renderTranscript, copy, onNewDefaultAgent }: {
+  onNewDefaultAgent?: () => void
   renderTranscript: (outbox: TranscriptOutboxProps, followLatestSignal: number) => ReactNode
   agent: Agent; active: boolean; controller: SubagentComposerController; copy: CodeCopy
 }) {
@@ -139,7 +140,7 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, r
   return <>
     {renderTranscript(outbox, followLatestSignal)}
     {error ? <div role="alert" className="code-related-session-error">{error}</div> : null}
-    <AcpComposer active={active} agentId={agent.id} runtimeState={runtime?.state || ''}
+    <AcpComposer active={active} onNewDefaultAgent={onNewDefaultAgent} agentId={agent.id} runtimeState={runtime?.state || ''}
       sessionRevision={runtime?.sessionRevision} sessionUpdatedAt={runtime?.sessionUpdatedAt}
       runtimeError={runtime?.error || ''} draftDocument={state.draftDocument} draft={state.draft} attachments={state.attachments}
       composerMode={state.mode} contextWindow={null} workspace={agent.cwd}

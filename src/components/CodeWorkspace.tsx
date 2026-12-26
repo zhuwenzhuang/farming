@@ -113,6 +113,7 @@ import { isOverlayShortcutTarget, isTerminalShortcutTarget, isTextEditingShortcu
 import { usePageVisibility } from '@/hooks/usePageVisibility'
 import type { HistorySessionPreviewTarget } from './code/HistorySessionPreviewPane'
 import { HistorySessionComposer } from './code/HistorySessionComposer'
+import type { NewAgentPreset } from './InputDialog'
 import { CodeMainArea } from './code/CodeMainArea'
 import {
   agentForComposerInput,
@@ -421,7 +422,7 @@ interface CodeWorkspaceProps {
   onOpenTerminal: (agentId: string, options?: { focusTerminal?: boolean }) => void
   onCancelPendingTerminalOpen: () => void
   onActivateTerminal: (agentId: string, options?: { focusTerminal?: boolean }) => void
-  onNewAgent: (workspace?: string, command?: string, returnFocusTarget?: HTMLElement | null, customTitle?: string) => void
+  onNewAgent: (workspace?: string, command?: string, returnFocusTarget?: HTMLElement | null, preset?: NewAgentPreset) => void
   onHandoffAgent: (agent: Agent) => void
   onStartAgent: (command: string, workspace: string, options?: { projectWorkspace?: string; codexApprovalMode?: string; agentRuntimeMode?: 'terminal' | 'chat' | 'acp'; dangerouslySkipPermissions?: boolean; providerHomeId?: string; additionalDirectories?: string[]; mcpServers?: Array<Record<string, unknown>> }) => void
   onRenameAgent: (agentId: string, title: string) => void
@@ -1909,6 +1910,13 @@ export function CodeWorkspace({
     if (!projectId || projectId === MAIN_AGENT_PROJECT_ID) return null
     return projectFilesWorkspaceId(projectId)
   }, [activeAgents])
+  function newDefaultChatFor(agent?: Agent | null) {
+    if (readOnly || !agent || agent.isMain || !agent.providerHomeId || agent.providerHomeId === 'default'
+      || providerIdForAgent(agent) !== 'codex') return undefined
+    return () => onNewAgent(projectWorkspaceForAgent(agent), 'codex', null, {
+      initialHomeId: 'default', initialRuntimeMode: 'chat',
+    })
+  }
   const agentCreationWorkspace = activeAgent?.isMain
     ? lastProjectWorkspace ?? projects[0]?.workspace
     : activeProjectWorkspace ?? lastProjectWorkspace ?? projects[0]?.workspace
@@ -4982,7 +4990,7 @@ export function CodeWorkspace({
       return
     }
 
-    onNewAgent(projectWorkspaceForHistoryRun(entry), entry.command || undefined, null, entry.customTitle || undefined)
+    onNewAgent(projectWorkspaceForHistoryRun(entry), entry.command || undefined, null, { initialCustomTitle: entry.customTitle || undefined })
   }, [onNewAgent, resumeAgentSession])
 
   const openOptionsMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
@@ -6406,7 +6414,8 @@ export function CodeWorkspace({
         onQuoteSelection={quoteSelectionForAgent}
         onQuoteSelectionInSubagent={quoteSelectionInSubagent}
         relatedAgents={activeAgents}
-        renderSubagentComposer={(agent, active, renderTranscript) => <SubagentComposer agent={agent} active={active} renderTranscript={renderTranscript} copy={copy} controller={{
+        renderSubagentComposer={(agent, active, renderTranscript) => <SubagentComposer agent={agent} active={active}
+          onNewDefaultAgent={newDefaultChatFor(agent)} renderTranscript={renderTranscript} copy={copy} controller={{
           states: composerByAgentKey, update: updateComposerStateForKey, updateExisting: updateExistingComposerStateForKey,
           send: sendComposerMessageToAgent, interrupt: onInterruptAgent, addMedia: addMediaAttachment,
           ownership: composerFollowUpOwnership, followUpBehavior: uiPreferences.composerFollowUpBehavior,
@@ -6477,6 +6486,7 @@ export function CodeWorkspace({
         canLoadMoreHistoryAgentSessions={agentSessionsHasMore}
         now={now}
         acpComposerProps={{
+          onNewDefaultAgent: historyChat ? undefined : newDefaultChatFor(activeAgent),
           active: Boolean(activeAgent && isOpenableAgent(activeAgent)) && !activeAgentPermissionSwitching,
           agentId: activeAgent?.id || '',
           runtimeState: activeAcpRuntime?.state || '',

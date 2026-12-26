@@ -70,6 +70,7 @@ function isReconnectableAcpFailure(runtimeState: string, retryableReconnect: boo
 
 
 export interface AcpComposerProps extends TranscriptOutboxProps {
+  onNewDefaultAgent?: () => void
   draftControls?: {
     controls: ComposerControls
     select: (changes: Array<{ configId: string; value: string | boolean }>) => void
@@ -125,6 +126,7 @@ export interface AcpComposerProps extends TranscriptOutboxProps {
 
 export function AcpComposer({
   feedback,
+  onNewDefaultAgent,
   draftControls,
   preparing = false,
   active,
@@ -825,6 +827,12 @@ export function AcpComposer({
           ) : null}
           {controls ? (
             <AcpModelControl
+              key={agentId}
+              onNewDefaultAgent={onNewDefaultAgent && (() => {
+                setOpenMenu(null)
+                setModelPane(null)
+                onNewDefaultAgent()
+              })}
               anchorRef={modelAnchorRef}
               triggerRef={modelTriggerRef}
               session={controls}

@@ -8,7 +8,7 @@ import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { useAgentCompletionNotifications } from '@/hooks/useAgentCompletionNotifications'
 import { useAgents } from '@/hooks/useAgents'
 import { useKeyboard, type Shortcut } from '@/hooks/useKeyboard'
-import { InputDialog } from '@/components/InputDialog'
+import { InputDialog, type NewAgentPreset } from '@/components/InputDialog'
 import { BackendConnectionStatus } from '@/components/BackendConnectionStatus'
 import { CodeWorkspace, type AgentFlagUpdateResult, type DeleteForkWorktreeProjectResult, type WorkspaceView } from '@/components/CodeWorkspace'
 import { scheduleUserCancelableFocusRetries } from '@/components/code/focus-retry'
@@ -216,7 +216,7 @@ export function App() {
   const [dialog, setDialog] = useState<DialogState>('none')
   const [inputInitialWorkspace, setInputInitialWorkspace] = useState<string | undefined>(undefined)
   const [inputInitialCommand, setInputInitialCommand] = useState<string | undefined>(undefined)
-  const [inputInitialCustomTitle, setInputInitialCustomTitle] = useState<string | undefined>(undefined)
+  const [inputPreset, setInputPreset] = useState<NewAgentPreset>()
   const [openTerminalIds, setOpenTerminalIds] = useState<string[]>(() => initialWorkspaceViewState.openTerminalIds ?? [])
   const [retainedAgentViewIds, setRetainedAgentViewIds] = useState<string[]>(() => {
     const initialAgentId = initialWorkspaceViewState.activeTerminalId
@@ -858,7 +858,7 @@ export function App() {
     if (nextId) openTerminal(nextId)
   }, [activeTerminalId, openTerminal, openTerminalIds])
 
-  const openNewAgentDialog = useCallback((workspace?: string, command?: string, returnFocusTarget?: HTMLElement | null, customTitle?: string) => {
+  const openNewAgentDialog = useCallback((workspace?: string, command?: string, returnFocusTarget?: HTMLElement | null, preset?: NewAgentPreset) => {
     setHandoffSource(null)
     inputDialogFocusRestoreCleanupRef.current?.()
     inputDialogOpenRequestRef.current += 1
@@ -867,7 +867,7 @@ export function App() {
       : null)
     setInputInitialWorkspace(workspace)
     setInputInitialCommand(command)
-    setInputInitialCustomTitle(customTitle)
+    setInputPreset(preset)
     setInputStartError('')
     // Keep the History preview and its draft mounted until creation succeeds.
     if (activeWorkspaceView !== 'history') setActiveWorkspaceView('projects')
@@ -1634,7 +1634,7 @@ export function App() {
         mustStartMain={false}
         initialWorkspace={inputInitialWorkspace}
         initialCommand={inputInitialCommand}
-        initialCustomTitle={inputInitialCustomTitle}
+        {...inputPreset}
         showWorkflowTaskFields={false}
         handoff={Boolean(handoffSource)}
         handoffSourceName={handoffSource ? agentRowTitle(handoffSource) : undefined}

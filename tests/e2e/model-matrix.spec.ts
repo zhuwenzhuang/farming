@@ -446,10 +446,9 @@ test('Persistent mode follows the ACP model and restores the previous effort', a
   await expect(persistent.getByRole('tooltip')).toContainText('unavailable for this model')
 })
 
-test('Codex explains a missing Persistent capability without sending an unsupported effort', async ({ page, workspaceRoot }, info) => {
-  const agentId = await createAcpAgent(page, workspaceRoot, 'codex')
+function unsupportedPersistentSession() {
   const model = 'gpt-6.3-astra'
-  const session = sessionSnapshot({ model, reasoning: 'high', fast: true })
+  const session = { ...sessionSnapshot({ model, reasoning: 'high', fast: true }), provider: 'codex' }
   const configOptions = [
     { ...session.configOptions[0], options: [
       { value: model, name: 'GPT 6.3 Astra', _meta: { farming: { modelConfig: {
@@ -458,10 +457,16 @@ test('Codex explains a missing Persistent capability without sending an unsuppor
     ] },
     ...session.configOptions.slice(1),
   ]
+  return { ...session, configOptions }
+}
+
+test('Codex explains a missing Persistent capability without sending an unsupported effort', async ({ page, workspaceRoot }, info) => {
+  const agentId = await createAcpAgent(page, workspaceRoot, 'codex')
+  const model = 'gpt-6.3-astra'
   let writes = 0
   await page.route(/\/farming\/api\/agents\/[^/]+\/acp-session(?:\?includeEntries=0)?$/, async route => {
     if (route.request().method() === 'PATCH') writes++
-    await route.fulfill({ json: { session: { ...session, configOptions } } })
+    await route.fulfill({ json: { session: unsupportedPersistentSession() } })
   })
   await openFarming(page)
   await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
@@ -475,6 +480,90 @@ test('Codex explains a missing Persistent capability without sending an unsuppor
   await control.press('Enter')
   await expect(picker).toHaveAttribute('data-agent-model-preset', model + ':high')
   await matrix.screenshot({ path: info.outputPath('persistent-unavailable.png') })
+  expect(writes).toBe(0)
+})
+
+test('Codex explains a missing Persistent option by checking the same model on the default Home', async ({ page, workspaceRoot }, info) => {
+  const workspace = path.join(workspaceRoot, 'profile-check')
+  const home = path.join(workspaceRoot, 'custom-home')
+  fs.mkdirSync(workspace)
+  fs.mkdirSync(home)
+  const homeId = 'custom-' + path.basename(workspaceRoot)
+  const { settings } = await (await page.request.get('/farming/api/settings')).json()
+  const configured = await page.request.post('/farming/api/settings', { data: {
+    language: 'zh',
+    agentLaunchProfiles: { codex: { homeId, runtimeMode: 'terminal' } },
+    agentHomes: { ...settings.agentHomes, codex: [...settings.agentHomes.codex, { id: homeId, path: home }] },
+  } })
+  expect(configured.ok(), await configured.text()).toBeTruthy()
+  const created = await page.request.post('/farming/api/control/agents', { data: {
+    command: 'codex', workspace, agentRuntimeMode: 'chat', providerHomeId: homeId,
+  } })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const { agentId } = await created.json()
+  const model = 'gpt-6.3-astra'
+  let checks = 0
+  let writes = 0
+  const pending = deferred()
+  await page.route('**/api/codex/models?homeId=default', async route => {
+    checks++
+    if (checks === 3) await pending.promise
+    if (checks === 1) return route.fulfill({ status: 503, json: {} })
+    const value = checks === 2 ? 'gpt-6.2-sol' : model
+    await route.fulfill({ json: { catalog: [{ value, label: value, reasoningLevels: [{ value: 'persistent' }] }] } })
+  })
+  await page.route('**/api/agents/*/acp-session*', async route => {
+    if (route.request().method() === 'PATCH') writes++
+    await route.fulfill({ json: { session: unsupportedPersistentSession() } })
+  })
+  await page.route('**/api/control/agents', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    writes++
+    await route.abort()
+  })
+  await openFarming(page)
+  await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+  const picker = page.getByTestId('code-acp-model-picker')
+  await picker.click()
+  const matrix = page.getByTestId('code-model-matrix-picker')
+  const check = matrix.getByRole('button', { name: '持久模式' })
+  const start = matrix.getByRole('button', { name: '用默认配置新建 Agent' })
+  await expect(check).toBeEnabled()
+  expect(checks).toBe(0)
+  await check.click()
+  await matrix.getByRole('button', { name: '重试' }).click()
+  await expect(matrix.getByRole('status')).toContainText('均未提供')
+  await expect(start).toHaveCount(0)
+  await check.click()
+  await check.press('Enter')
+  await expect(matrix.getByRole('status')).toContainText('正在检查')
+  await expect.poll(() => checks).toBe(3)
+  await page.keyboard.press('Escape')
+  await expect(matrix).toBeHidden()
+  pending.resolve()
+  await picker.click()
+  await expect(check).toHaveAttribute('aria-expanded', 'false')
+  await expect(start).toHaveCount(0)
+  await check.click()
+  await expect(start).toBeVisible()
+  await expect(matrix.getByRole('status')).toContainText('6.3 Astra')
+  for (const appearance of ['light', 'dark', 'paper']) {
+    await page.evaluate(value => {
+      document.documentElement.dataset.appearance = value
+      document.body.dataset.appearance = value
+    }, appearance)
+    await matrix.screenshot({ path: info.outputPath(`persistent-profile-${appearance}.png`), animations: 'disabled' })
+  }
+  await start.click()
+  await expect(page.getByTestId('agent-home-select').locator('strong')).toHaveText('default')
+  await expect(page.getByTestId('agent-runtime-mode').getByText('Chat', { exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('workspace-input')).toHaveValue(/profile-check$/)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('workspace-step')).toBeHidden()
+  await expect(picker).toHaveAttribute('data-agent-model-preset', model + ':high')
+  const after = await (await page.request.get('/farming/api/settings')).json()
+  expect(after.settings.agentLaunchProfiles.codex).toMatchObject({ homeId, runtimeMode: 'terminal' })
+  expect(checks).toBe(4)
   expect(writes).toBe(0)
 })
 
