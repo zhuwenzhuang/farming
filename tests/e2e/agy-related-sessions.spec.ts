@@ -204,6 +204,16 @@ test('supervises awaited and independent background commands in the same chat', 
       }, theme)
       await row.screenshot({ path: info.outputPath('background-agent-' + theme + '.png'), animations: 'disabled' })
     }
+    await page.getByTestId('code-sidebar-toggle').click()
+    const rail = page.locator(`[data-testid="code-agent-rail-item"][data-agent-id="${agentId}"]`)
+    const icon = rail.getByTestId('code-agent-background-task')
+    await expect(icon).toBeVisible()
+    const marker = await icon.boundingBox()
+    const number = await rail.locator('.code-agent-rail-label').boundingBox()
+    if (!marker || !number) throw new Error('Missing background task marker or rail number')
+    // The number can grow to multiple digits. Keep the entire text line below the icon.
+    expect(marker.y + marker.height).toBeLessThanOrEqual(number.y)
+    await page.getByTestId('code-sidebar-toggle').click()
     await page.getByTestId('code-acp-composer-input').fill('Finish the previous daemon during this turn')
     await page.getByTestId('code-acp-composer-send').click()
     await expect(page.getByTestId('code-agent-chat-view')).toContainText('Second request complete.')

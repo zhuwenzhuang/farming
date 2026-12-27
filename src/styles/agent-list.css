@@ -219,6 +219,11 @@
   right: 1px;
 }
 
+/* Keep even a multi-digit rail number below the 16px status icon. */
+.code-agent-rail-button:has(.code-agent-status-glyph) {
+  padding-top: 4px;
+}
+
 /* Reserve the rightmost status slot even while row actions are exposed. */
 .code-agent-row:has(.code-agent-status-glyph) .code-agent-row-trailing {
   padding-right: 22px;
