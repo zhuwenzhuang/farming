@@ -1,12 +1,13 @@
 const assert = require('assert');
 const { spawnSync } = require('child_process');
+const { PassThrough } = require('stream');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const { hardStopConfigProcesses, registerTerminalProcessGroup } = require('../config-process-ownership.cjs');
 const { NativePtyHost } = require('../native-pty-host.cjs');
-const { LocalSessionEngine, terminalExitCode } = require('../local-session-engine.cjs');
+const { LocalSessionEngine, bindTerminalOutput, terminalExitCode } = require('../local-session-engine.cjs');
 const { nodePty } = require('../packaged-node-pty.cjs');
 const { readLiveServerProcessIdentity, readServerProcessIdentity } = require('../server-process-identity.cjs');
 
@@ -91,7 +92,32 @@ async function checkReapedBeforeAdmission(Engine) {
   }
 }
 
-async function checkBufferedLinuxExit(Engine) {
+function checkLinuxCloseGuards() {
+  if (process.platform !== 'linux') return;
+  for (const reason of ['stop', 'error', 'replaced', 'rebound']) {
+    const stream = new PassThrough();
+    stream.pause();
+    stream.on('error', () => {});
+    const pty = {
+      fd: -1, // Any attempt to read a stale master also fails this check.
+      _socket: stream,
+      _boundClose: reason !== 'stop',
+      setEncoding: encoding => stream.setEncoding(encoding),
+      onData: listener => stream.on('data', listener),
+      onExit() {},
+    };
+    const events = [];
+    bindTerminalOutput(pty, data => events.push(data), error => events.push(error));
+    stream.write('stale');
+    if (reason === 'replaced') pty._socket = null;
+    if (reason === 'rebound') pty.fd = -2;
+    stream.destroy(reason === 'error' ? new Error('fixture') : undefined);
+    assert.ok(stream.destroyed);
+    assert.deepStrictEqual(events, [], reason);
+  }
+}
+
+async function checkBufferedLinuxExit(Engine, pauseReads = false) {
   if (process.platform !== 'linux') return;
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-buffered-pty.'));
   const engine = new Engine({ configDir, exitOnShutdown: false, terminalExitDataFlushMs: 5 });
@@ -115,6 +141,9 @@ async function checkBufferedLinuxExit(Engine) {
         '-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.01; done', 'wait', String(child.pid),
       ], { timeout: 3000 });
       assert.strictEqual(wait.status, 0, 'PTY writer must finish without a reader');
+      // Hold back reads through node-pty's post-exit close deadline. In this
+      // case the stream is destroyed without emitting its usual end event.
+      if (pauseReads) child.pause();
       return child;
     };
     await engine.createSession({
@@ -126,7 +155,8 @@ async function checkBufferedLinuxExit(Engine) {
     assert.deepStrictEqual(exits, [42]);
     // Only the native host seeds the output with the initial OSC 7 cwd.
     const output = session.output.replace(/^\x1b\]7;[^\x07]*\x07/, '');
-    assert.strictEqual(output.length, expected.length, 'lost the tail of a completed PTY');
+    assert.strictEqual(output.length, expected.length,
+      pauseReads ? 'lost output at the paused PTY close deadline' : 'lost the tail of a completed PTY');
     assert.strictEqual(output, expected);
     assert.match(session.finalCheckpoint.renderOutput, /final-marker/);
   } finally {
@@ -144,8 +174,11 @@ async function run() {
 
   await checkReapedBeforeAdmission(NativePtyHost);
   await checkReapedBeforeAdmission(LocalSessionEngine);
+  checkLinuxCloseGuards();
   await checkBufferedLinuxExit(NativePtyHost);
   await checkBufferedLinuxExit(LocalSessionEngine);
+  await checkBufferedLinuxExit(NativePtyHost, true);
+  await checkBufferedLinuxExit(LocalSessionEngine, true);
   checkOwnershipGuards();
   assert.strictEqual(terminalExitCode({ exitCode: 0, signal: 9 }), 137);
 

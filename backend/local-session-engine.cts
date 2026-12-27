@@ -47,8 +47,10 @@ function terminalExitCode({ exitCode, signal }: PtyExit): number {
 interface PtyProcess {
   pid?: number;
   readonly fd?: number;
+  // Linux node-pty's read stream and its post-reap close guard.
+  readonly _socket?: Readable;
+  readonly _boundClose?: boolean;
   setEncoding?(encoding: BufferEncoding): void;
-  once?(event: 'end', callback: (this: Readable) => void): void;
   kill(signal?: string): void;
   onData(listener: (data: string) => void): unknown;
   onExit(listener: (event: PtyExit) => void): unknown;
@@ -301,9 +303,8 @@ function createPtyProcess(
   }
 }
 
-// On Linux libuv can report EOF with bytes still queued on a hung-up PTY.
-// Read only from the original nonblocking master, synchronously during 'end':
-// after this callback the descriptor may be closed and reused by another Agent.
+// Read only from the original nonblocking master, synchronously before close.
+// After close the descriptor may be reused by another Agent.
 function readLinuxPtyTail(fd: number): Buffer {
   const buffer = Buffer.allocUnsafe(64 * 1024);
   let size = 0;
@@ -330,7 +331,8 @@ function bindTerminalOutput(
   onError: (error: unknown) => void,
 ) {
   const fd = process.platform === 'linux' ? pty.fd : undefined;
-  if (fd === undefined || !pty.once || !pty.setEncoding) {
+  const stream = pty._socket;
+  if (fd === undefined || !stream || !pty.setEncoding) {
     pty.onData(onData);
     return;
   }
@@ -343,15 +345,31 @@ function bindTerminalOutput(
     const text = decoder.write(Buffer.from(chunk, 'latin1'));
     if (text) onData(text);
   });
-  pty.once('end', function () {
-    if (this.destroyed || this.closed || !this.readableEnded || pty.fd !== fd) return;
+  const ownsMaster = () => !stream.destroyed && !stream.closed && pty._socket === stream && pty.fd === fd;
+  const drain = () => {
+    if (!ownsMaster()) return;
     try {
+      // read() delivers queued bytes through the existing data listener even
+      // when paused. They precede anything still in the kernel's PTY buffer.
+      if (stream.readableLength) stream.read(stream.readableLength);
+      if (!ownsMaster()) return;
       const text = decoder.write(readLinuxPtyTail(fd));
       if (text) onData(text);
     } catch (error) {
       onError(error);
     }
-  });
+  };
+  stream.once('end', drain);
+
+  // node-pty can destroy a paused stream after reaping its child, skipping
+  // 'end'. Its 'close' callback is too late to read the descriptor. Intercept
+  // only this stream's first destroy, without delaying it or changing stop.
+  const destroy = stream.destroy;
+  stream.destroy = function (error) {
+    stream.destroy = destroy;
+    if (!error && pty._boundClose && stream.readable && !stream.readableEnded) drain();
+    return destroy.call(this, error);
+  };
   pty.onExit(() => {
     const text = decoder.end();
     if (text) onData(text);

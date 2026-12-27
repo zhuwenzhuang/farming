@@ -53,11 +53,12 @@ retain multibyte characters even when a read ends inside a character. Each
 connection has its own decoder. Replacing a socket discards any incomplete frame
 and partial character from that socket.
 
-On Linux the stream can report EOF while the PTY master still holds output.
-The host reads the remaining bytes from the original nonblocking master during
-that stream's end event, before its descriptor can be reused. One UTF-8 decoder
-spans both reads. A failed or over-limit final read invalidates the screen
-checkpoint. The child exit event still supplies the command result.
+On Linux, output can remain queued when the stream reports EOF. If reads are
+paused, node-pty can also close the stream after child exit without reporting
+EOF. In both cases, before the original descriptor is closed, the host consumes
+buffered stream data and then the remaining bytes from the nonblocking PTY
+master, using one UTF-8 decoder. A failed or over-limit final read invalidates
+the screen checkpoint. The child exit event still supplies the command result.
 
 Exit finalization owns one promise, including process-group cleanup, before
 awaiting asynchronous work. A signal permission error is not proof of exit.
