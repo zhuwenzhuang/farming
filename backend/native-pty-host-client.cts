@@ -4,6 +4,7 @@ const crypto = require('crypto') as typeof import('crypto');
 const fs = require('fs') as typeof import('fs');
 const net = require('net') as typeof import('net');
 const path = require('path') as typeof import('path');
+import { StringDecoder } from 'node:string_decoder';
 import { nativePtyHostPrivateSocketNamePattern, nativePtyHostSocketPath, publishNativePtyHostSocket } from './native-pty-host-path.cjs';
 import { nativePtyHostRuntimeIdentity, nativePtyHostRuntimeIdentityMatches, normalizeNativePtyHostRuntimeIdentity } from './native-pty-host-identity.cjs';
 import { allocateNativePtyControllerGeneration, positiveGeneration } from './native-pty-controller-generation.cjs';
@@ -318,6 +319,7 @@ class NativePtyHostClient extends EventEmitter {
   socket: import('net').Socket | null;
   socketGeneration: number;
   buffer: string;
+  decoder = new StringDecoder('utf8');
   nextRequestId: number;
   pending: Map<number, PendingRequest>;
   connecting: Promise<void> | null;
@@ -950,6 +952,8 @@ class NativePtyHostClient extends EventEmitter {
     this.socketGeneration = generation;
     this.socket = socket;
     this.buffer = '';
+    // A partial UTF-8 sequence belongs only to this socket generation.
+    this.decoder = new StringDecoder('utf8');
 
     socket.on('data', chunk => this.handleData(chunk, socket, generation));
     socket.on('close', () => this.handleDisconnect(socket, generation));
@@ -1003,7 +1007,7 @@ class NativePtyHostClient extends EventEmitter {
     generation = this.socketGeneration,
   ): void {
     if (!socket || socket !== this.socket || generation !== this.socketGeneration) return;
-    this.buffer += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : chunk;
+    this.buffer += typeof chunk === 'string' ? chunk : this.decoder.write(chunk);
     let newline = this.buffer.indexOf('\n');
     while (newline >= 0) {
       const line = this.buffer.slice(0, newline);

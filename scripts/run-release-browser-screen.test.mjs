@@ -12,6 +12,7 @@ const changed = ['src/components/files/FileEditorTouchSource.tsx',
   'src/components/code/CodeComposer.tsx', 'tests/e2e/acp-human-cases.spec.ts'];
 test('Terminal launch and PTY changes select Code and CRT terminal checks', () => {
   for (const source of ['backend/native-pty-host.cts', 'backend/local-session-engine.cts',
+    'backend/native-pty-host-client.cts', 'backend/tests/test-native-pty-host-backpressure.ts',
     'backend/config-process-ownership.cts', 'backend/tests/test-native-pty-process-ownership.ts',
     'backend/tests/test-native-pty-generation-lock.ts',
     'backend/agent-manager.cts', 'backend/tests/test-agent-env.ts',

@@ -119,6 +119,8 @@ test('renders native user image blocks without exposing base64 transcript text',
   const input = await openCrtAcpAgent(page, workspace)
   await page.locator('#crt-structured-file-input').setInputFiles(imagePath)
   await input.fill('image attachment')
+  await expect(page.locator('#crt-structured-attachments')).toContainText('[READY] attachment.png')
+  await expect(page.locator('#crt-structured-send')).toBeEnabled()
   await input.press('Enter')
 
   const userMessage = page.locator('.crt-structured-message.user').filter({ hasText: 'image attachment' })

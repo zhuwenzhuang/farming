@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { StringDecoder } from 'node:string_decoder';
 import type {
   NormalizedShellSessionOptions,
   PtyProcess,
@@ -39,6 +40,7 @@ interface ControllerIdentity {
 interface HostClient {
   [key: symbol]: unknown;
   buffer: string;
+  decoder: StringDecoder;
   controllerGeneration?: number;
   controllerId?: string;
   disconnected: boolean;
@@ -487,7 +489,8 @@ class NativePtyHost {
   }
 
   handleConnection(socket: net.Socket): void {
-    const client: HostClient = { socket, buffer: '', disconnected: false };
+    // Socket reads can split a code point inside a command argument.
+    const client: HostClient = { socket, buffer: '', decoder: new StringDecoder('utf8'), disconnected: false };
     this.hasAcceptedClient = true;
     this.cancelIdleExit();
     this.clients.add(client);
@@ -592,7 +595,7 @@ class NativePtyHost {
   }
 
   handleClientData(client: HostClient, chunk: Buffer | string): void {
-    client.buffer += chunk.toString('utf8');
+    client.buffer += typeof chunk === 'string' ? chunk : client.decoder.write(chunk);
     let newline = client.buffer.indexOf('\n');
     while (newline >= 0) {
       if (newline > this.clientMaxRequestBytes) {

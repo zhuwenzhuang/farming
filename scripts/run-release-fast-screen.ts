@@ -206,6 +206,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-native-pty-connection-admission.ts'],
   },
   {
+    name: 'native PTY backpressure and split UTF-8 requests and events',
+    args: ['--import', 'tsx', 'backend/tests/test-native-pty-host-backpressure.ts'],
+  },
+  {
     name: 'concurrent PTY generation allocation and process ownership',
     args: ['--import', 'tsx', 'backend/tests/test-native-pty-generation-lock.ts'],
   },
