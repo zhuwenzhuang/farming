@@ -67,7 +67,9 @@ Pages display quality-95 WebP derivatives and the enlarged viewer opens the
 original PNG. The PNG captures remain the source of truth; the documentation
 build regenerates WebP files, including homepage artwork. README display WebPs
 are checked into the repository and regenerated with
-`cd docs-site && npm run images:readme` after their PNG sources change.
+`cd docs-site && npm run images:readme` after their PNG sources change. The site publishes the same files under
+`docs/products/`. Use the full documentation site URL for README previews so
+readers can load them without access to GitHub’s raw file host.
 
 The homepage garden uses the same flower, bee artwork, and flight behavior as
 About. The conversation runs locally in the page and visiting the flower has

@@ -42,11 +42,11 @@ cd ~/farming
 macOS / Linux. Choose one method, then open the printed URL and choose **New Agent**.
 See [installation requirements](https://zhuwenzhuang.github.io/farming/en/get-started/installation).
 
-[![Farming Code workbench](./docs/products/code/assets/01-code-workspace.webp)](./docs/products/code/assets/01-code-workspace.png)
+[![Farming Code workbench](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/01-code-workspace.webp)](./docs/products/code/assets/01-code-workspace.png)
 
 Farming runs on the same development machine as your repositories and coding CLIs. Agent processes, terminals, and project files stay on that machine; a desktop or phone browser connects to those real sessions.
 
-[![Start an Agent](./docs/products/code/assets/02-start-agent-picker.webp)](./docs/products/code/assets/02-start-agent-picker.png)
+[![Start an Agent](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/02-start-agent-picker.webp)](./docs/products/code/assets/02-start-agent-picker.png)
 
 ## Farming Code
 
@@ -58,28 +58,28 @@ Start or resume Codex, Claude Code, Pi, OpenCode, Qoder, Qwen Code, Antigravity,
 coding Agents. Use structured Chat to read results and inspect the process, or
 switch to Terminal to work directly with the interactive CLI over the same backend session.
 
-[![Farming Code structured Agent process](./docs/products/code/assets/11-code-agent-process.webp)](./docs/products/code/assets/11-code-agent-process.png)
+[![Farming Code structured Agent process](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/11-code-agent-process.webp)](./docs/products/code/assets/11-code-agent-process.png)
 
-[![Farming Code interactive Terminal session](./docs/products/code/assets/12-code-terminal-session.webp)](./docs/products/code/assets/12-code-terminal-session.png)
+[![Farming Code interactive Terminal session](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/12-code-terminal-session.webp)](./docs/products/code/assets/12-code-terminal-session.png)
 
 ### Kanban and Automated Pipeline
 
 Organize multi-agent work across **Backlog**, **Doing**, **Review**, and **Done** with ordered design, implementation, verification, and review stages. Pin human constraints directly on Issue cards, trace versioned docs and benchmark evidence, replay multi-agent timelines, and evolve shared **Harness** rules through sandbox A/B evaluation. Browser controls and the `farming kanban` CLI share one authenticated backend. See [Kanban and automated pipeline](https://zhuwenzhuang.github.io/farming/en/code/kanban).
 
-[![Farming Kanban Issue trace, pinned human constraints, versioned docs, and Harness evolution](./docs/products/code/assets/23-code-kanban-pipeline.webp)](https://zhuwenzhuang.github.io/farming/en/code/kanban#workflow-demo)
+[![Farming Kanban Issue trace, pinned human constraints, versioned docs, and Harness evolution](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/23-code-kanban-pipeline.webp)](https://zhuwenzhuang.github.io/farming/en/code/kanban#workflow-demo)
 
 ### Agent Homes
 
 Configure multiple isolated Homes for the same coding Agent to separate work and personal accounts, provider configurations, and default launch modes (`Chat` or `Terminal`). See [Agent Homes](https://zhuwenzhuang.github.io/farming/en/plugins/agent-homes).
 
-[![Farming Code Agent Homes](./docs/products/code/assets/19-code-agent-homes.webp)](./docs/products/code/assets/19-code-agent-homes.png)
+[![Farming Code Agent Homes](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/19-code-agent-homes.webp)](./docs/products/code/assets/19-code-agent-homes.png)
 
 ### Files and Incremental Review with Notes
 
 Browse, search, and lightly edit Project Files with [Language Server](https://zhuwenzhuang.github.io/farming/en/code/language-server) navigation without leaving the current task.
 When changes need careful human sign-off, open [Incremental Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review): Agents attach read-only `before` / `eol` walkthrough notes directly to code lines without dirtying Git, and humans audit immutable patchsets (`Final change` vs `Fixes since review`) with inline comments. See [Files](https://zhuwenzhuang.github.io/farming/en/code/files) and [Review with Notes](https://zhuwenzhuang.github.io/farming/en/code/review).
 
-[![Farming Incremental Review with inline Agent walkthrough Notes and Patchset delta](./docs/products/code/assets/24-code-review-with-notes.webp)](https://zhuwenzhuang.github.io/farming/en/code/review#workflow-demo)
+[![Farming Incremental Review with inline Agent walkthrough Notes and Patchset delta](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/24-code-review-with-notes.webp)](https://zhuwenzhuang.github.io/farming/en/code/review#workflow-demo)
 
 ### Plugins, Browser, and Computer Resources
 
@@ -107,7 +107,7 @@ must be able to run on the Farming host.
 
 Run Farming on your development machine and open its authenticated URL on your computer or phone. Your Agent keeps working when you close the browser. Open the same Agent on your phone to pick up where you left off.
 
-[![Ask the bee to visit the daisy from the desktop, then change its flight path from the phone](./docs/products/code/assets/20-code-desktop-mobile-sync.webp)](https://zhuwenzhuang.github.io/farming/en/#interactive-demo)
+[![Ask the bee to visit the daisy from the desktop, then change its flight path from the phone](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/20-code-desktop-mobile-sync.webp)](https://zhuwenzhuang.github.io/farming/en/#interactive-demo)
 
 See [Mobile and remote use](https://zhuwenzhuang.github.io/farming/en/code/mobile-and-remote) and [Operations](./docs/operations/README.md) for remote access and security settings.
 
@@ -115,7 +115,7 @@ See [Mobile and remote use](https://zhuwenzhuang.github.io/farming/en/code/mobil
 
 Farming CRT is an optional keyboard-first, retro control-room interface for orchestrating parallel Agents from `Main Agent [0]`, watching live multi-terminal output side by side, and switching any session between native Terminal (`TTY`) and structured Chat (`MSG`).
 
-[![Farming CRT live multi-agent walkthrough — Main Agent dispatches 6 parallel Codex, Claude Code, and OpenCode terminals, then zooms into PTY and structured Chat](./docs/products/crt/assets/01-crt-walkthrough.webp)](https://zhuwenzhuang.github.io/farming/en/crt/overview#crt-demo)
+[![Farming CRT live multi-agent walkthrough — Main Agent dispatches 6 parallel Codex, Claude Code, and OpenCode terminals, then zooms into PTY and structured Chat](https://zhuwenzhuang.github.io/farming/docs/products/crt/assets/01-crt-walkthrough.webp)](https://zhuwenzhuang.github.io/farming/en/crt/overview#crt-demo)
 
 Code and CRT use the same backend Agents and sessions. Switching interfaces does not create a second Agent. Farming Code remains the default interface and the supported phone interface. Try the [interactive Farming CRT walkthrough](https://zhuwenzhuang.github.io/farming/en/crt/overview#crt-demo) on the docs site.
 
@@ -124,7 +124,7 @@ Code and CRT use the same backend Agents and sessions. Switching interfaces does
 Install with the command above and update from **Settings → Updates**.
 Both installation and updates use the npm registry.
 
-[![Farming npm update settings](./docs/products/code/assets/14-code-settings.webp)](./docs/products/code/assets/14-code-settings.png)
+[![Farming npm update settings](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/14-code-settings.webp)](./docs/products/code/assets/14-code-settings.png)
 
 Standalone CLI and directory bundles remain available from [GitHub Releases](https://github.com/zhuwenzhuang/farming/releases) for manual installation. The in-app updater never reads GitHub Releases; it is available only to npm installations.
 

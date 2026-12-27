@@ -42,11 +42,11 @@ cd ~/farming
 macOS / Linux；任选一种方式，打开输出的访问地址，选择 **New Agent** 即可开始。
 详见[安装要求](https://zhuwenzhuang.github.io/farming/cn/get-started/installation)。
 
-[![Farming Code 工作台](./docs/products/code/assets/01-code-workspace.webp)](./docs/products/code/assets/01-code-workspace.png)
+[![Farming Code 工作台](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/01-code-workspace.webp)](./docs/products/code/assets/01-code-workspace.png)
 
 Farming 与代码仓库和 Coding CLI 运行在同一台开发机上。Agent 进程、终端和项目文件都留在这台机器上；电脑或手机浏览器连接并操作这些真实 Session。
 
-[![启动 Agent](./docs/products/code/assets/02-start-agent-picker.webp)](./docs/products/code/assets/02-start-agent-picker.png)
+[![启动 Agent](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/02-start-agent-picker.webp)](./docs/products/code/assets/02-start-agent-picker.png)
 
 ## Farming Code
 
@@ -56,28 +56,28 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 启动或恢复 Codex、Claude Code、Pi、OpenCode、Qoder、Qwen Code、Antigravity、DeepSeek Harness、GitHub Copilot 以及其他检测到的 Coding Agent。使用结构化 Chat 阅读结果和检查过程，或切换到 Terminal 在同一个后端 Session 上直接操作交互式 CLI。
 
-[![Farming Code 结构化 Agent 过程](./docs/products/code/assets/11-code-agent-process.webp)](./docs/products/code/assets/11-code-agent-process.png)
+[![Farming Code 结构化 Agent 过程](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/11-code-agent-process.webp)](./docs/products/code/assets/11-code-agent-process.png)
 
-[![Farming Code 交互式 Terminal 会话](./docs/products/code/assets/12-code-terminal-session.webp)](./docs/products/code/assets/12-code-terminal-session.png)
+[![Farming Code 交互式 Terminal 会话](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/12-code-terminal-session.webp)](./docs/products/code/assets/12-code-terminal-session.png)
 
 ### 看板与自动化产线
 
 通过**待办**、**进行中**、**待评审**、**已结束**四列以及设计、实现、验证、评审阶段串联多 Agent 协作。在 Issue 卡片上显式置顶人工约束、沉淀四栏文档与完整实测证据，并通过**过程回放**与 **Harness 工作台**（轨迹归档 → 提炼提案 → 沙箱 A/B 验证 → 晋升规范）持续改进团队规范。浏览器看板与 `farming kanban` CLI 共用同一套已鉴权后端。详见[看板与自动化产线](https://zhuwenzhuang.github.io/farming/cn/code/kanban)。
 
-[![Farming 看板 Issue 追溯、置顶人工约束、四栏文档与 Harness 演进](./docs/products/code/assets/23-code-kanban-pipeline-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/code/kanban#workflow-demo)
+[![Farming 看板 Issue 追溯、置顶人工约束、四栏文档与 Harness 演进](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/23-code-kanban-pipeline-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/code/kanban#workflow-demo)
 
 ### Agent Homes
 
 为同一个 Coding Agent 配置多个隔离的 Home，干净地分离工作与个人账号、Provider 配置文件以及默认启动模式（`Chat` 或 `Terminal`）。详见 [Agent Homes](https://zhuwenzhuang.github.io/farming/cn/plugins/agent-homes)。
 
-[![Farming Code Agent Homes](./docs/products/code/assets/19-code-agent-homes.webp)](./docs/products/code/assets/19-code-agent-homes.png)
+[![Farming Code Agent Homes](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/19-code-agent-homes.webp)](./docs/products/code/assets/19-code-agent-homes.png)
 
 ### Files 与带 Note 的增量 Review
 
 浏览、搜索并配合 [Language Server](https://zhuwenzhuang.github.io/farming/cn/code/language-server) 导航轻量编辑 Project Files，不需要离开当前任务。
 需要人工把关复杂改动时，使用[带 Note 的增量 Review](https://zhuwenzhuang.github.io/farming/cn/code/review)：Agent 在不污染 Git 源码的前提下把只读导读注释（`before` / `eol`）挂载到精确代码行，人在不可变 Patchset（`最终改动` vs `上次评审后的修复`）上配合行内评论完成最终核验。详见 [Files](https://zhuwenzhuang.github.io/farming/cn/code/files) 与[增量 Review 与 Notes](https://zhuwenzhuang.github.io/farming/cn/code/review)。
 
-[![Farming 带行内导读 Notes 的增量 Review 与 Patchset 对比](./docs/products/code/assets/24-code-review-with-notes-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/code/review#workflow-demo)
+[![Farming 带行内导读 Notes 的增量 Review 与 Patchset 对比](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/24-code-review-with-notes-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/code/review#workflow-demo)
 
 ### 插件、Browser 与 Computer 资源
 
@@ -104,7 +104,7 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 在开发机上运行 Farming，在电脑或手机上打开它输出的带鉴权链接。关掉浏览器，Agent 仍会继续工作。换到手机上打开同一个 Agent，就能接着聊。
 
-[![在电脑上让蜜蜂去采蜜，换到手机上让它绕着花飞](./docs/products/code/assets/20-code-desktop-mobile-sync-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/#interactive-demo)
+[![在电脑上让蜜蜂去采蜜，换到手机上让它绕着花飞](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/20-code-desktop-mobile-sync-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/#interactive-demo)
 
 远程访问和安全设置见[手机与远程使用](https://zhuwenzhuang.github.io/farming/cn/code/mobile-and-remote)与[运行与维护](./docs/operations/README.zh_cn.md)。
 
@@ -112,7 +112,7 @@ Farming Code 是默认的桌面与手机界面。它按项目组织工作，把�
 
 Farming CRT 是可选的键盘优先复古控制室：从 `Main Agent [0]` 下达一次指令并拉起多个并行子 Agent，同屏实时监工各路终端输出，并可随时进入任意会话在原生终端（`TTY`）与结构化对话（`MSG`）之间无感切换。
 
-[![Farming CRT 多 Agent 并行控制室动图：Main Agent 一键拉起 6 个 Codex、Claude Code 与 OpenCode 终端并行排错，并进入单会话在 TTY 与结构化 Chat 间切换](./docs/products/crt/assets/01-crt-walkthrough-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/crt/overview#crt-demo)
+[![Farming CRT 多 Agent 并行控制室动图：Main Agent 一键拉起 6 个 Codex、Claude Code 与 OpenCode 终端并行排错，并进入单会话在 TTY 与结构化 Chat 间切换](https://zhuwenzhuang.github.io/farming/docs/products/crt/assets/01-crt-walkthrough-zh.webp)](https://zhuwenzhuang.github.io/farming/cn/crt/overview#crt-demo)
 
 Code 与 CRT 使用相同的后端 Agent 和 Session，切换界面不会创建第二个 Agent。Farming Code 仍是默认界面，也是受支持的手机界面。点击上方动图或前往官网体验 [Farming CRT 交互演示](https://zhuwenzhuang.github.io/farming/cn/crt/overview#crt-demo)。
 
@@ -120,7 +120,7 @@ Code 与 CRT 使用相同的后端 Agent 和 Session，切换界面不会创建�
 
 通过上面的命令安装，在 **Settings → Updates** 中更新。安装和更新均使用 npm registry。
 
-[![Farming npm 更新设置](./docs/products/code/assets/14-code-settings.webp)](./docs/products/code/assets/14-code-settings.png)
+[![Farming npm 更新设置](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/14-code-settings.webp)](./docs/products/code/assets/14-code-settings.png)
 
 独立 CLI 和目录 Bundle 仍可从 [GitHub Releases](https://github.com/zhuwenzhuang/farming/releases) 手动下载安装。应用内更新不会读取 GitHub Releases，只对 npm 安装开放。
 

@@ -45,17 +45,30 @@ for (const sourceRoot of sourceRoots) {
   }
 }
 
+const readmeBase = 'https://zhuwenzhuang.github.io/farming/'
 for (const name of ['README.md', 'README.zh_cn.md']) {
   const source = fs.readFileSync(path.join(repositoryRoot, name), 'utf8')
-  const references = Array.from(source.matchAll(/(?:src="|!\[[^\]]*\]\()(\.\/[^)"\s]+\.webp)/g), match => match[1])
+  const references = Array.from(source.matchAll(/(?:src="|!\[[^\]]*\]\()([^)"\s]+\.webp)/g), match => match[1])
+  if (!references.includes(`${readmeBase}farming-icon.webp`)) {
+    failures.push(`${name} is missing the published Farming icon`)
+  }
   for (const reference of references) {
-    if (reference.startsWith('./docs-site/public/')) {
-      failures.push(`${name} references ${reference}, which is gitignored in docs-site/public/`)
+    if (!reference.startsWith(readmeBase)) {
+      failures.push(`${name} should load ${reference} from the documentation site`)
+      continue
     }
-    const display = path.join(repositoryRoot, reference)
-    const original = display.replace(/\.webp$/, '.png')
-    if (!fs.existsSync(display)) failures.push(`${name} references missing ${reference}`)
+    const file = reference.slice(readmeBase.length)
+    const output = path.join(outputRoot, file)
+    const input = path.join(file === 'farming-icon.webp' ? publicRoot : repositoryRoot, file)
+    const original = input.replace(/\.webp$/, '.png')
     if (!fs.existsSync(original)) failures.push(`${name} is missing its PNG original for ${reference}`)
+    if (!fs.existsSync(input)) {
+      failures.push(`${name} references missing source for ${reference}`)
+    } else if (!fs.existsSync(output)) {
+      failures.push(`${name} references unpublished ${reference}`)
+    } else if (!fs.readFileSync(output).equals(fs.readFileSync(input))) {
+      failures.push(`${name} preview differs from its source: ${reference}`)
+    }
   }
 }
 
