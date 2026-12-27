@@ -227,6 +227,7 @@ import * as localSessionEngineModule from './local-session-engine.cjs';
 const {
   extractLatestTerminalTitle,
   normalizeShellSessionOptions,
+  bindTerminalOutput,
   startSessionPty,
   terminalExitCode,
 } = localSessionEngineModule;
@@ -1109,11 +1110,14 @@ class NativePtyHost {
   }
 
   bindPty(session: NativePtySession): void {
-    session.process.onData(data => {
+    bindTerminalOutput(session.process, data => {
       if (process.platform === 'win32' && !session.processIdentity) {
         this.captureWindowsSessionProcessIdentity(session);
       }
       this.handleSessionData(session.id, data, session);
+    }, error => {
+      session.exitFinalizing = true;
+      this.failSessionScreenState(session, error);
     });
     session.process.onExit(event => {
       this.handleSessionExit(session.id, terminalExitCode(event), session).catch(error => {

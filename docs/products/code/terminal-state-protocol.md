@@ -47,6 +47,12 @@ the drain the host refuses input and sends no process signals. The original
 PTY exit event supplies the exit code (128 plus the signal for a signal exit).
 The host never starts the command a second time to obtain its result.
 
+On Linux the stream can report EOF while the PTY master still holds output.
+The host reads the remaining bytes from the original nonblocking master during
+that stream's end event, before its descriptor can be reused. One UTF-8 decoder
+spans both reads. A failed or over-limit final read invalidates the screen
+checkpoint. The child exit event still supplies the command result.
+
 Exit finalization owns one promise, including process-group cleanup, before
 awaiting asynchronous work. A signal permission error is not proof of exit.
 On macOS, a bounded process-table read may establish that the group is missing

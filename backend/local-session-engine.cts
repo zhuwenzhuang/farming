@@ -1,4 +1,7 @@
 import { EventEmitter } from 'events';
+import { readSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
+import type { Readable } from 'node:stream';
 import type {
   CreateTerminalSessionResult,
   TerminalAttachCheckpoint,
@@ -43,6 +46,9 @@ function terminalExitCode({ exitCode, signal }: PtyExit): number {
 
 interface PtyProcess {
   pid?: number;
+  readonly fd?: number;
+  setEncoding?(encoding: BufferEncoding): void;
+  once?(event: 'end', callback: (this: Readable) => void): void;
   kill(signal?: string): void;
   onData(listener: (data: string) => void): unknown;
   onExit(listener: (event: PtyExit) => void): unknown;
@@ -295,6 +301,63 @@ function createPtyProcess(
   }
 }
 
+// On Linux libuv can report EOF with bytes still queued on a hung-up PTY.
+// Read only from the original nonblocking master, synchronously during 'end':
+// after this callback the descriptor may be closed and reused by another Agent.
+function readLinuxPtyTail(fd: number): Buffer {
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  let size = 0;
+  for (let reads = 0; reads < 64 && size < buffer.length; reads++) {
+    try {
+      const count = readSync(fd, buffer, size, buffer.length - size, null);
+      if (!count) return buffer.subarray(0, size);
+      size += count;
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      if (code === 'EINTR') continue;
+      if (code === 'EIO' || code === 'EAGAIN' || code === 'EWOULDBLOCK') {
+        return buffer.subarray(0, size);
+      }
+      throw error;
+    }
+  }
+  throw new Error('Terminal output exceeded the Linux PTY close buffer');
+}
+
+function bindTerminalOutput(
+  pty: PtyProcess,
+  onData: (text: string) => void,
+  onError: (error: unknown) => void,
+) {
+  const fd = process.platform === 'linux' ? pty.fd : undefined;
+  if (fd === undefined || !pty.once || !pty.setEncoding) {
+    pty.onData(onData);
+    return;
+  }
+
+  // Keep node-pty's UTF-8 input discipline. Use a byte-preserving read encoding
+  // so a character split between the stream and the last read is decoded once.
+  pty.setEncoding('latin1');
+  const decoder = new StringDecoder('utf8');
+  pty.onData(chunk => {
+    const text = decoder.write(Buffer.from(chunk, 'latin1'));
+    if (text) onData(text);
+  });
+  pty.once('end', function () {
+    if (this.destroyed || this.closed || !this.readableEnded || pty.fd !== fd) return;
+    try {
+      const text = decoder.write(readLinuxPtyTail(fd));
+      if (text) onData(text);
+    } catch (error) {
+      onError(error);
+    }
+  });
+  pty.onExit(() => {
+    const text = decoder.end();
+    if (text) onData(text);
+  });
+}
+
 function startSessionPty(
   configDir: string,
   command: string,
@@ -514,7 +577,10 @@ class LocalSessionEngine extends SessionEngine {
       stateRevision: session.stateRevision
     });
 
-    session.process.onData(data => this.handleSessionData(session.id, data, session));
+    bindTerminalOutput(session.process, data => this.handleSessionData(session.id, data, session), error => {
+      session.exitFinalizing = true;
+      this.failSessionScreenState(session, error);
+    });
 
     session.process.onExit(event => {
       this.handleSessionExit(session, terminalExitCode(event)).catch(error => {
@@ -1147,6 +1213,7 @@ class LocalSessionEngine extends SessionEngine {
 export {
   LocalSessionEngine,
   createPtyProcess,
+  bindTerminalOutput,
   startSessionPty,
   terminalExitCode,
   extractLatestTerminalTitle,

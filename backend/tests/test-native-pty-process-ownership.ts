@@ -91,6 +91,51 @@ async function checkReapedBeforeAdmission(Engine) {
   }
 }
 
+async function checkBufferedLinuxExit(Engine) {
+  if (process.platform !== 'linux') return;
+  const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-buffered-pty.'));
+  const engine = new Engine({ configDir, exitOnShutdown: false, terminalExitDataFlushMs: 5 });
+  const spawn = nodePty.spawn;
+  const exits = [];
+  const id = 'buffered-command';
+  // The first 4095-byte Linux TTY read cuts a multibyte character in two.
+  const expected = 'x'.repeat(4094) + '橘' + '花'.repeat(1000) + '\r\nfinal-marker\r\n';
+  try {
+    if (engine instanceof NativePtyHost) {
+      engine.emitSessionEvent = (event, payload) => {
+        if (event === 'session-exited') exits.push(payload.code);
+      };
+    } else {
+      engine.on('session-exited', payload => exits.push(payload.code));
+    }
+    nodePty.spawn = (...args) => {
+      const child = spawn(...args);
+      // Let the writer finish before libuv can service the first readable event.
+      const wait = spawnSync('/bin/sh', [
+        '-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.01; done', 'wait', String(child.pid),
+      ], { timeout: 3000 });
+      assert.strictEqual(wait.status, 0, 'PTY writer must finish without a reader');
+      return child;
+    };
+    await engine.createSession({
+      agentId: id, command: '/bin/sh', cwd: configDir,
+      args: ['-c', 'printf "%s" "$1"; exit 42', 'write', expected.replace(/\r/g, '')],
+    });
+    await waitFor(() => exits.length > 0, 'missing exit for buffered PTY');
+    const session = engine.sessions.get(id);
+    assert.deepStrictEqual(exits, [42]);
+    // Only the native host seeds the output with the initial OSC 7 cwd.
+    const output = session.output.replace(/^\x1b\]7;[^\x07]*\x07/, '');
+    assert.strictEqual(output.length, expected.length, 'lost the tail of a completed PTY');
+    assert.strictEqual(output, expected);
+    assert.match(session.finalCheckpoint.renderOutput, /final-marker/);
+  } finally {
+    nodePty.spawn = spawn;
+    await engine.dispose();
+    fs.rmSync(configDir, { recursive: true, force: true });
+  }
+}
+
 async function run() {
   if (process.platform === 'win32') {
     console.log('native PTY process ownership test skipped on Windows');
@@ -99,6 +144,8 @@ async function run() {
 
   await checkReapedBeforeAdmission(NativePtyHost);
   await checkReapedBeforeAdmission(LocalSessionEngine);
+  await checkBufferedLinuxExit(NativePtyHost);
+  await checkBufferedLinuxExit(LocalSessionEngine);
   checkOwnershipGuards();
   assert.strictEqual(terminalExitCode({ exitCode: 0, signal: 9 }), 137);
 
