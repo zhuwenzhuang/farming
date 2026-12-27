@@ -2589,7 +2589,7 @@ function createCrtTerminalReplication(agentId: string, { initialFocusPending = f
   attachment.beginAttachment();
   return {
     agentId,
-    initialFocusPending,
+    pendingFocus: initialFocusPending ? 'open' : null,
     lastResizeCols: null,
     lastResizeRows: null,
     pendingFitResize: null,
@@ -2609,15 +2609,17 @@ function createCrtTerminalReplication(agentId: string, { initialFocusPending = f
   };
 }
 
-function settleInitialCrtTerminalFocus(replication: CrtTerminalReplication, terminalInstance = terminal) {
-  if (!replication || replication.disposed || !replication.initialFocusPending) return false;
-  replication.initialFocusPending = false;
+function settleCrtTerminalFocus(replication: CrtTerminalReplication, terminalInstance = terminal) {
+  if (!replication || replication.disposed || !replication.pendingFocus) return false;
+  const pending = replication.pendingFocus;
+  replication.pendingFocus = null;
 
   const modal = document.getElementById('session-modal');
   if (!modal || !modal.classList.contains('active') || !terminalInstance) return false;
 
   const activeElement = document.activeElement;
   if (activeElement?.matches?.('#terminal-output .xterm-helper-textarea')) return true;
+  if (pending === 'restore' && activeElement && activeElement !== document.body) return false;
   if (
     activeElement
     && modal.contains(activeElement)
@@ -2650,7 +2652,7 @@ function installCrtTerminalTestApi() {
         writeInProgress: replication.writeInProgress,
         checkpointInFlight: replication.checkpointInFlight,
         checkpointInstallInProgress: replication.installInProgress,
-        initialFocusPending: replication.initialFocusPending,
+        initialFocusPending: replication.pendingFocus === 'open',
         queuedTransitionCount: replication.attachment.queuedTransitionCount,
         pendingFitResize: replication.pendingFitResize,
         fitResizeTimerPending: replication.fitResizeTimer !== null
@@ -2885,9 +2887,10 @@ function finishCrtTerminalReplay(replication = crtTerminalReplication) {
   }
   requestAnimationFrame(() => {
     if (!crtTerminalReplication || crtTerminalReplication !== replication || replication.disposed) return;
+    if (replication.installInProgress || replication.pendingCheckpoint || replication.attachment.halted) return;
     document.getElementById('terminal-output')?.classList.remove('crt-terminal-checkpoint-installing');
     sendSessionResize(replication.agentId, null, { forceDuringRecovery: true });
-    settleInitialCrtTerminalFocus(replication);
+    settleCrtTerminalFocus(replication);
   });
 }
 
@@ -3006,6 +3009,10 @@ function performCrtTerminalCheckpointInstall(
   replication.installInProgress = true;
   replication.attachment.beginRecovery(sessionView);
   const container = document.getElementById('terminal-output');
+  // Hiding xterm while its buffer is replaced blurs the active textarea.
+  if (document.activeElement?.matches?.('#terminal-output .xterm-helper-textarea')) {
+    replication.pendingFocus = 'restore';
+  }
   container?.classList.add('crt-terminal-checkpoint-installing');
 
   replication.applyingLocalResize = true;

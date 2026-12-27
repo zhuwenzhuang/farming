@@ -228,11 +228,13 @@ test('CRT reload restores one checkpoint and keeps accepting input', async ({
   }
 })
 
-for (const overlap of ['idle', 'checkpoint request', 'checkpoint installation'] as const) {
+for (const overlap of ['idle', 'checkpoint request', 'checkpoint installation', 'checkpoint installation with toolbar focus'] as const) {
   test(`CRT reconciles an uncertain input during ${overlap} without replaying the write`, async ({
     page,
     workspaceRoot,
   }) => {
+    const installing = overlap.startsWith('checkpoint installation')
+    const moveFocus = overlap === 'checkpoint installation with toolbar focus'
     const agentId = await createBashAgent(page, workspaceRoot)
     const uncertainInput = 'uncertain-write-fixture'
     const recoveryFile = path.join(workspaceRoot, 'after-uncertain-write.txt')
@@ -287,7 +289,7 @@ for (const overlap of ['idle', 'checkpoint request', 'checkpoint installation'] 
           // The real Server already sampled this checkpoint before the input
           // fence existed. Withhold delivery to reproduce the overlap.
           releasePriorCheckpoint = () => {
-            if (overlap === 'checkpoint installation' && frame.session) {
+            if (installing && frame.session) {
               frame.session.renderedScrollback = (frame.session.renderedScrollback || 0) + 1_000
               frame.session.renderOutput += `\r\n${installMarker}\r\n`
               route.send(JSON.stringify(frame))
@@ -305,7 +307,8 @@ for (const overlap of ['idle', 'checkpoint request', 'checkpoint installation'] 
     await openCrtTerminal(page, agentId)
     const waitForCheckpoint = () => page.waitForFunction(() => {
       const state = window.__farmingCrtTerminalTest?.getState()
-      return Boolean(state?.runtimeEpoch && !state.replaying && !state.checkpointInFlight && !state.checkpointInstallInProgress)
+      return Boolean(state?.runtimeEpoch && !state.replaying && !state.checkpointInFlight
+        && !state.checkpointInstallInProgress && !document.querySelector('#terminal-output.crt-terminal-checkpoint-installing'))
     })
     await waitForCheckpoint()
     expectedEpoch = await page.evaluate(() => window.__farmingCrtTerminalTest?.getState()?.runtimeEpoch)
@@ -324,7 +327,7 @@ for (const overlap of ['idle', 'checkpoint request', 'checkpoint installation'] 
     await page.keyboard.insertText(uncertainInput)
     await expect.poll(() => uncertainInputCount).toBe(1)
 
-    if (overlap === 'checkpoint installation') {
+    if (installing) {
       await page.evaluate(marker => {
         type Write = (data: string | Uint8Array, callback?: () => void) => void
         const xterm = (window as typeof window & { Terminal: { prototype: { write: Write } } }).Terminal
@@ -355,11 +358,20 @@ for (const overlap of ['idle', 'checkpoint request', 'checkpoint installation'] 
     await expect.poll(() => recoveryRequests.length, { timeout: 2_000 }).toBe(1)
     await expect.poll(() => fenceState).toBe('reconciled')
     if (overlap === 'checkpoint request') releasePriorCheckpoint?.()
-    if (overlap === 'checkpoint installation') {
+    const close = page.locator('#session-modal .close-btn')
+    if (moveFocus) await close.focus()
+    if (installing) {
       await page.evaluate(() => window.dispatchEvent(new Event('farming-test-release-checkpoint')))
     }
     await waitForCheckpoint()
-    await sendCrtCommand(page, "printf 'input-recovered\\n' > after-uncertain-write.txt")
+    const input = page.locator('#terminal-output .xterm-helper-textarea')
+    if (moveFocus) {
+      await expect(close).toBeFocused()
+      await input.focus()
+    }
+    await expect(input).toBeFocused()
+    await page.keyboard.insertText("printf 'input-recovered\\n' > after-uncertain-write.txt")
+    await page.keyboard.press('Enter')
     await expectFileText(recoveryFile, 'input-recovered\n')
     expect(uncertainInputCount).toBe(1)
     expect(recoveryRequests).toHaveLength(1)

@@ -20,10 +20,10 @@ import type { TerminalReducerFlowControl } from './terminal-reducer-flow-control
 import { TerminalNotificationParser } from './terminal-notification-parser.cjs';
 import {
   killOwnedProcessGroup,
-  registerConfigProcessGroup,
+  registerTerminalProcessGroup,
   unregisterConfigProcessGroup,
 } from './config-process-ownership.cjs';
-import { readServerProcessIdentity, type ServerProcessIdentity } from './server-process-identity.cjs';
+import type { ServerProcessIdentity } from './server-process-identity.cjs';
 import {
   isWindowsBatchExecutable,
   killPtyProcess,
@@ -32,11 +32,20 @@ import {
   windowsSystemExecutable,
 } from './windows-command.cjs';
 
+interface PtyExit {
+  exitCode: number;
+  signal?: number;
+}
+
+function terminalExitCode({ exitCode, signal }: PtyExit): number {
+  return signal ? 128 + signal : exitCode;
+}
+
 interface PtyProcess {
   pid?: number;
   kill(signal?: string): void;
   onData(listener: (data: string) => void): unknown;
-  onExit(listener: (event: { code: number }) => void): unknown;
+  onExit(listener: (event: PtyExit) => void): unknown;
   pause?(): void;
   resize?(cols: number, rows: number): void;
   resume?(): void;
@@ -286,6 +295,31 @@ function createPtyProcess(
   }
 }
 
+function startSessionPty(
+  configDir: string,
+  command: string,
+  args: string[] | undefined,
+  options: PtySpawnOptions,
+) {
+  const pty = createPtyProcess(command, args, options);
+  // ConPTY publishes its identity separately once its host becomes available.
+  if (process.platform === 'win32') return { process: pty, processIdentity: null, exitFinalizing: false };
+  const pid = pty.pid;
+  if (!pid || !Number.isSafeInteger(pid) || pid <= 1) throw new Error('Invalid terminal process id');
+  try {
+    const processIdentity = registerTerminalProcessGroup(configDir, pid);
+    return { process: pty, processIdentity, exitFinalizing: !processIdentity };
+  } catch (error) {
+    // Roll back the just-created PTY only. No group was admitted for signalling.
+    try {
+      killPtyProcess(pty, 'SIGKILL');
+    } catch {
+      // Preserve the original admission error if the child already exited.
+    }
+    throw error;
+  }
+}
+
 function normalizeShellSessionOptions(
   options: ShellSessionOptions,
 ): NormalizedShellSessionOptions {
@@ -385,9 +419,9 @@ class LocalSessionEngine extends SessionEngine {
       runtimeGeneration,
     });
 
-    let ptyProcess: PtyProcess;
+    let started: ReturnType<typeof startSessionPty>;
     try {
-      ptyProcess = createPtyProcess(normalized.command, normalized.args || [], {
+      started = startSessionPty(this.configDir, normalized.command, normalized.args, {
         name: 'xterm-256color',
         cols: previewCols,
         rows: previewRows,
@@ -405,8 +439,7 @@ class LocalSessionEngine extends SessionEngine {
       command: normalized.command,
       args: normalized.args || [],
       cwd: normalized.cwd,
-      process: ptyProcess,
-      processIdentity: null,
+      ...started,
       output: '',
       outputSeq: 0,
       stateRevision: 0,
@@ -438,17 +471,6 @@ class LocalSessionEngine extends SessionEngine {
       lastActivityAt: Date.now(),
       screenWorker
     };
-
-    if (ptyProcess.pid && process.platform !== 'win32') {
-      const processIdentity = readServerProcessIdentity(ptyProcess.pid);
-      if (!processIdentity || processIdentity.processGroupId !== ptyProcess.pid) {
-        killPtyProcess(ptyProcess, 'SIGKILL');
-        await screenWorker.dispose().catch(() => {});
-        throw new Error('Terminal process could not publish its exact process-group ownership');
-      }
-      session.processIdentity = processIdentity;
-      registerConfigProcessGroup(this.configDir, 'terminal', processIdentity);
-    }
 
     screenWorker.on('preview', ({ previewText, title, cols, rows, previewSnapshot }) => {
       const current = this.sessions.get(session.id);
@@ -492,10 +514,10 @@ class LocalSessionEngine extends SessionEngine {
       stateRevision: session.stateRevision
     });
 
-    ptyProcess.onData(data => this.handleSessionData(session.id, data, session));
+    session.process.onData(data => this.handleSessionData(session.id, data, session));
 
-    ptyProcess.onExit(({ code }) => {
-      this.handleSessionExit(session, code).catch(error => {
+    session.process.onExit(event => {
+      this.handleSessionExit(session, terminalExitCode(event)).catch(error => {
         if (this.sessions.get(session.id) !== session) return;
         this.emit('session-error', {
           sessionId: session.id,
@@ -717,7 +739,7 @@ class LocalSessionEngine extends SessionEngine {
       runtimeEpoch: current.runtimeEpoch,
     });
     try {
-      current.process?.kill();
+      if (!current.exitFinalizing) current.process?.kill();
     } catch {
       // The runtime cannot continue safely without its authoritative reducer.
     }
@@ -994,7 +1016,7 @@ class LocalSessionEngine extends SessionEngine {
 
   async killSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
-    if (!session || !session.process) {
+    if (!session || !session.process || session.status === 'exited' || session.exitFinalizing) {
       return;
     }
 
@@ -1125,6 +1147,8 @@ class LocalSessionEngine extends SessionEngine {
 export {
   LocalSessionEngine,
   createPtyProcess,
+  startSessionPty,
+  terminalExitCode,
   extractLatestTerminalTitle,
   normalizeShellSessionOptions,
 };

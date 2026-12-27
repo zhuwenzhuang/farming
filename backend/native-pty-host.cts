@@ -227,7 +227,8 @@ import * as localSessionEngineModule from './local-session-engine.cjs';
 const {
   extractLatestTerminalTitle,
   normalizeShellSessionOptions,
-  createPtyProcess,
+  startSessionPty,
+  terminalExitCode,
 } = localSessionEngineModule;
 import * as terminalStatusModule from './terminal-status.cjs';
 const { deriveTerminalStatus } = terminalStatusModule;
@@ -950,9 +951,9 @@ class NativePtyHost {
         : Date.now(),
     };
 
-    let ptyProcess: PtyProcess;
+    let started: ReturnType<typeof startSessionPty>;
     try {
-      ptyProcess = createPtyProcess(normalized.command, normalized.args || [], {
+      started = startSessionPty(this.configDir, normalized.command, normalized.args, {
         name: 'xterm-256color',
         cols,
         rows,
@@ -971,8 +972,7 @@ class NativePtyHost {
       args: normalized.args || [],
       cwd: normalized.cwd,
       metadata,
-      process: ptyProcess,
-      processIdentity: null,
+      ...started,
       output: trimOutput(restoredOutput),
       outputSeq: restoredOutput ? 1 : 0,
       stateRevision: restoredOutput ? 1 : 0,
@@ -1007,21 +1007,7 @@ class NativePtyHost {
       screenWorker,
     };
 
-    if (ptyProcess.pid && process.platform !== 'win32') {
-      const processIdentity = readServerProcessIdentity(ptyProcess.pid);
-      if (!processIdentity || processIdentity.processGroupId !== ptyProcess.pid) {
-        try {
-          killPtyProcess(ptyProcess, 'SIGKILL');
-        } catch {
-          // The process may already have exited while ownership was being verified.
-        }
-        cleanupShellBusyIntegration(normalized.shellBusyIntegration);
-        await screenWorker.dispose().catch(() => {});
-        throw new Error('Terminal process could not publish its exact process-group ownership');
-      }
-      session.processIdentity = processIdentity;
-      registerConfigProcessGroup(this.configDir, 'terminal', processIdentity);
-    } else if (process.platform === 'win32') {
+    if (process.platform === 'win32') {
       this.captureWindowsSessionProcessIdentity(session);
     }
 
@@ -1102,7 +1088,7 @@ class NativePtyHost {
       runtimeEpoch: current.runtimeEpoch,
     });
     try {
-      current.process?.kill();
+      if (!current.exitFinalizing) current.process?.kill();
     } catch {
       // The session is already unusable because its authoritative reducer failed.
     }
@@ -1129,8 +1115,8 @@ class NativePtyHost {
       }
       this.handleSessionData(session.id, data, session);
     });
-    session.process.onExit(({ code }) => {
-      this.handleSessionExit(session.id, code, session).catch(error => {
+    session.process.onExit(event => {
+      this.handleSessionExit(session.id, terminalExitCode(event), session).catch(error => {
         if (this.sessions.get(session.id) !== session) return;
         this.emitSessionEvent('session-error', {
           sessionId: session.id,
@@ -1622,7 +1608,7 @@ class NativePtyHost {
   async killSession(sessionId: string): Promise<Record<string, unknown>> {
     const session = this.sessions.get(sessionId);
     if (!session || !session.process) return { killed: false };
-    if (session.status === 'exited') return { killed: false };
+    if (session.status === 'exited' || session.exitFinalizing) return { killed: false };
     session.status = 'stopping';
     session.killRequestedAt = Date.now();
     if (session.processIdentity) {
@@ -1929,7 +1915,7 @@ class NativePtyHost {
   async disposeSessionProcess(
     session: NativePtySession | null | undefined,
   ): Promise<void> {
-    if (!session || !session.process || session.status === 'exited') return;
+    if (!session || !session.process || session.status === 'exited' || session.exitFinalizing) return;
     session.status = 'stopping';
     if (session.processIdentity) {
       const cleanup = await killOwnedProcessGroup(session.processIdentity);

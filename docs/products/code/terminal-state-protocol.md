@@ -39,6 +39,14 @@ fail visibly without deletion; mixed old allocators are outside this claim
 protocol and must be stopped before migration. An uncertain release never reports
 a successful allocation.
 
+On POSIX, a fast command may finish before the first process identity lookup.
+The host can drain its queued PTY output without registering a live owner only
+when the OS confirms that both the leader and its process group are gone.
+A surviving group or an uncertain observation still blocks admission. During
+the drain the host refuses input and sends no process signals. The original
+PTY exit event supplies the exit code (128 plus the signal for a signal exit).
+The host never starts the command a second time to obtain its result.
+
 Exit finalization owns one promise, including process-group cleanup, before
 awaiting asynchronous work. A signal permission error is not proof of exit.
 On macOS, a bounded process-table read may establish that the group is missing
@@ -184,6 +192,9 @@ client through a validated visible error instead of being dropped silently.
 Code and CRT request a checkpoint after an unconfirmed write or active-fence
 error for the attached Terminal. This bounded reconciliation is independent
 of any screen checkpoint already in flight or being installed.
+When CRT temporarily hides the terminal to replace its screen, it restores
+keyboard focus after rendering only if the input owned focus before the
+update and the user has not selected text or focused another control.
 
 IME composition completes in the terminal input surface before committed text
 is sent. Fallback handling must not duplicate ordinary ASCII input.

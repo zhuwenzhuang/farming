@@ -145,6 +145,24 @@ function processExists(pid: number): boolean {
   }
 }
 
+// node-pty reaps a child on a native thread, before JS necessarily sees its
+// output or exit. A missing ps row alone says nothing about surviving children.
+function registerTerminalProcessGroup(
+  configDir: string,
+  pid: number,
+  options: { readProcessIdentity?: typeof readServerProcessIdentity; processExists?: typeof processExists } = {},
+) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error('Invalid terminal process id');
+  const identity = (options.readProcessIdentity ?? readServerProcessIdentity)(pid);
+  const exists = options.processExists ?? processExists;
+  if (!identity && !exists(pid) && !exists(-pid)) return null;
+  if (!identity || identity.pid !== pid || identity.processGroupId !== pid) {
+    throw new Error('Terminal process could not publish its exact process-group ownership');
+  }
+  registerConfigProcessGroup(configDir, 'terminal', identity);
+  return identity;
+}
+
 async function killOwnedProcessGroup(
   rawIdentity: unknown,
   options: OwnedProcessGroupKillOptions = {},
@@ -717,5 +735,6 @@ export {
   killOwnedProcessGroup,
   classifyDarwinProcessGroupStats,
   registerConfigProcessGroup,
+  registerTerminalProcessGroup,
   unregisterConfigProcessGroup,
 };

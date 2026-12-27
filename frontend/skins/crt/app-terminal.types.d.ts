@@ -184,7 +184,7 @@ interface CrtTerminalStream extends CrtTerminalStreamChunk {
 
 interface CrtTerminalReplication {
   agentId: string;
-  initialFocusPending: boolean;
+  pendingFocus: 'open' | 'restore' | null;
   lastResizeCols: number | null;
   lastResizeRows: number | null;
   pendingFitResize: CrtTerminalDimensions | null;

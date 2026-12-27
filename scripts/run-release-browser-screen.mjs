@@ -64,6 +64,10 @@ export function selectBrowserScreen(files) {
   for (const filename of files) {
     let mapped = false;
     const select = names => { mapped = true; names.forEach(name => selected.add(name)); };
+    if (['backend/local-session-engine.cts', 'backend/native-pty-host.cts',
+      'backend/config-process-ownership.cts', 'backend/tests/test-native-pty-process-ownership.ts'].includes(filename)) {
+      select(['interaction', 'crt-markdown']);
+    }
     if (['src/components/code/AgentHomesSettingsPanel.tsx', 'tests/e2e/update-settings.spec.ts',
       'src/components/code/pet/FarmingPet.tsx', 'src/lib/pet/intents.ts', 'src/styles/pet.css'].includes(filename)) select(['updates']);
     if (['tests/e2e/file-viewer-types.spec.ts', 'tests/e2e/fixtures/icosahedron.blend',
@@ -150,7 +154,7 @@ export function selectBrowserScreen(files) {
     if (['backend/provider-adapters.cts', 'tests/e2e/default-agent-permissions.spec.ts',
       'tests/e2e/fixtures/pi'].includes(filename)) select(['permissions']);
     if (['frontend/skins/crt/app.ts', 'frontend/skins/crt/app.js', 'frontend/skins/crt/app.types.d.ts',
-      'frontend/skins/crt/index.html', 'src/crt-markdown-renderer.tsx',
+      'frontend/skins/crt/index.html', 'frontend/skins/crt/app-terminal.types.d.ts', 'src/crt-markdown-renderer.tsx',
       'tests/e2e/crt-markdown.spec.ts', 'tests/e2e/skin-switching.spec.ts',
       'tests/e2e/workspace-directory-creation.spec.ts',
       'tests/e2e/terminal-cross-skin-recovery.spec.ts'].includes(filename)) select(['crt-markdown']);

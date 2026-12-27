@@ -210,6 +210,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-native-pty-generation-lock.ts'],
   },
   {
+    name: 'PTY ownership, early process exit and descendant cleanup',
+    args: ['--import', 'tsx', 'backend/tests/test-native-pty-process-ownership.ts'],
+  },
+  {
     name: 'terminal checkpoint native and alternate buffer state',
     args: ['--import', 'tsx', 'backend/tests/test-terminal-screen-state.ts'],
   },
