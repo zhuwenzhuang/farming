@@ -103,15 +103,23 @@ test('update reminders survive reload and respect a rolling day after dismissal 
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('code-settings-panel')).toHaveCount(0)
   await expect(bubble).toHaveCount(0)
+  expect((await reminderState()).until).toBe(start + 25 * hour)
+  // Closing Settings queues a Web Lock check in the old document. End that
+  // visit before advancing time so it cannot claim the next day's reminder.
+  await page.goto('about:blank')
   await page.clock.setFixedTime(start + 25 * hour)
-  await page.reload()
+  await openFarming(page)
   await expect(bubble).toContainText(version)
+  expect((await reminderState()).until).toBe(start + 49 * hour)
   await bubble.getByRole('button', { name: /View update/ }).click()
   expect((await reminderState()).viewed).toBe(version)
   await page.clock.setFixedTime(start + 50 * hour)
+  const check = page.waitForResponse(/\/farming\/api\/update$/)
   await page.reload()
+  await check
   await expect(page.getByTestId('code-sidebar-options')).toBeVisible()
   await expect(bubble).toHaveCount(0)
+  expect((await reminderState()).viewed).toBe(version)
 })
 
 test('update settings use a compact version summary and an explicit update button', async ({ page }) => {
