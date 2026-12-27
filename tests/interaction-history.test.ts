@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { InteractionHistory, type InteractionHistoryPort } from '../src/lib/interaction-history'
+import {
+  hasCoveringInteractionLayer,
+  registerInteractionLayer,
+  subscribeInteractionLayers,
+} from '../src/lib/interaction-layer'
 
 function fixture(original: unknown = { navigation: 'kept' }) {
   const entries = [{ state: null as unknown, url: '/previous' }, { state: original, url: '/farming/' }]
@@ -184,4 +189,83 @@ test('history API failures are reported once and never retried automatically', (
   assert.equal(f.current.state, null)
   assert.equal(f.dismissals, 0)
   assert.equal(writes, 1)
+})
+
+test('interaction layers detect modal and geometrically overlapping surfaces without hiding non-overlapping panes', async () => {
+  const fakeDocument = { defaultView: null } as unknown as Document
+  const makeElement = (rect: { left: number; top: number; width: number; height: number }, children: Element[] = []) => {
+    const element = {
+      isConnected: true,
+      ownerDocument: fakeDocument,
+      closest: () => null,
+      contains: (other: Node | null) => other === (element as unknown as Node) || children.includes(other as Element),
+      getClientRects: () => (rect.width > 0 && rect.height > 0 ? [rect] : []),
+      getBoundingClientRect: () => ({
+        left: rect.left,
+        top: rect.top,
+        right: rect.left + rect.width,
+        bottom: rect.top + rect.height,
+        width: rect.width,
+        height: rect.height,
+      }),
+    }
+    return element as unknown as Element
+  }
+
+  const viewport = makeElement({ left: 320, top: 80, width: 900, height: 700 })
+  const sidebarSearch = makeElement({ left: 0, top: 0, width: 280, height: 800 })
+  const overlappingMenu = makeElement({ left: 900, top: 60, width: 200, height: 180 })
+  const modalDialog = makeElement({ left: 10, top: 10, width: 100, height: 100 })
+  const ancestorContainer = makeElement({ left: 0, top: 0, width: 1400, height: 900 }, [viewport])
+
+  let notifications = 0
+  const unsubscribe = subscribeInteractionLayers(fakeDocument, () => { notifications += 1 })
+  try {
+    assert.equal(hasCoveringInteractionLayer(viewport), false)
+
+    // Non-overlapping left sidebar layer must not hide the right-side Browser viewport.
+    const removeSidebar = registerInteractionLayer(fakeDocument, () => ({
+      elements: () => [sidebarSearch],
+      onDismiss: () => {},
+    }))
+    await Promise.resolve()
+    assert.equal(hasCoveringInteractionLayer(viewport), false)
+    assert.ok(notifications >= 1)
+
+    // An ancestor layer containing the viewport itself must not hide it.
+    const removeAncestor = registerInteractionLayer(fakeDocument, () => ({
+      modal: true,
+      elements: () => [ancestorContainer],
+      onDismiss: () => {},
+    }))
+    await Promise.resolve()
+    assert.equal(hasCoveringInteractionLayer(viewport), false)
+    removeAncestor()
+
+    // A menu whose bounding box intersects the viewport hides the native view.
+    const removeMenu = registerInteractionLayer(fakeDocument, () => ({
+      elements: () => [overlappingMenu],
+      onDismiss: () => {},
+    }))
+    await Promise.resolve()
+    assert.equal(hasCoveringInteractionLayer(viewport), true)
+    removeMenu()
+    await Promise.resolve()
+    assert.equal(hasCoveringInteractionLayer(viewport), false)
+
+    // A modal dialog outside the viewport always hides the native view.
+    const removeModal = registerInteractionLayer(fakeDocument, () => ({
+      modal: true,
+      elements: () => [modalDialog],
+      onDismiss: () => {},
+    }))
+    await Promise.resolve()
+    assert.equal(hasCoveringInteractionLayer(viewport), true)
+    removeModal()
+    removeSidebar()
+    await Promise.resolve()
+    assert.equal(hasCoveringInteractionLayer(viewport), false)
+  } finally {
+    unsubscribe()
+  }
 })

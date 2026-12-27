@@ -285,9 +285,13 @@ export function useAgentCompletionNotifications({
     }
     window.addEventListener(AGENT_COMPLETION_NOTIFICATIONS_EVENT, syncSetting)
     window.addEventListener('storage', onStorage)
+    const unsubscribeDesktopOpen = window.farmingDesktop?.onOpenAgent?.(agentId => {
+      if (agentId) onOpenAgentRef.current(agentId)
+    })
     return () => {
       window.removeEventListener(AGENT_COMPLETION_NOTIFICATIONS_EVENT, syncSetting)
       window.removeEventListener('storage', onStorage)
+      unsubscribeDesktopOpen?.()
     }
   }, [])
 }

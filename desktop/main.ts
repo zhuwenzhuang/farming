@@ -5,8 +5,11 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  Menu,
+  nativeTheme,
   Notification,
   safeStorage,
+  screen,
   session,
   shell,
   type IpcMainInvokeEvent,
@@ -25,8 +28,14 @@ import {
 } from './backend-activation-state.js'
 import { DesktopConnectionManager } from './connection-manager.js'
 import { DesktopGateway } from './gateway.js'
+import {
+  connectInitialDesktopBackend,
+  resolveDesktopRendererDir,
+} from './initial-connection.js'
 import { DesktopLifecycle, type DesktopNavigationToken } from './lifecycle.js'
 import { DesktopLocalBackend, LOCAL_BACKEND_ID } from './local-backend.js'
+import { buildDesktopApplicationMenuTemplate } from './menu.js'
+import { decideDesktopNotificationClick } from './notification-routing.js'
 import { allowsDesktopAudioPermission } from './permissions.js'
 import { DesktopProfileStore } from './profile-store.js'
 import { saveAndActivateDesktopBackend } from './save-and-activate.js'
@@ -41,6 +50,13 @@ import { DesktopNativeBrowserController } from './native-browser.js'
 import { resolveDesktopNativeBrowserAdapterId } from './native-browser-adapter-id.js'
 import { desktopExternalUrl, isDesktopGatewayUrl } from './external-navigation.js'
 import { focusDesktopWindow } from './window-focus.js'
+import {
+  DEFAULT_DESKTOP_WINDOW_BOUNDS,
+  desktopWindowBackgroundColor,
+  loadDesktopWindowBounds,
+  saveDesktopWindowBounds,
+  type DesktopWindowBounds,
+} from './window-state.js'
 
 let mainWindow: BrowserWindow | null = null
 let profiles: DesktopProfileStore | null = null
@@ -60,7 +76,11 @@ const desktopResources = new DesktopStartupResourceOwner()
 const startupVisibility = new DesktopStartupVisibility()
 const rendererWindowGenerations = new WeakMap<BrowserWindow, number>()
 const desktopIconPath = path.join(__dirname, 'assets', 'farming-desktop.png')
+const headlessTestMode = process.env.FARMING_DESKTOP_TEST_HEADLESS === '1'
 let nativeBrowserAdapterId = ''
+let windowBoundsFile = ''
+let lastNormalBounds: DesktopWindowBounds | null = null
+let windowBoundsSaveTimer: ReturnType<typeof setTimeout> | null = null
 
 const userDataOverride = process.env.FARMING_DESKTOP_USER_DATA_DIR
 if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride))
@@ -83,8 +103,14 @@ function broadcastState() {
 function validateSender(event: IpcMainInvokeEvent) {
   if (!gateway || !lifecycle.isRunning()) throw new Error('Desktop runtime is not accepting requests.')
   if (!event.senderFrame) throw new Error('Desktop IPC sender has no frame.')
+  if (!mainWindow || mainWindow.isDestroyed() || event.senderFrame !== mainWindow.webContents.mainFrame) {
+    throw new Error('Untrusted desktop IPC subframe sender.')
+  }
   const senderUrl = new URL(event.senderFrame.url)
-  if (senderUrl.origin !== gateway.origin()) throw new Error('Untrusted desktop IPC sender.')
+  if (
+    senderUrl.origin !== gateway.origin()
+    || senderUrl.pathname.startsWith('/__desktop_visualization/')
+  ) throw new Error('Untrusted desktop IPC sender.')
 }
 
 function registerIpc() {
@@ -180,24 +206,42 @@ function registerIpc() {
     })
     notification.on('click', () => {
       void (async () => {
-        if (backendId) {
-          const activation = backendActivations.begin(backendId)
+        if (!lifecycle.isRunning()) return
+        const windowReady = Boolean(
+          mainWindow
+          && !mainWindow.isDestroyed()
+          && lifecycle.snapshot().windowPhase === 'ready',
+        )
+        const decision = decideDesktopNotificationClick({
+          agentId: input.agentId,
+          targetBackendId: backendId,
+          activeBackendId: profileStore.getActiveBackendId(),
+          hasReadyWindow: windowReady,
+          currentWindowUrl: windowReady && mainWindow ? mainWindow.webContents.getURL() : '',
+          gatewayOrigin: desktopGateway.origin(),
+        })
+        if (decision.kind === 'in-place' && mainWindow && !mainWindow.isDestroyed()) {
+          focusDesktopWindow(mainWindow)
+          if (decision.agentId) mainWindow.webContents.send('desktop:open-agent', decision.agentId)
+          return
+        }
+        if (decision.kind === 'navigate' && decision.switchBackendId) {
+          const activation = backendActivations.begin(decision.switchBackendId)
           try {
-            await connectionManager.connect(backendId)
+            await connectionManager.connect(decision.switchBackendId)
           } catch (error) {
             backendActivations.cancel(activation)
             throw error
           }
           if (!lifecycle.isRunning()) return
           if (!backendActivations.claim(activation)) return
-          profileStore.setActiveBackendId(backendId)
+          profileStore.setActiveBackendId(decision.switchBackendId)
           broadcastState()
         }
         if (!lifecycle.isRunning()) return
         if (!mainWindow) createWindow()
         focusRendererWhenReady = true
-        const agent = encodeURIComponent(input.agentId)
-        requestRendererNavigation(`${desktopGateway.origin()}/code/?agent=${agent}`)
+        requestRendererNavigation(decision.kind === 'navigate' ? decision.url : `${desktopGateway.origin()}/code/`)
       })().catch(() => {
         if (!lifecycle.isRunning()) return
         if (!mainWindow) createWindow()
@@ -269,7 +313,12 @@ function showStartupFailure(error: unknown) {
   if (phase === 'stopping' || phase === 'stopped') return
   if (!startupFailureShown) {
     startupFailureShown = true
-    dialog.showErrorBox('Farming Desktop failed to start', error instanceof Error ? error.message : String(error))
+    const message = error instanceof Error ? error.message : String(error)
+    if (headlessTestMode) {
+      console.error('Farming Desktop failed to start (headless):', message)
+    } else {
+      dialog.showErrorBox('Farming Desktop failed to start', message)
+    }
   }
   void stopDesktop(1)
 }
@@ -283,7 +332,7 @@ function openDesktopExternalUrl(url: string) {
   if (!externalUrl) return false
   void shell.openExternal(externalUrl).catch(error => {
     console.error('Farming Desktop could not open an external link:', error)
-    if (lifecycle.isRunning()) {
+    if (lifecycle.isRunning() && !headlessTestMode) {
       dialog.showErrorBox(
         'Farming Desktop could not open the link',
         'The default browser could not open this HTTP(S) link.',
@@ -337,6 +386,11 @@ async function navigateWindow(window: BrowserWindow, token: DesktopNavigationTok
       return
     }
     if (decision.kind !== 'ready' || window.isDestroyed()) return
+    if (headlessTestMode) {
+      window.showInactive()
+      focusRendererWhenReady = false
+      return
+    }
     window.show()
     if (focusRendererWhenReady) {
       focusRendererWhenReady = false
@@ -370,15 +424,57 @@ function requestRendererNavigation(url: string | null) {
   })
 }
 
+function persistCurrentWindowBounds(window: BrowserWindow) {
+  if (!windowBoundsFile || window.isDestroyed()) return
+  const maximized = window.isMaximized()
+  const bounds = maximized
+    ? (lastNormalBounds ?? window.getNormalBounds())
+    : window.getBounds()
+  const snapshot: DesktopWindowBounds = {
+    width: bounds.width,
+    height: bounds.height,
+    x: bounds.x,
+    y: bounds.y,
+    maximized,
+  }
+  if (!maximized) lastNormalBounds = snapshot
+  saveDesktopWindowBounds(windowBoundsFile, snapshot)
+}
+
+function scheduleWindowBoundsPersist(window: BrowserWindow) {
+  if (!windowBoundsFile || window.isDestroyed()) return
+  if (!window.isMaximized()) {
+    const bounds = window.getBounds()
+    lastNormalBounds = { width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y, maximized: false }
+  }
+  if (windowBoundsSaveTimer) clearTimeout(windowBoundsSaveTimer)
+  windowBoundsSaveTimer = setTimeout(() => {
+    windowBoundsSaveTimer = null
+    persistCurrentWindowBounds(window)
+  }, 250)
+}
+
 function createBrowserWindow() {
   const preload = path.join(__dirname, 'preload.js')
+  const workAreas = screen.getAllDisplays().map(display => display.workArea)
+  const initialBounds = windowBoundsFile
+    ? loadDesktopWindowBounds(windowBoundsFile, workAreas)
+    : {
+      width: DEFAULT_DESKTOP_WINDOW_BOUNDS.width,
+      height: DEFAULT_DESKTOP_WINDOW_BOUNDS.height,
+      maximized: false,
+    }
+  lastNormalBounds = initialBounds
   const window = new BrowserWindow({
-    width: 1440,
-    height: 960,
-    minWidth: 900,
-    minHeight: 600,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    ...(initialBounds.x !== undefined && initialBounds.y !== undefined
+      ? { x: initialBounds.x, y: initialBounds.y }
+      : {}),
+    minWidth: DEFAULT_DESKTOP_WINDOW_BOUNDS.minWidth,
+    minHeight: DEFAULT_DESKTOP_WINDOW_BOUNDS.minHeight,
     show: false,
-    backgroundColor: '#f7f8f6',
+    backgroundColor: desktopWindowBackgroundColor(nativeTheme.shouldUseDarkColors),
     title: 'Farming',
     icon: desktopIconPath,
     webPreferences: {
@@ -389,7 +485,13 @@ function createBrowserWindow() {
       preload,
     },
   })
+  if (initialBounds.maximized && !headlessTestMode) window.maximize()
   mainWindow = window
+  window.on('resize', () => scheduleWindowBoundsPersist(window))
+  window.on('move', () => scheduleWindowBoundsPersist(window))
+  window.on('maximize', () => scheduleWindowBoundsPersist(window))
+  window.on('unmaximize', () => scheduleWindowBoundsPersist(window))
+  window.on('close', () => persistCurrentWindowBounds(window))
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isGatewayUrl(url)) requestRendererNavigation(url)
     else openDesktopExternalUrl(url)
@@ -398,7 +500,11 @@ function createBrowserWindow() {
   window.webContents.on('will-navigate', guardWindowNavigation)
   window.webContents.on('will-redirect', guardWindowNavigation)
   window.on('closed', () => {
-    nativeBrowser?.hideAll()
+    if (windowBoundsSaveTimer) {
+      clearTimeout(windowBoundsSaveTimer)
+      windowBoundsSaveTimer = null
+    }
+    void nativeBrowser?.invalidateLease().catch(() => {})
     const rendererGeneration = rendererWindowGenerations.get(window)
     if (rendererGeneration !== undefined) lifecycle.closeWindow(rendererGeneration)
     if (mainWindow === window) {
@@ -417,7 +523,10 @@ async function createStartupWindow() {
   if (window.isDestroyed()) throw new Error('Farming Desktop startup was cancelled.')
   startupRevealTimer = setTimeout(() => {
     startupRevealTimer = null
-    if (!window.isDestroyed() && startupVisibility.reveal()) window.show()
+    if (!window.isDestroyed() && startupVisibility.reveal()) {
+      if (headlessTestMode) window.showInactive()
+      else window.show()
+    }
   }, DESKTOP_STARTUP_REVEAL_DELAY_MS)
 }
 
@@ -453,6 +562,11 @@ function stopDesktop(exitCode: number) {
     clearTimeout(startupRevealTimer)
     startupRevealTimer = null
   }
+  if (windowBoundsSaveTimer) {
+    clearTimeout(windowBoundsSaveTimer)
+    windowBoundsSaveTimer = null
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) persistCurrentWindowBounds(mainWindow)
   startupVisibility.complete()
   backendActivations.cancelAll()
   stopPromise = (async () => {
@@ -477,6 +591,11 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.dock?.setIcon(desktopIconPath)
+    Menu.setApplicationMenu(Menu.buildFromTemplate(buildDesktopApplicationMenuTemplate({
+      appName: app.getName(),
+      platform: process.platform,
+    })))
+    windowBoundsFile = path.join(app.getPath('userData'), 'window-state.json')
     nativeBrowserAdapterId = resolveDesktopNativeBrowserAdapterId(app.getPath('userData'))
     const desktopLocalBackend = new DesktopLocalBackend({
       configDir: path.join(app.getPath('userData'), 'local-backend'),
@@ -509,7 +628,11 @@ if (!app.requestSingleInstanceLock()) {
       }),
       cacheDir: path.join(app.getPath('userData'), 'server-cache'),
     })
-    const desktopGateway = new DesktopGateway(path.resolve(__dirname, '..', 'dist'), profileStore, connectionManager)
+    const desktopGateway = new DesktopGateway(
+      resolveDesktopRendererDir(__dirname),
+      profileStore,
+      connectionManager,
+    )
     desktopResources.own('gateway', () => desktopGateway.close())
     desktopResources.own('connection-manager', () => connectionManager.close())
     profiles = profileStore
@@ -526,6 +649,16 @@ if (!app.requestSingleInstanceLock()) {
     })
     desktopResources.own('native-browser', () => nativeBrowser?.dispose() || Promise.resolve())
     await desktopGateway.listen()
+    desktopResources.guard()
+    await connectInitialDesktopBackend({
+      localBackendId: LOCAL_BACKEND_ID,
+      getActiveBackendId: () => profileStore.getActiveBackendId(),
+      getProfile: backendId => profileStore.getStored(backendId),
+      setActiveBackendId: backendId => profileStore.setActiveBackendId(backendId),
+      connect: backendId => connectionManager.connect(backendId),
+      guard: () => desktopResources.guard(),
+      onProgress: updateStartupProgress,
+    })
     desktopResources.guard()
     lifecycle.start()
     connectionManager.on('change', broadcastState)
@@ -553,8 +686,6 @@ if (!app.requestSingleInstanceLock()) {
         }),
       )
     })
-    profileStore.setActiveBackendId(LOCAL_BACKEND_ID)
-    await connectionManager.connect(LOCAL_BACKEND_ID)
     createWindow()
 
     app.on('activate', () => {

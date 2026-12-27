@@ -32,6 +32,7 @@ function containsEvent(elements: readonly Element[], event: Event) {
 
 class InteractionLayerRegistry {
   private readonly layers: Registration[] = []
+  private readonly listeners = new Set<() => void>()
   private history: InteractionHistory | null = null
   private historySyncQueued = false
 
@@ -67,7 +68,44 @@ class InteractionLayerRegistry {
     this.historySyncQueued = true
     queueMicrotask(() => {
       this.historySyncQueued = false
+      this.notifyListeners()
       this.history?.sync()
+    })
+  }
+
+  subscribe(listener: () => void) {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private notifyListeners() {
+    this.listeners.forEach(listener => listener())
+  }
+
+  hasCoveringLayer(target: Element | null) {
+    if (!target || !target.isConnected) return false
+    const targetRect = target.getBoundingClientRect()
+    const hasArea = targetRect.width > 0 && targetRect.height > 0
+    return this.layers.some(registration => {
+      const layer = registration.current()
+      const elements = elementsFor(registration)
+      if (elements.length === 0) return false
+      if (elements.some(element => element === target || element.contains(target))) return false
+      if (layer.modal) return true
+      if (!hasArea) return false
+      return elements.some(element => {
+        const rect = element.getBoundingClientRect()
+        return (
+          rect.width > 0
+          && rect.height > 0
+          && rect.left < targetRect.right
+          && rect.right > targetRect.left
+          && rect.top < targetRect.bottom
+          && rect.bottom > targetRect.top
+        )
+      })
     })
   }
 
@@ -164,4 +202,12 @@ export function interactionLayerOwnsEscape(event: KeyboardEvent, owner: Document
 
 export function isTopModalInteractionLayer(element: Element | null) {
   return Boolean(element && registries.get(element.ownerDocument)?.top(true)?.elements.includes(element))
+}
+
+export function hasCoveringInteractionLayer(target: Element | null) {
+  return Boolean(target && registries.get(target.ownerDocument)?.hasCoveringLayer(target))
+}
+
+export function subscribeInteractionLayers(owner: Document, listener: () => void) {
+  return registryFor(owner).subscribe(listener)
 }

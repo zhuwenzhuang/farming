@@ -20,6 +20,10 @@ declare global {
 }
 
 const repoRoot = path.join(__dirname, '..')
+const electronLaunchArgs = [
+  ...(process.env.FARMING_DESKTOP_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
+  path.join(repoRoot, 'dist-desktop', 'main.js'),
+]
 const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-desktop-smoke-'))
 const smokeAppearance = (() => {
   const value = String(process.env.FARMING_DESKTOP_SMOKE_APPEARANCE || '').trim()
@@ -68,6 +72,11 @@ const backend = http.createServer((request, response) => {
       Location: 'https://docs.example.test/farming-desktop-redirect',
     })
     response.end()
+    return
+  }
+  if (request.url === '/visualization-resources/smoke-session-1234/data.json') {
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' })
+    response.end(JSON.stringify({ ok: true, source: 'visualization-resource' }))
     return
   }
   response.writeHead(404, { 'Content-Type': 'application/json' })
@@ -171,7 +180,7 @@ async function main() {
   try {
     const backendPort = await listenBackend()
     application = await electron.launch({
-      args: [path.join(repoRoot, 'dist-desktop', 'main.js')],
+      args: electronLaunchArgs,
       cwd: repoRoot,
       env: {
         ...process.env,
@@ -250,9 +259,61 @@ async function main() {
     })
     assert.equal(initialBackendState.active?.kind, 'local')
     assert.equal(initialBackendState.connection?.status, 'ready')
+    assert.equal(initialBackendState.connection?.server?.platform, process.platform)
+    assert.equal(initialBackendState.connection?.server?.arch, process.arch)
+    assert.equal(initialBackendState.connection?.server?.runtime, 'local')
+    assert.ok(initialBackendState.connection?.server?.version, 'Local backend connection must expose server version.')
+
+    const sandboxVizResult = await page.evaluate(async () => {
+      const rootUrl = `${window.location.origin}/visualization-resources/smoke-session-1234/`
+      const registerResponse = await fetch('/__desktop_visualization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: rootUrl,
+          rootUrl,
+          html: `<!doctype html><html><body><script>
+            fetch(${JSON.stringify(`${rootUrl}data.json`)})
+              .then(r => r.json())
+              .then(data => parent.postMessage({ smokeViz: true, data }, '*'))
+              .catch(err => parent.postMessage({ smokeViz: true, error: String(err) }, '*'));
+          </script></body></html>`,
+        }),
+      })
+      if (!registerResponse.ok) throw new Error(`Register failed: ${registerResponse.status}`)
+      const { id, url } = await registerResponse.json() as { id: string; url: string }
+      const iframe = document.createElement('iframe')
+      let message: Record<string, unknown>
+      try {
+        message = await new Promise<Record<string, unknown>>((resolve, reject) => {
+          const ac = new AbortController()
+          const timeout = setTimeout(() => {
+            ac.abort()
+            reject(new Error('Desktop sandbox visualization script did not run.'))
+          }, 5_000)
+          window.addEventListener('message', event => {
+            if (!event.data?.smokeViz) return
+            clearTimeout(timeout)
+            ac.abort()
+            resolve(event.data as Record<string, unknown>)
+          }, { signal: ac.signal })
+          iframe.sandbox.add('allow-scripts')
+          iframe.src = url
+          document.body.appendChild(iframe)
+        })
+      } finally {
+        iframe.remove()
+        await fetch(`/__desktop_visualization/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {})
+      }
+      return message
+    })
+    assert.deepEqual(sandboxVizResult, {
+      smokeViz: true,
+      data: { ok: true, source: 'visualization-resource' },
+    })
     const secondInstance = spawn(
       path.join(repoRoot, 'node_modules', '.bin', process.platform === 'win32' ? 'electron.cmd' : 'electron'),
-      [path.join(repoRoot, 'dist-desktop', 'main.js')],
+      electronLaunchArgs,
       {
         cwd: repoRoot,
         env: {
@@ -432,7 +493,7 @@ async function main() {
     const settingsBeforeRestart = settingsRequestCount
     await application.close()
     application = await electron.launch({
-      args: [path.join(repoRoot, 'dist-desktop', 'main.js')],
+      args: electronLaunchArgs,
       cwd: repoRoot,
       env: {
         ...process.env,

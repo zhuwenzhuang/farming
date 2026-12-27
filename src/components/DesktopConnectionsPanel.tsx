@@ -30,6 +30,14 @@ function draftForProfile(profile: DesktopBackendProfile): Draft {
   }
 }
 
+function localProfileLabel(profile: Pick<DesktopBackendProfile, 'name'> | undefined, zh: boolean) {
+  const name = profile?.name?.trim() || 'This Computer'
+  if (!zh) return name
+  if (name === 'This Mac') return '这台 Mac'
+  if (name === 'This PC' || name === 'This Computer') return '这台电脑'
+  return name
+}
+
 function statusLabel(status: DesktopBackendStatus, zh: boolean) {
   const labels: Record<DesktopBackendStatus, [string, string]> = {
     disconnected: ['Disconnected', '未连接'],
@@ -154,7 +162,7 @@ export function DesktopConnectionsPanel({ language }: { language: UiLanguage }) 
         </button>
         <span className="desktop-connection-icon" aria-hidden="true"><RemoteGlyph /></span>
         <div className="desktop-connection-copy">
-          <strong>{local ? (zh ? '这台 Mac' : 'This Mac') : profile.name}</strong>
+          <strong>{local ? localProfileLabel(profile, zh) : profile.name}</strong>
           <small>
             <i className={`desktop-backend-status is-${status}`} aria-hidden="true" />
             {connection?.message || statusLabel(status, zh)}
@@ -211,11 +219,11 @@ export function DesktopConnectionsPanel({ language }: { language: UiLanguage }) 
             <span className="code-plugin-status enabled">Desktop</span>
             {activeProfile ? (
               <span className="desktop-active-environment">
-                {zh ? '当前：' : 'Using: '}{activeProfile.kind === 'local' ? (zh ? '这台 Mac' : 'This Mac') : activeProfile.name}
+                {zh ? '当前：' : 'Using: '}{activeProfile.kind === 'local' ? localProfileLabel(activeProfile, zh) : activeProfile.name}
               </span>
             ) : null}
           </div>
-          <p>{zh ? '由这台 Mac 的桌面应用管理，切换远端后仍可随时返回本机或其他主机。' : 'Managed by this Mac desktop app, so you can always return here or switch to another host.'}</p>
+          <p>{zh ? `由${localProfileLabel(localProfile, true)}上的桌面应用管理，切换远端后仍可随时返回本机或其他主机。` : `Managed by this desktop app on ${localProfileLabel(localProfile, false)}, so you can always return here or switch to another host.`}</p>
         </header>
 
         <section className="desktop-connections-section">

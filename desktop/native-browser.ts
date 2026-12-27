@@ -614,6 +614,13 @@ export class DesktopNativeBrowserController {
     }
     const window = this.getWindow()
     if (!window || window.isDestroyed()) throw nativeBrowserError('Farming Desktop window is unavailable', 'BROWSER_DESKTOP_ADAPTER_UNAVAILABLE')
+    const attachedViews = window.contentView.children
+    if (!attachedViews.includes(tab.view) || !attachedViews.includes(tab.interactionShield)) {
+      throw nativeBrowserError(
+        'Desktop Browser tab is no longer attached to the active window',
+        'BROWSER_STALE_GENERATION',
+      )
+    }
     const next = clampNativeBrowserBounds(bounds)
     this.hideAllExcept(tab)
     tab.view.setBounds({

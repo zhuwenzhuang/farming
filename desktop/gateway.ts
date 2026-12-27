@@ -10,6 +10,18 @@ import { bearerCredential, joinUpstreamUrl } from './upstream.js'
 
 const SESSION_COOKIE = 'farming_desktop_session'
 const MAX_QUEUED_WEBSOCKET_BYTES = 1024 * 1024
+const MAX_DESKTOP_VISUALIZATION_BYTES = 4 * 1024 * 1024
+const MAX_DESKTOP_VISUALIZATION_ENTRIES = 32
+const DESKTOP_VISUALIZATION_TTL_MS = 15 * 60 * 1000
+const VISUALIZATION_CDN_SOURCES = 'https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com https://fonts.bunny.net'
+const VISUALIZATION_RESOURCE_PATH = /^\/visualization-resources\/[A-Za-z0-9._-]{8,128}\/.+/
+const DESKTOP_VISUALIZATION_ID_PATH = /^\/__desktop_visualization\/([A-Za-z0-9_-]{16,128})$/
+
+interface DesktopVisualizationEntry {
+  html: string
+  csp: string
+  expiresAt: number
+}
 const CONTENT_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
@@ -44,7 +56,7 @@ function staticFilePath(distDir: string, requestPath: string) {
   } catch {
     return null
   }
-  if (pathname === '/' || /^\/(code|review|error-preview)(\/|$)/.test(pathname)) {
+  if (pathname === '/' || /^\/(code|review|kanban|error-preview)(\/|$)/.test(pathname)) {
     return path.join(distDir, 'index.html')
   }
   const relative = pathname.replace(/^\/+/, '')
@@ -107,6 +119,90 @@ export function desktopContentSecurityPolicy(indexHtml: string) {
   ].join('; ')
 }
 
+export function desktopVisualizationContentSecurityPolicy(baseUrl: string, rootUrl: string) {
+  const sources = [baseUrl, rootUrl].filter(Boolean).join(' ')
+  const withPrefix = (suffix: string) => (sources ? `${sources} ${suffix}` : suffix)
+  return [
+    'sandbox allow-scripts',
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: ${withPrefix(VISUALIZATION_CDN_SOURCES)}`,
+    `style-src ${withPrefix(`'unsafe-inline' blob: data: ${VISUALIZATION_CDN_SOURCES}`)}`,
+    `img-src ${withPrefix(`blob: data: ${VISUALIZATION_CDN_SOURCES}`)}`,
+    `font-src ${withPrefix(`blob: data: ${VISUALIZATION_CDN_SOURCES}`)}`,
+    `media-src ${withPrefix('blob: data:')}`,
+    'worker-src blob:',
+    `connect-src ${sources ? `blob: data: ${sources}` : 'blob: data:'}`,
+    "frame-src 'none'",
+    "object-src 'none'",
+    `base-uri ${baseUrl || "'none'"}`,
+    "form-action 'none'",
+  ].join('; ')
+}
+
+function hasSafeDecodedPathSegments(pathname: string): boolean {
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments.length === 0) return false
+  for (const raw of segments) {
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(raw)
+    } catch {
+      return false
+    }
+    if (!decoded || decoded === '.' || decoded === '..' || /[/\\\0]/.test(decoded)) {
+      return false
+    }
+  }
+  return true
+}
+
+export function isOpaqueOriginCapabilityPath(pathname: string, method: string | undefined) {
+  const normalizedMethod = String(method || 'GET').toUpperCase()
+  if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD' && normalizedMethod !== 'OPTIONS') {
+    return false
+  }
+  return VISUALIZATION_RESOURCE_PATH.test(pathname) && hasSafeDecodedPathSegments(pathname)
+}
+
+export function rewriteUpstreamLocationHeader(
+  location: string,
+  targetBaseUrl: string,
+  gatewayOrigin: string,
+) {
+  const trimmed = location.trim()
+  if (!trimmed) return location
+  let target: URL
+  try {
+    target = new URL(targetBaseUrl)
+  } catch {
+    return location
+  }
+  const basePath = target.pathname === '/' ? '' : target.pathname.replace(/\/+$/, '')
+  if (!basePath) return location
+
+  const stripBasePath = (pathname: string) => {
+    if (pathname === basePath) return '/'
+    if (pathname.startsWith(`${basePath}/`)) return pathname.slice(basePath.length)
+    return null
+  }
+
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    const parsed = new URL(trimmed, gatewayOrigin)
+    const stripped = stripBasePath(parsed.pathname)
+    return stripped === null ? location : `${stripped}${parsed.search}${parsed.hash}`
+  }
+
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.origin !== target.origin) return location
+    const stripped = stripBasePath(parsed.pathname)
+    if (stripped === null) return location
+    return `${gatewayOrigin}${stripped}${parsed.search}${parsed.hash}`
+  } catch {
+    return location
+  }
+}
+
 export function validateDesktopRendererAssets(distDir: string) {
   const indexPath = path.join(distDir, 'index.html')
   let indexHtml = ''
@@ -133,6 +229,7 @@ export class DesktopGateway {
   private readonly bootstrapKey = randomBytes(24).toString('base64url')
   private readonly sessionKey = randomBytes(24).toString('base64url')
   private readonly webSockets = new WebSocketServer({ noServer: true })
+  private readonly visualizations = new Map<string, DesktopVisualizationEntry>()
   private readonly server = http.createServer((request, response) => this.handleRequest(request, response))
   private contentSecurityPolicy = desktopContentSecurityPolicy('')
   private port = 0
@@ -185,6 +282,7 @@ export class DesktopGateway {
   }
 
   closeClientConnections() {
+    this.visualizations.clear()
     this.webSockets.clients.forEach(client => client.close(1012, 'Backend changed'))
   }
 
@@ -211,8 +309,26 @@ export class DesktopGateway {
       response.end()
       return
     }
+    const visualizationMatch = requestUrl.pathname.match(DESKTOP_VISUALIZATION_ID_PATH)
+    if (visualizationMatch && (request.method === 'GET' || request.method === 'HEAD')) {
+      this.serveDesktopVisualization(visualizationMatch[1] || '', request.method === 'HEAD', response)
+      return
+    }
+    if (isOpaqueOriginCapabilityPath(requestUrl.pathname, request.method)) {
+      this.proxyHttp(request, response, { omitUpstreamAuth: true })
+      return
+    }
     if (!this.authorized(request)) {
       sendJson(response, 401, { error: 'Desktop session required.' })
+      return
+    }
+    if (requestUrl.pathname === '/__desktop_visualization' && request.method === 'POST') {
+      void this.registerDesktopVisualization(request, response)
+      return
+    }
+    if (visualizationMatch && request.method === 'DELETE') {
+      this.visualizations.delete(visualizationMatch[1] || '')
+      sendJson(response, 200, { deleted: true })
       return
     }
 
@@ -224,6 +340,109 @@ export class DesktopGateway {
       }
     }
     this.proxyHttp(request, response)
+  }
+
+  private pruneVisualizations(now = Date.now()) {
+    for (const [id, entry] of this.visualizations) {
+      if (entry.expiresAt <= now) this.visualizations.delete(id)
+    }
+    while (this.visualizations.size >= MAX_DESKTOP_VISUALIZATION_ENTRIES) {
+      const oldest = this.visualizations.keys().next().value
+      if (!oldest) break
+      this.visualizations.delete(oldest)
+    }
+  }
+
+  private normalizeVisualizationResourceUrl(value: unknown) {
+    const text = String(value || '').trim()
+    if (!text) return ''
+    let parsed: URL
+    try {
+      parsed = new URL(text)
+    } catch {
+      throw new Error('Desktop visualization resource URL is invalid.')
+    }
+    if (
+      parsed.origin !== this.origin()
+      || parsed.username
+      || parsed.password
+      || parsed.search
+      || parsed.hash
+      || !parsed.pathname.startsWith('/visualization-resources/')
+      || !hasSafeDecodedPathSegments(parsed.pathname)
+      || /[;,\s'"\\]/.test(parsed.href)
+    ) {
+      throw new Error('Desktop visualization resource URL must target this gateway visualization root.')
+    }
+    return parsed.href
+  }
+
+  private async registerDesktopVisualization(request: IncomingMessage, response: ServerResponse) {
+    try {
+      const chunks: Buffer[] = []
+      let totalBytes = 0
+      for await (const chunk of request) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        totalBytes += buffer.length
+        if (totalBytes > MAX_DESKTOP_VISUALIZATION_BYTES + 16_384) {
+          if (!response.headersSent && !response.writableEnded) {
+            sendJson(response, 413, { error: 'Desktop visualization payload exceeds the supported size.' })
+          }
+          return
+        }
+        chunks.push(buffer)
+      }
+      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        html?: unknown
+        baseUrl?: unknown
+        rootUrl?: unknown
+      }
+      const html = typeof payload.html === 'string' ? payload.html : ''
+      if (!html || Buffer.byteLength(html, 'utf8') > MAX_DESKTOP_VISUALIZATION_BYTES) {
+        sendJson(response, 400, { error: 'Desktop visualization HTML is empty or exceeds the supported size.' })
+        return
+      }
+      const baseUrl = this.normalizeVisualizationResourceUrl(payload.baseUrl)
+      const rootUrl = this.normalizeVisualizationResourceUrl(payload.rootUrl)
+      const now = Date.now()
+      this.pruneVisualizations(now)
+      const id = randomBytes(24).toString('base64url')
+      this.visualizations.set(id, {
+        html,
+        csp: desktopVisualizationContentSecurityPolicy(baseUrl, rootUrl),
+        expiresAt: now + DESKTOP_VISUALIZATION_TTL_MS,
+      })
+      sendJson(response, 200, { id, url: `/__desktop_visualization/${id}` })
+    } catch (error) {
+      if (!response.headersSent && !response.writableEnded) {
+        sendJson(response, 400, {
+          error: error instanceof Error ? error.message : 'Invalid desktop visualization request.',
+        })
+      }
+    }
+  }
+
+  private serveDesktopVisualization(id: string, headOnly: boolean, response: ServerResponse) {
+    const entry = this.visualizations.get(id)
+    if (!entry || entry.expiresAt <= Date.now()) {
+      this.visualizations.delete(id)
+      sendJson(response, 404, { error: 'Desktop visualization is unavailable.' })
+      return
+    }
+    const body = Buffer.from(entry.html, 'utf8')
+    response.writeHead(200, {
+      'Cache-Control': 'no-store',
+      'Content-Length': body.length,
+      'Content-Security-Policy': entry.csp,
+      'Content-Type': 'text/html; charset=utf-8',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    if (headOnly) {
+      response.end()
+      return
+    }
+    response.end(body)
   }
 
   private serveFile(filePath: string, headOnly: boolean, response: ServerResponse) {
@@ -248,7 +467,11 @@ export class DesktopGateway {
     fs.createReadStream(filePath).pipe(response)
   }
 
-  private proxyHttp(request: IncomingMessage, response: ServerResponse) {
+  private proxyHttp(
+    request: IncomingMessage,
+    response: ServerResponse,
+    options: { omitUpstreamAuth?: boolean } = {},
+  ) {
     let target
     try {
       target = this.connections.target(this.profiles.getActiveBackendId())
@@ -265,7 +488,8 @@ export class DesktopGateway {
     delete headers.cookie
     delete headers.host
     delete headers.origin
-    if (target.token) headers.authorization = `Bearer ${bearerCredential(target.token)}`
+    if (options.omitUpstreamAuth) delete headers.authorization
+    else if (target.token) headers.authorization = `Bearer ${bearerCredential(target.token)}`
     const client = upstreamUrl.protocol === 'https:' ? https : http
     const upstream = client.request(upstreamUrl, {
       method: request.method,
@@ -273,7 +497,19 @@ export class DesktopGateway {
     }, upstreamResponse => {
       const responseHeaders = { ...upstreamResponse.headers }
       delete responseHeaders['set-cookie']
-      response.writeHead(upstreamResponse.statusCode ?? 502, responseHeaders)
+      const statusCode = upstreamResponse.statusCode ?? 502
+      if (
+        statusCode >= 300
+        && statusCode < 400
+        && typeof responseHeaders.location === 'string'
+      ) {
+        responseHeaders.location = rewriteUpstreamLocationHeader(
+          responseHeaders.location,
+          target.baseUrl,
+          this.origin(),
+        )
+      }
+      response.writeHead(statusCode, responseHeaders)
       upstreamResponse.pipe(response)
     })
     upstream.on('error', error => {

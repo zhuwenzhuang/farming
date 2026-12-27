@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ArrowLeftGlyph, ArrowRightGlyph, BackToAgentGlyph, ChatBubblesGlyph, CopyGlyph, MoreHorizontalGlyph, PlayGlyph, SquareGlyph } from '@/components/IconGlyphs'
 import { appPath } from '@/lib/base-path'
+import {
+  hasCoveringInteractionLayer,
+  subscribeInteractionLayers,
+} from '@/lib/interaction-layer'
 import type { UiPreferences } from '@/lib/ui-preferences'
 import {
   BrowserViewerInputScheduler,
@@ -212,6 +216,7 @@ export function BrowserViewer({
   const [navigating, setNavigating] = useState(false)
   const [viewerError, setViewerError] = useState('')
   const [moreOpen, setMoreOpen] = useState(false)
+  const [nativeOverlayObscured, setNativeOverlayObscured] = useState(false)
   const [nativeZoomFactor, setNativeZoomFactor] = useState(1)
   const activeRuntime = resource.status === 'running' || resource.status === 'reconnecting'
 
@@ -286,11 +291,33 @@ export function BrowserViewer({
   }, [controller, nativeBrowser, nativeLeaseMessage, resource])
 
   useEffect(() => {
+    if (!nativeDesktopAvailable || resource.status !== 'running' || !nativeBrowser) {
+      setNativeOverlayObscured(false)
+      return undefined
+    }
+    const update = () => {
+      setNativeOverlayObscured(moreOpen || hasCoveringInteractionLayer(viewportRef.current))
+    }
+    update()
+    const unsubscribe = subscribeInteractionLayers(document, update)
+    window.addEventListener('resize', update)
+    const viewport = viewportRef.current
+    const observer = viewport ? new ResizeObserver(update) : null
+    if (viewport) observer?.observe(viewport)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('resize', update)
+      observer?.disconnect()
+    }
+  }, [moreOpen, nativeBrowser, nativeDesktopAvailable, resource.status])
+
+  useEffect(() => {
     if (
       !nativeDesktopAvailable
       || resource.status !== 'running'
       || !resource.sessionId
       || !nativeBrowser
+      || nativeOverlayObscured
     ) return undefined
     let disposed = false
     const selectionKey = `${resource.id}:${resource.generation}:${resource.sessionId}`
@@ -373,6 +400,7 @@ export function BrowserViewer({
     nativeLeaseMessage,
     nativeBrowser,
     nativeDesktopAvailable,
+    nativeOverlayObscured,
     onResource,
     resource.generation,
     resource.id,

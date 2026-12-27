@@ -30,6 +30,11 @@ const bridge: FarmingDesktopBridge = {
   disconnectBackend: (backendId: string) => ipcRenderer.invoke('desktop:disconnect-backend', backendId) as Promise<DesktopState>,
   activateBackend: (backendId: string) => ipcRenderer.invoke('desktop:activate-backend', backendId) as Promise<DesktopState>,
   showNotification: (input: DesktopNotificationInput) => ipcRenderer.invoke('desktop:show-notification', input) as Promise<void>,
+  onOpenAgent(listener: (agentId: string) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, agentId: string) => listener(String(agentId || ''))
+    ipcRenderer.on('desktop:open-agent', handler)
+    return () => ipcRenderer.off('desktop:open-agent', handler)
+  },
   nativeBrowser: {
     adapterId: nativeBrowserAdapterId,
     command: async (command: DesktopNativeBrowserCommand) => ({

@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const basePath = process.env.FARMING_BASE_PATH || env.FARMING_BASE_PATH || '/'
   const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`
+  const outDir = (process.env.FARMING_VITE_OUT_DIR || env.FARMING_VITE_OUT_DIR || 'dist').trim() || 'dist'
   const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as { version?: string }
 
   return {
@@ -25,7 +26,7 @@ export default defineConfig(({ mode }) => {
       name: 'preserve-frontend-assets',
       apply: 'build',
       async buildStart() {
-        await preserveFrontendAssets(__dirname)
+        if (outDir === 'dist') await preserveFrontendAssets(__dirname)
       },
     }],
     define: {
@@ -55,7 +56,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
-      outDir: 'dist',
+      outDir,
       emptyOutDir: true,
       chunkSizeWarningLimit: 7500,
     },

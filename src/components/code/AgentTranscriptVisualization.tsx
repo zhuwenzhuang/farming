@@ -21,6 +21,7 @@ export function AgentTranscriptVisualization({ rootId, exactExternal, file, file
   const frame = useRef<HTMLIFrameElement>(null)
   const channel = useRef('')
   const [source, setSource] = useState('')
+  const [desktopFrameUrl, setDesktopFrameUrl] = useState('')
   const [failure, setFailure] = useState('')
   const [warning, setWarning] = useState('')
   const [ready, setReady] = useState(false)
@@ -38,12 +39,13 @@ export function AgentTranscriptVisualization({ rootId, exactExternal, file, file
   useEffect(() => {
     const controller = new AbortController()
     let ownedId = ''
+    let ownedDesktopVisualizationId = ''
     let timer = 0
     let readyTimer = 0
     // HTTP IP deployments lack randomUUID; getRandomValues preserves channel entropy there.
     const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
     channel.current = key
-    setSource(''); setFailure(''); setWarning(''); setReady(false); setHeight(120)
+    setSource(''); setDesktopFrameUrl(''); setFailure(''); setWarning(''); setReady(false); setHeight(120)
     const renew = (expiresAt: number) => {
       timer = window.setTimeout(() => {
         void renewWorkspaceHtmlPreview(ownedId).then(result => {
@@ -56,13 +58,32 @@ export function AgentTranscriptVisualization({ rootId, exactExternal, file, file
     // The deadline cancels this view; late session creation is still reconciled and released.
     const deadline = window.setTimeout(() => { controller.abort(); setFailure('Visualization loading timed out. Retry to load again.') }, 20_000)
     void createWorkspaceHtmlPreview(rootId, filePath, { exactExternal, visualization: true, resourceRoot: file.resourceRoot || undefined })
-      .then(preview => {
+      .then(async preview => {
         if (controller.signal.aborted) { void deleteWorkspaceHtmlPreview(preview.id).catch(() => {}); return }
         ownedId = preview.id
         clearTimeout(deadline)
         const rootUrl = new URL(appPath(`/visualization-resources/${encodeURIComponent(preview.id)}/`), window.location.href).href
         const baseUrl = rootUrl + (preview.basePath ? `${preview.basePath}/` : '')
-        setSource(buildWorkspaceInlineVisualizationDocument(preview.source || '', baseUrl, rootUrl, key, root.current ? visualizationTheme(root.current) : undefined, icons))
+        const documentHtml = buildWorkspaceInlineVisualizationDocument(preview.source || '', baseUrl, rootUrl, key, root.current ? visualizationTheme(root.current) : undefined, icons)
+        if (window.farmingDesktop) {
+          const response = await fetch('/__desktop_visualization', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ html: documentHtml, baseUrl, rootUrl }),
+            signal: controller.signal,
+          })
+          if (!response.ok) throw new Error(`Desktop visualization setup failed (HTTP ${response.status})`)
+          const registered = await response.json() as { id?: string; url?: string }
+          if (!registered.id || !registered.url) throw new Error('Desktop visualization setup returned an invalid document URL.')
+          if (controller.signal.aborted) {
+            void fetch(`/__desktop_visualization/${encodeURIComponent(registered.id)}`, { method: 'DELETE' }).catch(() => {})
+            return
+          }
+          ownedDesktopVisualizationId = registered.id
+          setDesktopFrameUrl(registered.url)
+        } else {
+          setSource(documentHtml)
+        }
         renew(preview.expiresAt)
         readyTimer = window.setTimeout(() => setWarning('Visualization initialization is taking too long. A script or resource may not have loaded.'), 15_000)
       }).catch(error => {
@@ -83,6 +104,7 @@ export function AgentTranscriptVisualization({ rootId, exactExternal, file, file
     return () => {
       controller.abort(); clearTimeout(deadline); clearTimeout(timer); clearTimeout(readyTimer)
       observer.disconnect(); window.removeEventListener('message', receive)
+      if (ownedDesktopVisualizationId) void fetch(`/__desktop_visualization/${encodeURIComponent(ownedDesktopVisualizationId)}`, { method: 'DELETE' }).catch(() => {})
       if (ownedId) void deleteWorkspaceHtmlPreview(ownedId).catch(() => {})
     }
   }, [rootId, filePath, exactExternal, file.resourceRoot, revision, stateKey])
@@ -114,7 +136,11 @@ export function AgentTranscriptVisualization({ rootId, exactExternal, file, file
       {!ready && <div className="code-visualization-status" role="status">Loading visualization…</div>}
       {warning && <div className="code-visualization-status" role="status">{warning}</div>}
       <div className="code-visualization-content" style={{ maxHeight: clipped ? INLINE_HEIGHT_LIMIT : undefined }}>
-        {source && <iframe ref={frame} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={source} title={file.name} scrolling="no" style={{ height }} />}
+        {desktopFrameUrl
+          ? <iframe ref={frame} sandbox="allow-scripts" referrerPolicy="no-referrer" src={desktopFrameUrl} title={file.name} scrolling="no" style={{ height }} />
+          : source
+            ? <iframe ref={frame} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={source} title={file.name} scrolling="no" style={{ height }} />
+            : null}
       </div>
       {clipped && <button type="button" className="code-rich-content-retry code-visualization-expand" onClick={() => setExpanded(true)}>Show full visualization</button>}
     </>}

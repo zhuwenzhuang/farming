@@ -587,6 +587,18 @@ export function AgentHomesSettingsPanel({
   const testCompletionNotification = useCallback(() => {
     refreshCompletionNotificationPermission()
     if (agentNotificationPermission() !== 'granted') return
+    if (window.farmingDesktop) {
+      void window.farmingDesktop.showNotification({
+        agentId: '',
+        title: 'Farming',
+        body: copy.agentCompletionNotificationsTestBody,
+      }).then(() => {
+        setCompletionNotificationFeedback('test-sent')
+      }).catch(() => {
+        setCompletionNotificationFeedback('test-failed')
+      })
+      return
+    }
     try {
       testNotificationRef.current?.close()
       const notification = new Notification('Farming', { body: copy.agentCompletionNotificationsTestBody })
@@ -1180,7 +1192,7 @@ export function AgentHomesSettingsPanel({
                       <button type="button" onClick={refreshCompletionNotificationPermission}>{copy.agentCompletionNotificationsRecheck}</button>
                     </div>
                   )}
-                  {completionNotificationsEnabled && !window.farmingDesktop && (
+                  {completionNotificationsEnabled && (
                     <div className="code-settings-update-actions">
                       <button type="button" onClick={testCompletionNotification}>{copy.agentCompletionNotificationsTest}</button>
                     </div>

@@ -463,3 +463,67 @@ test('desktop SSH late exit cannot mutate a disconnected generation', async () =
     await backend.close()
   }
 })
+
+test('desktop local connection populates authoritative local server metadata while direct remote keeps server null', async () => {
+  const backend = await fakeBackend('healthy-ack-v4')
+  const localProfile: StoredDesktopBackendProfile = {
+    id: 'local',
+    kind: 'local',
+    name: 'This Mac',
+    transport: 'direct',
+    sshHost: '',
+    remoteHost: '127.0.0.1',
+    remotePort: 0,
+    basePath: '',
+    directUrl: `http://127.0.0.1:${backend.port}`,
+    farmingHome: '/tmp/farming-local-home',
+    encryptedToken: '',
+  }
+  const remoteDirectProfile: StoredDesktopBackendProfile = {
+    id: 'direct-remote',
+    kind: 'remote',
+    name: 'Direct remote',
+    transport: 'direct',
+    sshHost: '',
+    remoteHost: '127.0.0.1',
+    remotePort: 0,
+    basePath: '',
+    directUrl: `http://127.0.0.1:${backend.port}`,
+    farmingHome: '',
+    encryptedToken: '',
+  }
+  const profiles = {
+    getStored: (backendId: string) => (
+      backendId === 'local' ? localProfile : backendId === 'direct-remote' ? remoteDirectProfile : null
+    ),
+    list: () => [
+      { ...localProfile, hasToken: false },
+      { ...remoteDirectProfile, hasToken: false },
+    ],
+    readToken: () => '',
+  } as unknown as DesktopProfileStore
+  const manager = new DesktopConnectionManager(profiles, {
+    appVersion: '2.2.117',
+    cacheDir: '/tmp/farming-desktop-test-cache',
+    localPlatform: 'darwin',
+    localArch: 'arm64',
+  })
+  try {
+    await manager.connect('local')
+    await manager.connect('direct-remote')
+    const localConn = manager.list().find(item => item.backendId === 'local')
+    const remoteConn = manager.list().find(item => item.backendId === 'direct-remote')
+    assert.equal(localConn?.status, 'ready')
+    assert.equal(localConn?.server?.version, '2.2.117')
+    assert.equal(localConn?.server?.platform, 'darwin')
+    assert.equal(localConn?.server?.arch, 'arm64')
+    assert.equal(localConn?.server?.farmingHome, '/tmp/farming-local-home')
+    assert.equal(localConn?.server?.runtime, 'local')
+    assert.equal(localConn?.server?.capabilities.length, 2)
+    assert.equal(remoteConn?.status, 'ready')
+    assert.equal(remoteConn?.server, null)
+  } finally {
+    manager.close()
+    await backend.close()
+  }
+})

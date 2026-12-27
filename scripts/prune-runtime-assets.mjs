@@ -3,7 +3,8 @@ import path from 'node:path';
 
 // Vite copies public/ verbatim. Design masters and historical artwork stay in
 // source control, but only the product's icons belong in a runtime image.
-const root = path.resolve('dist/farming-2');
+const outDir = (process.env.FARMING_VITE_OUT_DIR || 'dist').trim() || 'dist';
+const root = path.resolve(outDir, 'farming-2');
 const runtimeFiles = new Set([
   'favicon-v4.svg', 'favicon-v4-unread.svg',
   'favicon-v3.ico', 'favicon-v3-16.png', 'favicon-v3-32.png', 'favicon-v3-48.png',

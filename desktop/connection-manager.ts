@@ -29,9 +29,11 @@ interface SshTunnelState {
   stderr: string
 }
 
-interface DesktopConnectionManagerOptions {
+export interface DesktopConnectionManagerOptions {
   appVersion: string
   cacheDir: string
+  localPlatform?: string
+  localArch?: string
   bootstrapRemoteServer?: typeof bootstrapRemoteServer
   allocateLoopbackPort?: () => Promise<number>
   spawnSshTunnel?: (sshHost: string, remoteHost: string, remotePort: number, localPort: number) => ChildProcess
@@ -177,6 +179,20 @@ export class DesktopConnectionManager extends EventEmitter {
         record.targetBaseUrl = `${profile.directUrl}${profile.basePath}`
         record.targetToken = this.profiles.readToken(profile.id)
         await this.probe(record, profile)
+        if (profile.kind === 'local') {
+          if (!this.isCurrent(record)) {
+            throw new DesktopBackendReadinessCancelledError('Farming backend connection was cancelled.')
+          }
+          const capabilities = await this.discoverCapabilities(record)
+          record.server = {
+            version: this.options.appVersion,
+            platform: this.options.localPlatform ?? process.platform,
+            arch: this.options.localArch ?? process.arch,
+            farmingHome: profile.farmingHome,
+            runtime: 'local',
+            capabilities,
+          }
+        }
       } else {
         tunnel = await this.connectSsh(record, profile)
       }
@@ -392,7 +408,7 @@ export class DesktopConnectionManager extends EventEmitter {
 
   private async discoverCapabilities(
     record: ConnectionRecord,
-    tunnelSignal: AbortSignal,
+    tunnelSignal?: AbortSignal,
   ): Promise<DesktopCapabilitySummary[]> {
     const token = record.targetToken
     const read = async (id: string, pathname: string) => {
@@ -404,7 +420,7 @@ export class DesktopConnectionManager extends EventEmitter {
           signal: AbortSignal.any([
             controller.signal,
             ...(record.abortController ? [record.abortController.signal] : []),
-            tunnelSignal,
+            ...(tunnelSignal ? [tunnelSignal] : []),
           ]),
         })
         if (!response.ok) return { id, state: `error (HTTP ${response.status})` }
@@ -417,7 +433,7 @@ export class DesktopConnectionManager extends EventEmitter {
         if (record.abortController?.signal.aborted) {
           throw new DesktopBackendReadinessCancelledError('Farming backend connection was cancelled.')
         }
-        if (tunnelSignal.aborted) {
+        if (tunnelSignal?.aborted) {
           throw tunnelSignal.reason instanceof Error
             ? tunnelSignal.reason
             : new Error('SSH tunnel closed during capability discovery.')

@@ -122,6 +122,7 @@ export interface FarmingDesktopBridge {
   disconnectBackend(backendId: string): Promise<DesktopState>
   activateBackend(backendId: string): Promise<DesktopState>
   showNotification(input: DesktopNotificationInput): Promise<void>
+  onOpenAgent?(listener: (agentId: string) => void): () => void
   nativeBrowser: FarmingDesktopNativeBrowserBridge
   onStateChanged(listener: (state: DesktopState) => void): () => void
 }

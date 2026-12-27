@@ -16,12 +16,22 @@ import { resolveDesktopServerVersion } from '../desktop/app-version'
 import { buildSshTunnelArgs } from '../desktop/connection-manager'
 import { desktopExternalUrl, isDesktopGatewayUrl } from '../desktop/external-navigation'
 import {
+  DesktopGateway,
   desktopContentSecurityPolicy,
   desktopInlineScriptCspHashes,
+  desktopVisualizationContentSecurityPolicy,
+  isOpaqueOriginCapabilityPath,
+  rewriteUpstreamLocationHeader,
   validateDesktopRendererAssets,
 } from '../desktop/gateway'
+import {
+  connectInitialDesktopBackend,
+  resolveDesktopRendererDir,
+} from '../desktop/initial-connection'
 import { DesktopLifecycle } from '../desktop/lifecycle'
 import { DesktopLocalBackend, LOCAL_BACKEND_ID } from '../desktop/local-backend'
+import { buildDesktopApplicationMenuTemplate } from '../desktop/menu'
+import { decideDesktopNotificationClick } from '../desktop/notification-routing'
 import {
   desktopNativeBrowserAdapterIdFile,
   resolveDesktopNativeBrowserAdapterId,
@@ -64,6 +74,12 @@ import {
   shellQuote,
 } from '../desktop/remote-bootstrap'
 import { focusDesktopWindow } from '../desktop/window-focus'
+import {
+  desktopWindowBackgroundColor,
+  loadDesktopWindowBounds,
+  normalizeDesktopWindowBounds,
+  saveDesktopWindowBounds,
+} from '../desktop/window-state'
 
 test('desktop only hands safe HTTP(S) links to the operating system', () => {
   assert.equal(desktopExternalUrl('https://docs.example.test/farming'), 'https://docs.example.test/farming')
@@ -2029,3 +2045,329 @@ test('desktop native Browser snapshot retires refs on nodes that stop being inte
   assert.equal(old.getAttribute('data-farming-native-browser-ref'), null);
   assert.equal(current.getAttribute('data-farming-native-browser-ref'), 'e1');
 });
+
+test('desktop startup restores a saved remote backend and falls back to local when unreachable', async () => {
+  let active: string | null = 'remote-dev'
+  const progress: string[] = []
+  const connected: string[] = []
+  const profiles = new Map([
+    [LOCAL_BACKEND_ID, { id: LOCAL_BACKEND_ID, name: 'This Mac' }],
+    ['remote-dev', { id: 'remote-dev', name: 'Dev Host' }],
+  ])
+
+  const restored = await connectInitialDesktopBackend({
+    localBackendId: LOCAL_BACKEND_ID,
+    getActiveBackendId: () => active,
+    getProfile: id => profiles.get(id) ?? null,
+    setActiveBackendId: id => { active = id },
+    connect: async id => { connected.push(id) },
+    onProgress: message => progress.push(message),
+  })
+  assert.deepEqual(restored, { activeBackendId: 'remote-dev', fallbackError: null })
+  assert.equal(active, 'remote-dev')
+  assert.deepEqual(connected, [LOCAL_BACKEND_ID, 'remote-dev'])
+  assert.match(progress.join('\n'), /Dev Host/)
+
+  const fallback = await connectInitialDesktopBackend({
+    localBackendId: LOCAL_BACKEND_ID,
+    getActiveBackendId: () => 'remote-dev',
+    getProfile: id => profiles.get(id) ?? null,
+    setActiveBackendId: id => { active = id },
+    connect: async id => {
+      if (id === 'remote-dev') throw new Error('ssh host unreachable')
+    },
+  })
+  assert.equal(fallback.activeBackendId, LOCAL_BACKEND_ID)
+  assert.equal(active, LOCAL_BACKEND_ID)
+  assert.match(fallback.fallbackError?.message || '', /ssh host unreachable/)
+})
+
+test('desktop renderer directory prefers isolated dist-desktop/renderer over shared dist', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-desktop-renderer-dir-'))
+  const desktopDir = path.join(root, 'dist-desktop')
+  fs.mkdirSync(desktopDir, { recursive: true })
+  try {
+    assert.equal(resolveDesktopRendererDir(desktopDir), path.join(root, 'dist'))
+    const isolated = path.join(desktopDir, 'renderer')
+    fs.mkdirSync(isolated, { recursive: true })
+    fs.writeFileSync(path.join(isolated, 'index.html'), '<!doctype html>')
+    assert.equal(resolveDesktopRendererDir(desktopDir), isolated)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('desktop notification routing delivers in-place on ready same-backend code windows', () => {
+  const gatewayOrigin = 'http://127.0.0.1:43121'
+  assert.deepEqual(decideDesktopNotificationClick({
+    agentId: 'agent-42',
+    targetBackendId: LOCAL_BACKEND_ID,
+    activeBackendId: LOCAL_BACKEND_ID,
+    hasReadyWindow: true,
+    currentWindowUrl: `${gatewayOrigin}/code/`,
+    gatewayOrigin,
+  }), { kind: 'in-place', agentId: 'agent-42' })
+
+  assert.deepEqual(decideDesktopNotificationClick({
+    agentId: '',
+    targetBackendId: LOCAL_BACKEND_ID,
+    activeBackendId: LOCAL_BACKEND_ID,
+    hasReadyWindow: true,
+    currentWindowUrl: `${gatewayOrigin}/code/?agent=other`,
+    gatewayOrigin,
+  }), { kind: 'in-place', agentId: '' })
+
+  assert.deepEqual(decideDesktopNotificationClick({
+    agentId: 'agent-42',
+    targetBackendId: 'remote-1',
+    activeBackendId: LOCAL_BACKEND_ID,
+    hasReadyWindow: true,
+    currentWindowUrl: `${gatewayOrigin}/code/`,
+    gatewayOrigin,
+  }), {
+    kind: 'navigate',
+    switchBackendId: 'remote-1',
+    url: `${gatewayOrigin}/code/?agent=agent-42`,
+  })
+
+  assert.deepEqual(decideDesktopNotificationClick({
+    agentId: 'agent-42',
+    targetBackendId: LOCAL_BACKEND_ID,
+    activeBackendId: LOCAL_BACKEND_ID,
+    hasReadyWindow: false,
+    currentWindowUrl: '',
+    gatewayOrigin,
+  }), {
+    kind: 'navigate',
+    switchBackendId: null,
+    url: `${gatewayOrigin}/code/?agent=agent-42`,
+  })
+})
+
+test('desktop gateway serves sandboxed visualizations, proxies opaque capability resources without owner auth, and strips basePath redirects', async () => {
+  assert.equal(isOpaqueOriginCapabilityPath('/visualization-resources/session_1234/chart.js', 'GET'), true)
+  assert.equal(isOpaqueOriginCapabilityPath('/visualization-resources/session_1234/chart.js', 'POST'), false)
+  assert.equal(isOpaqueOriginCapabilityPath('/visualization-resources/session_1234/%2e%2e/%2e%2e/api/settings', 'GET'), false)
+  assert.equal(isOpaqueOriginCapabilityPath('/visualization-resources/session_1234/%2f..%2fapi', 'GET'), false)
+  assert.equal(isOpaqueOriginCapabilityPath('/api/settings', 'GET'), false)
+  assert.equal(
+    rewriteUpstreamLocationHeader('/farming/crt/', 'http://127.0.0.1:3000/farming', 'http://127.0.0.1:45000'),
+    '/crt/',
+  )
+  assert.equal(
+    rewriteUpstreamLocationHeader('https://docs.example.test/farming', 'http://127.0.0.1:3000/farming', 'http://127.0.0.1:45000'),
+    'https://docs.example.test/farming',
+  )
+  const vizCsp = desktopVisualizationContentSecurityPolicy(
+    'http://127.0.0.1:45000/visualization-resources/abc12345/',
+    'http://127.0.0.1:45000/visualization-resources/abc12345/',
+  )
+  assert.match(vizCsp, /^sandbox allow-scripts;/)
+  assert.match(vizCsp, /script-src 'unsafe-inline'/)
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-desktop-gateway-'))
+  fs.mkdirSync(path.join(tempDir, 'assets'))
+  fs.writeFileSync(path.join(tempDir, 'assets', 'app.js'), 'console.log("ok")\n')
+  fs.writeFileSync(path.join(tempDir, 'index.html'), '<script type="module" src="/assets/app.js"></script>')
+
+  const observedAuthHeaders: Array<{ url: string; auth: string | undefined }> = []
+  const upstream = http.createServer((req, res) => {
+    observedAuthHeaders.push({ url: req.url || '', auth: req.headers.authorization })
+    if (req.url === '/farming/visualization-resources/session_1234/data.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true }))
+      return
+    }
+    if (req.url === '/farming/crt') {
+      res.writeHead(308, { Location: '/farming/crt/' })
+      res.end()
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ ok: true }))
+  })
+  await new Promise<void>((resolve, reject) => {
+    upstream.once('error', reject)
+    upstream.listen(0, '127.0.0.1', resolve)
+  })
+  const upstreamAddress = upstream.address()
+  assert.ok(upstreamAddress && typeof upstreamAddress !== 'string')
+
+  const fakeProfiles = { getActiveBackendId: () => LOCAL_BACKEND_ID } as unknown as DesktopProfileStore
+  const fakeConnections = {
+    target: () => ({
+      baseUrl: `http://127.0.0.1:${upstreamAddress.port}/farming`,
+      token: 'secret-owner-token',
+    }),
+  } as unknown as import('../desktop/connection-manager').DesktopConnectionManager
+  const gateway = new DesktopGateway(tempDir, fakeProfiles, fakeConnections)
+  try {
+    await gateway.listen()
+    const origin = gateway.origin()
+    const bootstrap = await fetch(gateway.bootstrapUrl(), { redirect: 'manual' })
+    const cookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] || ''
+    assert.ok(cookie.startsWith('farming_desktop_session='))
+
+    const unauthRegister = await fetch(`${origin}/__desktop_visualization`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html: '<p>hi</p>', baseUrl: '', rootUrl: '' }),
+    })
+    assert.equal(unauthRegister.status, 401)
+
+    const badOriginRegister = await fetch(`${origin}/__desktop_visualization`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        html: '<p>hi</p>',
+        baseUrl: 'https://evil.example/visualization-resources/abc/',
+        rootUrl: '',
+      }),
+    })
+    assert.equal(badOriginRegister.status, 400)
+
+    const cspInjectionRegister = await fetch(`${origin}/__desktop_visualization`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        html: '<p>hi</p>',
+        baseUrl: `${origin}/visualization-resources/session_1234/;script-src%20*`,
+        rootUrl: '',
+      }),
+    })
+    assert.equal(cspInjectionRegister.status, 400)
+
+    const encodedTraversalAsset = await fetch(`${origin}/visualization-resources/session_1234/%2e%2e/%2e%2e/api/settings`)
+    assert.equal(encodedTraversalAsset.status, 401)
+
+    const resourceRoot = `${origin}/visualization-resources/session_1234/`
+    const registered = await fetch(`${origin}/__desktop_visualization`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        html: '<!doctype html><html><body><script>window.x=1</script></body></html>',
+        baseUrl: resourceRoot,
+        rootUrl: resourceRoot,
+      }),
+    })
+    assert.equal(registered.status, 200)
+    const { id, url } = await registered.json() as { id: string; url: string }
+    assert.equal(url, `/__desktop_visualization/${id}`)
+
+    // Opaque-origin sandbox iframe fetches without cookies and receives sandbox CSP.
+    const vizDoc = await fetch(`${origin}${url}`)
+    assert.equal(vizDoc.status, 200)
+    assert.match(vizDoc.headers.get('content-security-policy') || '', /^sandbox allow-scripts;/)
+    assert.match(await vizDoc.text(), /window\.x=1/)
+
+    // Opaque-origin capability resource proxies without cookies and omits owner Bearer auth.
+    const vizAsset = await fetch(`${origin}/visualization-resources/session_1234/data.json`)
+    assert.equal(vizAsset.status, 200)
+    assert.deepEqual(observedAuthHeaders.at(-1), {
+      url: '/farming/visualization-resources/session_1234/data.json',
+      auth: undefined,
+    })
+
+    // CRT redirect under backend basePath strips /farming cleanly.
+    const crtRedirect = await fetch(`${origin}/crt`, {
+      headers: { Cookie: cookie },
+      redirect: 'manual',
+    })
+    assert.equal(crtRedirect.status, 308)
+    assert.equal(crtRedirect.headers.get('location'), '/crt/')
+
+    const deleted = await fetch(`${origin}${url}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    })
+    assert.equal(deleted.status, 200)
+    const afterDelete = await fetch(`${origin}${url}`)
+    assert.equal(afterDelete.status, 404)
+  } finally {
+    await gateway.close()
+    await new Promise<void>(resolve => upstream.close(() => resolve()))
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+test('desktop window state clamps dimensions, drops off-screen positions, and matches theme background', () => {
+  assert.equal(desktopWindowBackgroundColor(true), '#181818')
+  assert.equal(desktopWindowBackgroundColor(false), '#ffffff')
+
+  const workAreas = [{ x: 0, y: 0, width: 1920, height: 1080 }]
+  assert.deepEqual(
+    normalizeDesktopWindowBounds({ width: 500, height: 300, x: 100, y: 80, maximized: true }, workAreas),
+    { width: 900, height: 600, x: 100, y: 80, maximized: true },
+  )
+  assert.deepEqual(
+    normalizeDesktopWindowBounds({ width: 1200, height: 800, x: 4000, y: 4000 }, workAreas),
+    { width: 1200, height: 800, maximized: false },
+  )
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'farming-desktop-window-state-'))
+  const filePath = path.join(tempDir, 'window-state.json')
+  try {
+    saveDesktopWindowBounds(filePath, { width: 1280, height: 840, x: 50, y: 60, maximized: false })
+    assert.deepEqual(loadDesktopWindowBounds(filePath, workAreas), {
+      width: 1280,
+      height: 840,
+      x: 50,
+      y: 60,
+      maximized: false,
+    })
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+test('desktop application menu defines platform roles without external Electron help links', () => {
+  const macMenu = buildDesktopApplicationMenuTemplate({ appName: 'Farming', platform: 'darwin' })
+  assert.equal(macMenu[0]?.label, 'Farming')
+  assert.ok(macMenu.some(item => item.label === 'Edit'))
+  assert.ok(macMenu.some(item => item.label === 'View'))
+  assert.equal(macMenu.some(item => item.label === 'Help'), false)
+
+  const linuxMenu = buildDesktopApplicationMenuTemplate({ appName: 'Farming', platform: 'linux' })
+  assert.equal(linuxMenu[0]?.label, 'File')
+  assert.equal(linuxMenu.some(item => item.label === 'Help'), false)
+})
+
+test('desktop native Browser mount rejects views detached from the active window', async () => {
+  const view = { setBounds: () => {}, setVisible: () => {} }
+  const interactionShield = { setBounds: () => {}, setVisible: () => {} }
+  const detachedWindow = {
+    isDestroyed: () => false,
+    contentView: { children: [] as unknown[] },
+  }
+  const controller = new DesktopNativeBrowserController({
+    getWindow: () => detachedWindow as unknown as import('electron').BrowserWindow,
+    onEvent: () => {},
+  })
+  const internals = controller as unknown as {
+    resourceTabs: Map<string, unknown>
+    sessions: Map<string, unknown>
+  }
+  const tab = {
+    closing: false,
+    generation: 1,
+    id: 'native:detached',
+    interactionShield,
+    mounted: false,
+    resourceId: 'res-detached',
+    sessionId: 'sess-detached',
+    view,
+  }
+  internals.resourceTabs.set(tab.resourceId, tab)
+  internals.sessions.set(tab.sessionId, {
+    activeTabId: tab.id,
+    closing: false,
+    id: tab.sessionId,
+    partition: 'persist:detached',
+    tabs: new Map([[tab.id, tab]]),
+  })
+
+  await assert.rejects(
+    controller.mount(tab.resourceId, tab.generation, { x: 0, y: 0, width: 640, height: 480 }),
+    /no longer attached to the active window/,
+  )
+})
