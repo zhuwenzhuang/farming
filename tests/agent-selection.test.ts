@@ -108,3 +108,16 @@ test('an exited temporary Provider launch remains selected across snapshots and 
     }
   }
 })
+
+test('automatic selection follows the root, explicit choices persist, and archive returns to the parent', () => {
+  const worker = (parentId: string) => ({ parentId, total: 0, done: 0, running: 0, queued: 0, review: 0, blocked: 0, needsAttention: false })
+  const parent = agent('parent', 1)
+  const child = agent('child', 5, { delegation: worker('parent') })
+  const leaf = agent('leaf', 10, { delegation: worker('child') })
+  const agents = [leaf, agent('other', 7), child, parent]
+  assert.equal(resolveActiveAgentId(agents, null), 'parent')
+  assert.equal(resolveActiveAgentId(agents, leaf.id), 'leaf')
+  assert.equal(agentAfterRemoval(agents, leaf, new Set(['leaf'])), 'child')
+  assert.equal(agentAfterRemoval(agents, child, new Set(['child'])), 'parent')
+  assert.equal(resolveActiveAgentId([leaf], null), 'leaf')
+})

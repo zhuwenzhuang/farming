@@ -1,3 +1,4 @@
+import type { AgentDelegationCoordinator } from './agent-delegation.cjs';
 import type { CommunicationResult } from './agent-communication-service.cjs';
 import { isSessionIssue } from '../shared/session-resume.js';
 import { promptContentHash } from './acp-runtime-host-service.cjs';
@@ -385,6 +386,7 @@ interface TerminalInputAdmission {
 }
 
 interface ComposerMessageOptions extends UnknownRecord {
+  guard?: () => boolean;
   expectedTurnId?: string;
   onExecutionSettled?: (outcome: ComposerExecutionOutcome) => void;
   peerMessage?: AcpPeerMessage;
@@ -645,6 +647,7 @@ const SHELL_PROMPT_ENV_KEYS: string[] = [
 ];
 const FARMING_LAUNCH_OWNED_ENV_KEYS: string[] = [
   'FARMING_AGENT_ID',
+  'FARMING_AGENT_RUNTIME',
   'FARMING_AGENT_TITLE_TOKEN',
   'FARMING_BROWSER_TOKEN',
   'FARMING_CAPABILITIES_COMMAND',
@@ -1419,6 +1422,7 @@ class AgentManager extends EventEmitter {
   declare lifecycleJournalService: AgentLifecycleJournalService;
   declare mainPageSessionIndex: AgentMainPageSessionIndex;
   declare recoveryGate: AgentRecoveryGate;
+  delegation?: AgentDelegationCoordinator;
   declare shutdownState: AgentShutdownState;
   declare heartbeatScheduler: AgentHeartbeatScheduler;
   declare taskHistoryStore: AgentTaskHistoryStore;
@@ -1976,6 +1980,7 @@ class AgentManager extends EventEmitter {
       attention: this.attentionTracker,
       observeProviderSession: agentId => this.providerSessionService.observe(agentId, { force: true }),
       onTurnSettled: ({ agent, settledTurnHandle, stopReason, summary }) => {
+        this.delegation?.settled(agent.id);
         if (agent.cwd) {
           this.emit('turn-settled', {
             agentId: agent.id,
@@ -4633,6 +4638,7 @@ class AgentManager extends EventEmitter {
     });
     env.FARMING_CLI_BIN_DIR = this.cliBinDir;
     env.FARMING_AGENT_ID = agentId;
+    env.FARMING_AGENT_RUNTIME = runtimeKind(agent) === 'acp' ? 'chat' : 'terminal';
     if (this.communicationToken) env.FARMING_COMMUNICATION_TOKEN = await this.communicationToken(agentId);
     env.FARMING_IS_MAIN_AGENT = agent.wantsMain ? '1' : '0';
     env.FARMING_SKILLS_COMMAND = 'farming skills';
@@ -4834,6 +4840,7 @@ class AgentManager extends EventEmitter {
   }
 
   async performDispose(options: AgentDisposeOptions = {}) {
+    this.delegation?.dispose();
     this.heartbeatScheduler.stop();
     await this.recoveryGate.settled();
     await this.drainAcceptedAgentOperations();
@@ -6646,6 +6653,7 @@ class AgentManager extends EventEmitter {
         peerMessage: options.peerMessage,
         requestId,
         onPhase: options.onPhase,
+        guard: options.guard,
         onExecutionSettled: options.onExecutionSettled,
       });
     }
@@ -6669,6 +6677,7 @@ class AgentManager extends EventEmitter {
       peerMessage: options.peerMessage,
       requestId,
       onPhase: options.onPhase,
+      guard: options.guard,
       onExecutionSettled: options.onExecutionSettled,
       ...(terminalAdmission ? { terminalAdmission } : {}),
     });
@@ -6711,6 +6720,7 @@ class AgentManager extends EventEmitter {
   }
 
   async executePeerMessage(request: {
+    guard?: () => boolean;
     agentId: string; sessionKey: string; requestId: string; text: string; source: AcpPeerMessage;
   }): Promise<CommunicationResult> {
     const agent = this.agents.get(request.agentId);
@@ -6726,13 +6736,15 @@ class AgentManager extends EventEmitter {
     let rejectExecution!: (error: unknown) => void;
     const execution = new Promise<unknown>((resolve, reject) => { resolveExecution = resolve; rejectExecution = reject; });
     const admission = this.sendComposerMessage(request.agentId, request.text, {
-      requestId: request.requestId, delivery: 'prompt', peerMessage: request.source,
+      requestId: request.requestId, delivery: 'prompt', peerMessage: request.source, guard: request.guard,
       onExecutionSettled: outcome => {
         if ('error' in outcome) rejectExecution(outcome.error);
         else resolveExecution(outcome.result);
       },
     });
-    const [, result] = await Promise.all([admission, execution]);
+    const [, result] = await Promise.all([admission.then(async () => {
+      if (request.guard && !request.guard()) await this.cancelPeerMessage(request);
+    }), execution]);
     if (!isRecord(result)) throw Object.assign(new Error('Peer execution completed without correlated result evidence'), { uncertain: true });
     if (result.stopReason === 'cancelled' || result.stopReason === 'canceled') return { text: '', outcome: 'canceled' };
     if (result.stopReason !== 'end_turn') return { text: `Peer execution ended with ${String(result.stopReason || 'unknown status')}`, outcome: 'failed' };
@@ -7169,6 +7181,9 @@ class AgentManager extends EventEmitter {
           // completion would let Archive detach the owning writer first.
           try {
             agent.providerSessionMaterialized = true;
+            if (!options.peerMessage && this.delegation?.isManaged(agentId)) {
+              void this.delegation.stop(agentId).catch(error => console.warn('Child takeover failed', error));
+            }
             // Inherited transcript entries and peer messages are not the child's task.
             // Seed the existing adaptive channel only on accepted user input.
             if (agent.subagentParentSessionKey && !agent.customTitle && !agent.adaptiveTitle
@@ -8090,6 +8105,12 @@ class AgentManager extends EventEmitter {
     const agent = this.agents.get(agentId);
     if (!agent) return;
     if (isAcpAgent(agent)) {
+      if (this.delegation?.hasWork(agentId)) {
+        // Capture the active turn now. Child cancellation may outlive this turn.
+        const active = agent.chatTurn?.status === 'active' || agent.chatTurn?.status === 'cancelling';
+        await Promise.all([this.delegation.stop(agentId), active && this.acpRuntime.cancel(agentId)]);
+        return;
+      }
       await this.acpRuntime.cancel(agentId);
       return;
     }
@@ -11279,6 +11300,12 @@ class AgentManager extends EventEmitter {
   ): Promise<ArchiveAgentResult> {
     const agent = this.agents.get(agentId);
     if (!agent) return { error: 'Agent not found' };
+    if (options.reason === 'delegation-unstarted' && (agent.providerSessionMaterialized !== false
+      || agent.chatTurn || agent.pinned || agent.followUp || this.inputCoordinator.hasPending(agentId))) {
+      return { error: 'This child has since been used' };
+    }
+    if (options.reason !== 'delegation-accepted' && options.reviewedAttentionSeq !== undefined
+      && this.delegation?.hasWork(agentId)) return { error: 'Use farming children accept for delegated work' };
     // Recheck at journal admission, after any recovery wait or lifecycle handoff.
     if (options.reviewedAttentionSeq !== undefined) {
       if ([...this.agents.values()].some(child => child.parentAgentId === agentId && child.source === 'control-cli')) {
@@ -11312,6 +11339,9 @@ class AgentManager extends EventEmitter {
     // The parent journal fences new child work before any child Archive begins.
     // Child failures remain explicit and prevent publishing parent success.
     try {
+      if (options.reason !== 'delegation-accepted' && this.delegation?.hasWork(agentId)) {
+        await this.delegation.stop(agentId);
+      }
       await this.archiveOwnedSideChats(agent, options);
     } catch (caught) {
       const message = `Related session archive failed: ${(caught as ErrorRecord).message || caught}`;
@@ -11683,6 +11713,9 @@ class AgentManager extends EventEmitter {
     const agent = this.agents.get(agentId);
     if (!agent) return { agentId, killed: true, missing: true };
 
+    if (options.reason !== 'delegation-accepted' && this.delegation?.hasWork(agentId)) {
+      await this.delegation.stop(agentId);
+    }
     let persistentOperationId = typeof options.persistentOperationId === 'string'
       ? options.persistentOperationId
       : '';
@@ -12339,6 +12372,7 @@ class AgentManager extends EventEmitter {
       shellLastCommandFinishedAt: finiteNumberOrNull(agent.shellLastCommandFinishedAt),
       shellLastCommandDurationMs: finiteNumberOrNull(agent.shellLastCommandDurationMs),
       isMain,
+      ...(this.delegation?.projection(agentId) ? { delegation: this.delegation.projection(agentId) } : {}),
       parentAgentId: agent.parentAgentId || '',
       subagentRetained: agent.subagentRetained === true,
       subagentParentSessionKey: agent.subagentParentSessionKey || '',

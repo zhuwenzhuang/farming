@@ -67,6 +67,8 @@ export interface AgentComposerAdmissionPorts {
 export type ComposerExecutionOutcome = { result: unknown; error?: never } | { result?: never; error: unknown };
 
 export interface AgentComposerAdmissionRequest {
+  /** Recheck the owning delegation immediately before dispatch, including after reconnect. */
+  guard?: () => boolean;
   expectedTurnId?: string;
   /** Observes exact execution settlement separately from input admission. */
   onExecutionSettled?: (outcome: ComposerExecutionOutcome) => void;
@@ -201,6 +203,7 @@ export class AgentComposerAdmissionCoordinator {
     onPhase,
     peerMessage,
     onExecutionSettled,
+    guard,
   }: AgentComposerAdmissionRequest): Promise<unknown> {
     if (!/^[A-Za-z0-9._:-]{1,160}$/.test(requestId)) {
       return Promise.reject(new Error('Composer requestId is invalid'));
@@ -293,6 +296,7 @@ export class AgentComposerAdmissionCoordinator {
     const admissionDeadline = Date.now() + COMPOSER_ADMISSION_TIMEOUT_MS;
     const assertAdmission = () => {
       owner.assertCurrent();
+      if (guard && !guard()) throw Object.assign(new Error('Delegation was stopped before dispatch'), { composerZeroEffect: true });
       if (Date.now() >= admissionDeadline) throw Object.assign(new Error('Chat admission expired before dispatch; the message was not sent'), { composerZeroEffect: true });
     };
     let outcome: 'pending' | 'submitted' | 'failed' = 'pending';

@@ -270,7 +270,10 @@ test('opening, native child state, rich content, paths and model isolation selec
       'shared/agent-state-semantics.js', 'tests/e2e/agent-read-state.spec.ts']],
     ['conversation-images', 'acp-human-cases.spec.ts', ['src/components/code/AgentTranscriptPane.tsx',
       'src/lib/remark-chinese-strong.ts', 'src/styles/markdown.css', 'src/styles/transcript.css',
-      'tests/e2e/acp-human-cases.spec.ts']],
+      'tests/e2e/acp-human-cases.spec.ts', 'src/components/code/transcript-images.ts']],
+    ['delegation', 'agent-delegation.spec.ts', ['backend/agent-delegation.cts', 'backend/agent-delegation-store.cts',
+      'backend/agent-delegation-runtime.cts', 'src/components/code/CollaborationAgentIcon.tsx',
+      'src/components/code/agent-selection.ts', 'tests/e2e/agent-delegation.spec.ts']],
     ['model-isolation', 'agent-home-defaults.spec.ts', ['src/components/InputDialog.tsx',
       'tests/e2e/agent-home-defaults.spec.ts-snapshots/home-defaults-paper-chromium-darwin.png']],
     ['file-viewers', 'file-viewer-types.spec.ts', ['src/components/files/FileEditorBlendPreview.tsx',
@@ -369,6 +372,8 @@ test('Kanban, Review, background commands and timeline outbox select their ownin
     }
   }
   assert(scripts['release:fast-screen:review-responsive'].includes('--project=iphone-webkit'));
+  assert(scripts['release:fast-screen:conversation-images'].includes('one review strip'));
+  assert.deepEqual(selectBrowserScreen(['shared/agent-state-wire.js']).lanes.map(lane => lane.name), ['wire-state']);
   assert(scripts['release:fast-screen:review'].includes('retains the selected Review file after collapse'));
   assert(scripts['release:fast-screen:review'].includes('protects and recovers review drafts'));
   assert(scripts['release:fast-screen:mobile-audit'].includes('New Agent stays on one line'));

@@ -33,6 +33,11 @@ export interface CodeCopy {
   appModeFullscreenDescription: string
   newSubagent: string
   subagent: string
+  delegationDecision: string
+  farmingActivity: Record<'delegate' | 'review' | 'board' | 'title' | 'organize', string>
+  delegatedWork: string
+  delegatedProgress: (running: number, queued: number, review: number, blocked: number) => string
+  delegatedUpdates: (count: number) => string
   showRelatedAgents: string
   hideRelatedAgents: string
   extractedText: string
@@ -918,6 +923,13 @@ const EN_COPY: CodeCopy = {
   appModeFullscreenDescription: 'Hide browser controls for this window. Press Esc to leave fullscreen.',
   newSubagent: 'New Subagent',
   subagent: 'Subagent',
+  delegationDecision: 'Needs input',
+  farmingActivity: { delegate: 'Delegating work', review: 'Reviewing subagent work', board: 'Working with the board', title: 'Naming this chat', organize: 'Coordinating work' },
+  delegatedWork: 'Subagents',
+  delegatedProgress: (running, queued, review, blocked) => [
+    running && running + ' running', queued && queued + ' queued', review && review + ' in review', blocked && blocked + ' blocked',
+  ].filter(Boolean).join(' · '),
+  delegatedUpdates: count => count === 1 ? '1 subagent reported back' : count + ' subagents reported back',
   showRelatedAgents: 'Show resources and subagents',
   hideRelatedAgents: 'Hide resources and subagents',
   extractedText: 'Extracted text',
@@ -1865,6 +1877,13 @@ const ZH_COPY: CodeCopy = {
   appModeFullscreenDescription: '只为当前窗口隐藏浏览器控制，按 Esc 即可退出。',
   newSubagent: '新建子 Agent',
   subagent: '子 Agent',
+  delegationDecision: '需要处理',
+  farmingActivity: { delegate: '正在分派任务', review: '正在查看子 Agent 进度', board: '正在同步看板', title: '正在命名对话', organize: '正在协调任务' },
+  delegatedWork: '子 Agent',
+  delegatedProgress: (running, queued, review, blocked) => [
+    running && running + ' 项进行中', queued && queued + ' 项排队', review && review + ' 项已交回', blocked && blocked + ' 项受阻',
+  ].filter(Boolean).join(' · '),
+  delegatedUpdates: count => count + ' 个子 Agent 已回报',
   showRelatedAgents: '显示资源和子 Agent',
   hideRelatedAgents: '隐藏资源和子 Agent',
   extractedText: '提取的正文',

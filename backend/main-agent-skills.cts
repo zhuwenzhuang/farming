@@ -47,9 +47,10 @@ const MAIN_AGENT_OPERATING_GUIDE: MainAgentOperatingGuideSection[] = [
     title: 'Delegating work',
     lines: [
       'Spawn child agents only when parallelism clearly helps a user goal.',
-      'Give each child a narrow workspace, task, success criteria, forbidden scope, and required evidence or tests.',
+      'Use short action-first task titles in the user’s language. Give each child a narrow workspace, task, success criteria, forbidden scope, and required evidence or tests.',
       'Keep the default fanout small; prefer 2-4 focused children over many overlapping agents.',
-      'Collect each delegated result with farming output <agent-id> --json. Read the full result and verify it before marking it read. Archive accepted tasks once no further work is needed. Keep failures, pending decisions and flagged work open. Recheck conflicting or uncertain results before retrying.',
+      'For managed Chat children use farming children --json, verify each deliverable, then farming children accept <agent-id> --revision <n> --through <attentionSeq>. End the waiting turn for automatic review notifications.',
+      'For legacy launches collect each delegated result with farming output <agent-id> --json. Read the full result and verify it before marking it read. Archive accepted tasks once no further work is needed. Keep failures, pending decisions and flagged work open. Recheck conflicting or uncertain results before retrying.',
     ],
   },
   {

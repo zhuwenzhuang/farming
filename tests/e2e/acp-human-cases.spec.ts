@@ -402,6 +402,9 @@ test.describe('ACP human-like browser matrix', () => {
     const image = fs.readFileSync(path.resolve('public/farming-2/github-social-preview.png'))
     const svgContent = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60" viewBox="0 0 120 60"><rect width="120" height="60" rx="8" fill="#f8f7f3"/><circle cx="30" cy="30" r="14" fill="#526976"/></svg>\n', 'utf8')
     fs.writeFileSync(imagePath, image)
+    const fileUrlPath = path.join(workspace, '文件 URL.png')
+    fs.writeFileSync(fileUrlPath, image)
+    fs.writeFileSync(path.join(workspace, '相对路径.png'), image)
     fs.writeFileSync(svgPath, svgContent)
     fs.writeFileSync(externalPath, image)
     const remoteUrl = 'https://images.example.test/preview.png'
@@ -419,8 +422,8 @@ test.describe('ACP human-like browser matrix', () => {
     await expect(page.getByTestId('code-acp-composer-input')).toBeEditable()
     await sendAcpMessage(page, `markdown image response\n截图确认：\n\n${[
       `![绝对路径](<${imagePath}>)`,
-      '![相对路径](<./中文 截图.png>)',
-      `![文件 URL](<file://${imagePath}>)`,
+      '![相对路径](<./相对路径.png>)',
+      `![文件 URL](<file://${fileUrlPath}>)`,
       `![SVG 示意图](<${svgPath}>)`,
       `![外部路径](<${externalPath}>)`,
       `![远程图片](${remoteUrl})`,
@@ -481,6 +484,100 @@ test.describe('ACP human-like browser matrix', () => {
     expect(incorrectRequests).toEqual([])
   })
 
+  test('one review strip spans paragraphs and deduplicates a cover link and embedded file', { tag: '@iphone-human' }, async ({ page, workspaceRoot }, info) => {
+    const workspace = path.join(workspaceRoot, 'delivery-gallery')
+    fs.mkdirSync(workspace)
+    const names = ['cover', 'shot-a', 'shot-b', 'shot-c', 'shot-d', 'shot-e']
+    for (const [index, name] of names.entries()) {
+      const ratio = index % 2 ? '160 90' : '90 160'
+      fs.writeFileSync(path.join(workspace, name + '.svg'),
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ratio}" width="${ratio.split(' ')[0]}" height="${ratio.split(' ')[1]}"><rect width="100%" height="100%" fill="#19131e"/><circle cx="50%" cy="50%" r="30" fill="hsl(${index * 50},80%,64%)"/><text x="50%" y="50%" text-anchor="middle" fill="white">${index + 1}</text></svg>`)
+    }
+    const id = await createCodexAcpAgent(page, workspace)
+    await openFarming(page)
+    if (await page.locator('body').evaluate(body => body.classList.contains('code-compact-layout'))) {
+      await page.getByTestId('code-mobile-menu').click()
+    }
+    await agentRow(page, id).click()
+    await sendAcpMessage(page, [
+      'markdown image response',
+      '[成片](./movie.mp4) · [查看封面](./cover.svg) · [初剪](./draft.mp4) · [源码](./source.zip)',
+      '',
+      `![导出封面](<${path.join(workspace, 'cover.svg')}>)`,
+      '',
+      ...names.slice(1).flatMap(name => ['![' + name + '](./' + name + '.svg)', '']),
+      '验收说明里再次提到[封面](./cover.svg)。',
+    ].join('\n'))
+    const answer = page.locator('.code-agent-transcript-answer').last()
+    const strip = answer.locator('.code-agent-transcript-markdown-image-strip')
+    await expect(strip).toHaveCount(1)
+    await expect(answer.locator('img')).toHaveCount(names.length)
+    await expect(answer.locator('a')).toHaveCount(3)
+    await expect(answer.locator('.code-agent-transcript-image-reference')).toHaveText(['查看封面', '封面'])
+    await expect.poll(() => strip.locator('img').evaluateAll(els =>
+      els.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true)
+    await expect.poll(() => strip.evaluate(row => row.scrollLeft)).toBeLessThanOrEqual(4)
+    await strip.scrollIntoViewIfNeeded()
+    const rects = await strip.locator('img').evaluateAll(els => els.map(img => img.getBoundingClientRect().toJSON()))
+    const rowLeft = await strip.evaluate(row => row.getBoundingClientRect().left)
+    expect(rects[0].left).toBeGreaterThanOrEqual(rowLeft - 1)
+    expect(new Set(rects.map(r => Math.round(r.top))).size).toBe(1)
+    expect(new Set(rects.map(r => Math.round(r.height))).size).toBe(1)
+    expect(rects[0].height).toBeLessThanOrEqual(170)
+    expect(await answer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, theme)
+      await answer.screenshot({ path: info.outputPath('delivery-gallery-' + theme + '.png'), animations: 'disabled' })
+    }
+    await answer.locator('.code-agent-transcript-image-reference').first().click()
+    const counter = page.getByTestId('code-agent-transcript-image-counter')
+    await expect(counter).toHaveText('1 / 6')
+    await page.keyboard.press('ArrowRight')
+    await expect(counter).toHaveText('2 / 6')
+    await page.keyboard.press('Escape')
+    await strip.evaluate(row => { row.scrollLeft = row.scrollWidth })
+    if (page.viewportSize()!.width < 700) await expect.poll(() => strip.evaluate(row => row.scrollLeft)).toBeGreaterThan(0)
+    await strip.locator('button').last().click()
+    await expect(counter).toHaveText('6 / 6')
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(answer.locator('img')).toHaveCount(names.length)
+    await expect(strip).toHaveCount(1)
+    await expect.poll(() => strip.locator('img').first().evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await expect.poll(() => strip.evaluate(row => row.scrollLeft)).toBeLessThanOrEqual(4)
+  })
+
+  test('image-only lists share a strip while mixed lists and inline code keep their meaning', { tag: '@iphone-human' }, async ({ page, workspaceRoot }) => {
+    const workspace = path.join(workspaceRoot, 'film-stills')
+    fs.mkdirSync(workspace)
+    for (const name of ['a', 'b', 'c', 'd']) {
+      fs.copyFileSync(path.resolve('public/farming-2/github-social-preview.png'), path.join(workspace, name + '.png'))
+    }
+    const id = await createCodexAcpAgent(page, workspace)
+    await openFarming(page)
+    if (await page.getByTestId('code-mobile-menu').isVisible()) await page.getByTestId('code-mobile-menu').click()
+    await agentRow(page, id).click()
+    await sendAcpMessage(page, [
+      'markdown image response',
+      '代表帧',
+      '',
+      '1. ![日出](./a.png)', '', '2. **[帆影](./b.png)**', '', '3. ![跳动](./c.png)', '', '4. [终标](./d.png)',
+      '', '[日出](./a.png) · [帆影](./b.png) · [跳动](./c.png) · [终标](./d.png)',
+      '', '说明', '', '- 请核对[终标](./d.png)。', '- `![代码](./a.png)`', '- [源码](./source.zip)',
+    ].join('\n'))
+    const answer = page.locator('.code-agent-transcript-answer').last()
+    await expect(answer.locator('img')).toHaveCount(4)
+    await expect(answer.locator('.code-agent-transcript-markdown-image-strip')).toHaveCount(1)
+    await expect(answer.locator('.code-agent-transcript-image-caption')).toHaveText(['日出', '帆影', '跳动', '终标'])
+    await expect(answer.locator('li')).toHaveCount(3)
+    await expect(answer.locator('.code-agent-transcript-image-reference')).toHaveCount(1)
+    await expect(answer.locator('li code')).toHaveText('![代码](./a.png)')
+    await expect(answer.locator('li a')).toContainText('source.zip')
+    await answer.locator('li .code-agent-transcript-image-reference').click()
+    await expect(page.getByTestId('code-agent-transcript-image-counter')).toHaveText('4 / 4')
+    await page.keyboard.press('Escape')
+  })
+
   test('keeps image references in prose and groups quick previews below it', { tag: '@iphone-human' }, async ({ page, workspaceRoot }, info) => {
     const workspace = path.join(workspaceRoot, 'image-references')
     fs.mkdirSync(workspace)
@@ -511,8 +608,9 @@ test.describe('ACP human-like browser matrix', () => {
     await expect(answer.locator('video')).toHaveCount(0)
     await expect(strip.locator('img')).toHaveCount(3)
     await expect(strip.locator('.code-agent-transcript-image-caption')).toHaveText(['直道远楼', '尾随过弯', '维修区'])
-    await expect(answer.locator('p').nth(1).locator('img')).toHaveCount(2)
-    await expect(answer.locator('li img')).toHaveCount(1)
+    await expect(answer.locator('img')).toHaveCount(3)
+    await expect(answer.locator('li img')).toHaveCount(0)
+    await expect(answer.locator('li .code-agent-transcript-image-reference')).toHaveText('示意图')
     await expect(answer.locator('li code')).toHaveText('[sample](./one.png)')
     await expect.poll(() => strip.locator('img').evaluateAll(images =>
       images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBeTruthy()

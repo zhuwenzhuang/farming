@@ -352,7 +352,8 @@ export function useWorkspaceSurfaceController({
   fetchFile,
 }: UseWorkspaceSurfaceControllerOptions) {
   const [initialSurface] = useState<CodeWorkspaceSurface | undefined>(() => (
-    loadCodeWorkspaceViewState().surface
+    // A direct Kanban URL takes precedence over the last Agent or file.
+    activeView === 'kanban' ? undefined : loadCodeWorkspaceViewState().surface
   ))
   const admissionRef = useRef<WorkspaceSurfaceRestoreAdmission | null>(null)
   if (admissionRef.current === null) {

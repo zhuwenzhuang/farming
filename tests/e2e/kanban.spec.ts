@@ -49,7 +49,7 @@ for (const layout of ['desktop', 'compact'] as const) {
       await page.getByTestId('code-empty-workspace').screenshot({ path: info.outputPath(`home-${layout}-${theme}.png`), animations: 'disabled' })
     }
     await button.click()
-    await expect(page.getByRole('heading', { name: 'Default board', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Global board', exact: true })).toBeVisible()
   })
 }
 
@@ -518,6 +518,9 @@ test('native Kanban reconciles concurrent Agents without losing human drafts or 
     await nativeAction(page, id, { op: 'append', actor: reviewer, body: 'Independent review evidence', kind: 'review', references: [] })
     await page.clock.install()
     await page.getByTestId('code-nav-kanban').click()
+    // The pre-existing investigation was explicitly created on the global board.
+    await boardTrigger(page).click()
+    await page.getByRole('menuitemradio', { name: 'Global board', exact: true }).click()
     await page.getByRole('searchbox', { name: 'Search cards' }).fill(id)
     const card = page.getByRole('link', { name: id + ' · Concurrent Agent investigation', exact: true })
     await expect(card.locator('.kb-bee-head')).toHaveCount(2)
@@ -1157,7 +1160,7 @@ test('Kanban links isolate native and external cards across tabs without authori
     await other.goto('/farming/kanban?kanbanSource=%2Funconfigured%2Fkanban&id=' + id)
     await expect(mismatch).toBeVisible()
     expect(unknown).toEqual([])
-    await other.getByRole('button', { name: 'Open default board' }).click()
+    await other.getByRole('button', { name: 'Open global board' }).click()
     await expect(other.getByRole('link', { name: id + ' · Native card' })).toBeVisible()
     await link.click()
     await page.reload()
@@ -1191,7 +1194,9 @@ test('Chinese board title and menu render before the settings request resolves',
       expect(await boardTrigger(page).locator('.kanban-board-name').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       await boardTrigger(page).click()
       await expect(page.getByRole('menuitem', { name: '看板设置' })).toBeVisible()
-      await expect(page.getByRole('menuitemradio', { name: 'garden' })).toBeChecked()
+      await expect(page.getByRole('menuitemradio', { name: 'garden', exact: true })).toBeChecked()
+      await expect(page.getByRole('menuitemradio', { name: 'garden · 项目', exact: true })).not.toBeChecked()
+      await expect(page.getByRole('menu', { name: '选择看板' })).not.toContainText('project-')
       await page.screenshot({ path: info.outputPath('garden-' + width + '.png'), animations: 'disabled' })
       await page.getByRole('searchbox', { name: '搜索卡片' }).click()
       await expect(boardTrigger(page)).toHaveAttribute('aria-expanded', 'false')
@@ -1647,4 +1652,63 @@ test.describe('Touch project boards', () => {
     await expect(boardTrigger(page)).toHaveAccessibleName('花园 board')
     await expect(page).toHaveURL(/\/kanban\?board=shorts$/)
   })
+})
+
+test('the board button follows the selected Project, even after explicitly opening the global board', async ({ page, workspaceRoot }, info) => {
+  await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
+  const workspaces = [workspaceRoot + '/动画工作室', workspaceRoot + '/声音工作室']
+  const agents: string[] = []
+  const ids: string[] = []
+  const issue = 'test-' + crypto.randomUUID()
+  try {
+    for (const workspace of workspaces) {
+      await mountBoardProject(page, workspace)
+      const response = await page.request.post('/farming/api/control/agents', { data: {
+        command: 'codex', workspace, agentRuntimeMode: 'chat', customTitle: '制作复古片头',
+      } })
+      expect(response.ok(), await response.text()).toBeTruthy()
+      const { agentId } = await response.json() as { agentId: string }
+      agents.push(agentId)
+      const registry = await page.request.get('/farming/api/kanban/boards?agent=' + agentId)
+      const { projectBoards } = await registry.json() as { projectBoards: { id: string; name: string }[] }
+      expect(projectBoards).toHaveLength(1)
+      const { id, name } = projectBoards[0]!
+      ids.push(id)
+      const item = await page.request.put('/farming/api/kanban/boards/' + id + '/items/' + issue, { data: {
+        expected_version: 0, item: { id: issue, title: name + '交付', column: 'backlog' },
+      } })
+      expect(item.status(), await item.text()).toBe(201)
+    }
+    expect(ids[0]).not.toBe(ids[1])
+    await createNativeCard(page, { id: issue, title: '全局跟进', column: 'backlog' })
+    await openFarming(page)
+    const read: string[] = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (path.endsWith('/board')) read.push(path)
+    })
+    const open = async (index: number, name: string) => {
+      await page.locator('[data-testid="code-agent-row"][data-agent-id="' + agents[index] + '"]').click()
+      await page.getByTestId('code-nav-kanban').click()
+      await expect(boardTrigger(page)).toHaveAccessibleName(name + ' 看板')
+      await expect(page).toHaveURL(url => url.searchParams.get('board') === ids[index])
+      await expect(page.getByRole('link', { name: issue + ' · ' + name + '交付' })).toBeVisible()
+      await expect(page.getByText('全局跟进', { exact: true })).toHaveCount(0)
+    }
+    await open(0, '动画工作室')
+    expect(read).not.toContain('/farming/api/kanban/board')
+    await boardTrigger(page).click()
+    await page.getByRole('menuitemradio', { name: '全局看板' }).click()
+    await expect(page.getByText('全局跟进', { exact: true })).toBeVisible()
+    read.length = 0
+    await open(1, '声音工作室')
+    await expect(page.getByText('动画工作室交付', { exact: true })).toHaveCount(0)
+    await page.reload()
+    await expect(boardTrigger(page)).toHaveAccessibleName('声音工作室 看板')
+    await open(0, '动画工作室')
+    expect(read).not.toContain('/farming/api/kanban/board')
+    await page.screenshot({ path: info.outputPath('project-board.png') })
+  } finally {
+    for (const id of agents) await page.request.delete('/farming/api/control/agents/' + id + '?recordHistory=0')
+  }
 })

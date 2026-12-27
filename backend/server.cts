@@ -7,6 +7,7 @@ import { A2aExtensionService } from '../extensions/a2a/backend/a2a-service.cjs';
 import { createA2aExtensionRouter } from '../extensions/a2a/backend/a2a-router.cjs';
 import { createAgentCommunicationExchangeRouter } from './agent-communication-exchanges.cjs';
 import { createAgentCommunicationAdminRouter } from '../extensions/a2a/backend/a2a-grants-router.cjs';
+import { attachAgentDelegation } from './agent-delegation-runtime.cjs';
 import { AgentCommunicationRuntime } from './agent-communication-runtime.cjs';
 import { createAgentCommunicationA2aRouter } from './agent-communication-a2a.cjs';
 import { reconcileAgentOwnedResources } from './agent-resource-lifecycle.cjs';
@@ -1243,6 +1244,7 @@ const kanbanOptions: Parameters<typeof createKanbanRouter> = [configManager.farm
   return {
     display_name: typeof state.customTitle === 'string' && state.customTitle || typeof state.sessionTitle === 'string' && state.sessionTitle || agentId,
     provider: typeof state.providerSessionProvider === 'string' ? state.providerSessionProvider : undefined,
+    ...(state.delegation?.slot !== undefined ? { bee_color: 1 + state.delegation.slot % 5 } : {}),
     provider_session_id: typeof state.providerSessionId === 'string' ? state.providerSessionId : undefined,
     worktree: typeof state.projectWorkspace === 'string' && state.projectWorkspace || state.cwd,
     model, mode: working ? 'working' : 'resting', alive,
@@ -1251,8 +1253,14 @@ const kanbanOptions: Parameters<typeof createKanbanRouter> = [configManager.farm
   const token = authEnabled ? tokenAuth.extractToken(request) : '';
   return authenticatedAccessScopeId(token, authEnabled ? tokenAuth.accessForToken(token) : 'owner');
 }, (action, source) => telemetryService.recordKanbanAction(action, source)];
-app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanBoardsRouter(kanbanOptions, () => configManager.getSettings().projectWorkspaces || []));
-app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanRouter(...kanbanOptions));
+const projectBoards = createKanbanBoardsRouter(kanbanOptions, () => configManager.getSettings().projectWorkspaces || []);
+const globalBoard = createKanbanRouter(...kanbanOptions);
+const delegate = attachAgentDelegation(configManager.farmingDir, agentManager, agentCommunication.credentials, async child => {
+  await projectBoards.releaseClaims(child);
+  await globalBoard.releaseClaims(child);
+});
+app.use(routePath(BASE_PATH, '/api/kanban'), projectBoards);
+app.use(routePath(BASE_PATH, '/api/kanban'), globalBoard);
 app.use(routePath(BASE_PATH, '/api/kanban'), createKanbanGuidesRouter(configManager.farmingDir));
 app.use(routePath(BASE_PATH, '/api/review-sessions'), recordOwnerRouteFeature('review', { triggerAction: 'review' }), createReviewSessionRouter(reviewSessionService));
 app.use(routePath(BASE_PATH, '/api/reviews'), (req: HttpRequest, _res: HttpResponse, next?: () => void) => {
@@ -1481,6 +1489,7 @@ function agentProjectWorkspaceForId(agentId: string): string {
 app.use(routePath(BASE_PATH, '/api/control'), createControlRouter(
   agentManager,
   {
+  delegate,
   notifyUpdate: broadcastState,
   mountProjectWorkspace: (workspace, mountOptions) => {
     const result = configManager.mountProjectWorkspace(workspace, {

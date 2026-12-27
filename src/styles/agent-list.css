@@ -1024,3 +1024,32 @@ body.code-mode.code-compact-layout .code-agent-row.related-child {
     -webkit-user-select: none;
   }
 }
+
+.code-sidebar-resource-section.code-agent-delegation {
+  margin: 0 0 0 4px;
+}
+
+.code-agent-delegation .code-sidebar-resource-header {
+  text-transform: none;
+}
+
+.code-agent-delegation .code-sidebar-resource-section-toggle {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.code-agent-delegation .code-sidebar-resource-section-toggle small:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
+.code-agent-delegation .code-sidebar-resource-section-toggle .code-agent-delegation-attention {
+  color: var(--code-warning);
+}
+
+.code-agent-delegation-queued {
+  padding: 4px 0 4px 26px;
+  font-size: 12px;
+  color: var(--code-text-subtle);
+}

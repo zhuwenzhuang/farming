@@ -39,6 +39,7 @@ const definitions = [
   ['computer-resource', 'release:fast-screen:computer-resource'],
   ['browser-activity', 'release:fast-screen:browser-activity'],
   ['conversation-images', 'release:fast-screen:conversation-images'],
+  ['delegation', 'release:fast-screen:delegation'],
   ['structured-composer', 'release:fast-screen:structured-composer'],
   ['quoted-side', 'release:fast-screen:quoted-side'],
   ['dynamic-pinning', 'release:fast-screen:dynamic-pinning'],
@@ -83,13 +84,16 @@ export function selectBrowserScreen(files) {
       || ['tests/e2e/browser-resources.spec.ts', 'tests/e2e/resource-agent-activity-side-panel.spec.ts',
         'tests/e2e/internal/real-browser-agent-use.spec.ts'].includes(filename)) select(['browser-activity']);
     if (['src/components/code/AgentTranscriptPane.tsx', 'src/lib/remark-chinese-strong.ts', 'src/styles/markdown.css',
-      'src/styles/transcript.css', 'tests/e2e/acp-human-cases.spec.ts',
+      'src/styles/transcript.css', 'src/components/code/transcript-images.ts', 'tests/e2e/acp-human-cases.spec.ts',
       'tests/e2e/markdown-chinese-strong.spec.ts'].includes(filename)) select(['conversation-images']);
     if (['shared/agent-state-semantics.js', 'shared/agent-state-semantics.ts',
       'tests/e2e/agent-read-state.spec.ts'].includes(filename)) select(['wire-state', 'communication']);
     if (filename === 'src/components/InputDialog.tsx'
       || filename.startsWith('tests/e2e/agent-home-defaults.spec.ts-snapshots/')) select(['model-isolation']);
-    if (filename === 'shared/agent-state-wire.ts') select(['wire-state']);
+    if (['shared/agent-state-wire.js', 'shared/agent-state-wire.ts'].includes(filename)) select(['wire-state']);
+    if (/^backend\/agent-delegation(?:-runtime|-store)?\.cts$/.test(filename)
+      || ['src/components/code/CollaborationAgentIcon.tsx', 'src/components/code/agent-selection.ts',
+        'tests/e2e/agent-delegation.spec.ts'].includes(filename)) select(['delegation']);
     if (filename === 'src/lib/format.ts') select(['interaction', 'agent-opening']);
     if (['tests/e2e/pet-rest-reminder.spec.ts', 'src/styles/pet.css'].includes(filename)) select(['pet-reminders']);
     if (['src/lib/remark-latex-delimiters.ts', 'tests/e2e/markdown-math-layout.spec.ts'].includes(filename)) select(['math', 'crt-markdown']);

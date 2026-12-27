@@ -52,8 +52,22 @@ export interface RuntimeObservationWire {
   observedAt: number
 }
 
+/** Only Farming-managed delegations have this projection. Forks and Side Chats retain their own identity. */
+export interface AgentDelegationWire {
+  parentId?: string
+  slot?: number
+  total: number
+  done: number
+  running: number
+  queued: number
+  review: number
+  blocked: number
+  needsAttention: boolean
+}
+
 /** Stable browser-facing projection. Backend-private Agent fields do not belong here. */
 export interface AgentStateWire {
+  delegation?: AgentDelegationWire
   id: string
   command: string
   cwd: string
@@ -180,6 +194,15 @@ function runtimeObservationWire(value: unknown): value is RuntimeObservationWire
   )
 }
 
+function validDelegation(value: unknown) {
+  const state = record(value)
+  return state && (state.parentId === undefined || (typeof state.parentId === 'string' && state.parentId.length > 0))
+    && (state.slot === undefined || (Number.isSafeInteger(state.slot) && Number(state.slot) >= 0))
+    && typeof state.needsAttention === 'boolean'
+    && ['total', 'done', 'running', 'queued', 'review', 'blocked']
+      .every(key => Number.isSafeInteger(state[key]) && Number(state[key]) >= 0)
+}
+
 export function isAgentStateWire(value: unknown): value is AgentStateWire {
   const agent = record(value)
   return Boolean(
@@ -189,6 +212,7 @@ export function isAgentStateWire(value: unknown): value is AgentStateWire {
     && typeof agent.command === 'string'
     && typeof agent.cwd === 'string'
     && typeof agent.output === 'string'
+    && (agent.delegation === undefined || validDelegation(agent.delegation))
     && (agent.followUp === undefined || typeof agent.followUp === 'boolean')
     && (agent.chatTurn == null || isChatTurnState(agent.chatTurn))
     && ['pending', 'running', 'stopped', 'dead'].includes(String(agent.status || ''))

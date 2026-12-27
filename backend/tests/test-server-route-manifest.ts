@@ -251,10 +251,12 @@ function routerRegistrations(definition: RouterFactoryDefinition): RouteRegistra
 function mountedRouterFactory(
   call: import('typescript').CallExpression,
   imports: Map<string, ImportedSymbol>,
+  instances: Map<string, import('typescript').CallExpression>,
 ): ImportedSymbol | null {
   for (const argument of call.arguments.slice(1)) {
-    if (!ts.isCallExpression(argument) || !ts.isIdentifier(argument.expression)) continue;
-    const imported = imports.get(argument.expression.text);
+    const factory = ts.isIdentifier(argument) ? instances.get(argument.text) : argument;
+    if (!factory || !ts.isCallExpression(factory) || !ts.isIdentifier(factory.expression)) continue;
+    const imported = imports.get(factory.expression.text);
     if (imported) return imported;
   }
   return null;
@@ -348,6 +350,18 @@ function registrationLabel(registration: RouteRegistration): string {
 function serverApiRouteManifest(serverPath: string): string[] {
   const parsed = sourceFile(serverPath);
   const imports = importedSymbols(parsed);
+  // Shared routers can also own non-HTTP operations. Trace only top-level
+  // immutable instances initialized directly by an imported factory.
+  const instances = new Map<string, import('typescript').CallExpression>();
+  for (const statement of parsed.statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const { name, initializer } of statement.declarationList.declarations) {
+      if (ts.isIdentifier(name) && initializer && ts.isCallExpression(initializer)
+        && ts.isIdentifier(initializer.expression) && imports.has(initializer.expression.text)) {
+        instances.set(name.text, initializer);
+      }
+    }
+  }
   const registrations: RouteRegistration[] = [];
 
   const visit = (node: import('typescript').Node): void => {
@@ -399,7 +413,7 @@ function serverApiRouteManifest(serverPath: string): string[] {
           registrations.push({ guard, method: method.toUpperCase(), path: route, position });
           continue;
         }
-        const mountedFactory = mountedRouterFactory(node, imports);
+        const mountedFactory = mountedRouterFactory(node, imports, instances);
         if (!mountedFactory || !mountedFactory.moduleSpecifier.startsWith('.')) {
           assert(OPAQUE_API_MOUNTS.has(route), `API mount must resolve to a repository router: ${route}`);
           registrations.push({ method: 'USE', path: route, position });
@@ -585,6 +599,7 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'POST /api/agents/:agentId/turn-checkpoints/:checkpointId/restore',
   'POST /api/control/e2e/close-websockets [guard:test-e2e]',
   'MIDDLEWARE /api/control [express.json(limit=1mb)]',
+  'POST /api/control/children',
   'GET /api/control/agents',
   'POST /api/control/agents',
   'GET /api/control/agents/:agentId/messages/:requestId',

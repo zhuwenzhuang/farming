@@ -41,5 +41,9 @@ function agentUnreadVisible(value) {
     if (!agentStateLike(value) || value.unread !== true)
         return false;
     const phase = agentStateLike(value.runtimeObservation) ? value.runtimeObservation.phase : undefined;
+    const work = agentStateLike(value.delegation) ? value.delegation : null;
+    if (work && (work.parentId || work.total) && !work.needsAttention
+        && value.attentionReason !== 'manual-unread' && phase !== 'waiting')
+        return false;
     return phase !== 'working' && phase !== 'starting' && value.status !== 'pending';
 }

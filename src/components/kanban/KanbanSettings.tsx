@@ -30,6 +30,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
   const [customName, setCustomName] = useState<string | null>(null)
   const [customId, setCustomId] = useState<string | null>(null)
   const active = settings?.boards.find(b => b.id === board)
+  const native = settings?.projectBoards.find(b => b.id === board)
   const binding = mode === 'edit' ? active : undefined
   const root = binding?.projects[0] || project
   const projects = settings?.projects || []
@@ -55,7 +56,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
     setMode(next)
     setCustomId(null)
     setCustomName(null)
-    setProject(projects.length === 1 ? projects[0]! : '')
+    setProject(native?.project ?? active?.projects[0] ?? (projects.length === 1 ? projects[0]! : ''))
   }
   async function submit(form: HTMLFormElement) {
     if (!manage || !settings || pending.current || needsReload) return
@@ -117,7 +118,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
         : <p role="status">{zh ? '正在读取看板与项目…' : 'Loading boards and projects…'}</p>)}
       {manage && settings && mode === 'settings' && <>
         <div className="kanban-action-row">
-          <span><strong>{active?.name || board || (zh ? '默认看板' : 'Default board')}</strong></span>
+          <span><strong>{native?.name || active?.name || board || (zh ? '全局看板' : 'Global board')}</strong></span>
           {active && <button className="kb-btn" onClick={() => show('edit')}>{edit}</button>}
           <button className="kb-btn primary" disabled={!projects.length} onClick={() => show('create')}>{create}</button>
         </div>
@@ -130,9 +131,9 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
               {active.projects.slice(1).map(path => <p key={path}>{path}</p>)}
             </dd></div>}
           </dl>
-        </section> : <p className="kb-subtitle">{board ? (zh ? '未找到该看板。' : 'Board not found.')
-          : (zh ? '未绑定看板的项目沿用默认看板。新建看板可使用项目里的 Harness。'
-            : 'Unbound projects use the default board. Create a board to use a project’s Harness.')}</p>}
+        </section> : <p className="kb-subtitle">{native ? native.project : board ? (zh ? '未找到该看板。' : 'Board not found.')
+          : (zh ? '全局看板保留原有条目。每个项目都有独立的看板。'
+            : 'The global board keeps existing items. Each project has its own board.')}</p>}
         {!projects.length && <p role="status">{zh ? '在侧栏添加项目后即可新建看板。' : 'Add a project in the sidebar to create a board.'}</p>}
       </>}
       {manage && settings && mode !== 'settings' && <form className="kanban-form" onSubmit={event => {

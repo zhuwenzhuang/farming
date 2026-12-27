@@ -611,7 +611,7 @@ export const CodeSidebar = memo(function CodeSidebar({
     const ids = new Set<string>()
     if (!dynamicPinningEnabled) return ids
     liveAgents.forEach(agent => {
-      if (agent.pinned === true) return
+      if (agent.pinned === true || agent.delegation?.parentId) return
       if (isAgentDynamicallyPinned(agent, now)) ids.add(agent.id)
     })
     return ids
@@ -717,7 +717,7 @@ export const CodeSidebar = memo(function CodeSidebar({
   )
   const sidebarRailItems = displayedProjects.flatMap<SidebarRailItem>(project => [
     ...project.agents
-      .filter(agent => !agent.isMain)
+      .filter(agent => !agent.isMain && (!nestedWorker(agent, liveAgentById) || agent.id === activeTerminalId))
       .map(agent => ({ agent, projectName: project.name })),
   ])
   const currentVersion = compactProductVersion(__FARMING_PACKAGE_VERSION__ || '')
@@ -743,7 +743,8 @@ export const CodeSidebar = memo(function CodeSidebar({
   return (
     <SidebarOpenMenu.Provider value={openMenuTarget}>
     <RelatedSidebarRows.Provider value={{
-      agents: displayedProjects.flatMap(project => project.agents),
+      agents: liveAgents,
+      byId: liveAgentById,
       activeId: activeTerminalId,
       selected: relatedSession,
       onOpen: onOpenRelatedSession,
@@ -2179,9 +2180,13 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
   const projectEditorExternalChangedFilePaths = new Set(
     projectOpenWorkspaceFiles.filter(file => file.externalChanged).map(file => file.file.path)
   )
+  const related = useContext(RelatedSidebarRows)
   const sortedAgents = project.agents.filter(agent => (
-    !agent.subagentParentSessionKey && !agent.pinned && !dynamicallyPinnedAgentIds.has(agent.id)
+    !agent.subagentParentSessionKey && !nestedWorker(agent, related.byId)
+      && !agent.pinned && !dynamicallyPinnedAgentIds.has(agent.id)
   ))
+  const selectedParent = activeTerminalId ? related.byId.get(activeTerminalId)?.delegation?.parentId : undefined
+  const selectedRoot = selectedParent ? related.byId.get(selectedParent)?.delegation?.parentId : undefined
   const lastProjectAgentId = sortedAgents[sortedAgents.length - 1]?.id ?? ''
   const visibleAgentSessions = project.agentSessions.filter(session => !session.pinned)
   const pinnedSectionAgentIds = project.agents
@@ -2194,7 +2199,7 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
     : visibleAgentsWithForcedRows(
       sortedAgents,
       projectAgentVisibleLimit,
-      [activeTerminalId],
+      [activeTerminalId, selectedParent, selectedRoot].filter((key): key is string => Boolean(key)),
       paginationExcludedAgentIds,
     )
   const hiddenProjectAgentCount = Math.max(0, sortedAgents.length - visibleProjectAgents.length)
@@ -3011,12 +3016,18 @@ function AgentNewWorktreeForkIcon() {
   )
 }
 
+function nestedWorker(agent: Agent, byId: ReadonlyMap<string, Agent>) {
+  const parent = agent.delegation?.parentId
+  return Boolean(parent && parent !== agent.id && byId.has(parent) && !byId.get(parent)?.isMain && !agent.pinned)
+}
+
 const RelatedSidebarRows = createContext<{
   agents: Agent[]
+  byId: ReadonlyMap<string, Agent>
   activeId: string | null
   selected?: RelatedSessionTarget | null
   onOpen?: (target: RelatedSessionTarget) => void
-}>({ agents: [], activeId: null })
+}>({ agents: [], byId: new Map(), activeId: null })
 
 function AgentRow({
   agent,
@@ -3076,6 +3087,20 @@ function AgentRow({
   const draggedRef = useRef(false)
   const liveAgent = useAgentWithLiveState(agent)
   const disclosure = useAgentSidebarDisclosure()
+  const work = liveAgent?.delegation
+  const [workOpen, setWorkOpen] = useState(false)
+  const workId = useId()
+  const workers = liveAgent && work?.total ? relatedRows.agents.filter(child => (
+    child.delegation?.parentId === liveAgent.id && nestedWorker(child, relatedRows.byId)
+  )) : []
+  const selectedWorker = relatedRows.activeId && relatedRows.byId.get(relatedRows.activeId)
+  const selectedAncestor = selectedWorker && selectedWorker.delegation?.parentId
+  const childSelected = Boolean(liveAgent && selectedAncestor && (selectedAncestor === liveAgent.id
+    || relatedRows.byId.get(selectedAncestor)?.delegation?.parentId === liveAgent.id))
+  const decisionWaiting = workers.some(child => child.runtimeObservation?.phase === 'waiting' || child.delegation?.needsAttention)
+  useLayoutEffect(() => {
+    if (childSelected || decisionWaiting) setWorkOpen(true)
+  }, [childSelected, decisionWaiting])
   const childAgents = liveAgent?.providerSessionKey && !liveAgent.subagentParentSessionKey
     ? relatedRows.agents.filter(child => child.subagentParentSessionKey === liveAgent.providerSessionKey) : []
   const hasRelatedRows = childAgents.length > 0 || Boolean(liveAgent?.providerSessionKey && nativeChildrenSession === liveAgent.providerSessionKey)
@@ -3132,8 +3157,13 @@ function AgentRow({
   const sessionProvider = session?.provider ?? ''
   const sessionId = session?.id ?? ''
   const rowTestId = requiresResume ? 'code-active-session-row' : 'code-agent-row'
-  const childSessionId = liveAgent?.subagentParentSessionKey
+  const childSessionId = liveAgent?.subagentParentSessionKey || liveAgent?.delegation?.parentId
     ? liveAgent.providerSessionId || liveAgent.providerSessionKey || liveAgent.id : ''
+  const workerParent = liveAgent?.delegation?.parentId
+  const workerSlot = liveAgent && workerParent ? liveAgent.delegation?.slot ?? relatedRows.agents
+    .filter(child => child.delegation?.parentId === workerParent)
+    .sort((a, b) => Number(a.startedAt) - Number(b.startedAt) || a.id.localeCompare(b.id))
+    .findIndex(child => child.id === liveAgent.id) : undefined
   const providerIcon = childSessionId ? null : liveAgent
     ? previewAgentIconNameForAgent(liveAgent)
     : agentIconName(session?.provider)
@@ -3194,7 +3224,7 @@ function AgentRow({
     <>
     <div
       tabIndex={0}
-      className={`code-agent-row ${pendingQuestions.length ? 'has-pending-questions' : ''} ${liveAgent?.subagentParentSessionKey ? 'related-child' : ''} ${providerIcon ? 'has-provider' : ''} ${requiresResume ? 'requires-resume' : ''} ${active ? 'active' : ''} ${rowState.pinned ? 'pinned' : ''} ${liveAgent?.followUp === true ? 'follow-up' : ''} ${rowState.unread ? 'unread' : ''} ${dynamicPinningEnabled ? 'force-age' : ''} ${dragging ? 'dragging' : ''} ${dropPosition ? `drop-${dropPosition}` : ''}`}
+      className={`code-agent-row ${pendingQuestions.length ? 'has-pending-questions' : ''} ${childSessionId ? 'related-child' : ''} ${providerIcon ? 'has-provider' : ''} ${requiresResume ? 'requires-resume' : ''} ${active ? 'active' : ''} ${rowState.pinned ? 'pinned' : ''} ${liveAgent?.followUp === true ? 'follow-up' : ''} ${rowState.unread ? 'unread' : ''} ${dynamicPinningEnabled ? 'force-age' : ''} ${dragging ? 'dragging' : ''} ${dropPosition ? `drop-${dropPosition}` : ''}`}
       draggable={(reorderable && !isTouchInputViewport()) || undefined}
       aria-current={active ? 'page' : undefined}
       data-testid={rowTestId}
@@ -3266,7 +3296,7 @@ function AgentRow({
         }
       }}
     >
-      {childSessionId ? <CollaborationAgentIcon sessionId={childSessionId} /> : providerIcon && (
+      {childSessionId ? <CollaborationAgentIcon sessionId={childSessionId} slot={workerSlot} /> : providerIcon && (
         <span className="code-agent-row-provider-icon" aria-hidden="true">
           <AgentLaunchIcon name={providerIcon} variant="color" />
         </span>
@@ -3424,6 +3454,35 @@ function AgentRow({
         data-testid="code-agent-resource-slot"
         data-agent-id={liveAgent.id}
       />
+    )}
+    {work && work.total > 0 && (workers.length > 0 || work.queued > 0 || work.blocked > 0) && (
+      <section className="code-sidebar-resource-section code-agent-delegation" data-testid="code-agent-delegation">
+        <header className="code-sidebar-resource-header">
+          <button type="button" className="code-sidebar-resource-section-toggle" aria-controls={workId}
+            aria-expanded={workOpen} onClick={() => setWorkOpen(!workOpen)}
+            title={copy.delegatedProgress(work.running, work.queued, work.review, work.blocked)}>
+            <span className="code-sidebar-resource-section-chevron" aria-hidden="true">
+              {workOpen ? <ChevronDownGlyph /> : <ChevronRightGlyph />}
+            </span>
+            <span>{copy.delegatedWork}</span>
+            {work.done > 0 && <small>{work.done}/{work.total}</small>}
+            <small className={work.blocked || work.needsAttention || decisionWaiting ? 'code-agent-delegation-attention' : ''}>
+              {decisionWaiting || work.needsAttention ? copy.delegationDecision
+                : copy.delegatedProgress(work.running, work.queued, work.review, work.blocked)}
+            </small>
+          </button>
+        </header>
+        <div id={workId} hidden={!workOpen}>
+          {workOpen && workers.map(child => <AgentRow key={child.id} agent={child}
+            active={relatedRows.activeId === child.id} now={now}
+            onOpenAgentMenu={onOpenAgentMenu}
+            onOpenAgent={onOpenAgent} onUpdateAgentFlags={onUpdateAgentFlags}
+            onShowPreview={onShowPreview} onHidePreview={onHidePreview} copy={copy} />)}
+          {workOpen && work.queued > 0 && <div className="code-agent-delegation-queued">
+            {copy.delegatedProgress(0, work.queued, 0, 0)}
+          </div>}
+        </div>
+      </section>
     )}
     <div id={relatedRowsId} className="code-agent-related-rows" hidden={relatedCollapsed}>
     {childAgents

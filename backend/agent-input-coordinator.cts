@@ -65,6 +65,8 @@ class AgentInputCoordinator {
     return completion;
   }
 
+  hasPending(agentId: string): boolean { return this.#queues.has(agentId); }
+
   pendingOperations(): ReadonlySet<Promise<unknown>> {
     return new Set(this.#active);
   }

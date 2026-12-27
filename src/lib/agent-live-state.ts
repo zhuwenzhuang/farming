@@ -55,6 +55,7 @@ type AgentRuntimeBindingListener = (agentId: string) => void
 type LiveEntry = { value: AgentLiveState; runtimeValue: AgentLiveState; signature: string | null }
 type SubscriptionKind = 'all' | 'runtime'
 type AgentProjectMembership = {
+  delegation?: Agent['delegation']
   included: boolean
   status: Agent['status']
   workspace: string
@@ -194,6 +195,7 @@ function normalizedProjectAttentionScore(value: unknown) {
 
 function agentProjectMembership(agent: Agent): AgentProjectMembership {
   return {
+    delegation: agent.delegation,
     included: agent.isMain !== true && agent.archived !== true,
     status: agent.status,
     workspace: projectWorkspaceFromAgentState(agent),
@@ -212,6 +214,8 @@ function agentProjectContribution(
     followUp: liveState.followUp === true,
     unread: agentUnreadVisible({
       status: membership.status,
+      delegation: membership.delegation,
+      attentionReason: liveState.attentionReason,
       runtimeObservation: liveState.runtimeObservation,
       unread: liveState.unread,
     }),

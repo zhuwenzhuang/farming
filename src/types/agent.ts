@@ -258,6 +258,7 @@ export interface Agent extends AgentStateWire {
   sessionTitle?: string
   adaptiveTitle?: string
   customTitle?: string
+  delegation?: import('../../shared/agent-state-wire').AgentDelegationWire
   parentAgentId?: string
   subagentParentSessionKey?: string
   subagentRetained?: boolean

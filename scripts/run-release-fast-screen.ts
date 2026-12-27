@@ -30,6 +30,10 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', '--test', 'tests/transcript-reading-anchor.test.ts'],
   },
   {
+    name: 'Chat delegation, turn receipts, recovery and child cleanup',
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-agent-delegation.ts', 'backend/tests/test-agent-delegation-integration.ts'],
+  },
+  {
     name: 'native Kanban concurrent claims, handoff, archived reopen and hard-loss recovery',
     args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-concurrency.ts'],
   },

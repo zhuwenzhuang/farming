@@ -20,11 +20,8 @@ import type { AgentGoal } from '../../../shared/agent-goal'
 import { relatedSessionStatusLabel, relatedSessionHasStatus, relatedSessionStatusTone } from './related-session-status'
 import { TranscriptAgentLink, TranscriptAgentLinks, remarkAgentLinks, useAgentLinkIndex } from './TranscriptAgentLinks'
 import {
-  Children,
-  cloneElement,
   createContext,
   Fragment,
-  isValidElement,
   lazy,
   memo,
   Suspense,
@@ -45,6 +42,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { Element as HastElement } from 'hast'
+import { rehypeTranscriptImages, type TranscriptImageTarget } from './transcript-images'
 import { CollaborationAgentIcon } from './CollaborationAgentIcon'
 import { CommunicationPeerNavigation, RelatedSessionNavigation } from './related-session-navigation'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
@@ -155,7 +153,7 @@ import {
 import type { WorkspaceFileOpenTarget } from '@/lib/workspace-open-files'
 import { codeCopyForLanguage, type CodeCopy } from './copy'
 import { planDetailItems } from './agent-plan'
-import { acpActivityKind, acpCompactPlanLabel, acpLiveToolActivity, acpRecentToolActivity, acpPlanProgress, acpThoughtActivityLabel, type AcpActivityKind } from './acp/acp-activity-label'
+import { acpActivityKind, acpCompactPlanLabel, acpLiveToolActivity, acpRecentToolActivity, farmingActivity, acpPlanProgress, acpThoughtActivityLabel, type AcpActivityKind } from './acp/acp-activity-label'
 import {
   acpCollaborationEvents,
   acpOutgoingSummary,
@@ -447,7 +445,7 @@ function acpActivityLabel(turn: AgentTranscriptTurn, copy: CodeCopy) {
 }
 
 function acpLiveTool(turn: AgentTranscriptTurn, copy: CodeCopy) {
-  return acpLiveToolActivity(turn.processItems, acpActivityLabels(copy))
+  return acpLiveToolActivity(turn.processItems, acpActivityLabels(copy), copy.farmingActivity)
 }
 
 function acpPlanLabel(turn: AgentTranscriptTurn, copy: CodeCopy) {
@@ -591,6 +589,37 @@ function TranscriptLocalErrorFallback({
   )
 }
 
+function useTranscriptStrip<T extends HTMLElement>(count: number) {
+  const stripRef = useRef<T | null>(null)
+  const [scrollFade, setScrollFade] = useState<'none' | 'left' | 'right' | 'both'>('none')
+  useEffect(() => {
+    if (count < 2) {
+      setScrollFade('none')
+      return undefined
+    }
+    const element = stripRef.current
+    if (!element) return undefined
+    const updateFade = () => {
+      const canLeft = element.scrollLeft > 4
+      const canRight = element.scrollLeft + element.clientWidth < element.scrollWidth - 4
+      const next = canLeft && canRight ? 'both' : canLeft ? 'left' : canRight ? 'right' : 'none'
+      setScrollFade(current => (current === next ? current : next))
+    }
+    updateFade()
+    element.addEventListener('scroll', updateFade, { passive: true })
+    element.addEventListener('load', updateFade, true)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(updateFade) : null
+    observer?.observe(element)
+    return () => {
+      element.removeEventListener('scroll', updateFade)
+      element.removeEventListener('load', updateFade, true)
+      observer?.disconnect()
+    }
+  }, [count])
+
+  return { stripRef, scrollFade }
+}
+
 function AgentTranscriptImages({
   images,
   className,
@@ -606,34 +635,10 @@ function AgentTranscriptImages({
   gallery?: boolean
   groupLabel?: (count: number) => string
 }) {
-  const stripRef = useRef<HTMLDivElement | null>(null)
-  const [scrollFade, setScrollFade] = useState<'none' | 'left' | 'right' | 'both'>('none')
   const isStrip = gallery && images.length >= 2
   const collapsible = isStrip && images.length >= COLLAPSIBLE_FILMSTRIP_MIN_IMAGES
 
-  useEffect(() => {
-    if (!isStrip) {
-      setScrollFade('none')
-      return undefined
-    }
-    const element = stripRef.current
-    if (!element) return undefined
-    const updateFade = () => {
-      const canLeft = element.scrollLeft > 4
-      const canRight = element.scrollLeft + element.clientWidth < element.scrollWidth - 4
-      const next = canLeft && canRight ? 'both' : canLeft ? 'left' : canRight ? 'right' : 'none'
-      setScrollFade(current => (current === next ? current : next))
-    }
-    updateFade()
-    element.addEventListener('scroll', updateFade, { passive: true })
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(updateFade) : null
-    observer?.observe(element)
-    return () => {
-      element.removeEventListener('scroll', updateFade)
-      observer?.disconnect()
-    }
-  }, [images.length, isStrip])
-
+  const { stripRef, scrollFade } = useTranscriptStrip<HTMLDivElement>(isStrip ? images.length : 0)
   const imagesRef = useRef(images)
   imagesRef.current = images
   const fallbackAltRef = useRef(fallbackAlt)
@@ -839,53 +844,41 @@ function transcriptLocalImageUrl(
   )
 }
 
-// A local image link embedded in a sentence is a reference. Keep its
-// name in the sentence and share one ordered viewer with the thumbnails.
-function TranscriptParagraphImages({ children }: { children: ReactNode }) {
-  const { agentId, workspaceRoot, workspaceRootId, workspaceRootSubpath, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
-  const openPreview = useContext(TranscriptImagePreviewContext)
-  if (typeof children === 'string') return children
-  const items: TranscriptImagePreviewItem[] = []
-  let hasText = false
-  const activate = (index: number, trigger: HTMLButtonElement) => openPreview?.({ items, index }, trigger)
-  const inline = (content: ReactNode): ReactNode => Children.map(content, child => {
-    if (!isValidElement<{ node?: HastElement; children?: ReactNode; href?: string; src?: string; alt?: string }>(child)) {
-      if (typeof child === 'string' && child.trim()) hasText = true
-      return child
-    }
-    if (child.type === 'strong' || child.type === 'em' || child.type === 'del') {
-      return cloneElement(child, {}, inline(child.props.children))
-    }
-    const { node, src, alt, href } = child.props
-    const image = node?.tagName === 'img'
-    const source = image ? src : node?.tagName === 'a' && !node.properties['data-agent-reference'] ? href : ''
-    const url = source && (transcriptLocalImageUrl(source, workspaceRoot, workspaceRootId || agentId,
-      allowGlobalExternal, workspaceRootSubpath) || (image ? source : ''))
-    if (!url) {
-      if (child.type !== 'br') hasText = true
-      return child
-    }
-    const label = (image ? alt : markdownTextContent(child.props.children))?.trim()
-      || (image ? 'Image' : fileReferenceDisplayText(source))
-    const index = items.length
-    items.push({ url, label })
-    return <AgentTranscriptImageTrigger className="code-agent-transcript-image-reference" label={label} url={url}
-      index={index} onActivate={activate}>{label}</AgentTranscriptImageTrigger>
-  })
-  const text = inline(children)
-  if (!items.length || (!hasText && items.length === 1)) return children
-  return <>
-    {hasText && text}
-    <span className="code-agent-transcript-markdown-image-strip" data-count={items.length}>
+function TranscriptImageReference({ reference }: { reference: TranscriptImageTarget }) {
+  const open = useContext(TranscriptImagePreviewContext)
+  const { items, index, label } = reference
+  return <AgentTranscriptImageTrigger className="code-agent-transcript-image-reference" label={label}
+    url={items[index]!.url} index={index} onActivate={(_, trigger) => open?.({ items, index }, trigger)}>
+    {label}
+  </AgentTranscriptImageTrigger>
+}
+
+function TranscriptParagraphImages({ node, children, as: Tag }: { node?: HastElement; children?: ReactNode; as: 'p' | 'li' }) {
+  const layout = node?.data?.transcriptGallery
+  if (!layout) return <Tag>{children}</Tag>
+  const items = layout.items
+  if (!layout.prose && !items?.length) return null
+  return <Tag>
+    {layout.prose && children}
+    {items && <TranscriptImageStrip items={items} />}
+  </Tag>
+}
+
+function TranscriptImageStrip({ items }: { items: TranscriptImageTarget['items'] }) {
+  const open = useContext(TranscriptImagePreviewContext)
+  const { stripRef, scrollFade } = useTranscriptStrip<HTMLSpanElement>(items.length)
+  return (
+    <span className="code-agent-transcript-markdown-image-strip" ref={stripRef}
+      data-count={items.length} data-scroll-fade={scrollFade}>
       {items.map(({ url, label }, index) => (
         <AgentTranscriptImageTrigger key={index} className="code-agent-transcript-markdown-image-link"
-          label={label} url={url} index={index} onActivate={activate}>
+          label={label} url={url} index={index} onActivate={(_, trigger) => open?.({ items, index }, trigger)}>
           <AgentTranscriptPreviewImage url={url} label={label} />
           {items.length > 1 && <span className="code-agent-transcript-image-caption" title={label}>{label}</span>}
         </AgentTranscriptImageTrigger>
       ))}
     </span>
-  </>
+  )
 }
 
 function AgentTranscriptMarkdownImage({ url, label }: { url: string; label: string }) {
@@ -1836,12 +1829,17 @@ function AgentTranscriptPeerReceipts({ items, copy }: { items: AgentTranscriptPr
 }
 
 function AgentTranscriptIncomingMessage({ copy, turn, continued = false, hasNext = false, children }: {
-  copy: CodeCopy; turn: Pick<AgentTranscriptTurn, 'userSource' | 'startedAt'>; continued?: boolean; hasNext?: boolean; children: ReactNode
+  copy: CodeCopy; turn: Pick<AgentTranscriptTurn, 'userSource' | 'startedAt'> & Partial<Pick<AgentTranscriptTurn, 'userMessage'>>; continued?: boolean; hasNext?: boolean; children: ReactNode
 }) {
   const source = turn.userSource
   const navigation = useContext(CommunicationPeerNavigation)
   const { agentId } = useContext(TranscriptFileOpenContext)
   if (!source) return <>{children}</>
+  if (source.senderAddress === 'farming:children') {
+    return <div className="code-agent-transcript-autonomous-heading" data-testid="delegation-report">
+      {copy.delegatedUpdates(Number(turn.userMessage) || 1)}
+    </div>
+  }
   const peer = source.senderAgentId && source.senderSessionKey
     ? navigation?.resolveAgent?.(source.senderAgentId, source.senderSessionKey)
     : agentId && source.senderSessionId ? navigation?.resolve(agentId, source.senderSessionId) : null
@@ -2306,7 +2304,18 @@ function PerformanceObservedTranscriptMarkdown({
   const phase = richContentPhase(status, stopReason)
   const agentLinks = useAgentLinkIndex()
   const remarkPlugins = useMemo<PluggableList>(() => [...TRANSCRIPT_REMARK_PLUGINS, [remarkStreamingContent, { phase }], [remarkAgentLinks, agentLinks]], [phase, agentLinks])
-  const rehypePlugins = useMemo<PluggableList>(() => [[rehypeGuardInvalidKatex, { pending: phase !== 'settled' }], rehypeKatex, rehypeHighlight], [phase])
+  const { workspaceRoot, workspaceRootId, agentId, allowGlobalExternal, workspaceRootSubpath } = useContext(TranscriptFileOpenContext)
+  const rehypePlugins = useMemo<PluggableList>(() => [
+    [rehypeGuardInvalidKatex, { pending: phase !== 'settled' }], rehypeKatex, rehypeHighlight,
+    [rehypeTranscriptImages, {
+      resolve(source: string, embedded: boolean) {
+        const safe = agentTranscriptUrlTransform(source, embedded ? 'src' : 'href')
+        return safe && (transcriptLocalImageUrl(safe, workspaceRoot, workspaceRootId || agentId,
+          allowGlobalExternal, workspaceRootSubpath) || (embedded ? safe : ''))
+      },
+      fallback: (source: string) => source.startsWith('data:') ? 'Image' : fileReferenceDisplayText(source),
+    }],
+  ], [phase, workspaceRoot, workspaceRootId, agentId, allowGlobalExternal, workspaceRootSubpath])
   recordPerformanceTestRender(status === 'inProgress'
     ? 'liveTranscriptMarkdown'
     : 'completedTranscriptMarkdown')
@@ -2957,9 +2966,10 @@ function AgentTranscriptTurnView({
       : turnProcessLabel(mainProcessTurn, copy, processSummaryWorkingLabel, planLabel)
   const recentActivity = source === 'acp' && !liveToolActivity?.label && !planLabel && !thoughtLabel
     ? acpRecentToolActivity(mainProcessItems) : null
+  const recentOperation = recentActivity && farmingActivity(recentActivity.title)
   const hasSpecificActivity = Boolean(liveToolActivity?.label || planLabel || thoughtLabel || recentActivity)
   const liveActivityLabel = liveToolActivity?.label || planLabel || thoughtLabel
-    || (recentActivity ? copy.agentTranscriptLastActivity(recentActivity.title)
+    || (recentOperation ? copy.agentTranscriptWorking : recentActivity ? copy.agentTranscriptLastActivity(recentActivity.title)
       : turn.autonomous ? copy.agentTranscriptBackgroundWorking : workingLabel)
   const liveAutonomousDuration = !hasSpecificActivity && turn.autonomous && progressDuration ? progressDuration : ''
   const liveActivityRecency = turn.status === 'inProgress'
@@ -3175,18 +3185,18 @@ function AgentTranscriptTurnView({
   const effectiveProcessOpen = processOpen
   const markdownComponents = useMemo<Components>(() => ({
     table: TranscriptMarkdownTable,
-    p: ({ node: _node, children, ...props }) => (
-      <p {...props}><TranscriptParagraphImages>{children}</TranscriptParagraphImages></p>
-    ),
-    li: ({ node: _node, children, ...props }) => (
-      <li {...props}><TranscriptParagraphImages>{children}</TranscriptParagraphImages></li>
-    ),
-    img: ({ src, alt }) => {
+    p: ({ node, children }) => <TranscriptParagraphImages as="p" node={node}>{children}</TranscriptParagraphImages>,
+    li: ({ node, children, ...props }) => node?.data?.transcriptGallery
+      ? <TranscriptParagraphImages as="li" node={node}>{children}</TranscriptParagraphImages>
+      : <li {...props}>{children}</li>,
+    img: ({ src, alt, node }) => {
+      if (node?.data?.transcriptImage) return <TranscriptImageReference reference={node.data.transcriptImage} />
       const source = typeof src === 'string' ? src : ''
       const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath) || source
       return <AgentTranscriptMarkdownImage url={url} label={alt || 'Image'} />
     },
     a: ({ href, children, onClick, node, ...props }) => {
+      if (node?.data?.transcriptImage) return <TranscriptImageReference reference={node.data.transcriptImage} />
       const id = node?.properties['data-agent-reference']
       if (typeof id === 'string') return <TranscriptAgentLink sessionId={id}>{children}</TranscriptAgentLink>
       const target = href ? transcriptFileTargetFromHref(href, workspaceRoot) : null

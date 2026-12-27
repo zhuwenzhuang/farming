@@ -1313,7 +1313,7 @@ export function CodeMainArea({
             />
           ) : sideView === 'kanban' ? (
             <Suspense fallback={<span role="status">{copy.kanban}…</span>}>
-              <KanbanPage zh={language === 'zh'} openAgent={openKanbanAgent} readOnly={readOnly} />
+              <KanbanPage zh={language === 'zh'} project={agentCreationWorkspace} openAgent={openKanbanAgent} readOnly={readOnly} />
             </Suspense>
           ) : sideView === 'history' ? (
             <>

@@ -28,6 +28,10 @@ export function kanbanUrl(id?: string, board?: string | null, source = 'native')
 export function syncKanbanView(open: boolean) {
   if (open === atKanban()) return
   const url = kanbanUrl()
-  if (!open) url.pathname = appPath('/')
+  if (!open) {
+    url.pathname = appPath('/')
+    // An explicit board belongs to its reader URL, not the next Project the user opens.
+    for (const key of new URLSearchParams(kanbanReaderQuery(url.search)).keys()) url.searchParams.delete(key)
+  }
   replaceInteractionHistoryState(history.state, url)
 }

@@ -3,7 +3,7 @@ import { projectWorkspaceFromAgentState } from '../../../shared/agent-state-sema
 
 type AgentSelectionCandidate = Pick<
   Agent,
-  'id' | 'archived' | 'status' | 'isMain' | 'lastActivity' | 'startedAt' | 'providerSessionProvider' | 'providerSessionTemporary'
+  'id' | 'archived' | 'status' | 'isMain' | 'delegation' | 'lastActivity' | 'startedAt' | 'providerSessionProvider' | 'providerSessionTemporary'
 >
 
 export function isOpenableAgent(agent: { archived?: boolean; status: string }) {
@@ -57,6 +57,15 @@ export function mostRecentlyUpdatedAgent<T extends AgentSelectionCandidate>(agen
     }
   }
 
+  // A worker's activity belongs to its conversation. Explicit selections above
+  // still restore the specific child the reader opened.
+  const seen = new Set<string>()
+  while (selected?.delegation?.parentId && !seen.has(selected.id)) {
+    seen.add(selected.id)
+    const parent = agents.find(agent => agent.id === selected?.delegation?.parentId)
+    if (!parent || parent.isMain || !isOpenableAgent(parent)) break
+    selected = parent
+  }
   return selected
 }
 
@@ -91,8 +100,10 @@ export function agentAfterRemoval(
   excludedIds: ReadonlySet<string>,
 ): string | null {
   if (!current || current.isMain) return null
+  const parentId = current.delegation?.parentId
+  if (parentId && !excludedIds.has(parentId) && agents.some(a => a.id === parentId && isOpenableAgent(a))) return parentId
   const workspace = projectWorkspaceFromAgentState(current)
-  const peers = agents.filter(agent => !agent.isMain
+  const peers = agents.filter(agent => !agent.isMain && !agent.delegation?.parentId
     && projectWorkspaceFromAgentState(agent) === workspace)
   if (!peers.some(agent => agent.id === current.id)) peers.push(current)
   peers.sort(compareProjectAgents)

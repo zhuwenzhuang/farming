@@ -23,8 +23,8 @@ Legacy cards stay with their existing writer until their workflow is migrated.
 
 The browser, `farming kanban board` and `farming kanban show <id>` use the
 same API. Create an item with `farming kanban create <id> --title <text>`.
-On the default board, `--file <item.json>` can supply ordered stages and substeps.
-Project boards use the bound Harness described in section 5. An agent can
+On a native board, `--file <item.json>` can supply ordered stages and substeps.
+A project can also use the bound Harness described in section 5. An agent can
 claim, release, advance a stage or substep, append a work record, comment,
 publish a document, and move, close or reopen a card. Use `--agent-id` outside
 an agent session. Use `farming kanban ready` to inspect available cards and
@@ -307,10 +307,17 @@ Its path, Harness directory and profile (`--owner`, default `default`) stay fixe
 Edit the other Projects in settings or repeat `bind` with the full list and
 `--if-version` from `boards`. A Project may belong to several boards.
 
-An Agent uses its Project's only matching board. Supply `--board` when more
-than one matches. Outside an Agent session, select by `--project` or `--board`.
-Unbound Projects keep the original Config board. Each named board has separate
-Issues, replay, reader preferences and guide edits. A link such as
+The sidebar opens the current Project's board. Each mounted Project has its
+own native board, named after the Project and stored under the Config using
+the canonical project path as its identity. No file is added to the checkout.
+An explicit Harness binding takes precedence. With several bindings, an Agent
+must select one using `--board`. Outside an Agent session select a Project with
+`--project <path>`. To share work intentionally, open **Global board** from
+the title menu or pass `--global`. Existing global cards, direct links and
+unscoped standalone commands retain their original destination. An Agent
+whose Project is unavailable must resolve it or make an explicit choice.
+
+Each board has separate issues, replay, reader preferences and guide edits. A link such as
 `/kanban?board=studio&id=A` preserves the selection. A same-origin external
 Kanban source keeps its own service and data. New links identify the source.
 A link to an external board opens only with a matching connection. Unrecognized

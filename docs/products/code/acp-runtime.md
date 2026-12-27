@@ -516,6 +516,35 @@ settles before parent cleanup continues. An already removed child satisfies rele
 a remaining child with unproven cleanup blocks the parent operation with a durable
 error instead of leaving it pending.
 
+## Delegating work from Chat
+
+Inside a live Farming Chat, `farming spawn --id KEY --title TITLE --task TEXT`
+creates a child using the current provider unless a different Chat command
+is supplied after `--`. Use a stable key for retries. Reusing a key with a
+different task is rejected. `--independent` keeps a standalone launch.
+Terminal, taskless and ephemeral launches retain their existing behavior.
+
+The user can stay in one conversation. The sidebar groups work by its
+immediate parent and retains each sibling's icon through edits and recovery.
+Children can delegate one level deeper. A tree shares five execution slots.
+A waiting lead yields its slot. When a parent finishes its turn, Farming
+groups ready results into a continuation for that parent. No browser needs to
+stay open. The parent checks `farming children --json` and the deliverables,
+then chooses an action on a direct child.
+
+- `farming children send ID --revision N -- TEXT` requests changes in the same Chat.
+- `farming children accept ID --revision N --through S` acknowledges the reviewed
+  attention sequence and archives the verified idle child. Only its matching
+  runtime claims are released. The parent still verifies and closes the cards.
+- `farming children stop ID --revision N` stops the branch. Human takeover
+  ends automatic management of that branch.
+
+The Config journal persists intent before dispatch. Recovery reconciles
+outstanding requests against their original sessions and prompt receipts.
+Uncertain delivery, a new revision, a pending decision or a newer result
+requires inspection before acceptance. Terminal state is visible to the
+parent even if the browser or runtime restarts.
+
 ## Agent Communication And A2A
 
 The shared Agent instructions default to independent work. Peer contact requires

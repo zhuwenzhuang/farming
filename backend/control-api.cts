@@ -198,6 +198,7 @@ interface AgentManager {
 }
 
 interface ControlRouterOptions {
+  delegate?(token: string, request: Record<string, unknown>): Promise<unknown>;
   mountProjectWorkspace(workspace: string, options?: { ephemeral?: boolean }): unknown;
   getProjectMembershipGeneration?(workspace: string): number;
   reconcileRemovedAgentProject?(
@@ -394,6 +395,18 @@ function createControlRouter(
   }
 
   router.use(expressFactory.json({ limit: '1mb' }));
+
+  router.post('/children', async (req, res) => {
+    if (!options.delegate) return void res.status(503).json({ error: 'Delegation is unavailable' });
+    const token = req.get('X-Farming-Agent-Token');
+    if (!token) return void res.status(403).json({ error: 'Run this command from a Farming Chat Agent' });
+    try {
+      const result = await options.delegate(token, req.body || {});
+      res.json(result);
+    } catch (error) {
+      res.status(409).json({ error: errorMessage(error, 'Delegation was rejected') });
+    }
+  });
 
   router.get('/agents', (req, res) => {
     const state = agentManager.getState();
@@ -879,6 +892,9 @@ function createControlRouter(
       if (agent.isMain || state.mainAgentId === agentId || (parentAgentId !== undefined
         && (!parentAgentId || parentAgentId === agentId || parentAgentId !== agent.parentAgentId || agent.source !== 'control-cli'))) {
         return void res.status(403).json({ error: 'Only a directly delegated Agent can be handled by its parent' });
+      }
+      if (parentAgentId && isRecord(agent.delegation) && agent.delegation.parentId) {
+        return void res.status(409).json({ error: 'Use farming children accept with the current revision and output sequence' });
       }
       const seq = Number(agent.attentionSeq || 0);
       if (through !== undefined && (!Number.isSafeInteger(through) || Number(through) < 0)) {

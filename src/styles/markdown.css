@@ -131,7 +131,7 @@
   display: block;
   width: auto;
   max-width: 100%;
-  max-height: 360px;
+  max-height: min(240px, 36vh);
   margin: 0;
   border: 1px solid var(--code-border);
   border-radius: 10px;
@@ -140,9 +140,9 @@
 }
 
 .code-markdown-preview .code-agent-transcript-markdown-image-strip:not([data-count='1']) .code-agent-transcript-markdown-image-link img {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
+  width: auto;
+  height: clamp(112px, 19vh, 164px);
+  max-height: none;
   object-fit: contain;
 }
 

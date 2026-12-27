@@ -1,7 +1,7 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.kanbanBoardsResponse = exports.kanbanBoardUpdate = exports.kanbanBoardBinding = exports.kanbanBoardId = void 0;
+exports.kanbanBoardsResponse = exports.projectBoard = exports.kanbanBoardUpdate = exports.kanbanBoardBinding = exports.kanbanBoardId = void 0;
 const zod_1 = require("zod");
 exports.kanbanBoardId = zod_1.z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'Use a lowercase board ID with letters, numbers, hyphens or underscores')
     .refine(value => value !== 'default', 'The default board is reserved');
@@ -16,4 +16,8 @@ exports.kanbanBoardBinding = zod_1.z.object({
 }).strict();
 exports.kanbanBoardUpdate = exports.kanbanBoardBinding.omit({ id: true, version: true })
     .extend({ expected_version: zod_1.z.number().int().nonnegative() });
-exports.kanbanBoardsResponse = zod_1.z.object({ boards: zod_1.z.array(exports.kanbanBoardBinding), projects: zod_1.z.array(project) });
+// Built-in project boards have isolated native storage, without a repository Harness.
+exports.projectBoard = zod_1.z.object({ id: exports.kanbanBoardId, name: zod_1.z.string().min(1), project });
+exports.kanbanBoardsResponse = zod_1.z.object({
+    boards: zod_1.z.array(exports.kanbanBoardBinding), projects: zod_1.z.array(project), projectBoards: zod_1.z.array(exports.projectBoard).default([]),
+});

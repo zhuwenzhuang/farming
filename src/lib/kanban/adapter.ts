@@ -160,15 +160,15 @@ async function writeKanban(url: string, method: 'POST' | 'PUT', body: unknown): 
   return data
 }
 
-export type KanbanBoardRegistry = { ids: string[]; names: Map<string, string>; settings?: z.output<typeof kanbanBoardsResponse> }
+export type KanbanBoardRegistry = { ids: string[]; names: Map<string, string>; projectIds: string[]; settings?: z.output<typeof kanbanBoardsResponse> }
 
 export async function readKanbanBoards(signal: AbortSignal, readOnly: boolean): Promise<KanbanBoardRegistry> {
   const response = await readKanban(appPath('/api/kanban/boards'), signal)
   const settings = readOnly ? undefined : kanbanBoardsResponse.parse(response)
-  const boards = settings?.boards ?? z.object({
-    boards: z.array(kanbanBoardBinding.pick({ id: true, name: true })),
-  }).parse(response).boards
-  return { ids: boards.map(board => board.id), names: new Map(boards.map(b => [b.id, b.name || b.id])), settings }
+  const labels = z.array(kanbanBoardBinding.pick({ id: true, name: true }))
+  const listing = settings ?? z.object({ boards: labels, projectBoards: labels.default([]) }).parse(response)
+  const boards = [...listing.projectBoards, ...listing.boards]
+  return { ids: boards.map(board => board.id), projectIds: listing.projectBoards.map(b => b.id), names: new Map(boards.map(b => [b.id, b.name || b.id])), settings }
 }
 
 export async function bindKanbanBoard(id: string, update: z.input<typeof kanbanBoardUpdate>) {

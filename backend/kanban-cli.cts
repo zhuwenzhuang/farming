@@ -41,7 +41,8 @@ export const kanbanUsage = `farming kanban board | list | ready [--issue-type <i
   farming kanban submit <id> --ref <revision>
   farming kanban review <id> <slot> --ref <revision> --status pass|reject --reason <evidence> --if-version <n>
   farming kanban check <id> <slot> --ref <revision> --if-version <n> [--status pass|reject --reason <evidence>]
-  Select a board with --board <board> or --project <path>. Agents use their Project automatically.
+  Agents use their Project's board automatically. Use --board <board> to select a board,
+  --project <path> outside a session, or --global to explicitly use the shared global board.
   Add --agent-id <id> outside a Farming agent session. Use --if-version <n> to match an observed revision.`;
 
 type Request = <T>(path: string, options?: { method?: string; body?: unknown; headers?: Record<string, string> }) => Promise<T>;
@@ -50,7 +51,7 @@ export async function runKanbanCli(args: string[], send: Request) {
   const { positionals: [command, id, stage, step, ...extra], values } = parseArgs({ args, allowPositionals: true,
     options: {
       'issue-type': { type: 'string' }, incremental: { type: 'boolean' },
-      board: { type: 'string' }, project: { type: 'string', multiple: true }, harness: { type: 'string' },
+      global: { type: 'boolean' }, board: { type: 'string' }, project: { type: 'string', multiple: true }, harness: { type: 'string' },
       after: { type: 'string' }, limit: { type: 'string' }, next: { type: 'boolean' }, title: { type: 'string' },
       file: { type: 'string' }, focus: { type: 'string' }, body: { type: 'string' }, 'body-file': { type: 'string' },
       role: { type: 'string' }, type: { type: 'string' }, reason: { type: 'string' }, status: { type: 'string' },
@@ -69,7 +70,7 @@ export async function runKanbanCli(args: string[], send: Request) {
   if (extra.length) throw new Error(kanbanUsage);
   const allow = (flags: string[], positionalCount = 1) => {
     if ([id, stage, step].slice(positionalCount).some(value => value !== undefined)
-      || Object.keys(values).some(key => !flags.includes(key) && key !== 'board' && key !== 'project')) throw new Error(kanbanUsage);
+      || Object.keys(values).some(key => !flags.includes(key) && key !== 'board' && key !== 'project' && key !== 'global')) throw new Error(kanbanUsage);
   };
   const number = (name: string, value: string | undefined, minimum = 0, maximum = Number.MAX_SAFE_INTEGER) => {
     if (value === undefined) return undefined;
@@ -104,6 +105,7 @@ export async function runKanbanCli(args: string[], send: Request) {
   };
   const prefix = '/api/kanban';
   const agent = process.env.FARMING_AGENT_ID;
+  if (values.global && (values.board !== undefined || values.project || op === 'bind' || op === 'boards')) throw new Error(kanbanUsage);
   if (op === 'bind') {
     allow(['harness', 'owner', 'if-version']);
     if (!id || !kanbanBoardId.safeParse(id).success || !values.project?.length || !values.harness || values.board !== undefined) throw new Error(kanbanUsage);
@@ -112,7 +114,7 @@ export async function runKanbanCli(args: string[], send: Request) {
       owner: values.owner, expected_version: number('if-version', values['if-version']) ?? 0,
     } });
   }
-  let board = values.board;
+  let board = values.global ? 'default' : values.board;
   if (board !== undefined && board !== 'default' && !kanbanBoardId.safeParse(board).success || (values.project?.length || 0) > 1) throw new Error(kanbanUsage);
   const workspace = values.project && await realpath(values.project[0]!);
   if (op === 'boards') {
@@ -120,14 +122,16 @@ export async function runKanbanCli(args: string[], send: Request) {
     if (board !== undefined) throw new Error(kanbanUsage);
     return send(queryPath(prefix + '/boards', { project: workspace }));
   }
-  if (agent || values.project) {
-    const { boards } = await send<{ boards: { id: string }[] }>(
+  if ((agent || values.project) && (!values.global || workspace)) {
+    const { boards, projectBoards = [] } = await send<{ boards: { id: string }[]; projectBoards?: { id: string }[] }>(
       queryPath(prefix + '/boards', { agent, project: workspace }));
-    if (board ? !boards.some(b => b.id === board) && !(board === 'default' && !boards.length) : boards.length > 1)
-      throw new Error('Select a board with --board from: ' + boards.map(b => b.id).join(', '));
-    board ??= boards[0]?.id;
+    const choices = [...boards, ...projectBoards];
+    if (board ? board !== 'default' && !choices.some(b => b.id === board) : boards.length > 1)
+      throw new Error('Select a board with --board from: ' + choices.map(b => b.id).join(', '));
+    board ??= choices[0]?.id;
+    if (!board) throw new Error('Cannot resolve the Project board. Check the mounted Project or explicitly select --global.');
   }
-  if (agent && values['agent-id'] && values['agent-id'] !== agent && board && board !== 'default')
+  if (agent && values['agent-id'] && values['agent-id'] !== agent && board)
     throw new Error('Use the current Farming Agent identity');
   const request: Request = (url, options) => board && board !== 'default'
     ? send(prefix + '/boards/' + board + url.slice(prefix.length), agent ? { ...options, headers: { 'X-Farming-Agent-Id': agent } } : options)

@@ -1094,6 +1094,34 @@ class FakeAgent {
       } });
       return { stopReason: 'end_turn' };
     }
+    if (promptText === 'farming delegate sample' || promptText.startsWith('Farming reports completed or blocked child work.')) {
+      const environment = { ...process.env, ...sessionEnvironments.get(params.sessionId) };
+      const cli = (...args: string[]) => new Promise<string>((resolve, reject) => {
+        execFile(process.execPath, [fileURLToPath(new URL('../../farming-cli.cjs', import.meta.url)), ...args],
+          { env: environment, timeout: 15000, maxBuffer: 128 * 1024 }, (error, stdout, stderr) => error
+            ? reject(new Error(stderr || error.message)) : resolve(stdout));
+      });
+      let response: string;
+      if (promptText === 'farming delegate sample') {
+        await Promise.all(['Typography', 'Motion'].map(title => cli('spawn', '--id', 'test-' + title, '--title', title,
+          '--task', 'farming peer integration: ' + title + ' peer-delay=3000', '--json')));
+        response = 'I split the typography and motion tests between two workers.';
+      } else {
+        const work = JSON.parse(await cli('children', '--json'));
+        for (const job of work.children) {
+          if (job.status === 'review' && job.result?.includes(job.title)) {
+            await cli('children', 'accept', job.agentId, '--revision', String(job.revision), '--through', String(job.through));
+          }
+        }
+        const latest = JSON.parse(await cli('children', '--json'));
+        response = latest.children.every((child: {status: string}) => child.status === 'accepted')
+          ? 'Both studies passed review.' : 'The other study is still in progress.';
+      }
+      await client.notify('session/update', { sessionId: params.sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: response },
+      } });
+      return { stopReason: 'end_turn' };
+    }
     const peerTarget = /^farming peer send ([A-Za-z0-9._:-]{1,160})$/.exec(promptText);
     if (peerTarget) {
       const environment = { ...process.env, ...sessionEnvironments.get(params.sessionId) };
@@ -1131,7 +1159,12 @@ class FakeAgent {
         return { stopReason: 'cancelled' };
       }
       if (promptText.includes('peer-failure')) return { stopReason: 'max_tokens' };
-      if (promptText.includes('peer-delay=3000')) await new Promise(resolve => setTimeout(resolve, 3000));
+      if (promptText.includes('peer-delay=3000')) {
+        const hold = path.join(environment.FARMING_PROJECT_WORKSPACE || process.cwd(), '.fake-hold-delegation');
+        if (!fs.existsSync(hold)) await new Promise(resolve => setTimeout(resolve, 3000));
+        const deadline = Date.now() + 30000;
+        while (fs.existsSync(hold) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+      }
       await client.notify('session/update', { sessionId: params.sessionId, update: {
         sessionUpdate: 'agent_message_chunk', messageId: `peer-integration-reply-${sequence}`,
         content: { type: 'text', text: JSON.stringify({

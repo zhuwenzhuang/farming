@@ -15,5 +15,9 @@ export const kanbanBoardBinding = z.object({
 }).strict()
 export const kanbanBoardUpdate = kanbanBoardBinding.omit({ id: true, version: true })
   .extend({ expected_version: z.number().int().nonnegative() })
-export const kanbanBoardsResponse = z.object({ boards: z.array(kanbanBoardBinding), projects: z.array(project) })
+// Built-in project boards have isolated native storage, without a repository Harness.
+export const projectBoard = z.object({ id: kanbanBoardId, name: z.string().min(1), project })
+export const kanbanBoardsResponse = z.object({
+  boards: z.array(kanbanBoardBinding), projects: z.array(project), projectBoards: z.array(projectBoard).default([]),
+})
 export type KanbanBoardBinding = z.output<typeof kanbanBoardBinding>

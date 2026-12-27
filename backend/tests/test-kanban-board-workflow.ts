@@ -65,19 +65,25 @@ async function fixture(t: TestContext, yaml = workflow, authenticated = false) {
   const agents = new Map([['writer', primary], ['second', shared], ['third', shared], ['other', standalone]]);
   const auth = authenticated ? new TokenAuth({ basePath: '/farming', farmingDir: config, env: {} }) : null;
   const reader = auth?.createReadOnlyToken({ expiresAt: Date.now() + 60_000 });
+  let release!: ReturnType<typeof createKanbanBoardsRouter>['releaseClaims'];
   function listen() {
     const app = express();
     if (auth) app.use(auth.middleware());
     const options: Parameters<typeof createKanbanRouter> = [config, id => {
       const worktree = agents.get(id);
-      return worktree ? { worktree, alive: true, mode: 'working' } : null;
+      return worktree ? { worktree, alive: true, mode: 'working', provider_session_id: 'session-' + id } : null;
     }, req => {
       if (!auth) return 'owner';
       const token = auth.extractToken(req);
       return authenticatedAccessScopeId(token, auth.accessForToken(token));
     }];
-    app.use('/farming/api/kanban', createKanbanBoardsRouter(options, () => mounted),
-      createKanbanRouter(...options), createKanbanGuidesRouter(config));
+    const projects = createKanbanBoardsRouter(options, () => mounted);
+    const global = createKanbanRouter(...options);
+    release = async child => {
+      await projects.releaseClaims(child);
+      await global.releaseClaims(child);
+    };
+    app.use('/farming/api/kanban', projects, global, createKanbanGuidesRouter(config));
     return app.listen(0, '127.0.0.1');
   }
   async function stop() {
@@ -141,7 +147,7 @@ async function fixture(t: TestContext, yaml = workflow, authenticated = false) {
   await writeFile(path.join(harness, 'profiles/default/plan.md'), 'Watch continuity');
   await writeFile(path.join(harness, 'profiles/default/references/motion.md'), 'Evaluate motion');
   for (const key of ['prime', 'film', 'light', 'start', 'repair', 'redesign']) await writeFile(path.join(harness, key + '.md'), key + ' instructions');
-  return { api, cli, bind, binding, create, show, request, action, deny, restart, harness, primary, shared, standalone, mounted };
+  return { get release() { return release; }, api, cli, bind, binding, create, show, request, action, deny, restart, harness, primary, shared, standalone, mounted };
 }
 
 test('Kanban CLI resolves Project membership once, requires an explicit choice, and isolates identical item IDs', async t => {
@@ -583,7 +589,12 @@ test('Board registry writes use optimistic versions and read-only access exposes
   assert.deepEqual(attempts.map(r => r.status).sort(), [200, 409]);
   await Promise.all(attempts.map(r => r.text()));
   const before = await create();
-  assert.deepEqual(await api('/boards', 'GET', undefined, 200, 'reader'), { boards: [{ id: 'studio' }], projects: [] });
+  const visible = z.object({ boards: z.array(z.unknown()), projects: z.array(z.string()),
+    projectBoards: z.array(z.object({ id: z.string(), name: z.string() }).strict()) }).strict()
+    .parse(await api('/boards', 'GET', undefined, 200, 'reader'));
+  assert.deepEqual(visible.boards, [{ id: 'studio' }]);
+  assert.deepEqual(visible.projects, []);
+  assert.equal(visible.projectBoards.length, 3);
   const preference = '/boards/studio/preferences/A';
   await api(preference, 'PUT', { muted: true, expected_version: 0 }, 200, 'reader');
   assert.equal(detail.parse(await api(cardPath, 'GET', undefined, 200, 'reader')).muted, true);
@@ -954,4 +965,65 @@ test('A parallel review prompt reuses only its own slot evidence when the revisi
   const stored = await show();
   assert.equal(stored.version, item.version);
   assert.deepEqual(stored.stage_budget?.stages?.[0].workflow?.approvals, []);
+});
+
+test('unbound projects isolate native boards without a Harness and global access is explicit', async t => {
+  const { cli, api, primary, shared, standalone, restart, mounted } = await fixture(t);
+  await cli('writer', 'create', 'A', '--title', 'Primary work');
+  await cli('second', 'create', 'A', '--title', 'Other work');
+  await api('/items/A', 'GET', undefined, 404);
+  await cli('writer', 'create', 'A', '--title', 'Shared intentionally', '--global');
+  await restart();
+  const listing = z.object({ projectBoards: z.array(z.object({ id: z.string(), project: z.string(), name: z.string() })) });
+  const registry = listing.parse(await cli('', 'boards'));
+  assert.equal(new Set(registry.projectBoards.map(b => b.id)).size, 3);
+  const board = registry.projectBoards.find(b => b.project === primary)!;
+  assert.equal(board.name, 'primary');
+  assert.equal(detail.parse(await cli('writer', 'show', 'A')).title, 'Primary work');
+  assert.equal(detail.parse(await cli('second', 'show', 'A', '--project', shared)).title, 'Other work');
+  assert.equal(detail.parse(await cli('other', 'show', 'A', '--global')).title, 'Shared intentionally');
+  assert.equal(detail.parse(await cli('', 'show', 'A', '--project', primary)).title, 'Primary work');
+  await api('/boards/' + board.id + '/items/A', 'GET', undefined, 403, 'second');
+  await api('/boards/' + board.id, 'PUT', { expected_version: 0, projects: [primary], harness: 'harness' }, 400);
+  await assert.rejects(cli('second', 'claim', 'A', '--agent-id', 'writer'), { stderr: /identity/i });
+  await assert.rejects(cli('other', 'show', 'A', '--board', board.id), { stderr: /board/i });
+  await assert.rejects(cli('writer', 'list', '--global', '--board', board.id));
+  await assert.rejects(cli('other', 'show', 'A'));
+  mounted.splice(mounted.indexOf(standalone), 1);
+  await assert.rejects(cli('other', 'list'), { stderr: /mount/i });
+  const replay = kanbanReplay.parse(await api('/boards/' + board.id + '/replay'));
+  assert.deepEqual(replay.events.flatMap(event => event.card ? [event.card.title] : []), ['Primary work']);
+});
+
+
+test('acceptance retires only claims from the exact archived child, including after a restart', async t => {
+  const state = await fixture(t);
+  const { cli, primary, restart, bind } = state;
+  const child = { id: 'writer', project: primary, providerSessionId: 'session-writer' };
+  const lookup = async (...flags: string[]) => detail.parse(await cli('writer', 'show', 'A', ...flags));
+  await cli('writer', 'create', 'A', '--title', 'Studio');
+  await cli('writer', 'claim', 'A');
+  await cli('writer', 'create', 'A', '--title', 'Shared', '--global');
+  await cli('writer', 'claim', 'A', '--global');
+  await restart();
+  const original = await lookup();
+  await state.release({ ...child, providerSessionId: 'replacement' });
+  assert.equal((await lookup()).version, original.version);
+  await state.release(child);
+  const released = await lookup();
+  assert.equal(released.version, original.version + 1);
+  assert.equal(released.column, original.column);
+  assert.equal(released.active_agents?.length ?? 0, 0);
+  assert.equal((await lookup('--global')).active_agents?.length ?? 0, 0);
+  await state.release(child);
+  assert.equal((await lookup()).version, released.version);
+  await bind();
+  await cli('writer', 'create', 'A', '--title', 'Harness');
+  await cli('writer', 'claim', 'A');
+  await cli('second', 'claim', 'A', '--role', 'reviewer');
+  await restart();
+  await state.release(child);
+  const kept = await lookup();
+  assert.equal(kept.harness?.stage, 'plan');
+  assert.deepEqual(kept.active_agents?.map(actor => actor.agent_id), ['second']);
 });

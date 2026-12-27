@@ -79,6 +79,14 @@ function runtimeObservationWire(value) {
         && typeof observation.observerVersion === 'string'
         && finiteNumber(observation.observedAt));
 }
+function validDelegation(value) {
+    const state = record(value);
+    return state && (state.parentId === undefined || (typeof state.parentId === 'string' && state.parentId.length > 0))
+        && (state.slot === undefined || (Number.isSafeInteger(state.slot) && Number(state.slot) >= 0))
+        && typeof state.needsAttention === 'boolean'
+        && ['total', 'done', 'running', 'queued', 'review', 'blocked']
+            .every(key => Number.isSafeInteger(state[key]) && Number(state[key]) >= 0);
+}
 function isAgentStateWire(value) {
     const agent = record(value);
     return Boolean(agent
@@ -87,6 +95,7 @@ function isAgentStateWire(value) {
         && typeof agent.command === 'string'
         && typeof agent.cwd === 'string'
         && typeof agent.output === 'string'
+        && (agent.delegation === undefined || validDelegation(agent.delegation))
         && (agent.followUp === undefined || typeof agent.followUp === 'boolean')
         && (agent.chatTurn == null || (0, chat_turn_state_js_1.isChatTurnState)(agent.chatTurn))
         && ['pending', 'running', 'stopped', 'dead'].includes(String(agent.status || ''))

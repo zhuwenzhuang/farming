@@ -1561,16 +1561,19 @@ button.code-agent-transcript-message-source {
   -webkit-overflow-scrolling: touch;
 }
 
+.code-agent-transcript-markdown-image-strip[data-scroll-fade='right'],
 .code-agent-transcript-result-images[data-gallery-layout='strip'][data-scroll-fade='right'] {
   mask-image: linear-gradient(to right, currentColor calc(100% - 36px), transparent);
   -webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 36px), transparent);
 }
 
+.code-agent-transcript-markdown-image-strip[data-scroll-fade='left'],
 .code-agent-transcript-result-images[data-gallery-layout='strip'][data-scroll-fade='left'] {
   mask-image: linear-gradient(to right, transparent, currentColor 36px);
   -webkit-mask-image: linear-gradient(to right, transparent, currentColor 36px);
 }
 
+.code-agent-transcript-markdown-image-strip[data-scroll-fade='both'],
 .code-agent-transcript-result-images[data-gallery-layout='strip'][data-scroll-fade='both'] {
   mask-image: linear-gradient(to right, transparent, currentColor 28px, currentColor calc(100% - 28px), transparent);
   -webkit-mask-image: linear-gradient(to right, transparent, currentColor 28px, currentColor calc(100% - 28px), transparent);
@@ -2212,28 +2215,24 @@ button.code-agent-transcript-message-source {
   padding: 3px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
 }
 
 .code-agent-transcript-markdown-image-strip > .code-agent-transcript-markdown-image-link {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  flex: 0 0 clamp(min(152px, 75%), calc((100% - 20px) / 3), 320px);
+  flex: 0 0 auto;
+  max-width: min(320px, 78%);
   min-width: 0;
   margin: 0;
-  scroll-snap-align: start;
-}
-
-.code-agent-transcript-markdown-image-strip[data-count='2'] > .code-agent-transcript-markdown-image-link {
-  flex-basis: min(360px, calc((100% - 10px) / 2));
 }
 
 .code-agent-transcript-markdown-image-strip[data-count='1'] > .code-agent-transcript-markdown-image-link {
-  flex-basis: auto;
+  max-width: min(480px, 100%);
 }
 
 .code-agent-transcript-image-caption {
+  contain: inline-size;
   margin-top: 5px;
   text-align: left;
   color: var(--code-text-muted);

@@ -260,6 +260,8 @@ export function useComposerFollowUpController({
   const activePromptStartFenced = isPromptStartFenced(activeAgent)
   const activeAgentTurnActive = activePromptStartFenced || isAgentTurnActive(activeAgent)
   const activeAgentCanInterrupt = activeAgentTurnActive || terminalCanInterrupt
+    || Boolean(activeAgent?.delegation && (activeAgent.delegation.running || activeAgent.delegation.queued
+      || (activeAgent.delegation.review && !activeAgent.delegation.needsAttention)))
 
   const deliverSubmission = useCallback((agent: Agent, composerKey: string, submission: NonNullable<AgentComposerState['submissions']>[number], reconcile = false) => {
     if (!admissionsRef.current.beginPending(composerKey, submission.id)) return

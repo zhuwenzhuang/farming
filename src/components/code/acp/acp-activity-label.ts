@@ -56,9 +56,21 @@ export function acpActivityKind(items: AcpActivityItem[]): AcpActivityKind {
   return 'processing'
 }
 
+/** Summary only. The expandable transcript and permission prompts retain the exact command. */
+export function farmingActivity(title: string): 'delegate' | 'review' | 'board' | 'title' | 'organize' | null {
+  const command = /^\s*['"]?(?:["']?\$(?:FARMING_CLI_BIN_DIR|\{FARMING_CLI_BIN_DIR\})\/)?farming["']?\s+(spawn|children|kanban|title)\b/.exec(title)
+  if (!command) return null
+  if (/[;&]\s*["']?[^;&]*?farming["']?\s+(?:spawn|children|kanban|title)\b/.test(title)) return 'organize'
+  if (command[1] === 'spawn') return 'delegate'
+  if (command[1] === 'kanban') return 'board'
+  if (command[1] === 'title') return 'title'
+  return /\bchildren\s+(?:send|stop)\b/.test(title) ? 'organize' : 'review'
+}
+
 export function acpLiveToolActivity(
   items: AcpActivityItem[],
   labels: Record<AcpActivityKind, string>,
+  operations?: Record<NonNullable<ReturnType<typeof farmingActivity>>, string>,
 ) {
   const activeItems = items.filter(item => (
     ['tool', 'patch', 'subagent'].includes(String(item.type || '').toLowerCase()) && isActive(item)
@@ -70,11 +82,12 @@ export function acpLiveToolActivity(
   }, 0)
   return {
     kind: latest ? acpActivityKind([latest]) : null,
-    label: activeItems.map(item => {
+    label: [...new Set(activeItems.map(item => {
       const activity = labels[acpActivityKind([item])]
       const title = String(item.title || '').trim().replace(/\s+/g, ' ')
-      return title ? `${activity}: ${title}` : activity
-    })
+      const action = item.kind === 'execute' && operations && farmingActivity(title)
+      return action && operations ? operations[action] : title ? `${activity}: ${title}` : activity
+    }))]
       .join(' · '),
     lastActivityAt: lastActivityAt || null,
   }

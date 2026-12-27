@@ -10,7 +10,7 @@
 
 从 Farming Code 左侧栏的蜜蜂打开看板。默认数据源是当前实例已鉴权的 `/api/kanban`，此前选定的同域旧数据源仍可通过设置访问。迁移前，存量事项继续由原服务写入。
 
-浏览器、`farming kanban board` 和 `farming kanban show <id>` 读取相同的总览和详情接口。用 `farming kanban create <id> --title <text>` 新建卡片。默认看板可通过 `--file <item.json>` 声明阶段和子步骤。项目看板使用第 5 节的 Harness 配置。Agent 可以认领、释放、推进阶段或子阶段、追加记录、评论、写文档、移动、关闭或重开卡片。用 `farming kanban ready` 查看可认领条目，用 `farming kanban claim --next` 原子地选取并认领第一张可用卡片。会话外通过 `--agent-id` 指定身份；需要匹配已读版本时使用 `--if-version`。并发冲突返回 409，由调用方重读后决定如何合并。后端按 Config 实例串行、原子地持久化，并从有序的阶段事实计算当前阶段、已完成和豁免的子阶段、缺口、轮数及 Token 汇总和默认展开项。
+浏览器、`farming kanban board` 和 `farming kanban show <id>` 读取相同的总览和详情接口。用 `farming kanban create <id> --title <text>` 新建卡片。原生看板可通过 `--file <item.json>` 声明阶段和子步骤。项目也可以使用第 5 节的 Harness 配置。Agent 可以认领、释放、推进阶段或子阶段、追加记录、评论、写文档、移动、关闭或重开卡片。用 `farming kanban ready` 查看可认领条目，用 `farming kanban claim --next` 原子地选取并认领第一张可用卡片。会话外通过 `--agent-id` 指定身份；需要匹配已读版本时使用 `--if-version`。并发冲突返回 409，由调用方重读后决定如何合并。后端按 Config 实例串行、原子地持久化，并从有序的阶段事实计算当前阶段、已完成和豁免的子阶段、缺口、轮数及 Token 汇总和默认展开项。
 
 Agent 目录从已保存的卡片认领记录展示当前和历史参与者。打开个人条目可查看参与的卡片和贡献记录。用 `farming kanban agents` 列出参与者，使用 `--after <cursor>` 翻页，用 `farming kanban agents <id>` 查看个人详情。
 
@@ -151,7 +151,9 @@ farming kanban prime --board studio
 
 绑定时重复传入 `--project` 可以让多个项目共用看板。用 `boards --project <路径>` 查看指定项目所关联的看板。首个项目提供 Harness，它的路径、Harness 目录和配置名称（`--owner`，默认 `default`）固定。其他项目可在设置中增减，也可以用 `boards` 返回的版本号和完整项目列表重新执行 `bind --if-version`。一个项目可关联多块看板。
 
-Agent 所属项目只关联一块看板时自动选中，多块时用 `--board` 指定。会话外可用 `--project` 或 `--board` 选择。未绑定的项目沿用原 Config 看板。各命名看板独立保存 Issue、回放、阅读偏好和指南编辑。分享链接如 `/kanban?board=studio&id=A` 会保留看板。原有同域外部看板仍使用自己的服务和数据。新链接标明数据源。外部看板链接需要与已经连接的数据源匹配，来源不明时不会转到其他看板的同名卡。
+侧栏默认打开当前项目的看板。每个已挂载的项目都有同名原生看板，按项目规范路径区分，数据存放在 Config 下，项目目录里无需新增文件。显式绑定的 Harness 看板优先。若绑定了多块，Agent 需用 `--board` 指定。会话外可用 `--project <路径>` 选择项目。跨项目协作时，点标题菜单的「全局看板」或传 `--global`。原有全局卡片、直达链接和未指定项目的独立命令保留原位置。Agent 所属项目不可用时，需恢复挂载或明确选择看板。
+
+各看板独立保存 Issue、回放、阅读偏好和指南编辑。分享链接如 `/kanban?board=studio&id=A` 会保留看板。原有同域外部看板仍使用自己的服务和数据。新链接标明数据源。外部看板链接需要与已经连接的数据源匹配，来源不明时不会转到其他看板的同名卡。
 
 ### 5.2 项目文件
 

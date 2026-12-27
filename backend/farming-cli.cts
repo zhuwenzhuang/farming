@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { parseArgs as parseFlags } from 'node:util';
 import { kanbanUsage, runKanbanCli } from './kanban-cli.cjs';
 import { harnessUsage, runHarnessCli } from './harness-cli.cjs';
 import { parseCommunicationCommand, parseCommunicationAdminCommand, runCommunicationCommand, type CommunicationCommand, type CommunicationAdminCommand } from './agent-communication-cli.cjs';
@@ -87,6 +89,7 @@ interface CliIo {
 }
 
 type ParsedArgs =
+  | { command: 'children'; args: string[] }
   | { command: 'kanban'; args: string[] }
   | { command: 'harness'; args: string[] }
   | { command: 'message'; options: CommunicationCommand }
@@ -104,6 +107,9 @@ type ParsedArgs =
         dangerouslySkipPermissions: boolean;
         ephemeralProject: boolean;
         childCommand: string;
+        independent: boolean;
+        requestId: string;
+        title: string;
       };
     }
   | { command: 'output'; options: { agentId: string; tail: number; json: boolean } }
@@ -121,6 +127,7 @@ const CONTROL_COMMANDS = new Set([
   'capabilities',
   'list',
   'spawn',
+  'children',
   'output',
   'mark-read',
   'archive',
@@ -145,7 +152,11 @@ function usage(): string {
   farming skills
   farming capabilities [--json]
   farming list [--json] [--parent <agentId>]
-  farming spawn [--workspace <path>] [--task <text>] [--parent <agentId>] [--ephemeral-project] [--json] -- <command...>
+  farming spawn [--workspace <path>] [--task <text>] [--parent <agentId>] [--id <requestId>] [--title <title>] [--independent] [--ephemeral-project] [--json] [-- <command...>]
+  farming children [list|wait] [--json]  (end the Chat turn to wait without polling)
+  farming children accept <agentId> --revision <n> --through <attentionSeq>
+  farming children send <agentId> --revision <n> -- <text...>
+  farming children stop <agentId> --revision <n>
   farming output <agentId> [--tail <chars>] [--json]
   farming mark-read <agentId> [--through <attentionSeq>]
   farming archive <agentId> [--through <attentionSeq>]
@@ -227,6 +238,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
   }
 
+  if (command === 'children') return { command, args: rest };
   if (command === 'kanban') return { command, args: rest };
   if (command === 'harness') return { command, args: rest };
   if (command === 'message') {
@@ -271,6 +283,9 @@ function parseArgs(argv: string[]): ParsedArgs {
       dangerouslySkipPermissions: false,
       ephemeralProject: false,
       childCommand: '',
+      independent: false,
+      requestId: '',
+      title: '',
     };
     const childParts = [];
     let passthrough = false;
@@ -292,6 +307,11 @@ function parseArgs(argv: string[]): ParsedArgs {
         i++;
       } else if (arg === '--json') {
         options.json = true;
+      } else if (arg === '--independent') {
+        options.independent = true;
+      } else if (arg === '--id' || arg === '--title') {
+        options[arg === '--id' ? 'requestId' : 'title'] = splitOptionValue(rest, i, arg);
+        i++;
       } else if (arg === '--ephemeral-project') {
         options.ephemeralProject = true;
       } else if (arg === '--dangerously-skip-permissions') {
@@ -301,6 +321,13 @@ function parseArgs(argv: string[]): ParsedArgs {
       }
     }
 
+    if (options.independent) {
+      if (rest.slice(0, rest.indexOf('--') === -1 ? rest.length : rest.indexOf('--')).includes('--parent')) {
+        throw new Error('Use either --parent or --independent');
+      }
+      options.parent = '';
+    }
+    if (!childParts.length && options.task && managedSpawn(options)) return { command, options };
     // The server re-parses the command string with a shell-like tokenizer,
     // so arguments that carry whitespace or quotes must be single-quoted to
     // preserve their boundaries across the CLI → API → parseCommand round trip.
@@ -558,6 +585,38 @@ function formatCapabilities(report: CapabilityReport): string {
   return lines.join('\n');
 }
 
+function managedSpawn(options: { task: string; independent: boolean; ephemeralProject: boolean }) {
+  return Boolean(options.task && !options.independent && !options.ephemeralProject
+    && process.env.FARMING_AGENT_RUNTIME === 'chat' && process.env.FARMING_AGENT_ID);
+}
+
+async function childCommand(body: Record<string, unknown>) {
+  const token = process.env.FARMING_COMMUNICATION_TOKEN;
+  if (!token || !process.env.FARMING_AGENT_ID) throw new Error('Run this command inside a Farming Chat Agent');
+  return request<Record<string, unknown>>('/api/control/children', {
+    method: 'POST', headers: { 'X-Farming-Agent-Token': token },
+    body: { parentAgentId: process.env.FARMING_AGENT_ID, ...body },
+  });
+}
+
+function childAction(args: string[]) {
+  const { values, positionals: [action = 'list', agentId, ...rest] } = parseFlags({
+    args, allowPositionals: true,
+    options: { revision: { type: 'string' }, through: { type: 'string' }, json: { type: 'boolean' } },
+  });
+  if ((action === 'list' || action === 'wait') && !agentId && !values.revision && !values.through) {
+    return { action: 'list' };
+  }
+  const revision = Number(values.revision);
+  if (!agentId || !Number.isSafeInteger(revision) || revision < 1) throw new Error('Expected a child ID and --revision from farming children');
+  if (action === 'accept' && !rest.length && /^\d+$/.test(values.through || '')) {
+    return { action, agentId, revision, through: Number(values.through) };
+  }
+  if (action === 'send' && rest.length && !values.through) return { action, agentId, revision, task: rest.join(' ') };
+  if (action === 'stop' && !rest.length && !values.through) return { action, agentId, revision };
+  throw new Error('Check farming children --help for the accepted arguments');
+}
+
 async function run(argv: string[] = process.argv.slice(2), io: CliIo = process): Promise<number> {
   const parsed = parseArgs(argv);
 
@@ -616,11 +675,30 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
     return 0;
   }
 
+  if (parsed.command === 'children') {
+    const result = await childCommand(childAction(parsed.args));
+    if (parsed.args[0] === 'wait' && result.waiting) result.instruction = 'End this turn. Farming will deliver child updates automatically.';
+    io.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return 0;
+  }
+
   if (parsed.command === 'spawn') {
+    if (managedSpawn(parsed.options)) {
+      const { parent, workspace, childCommand: command, task, dangerouslySkipPermissions, title } = parsed.options;
+      const requestId = parsed.options.requestId || randomUUID();
+      const result = await childCommand({
+        action: 'spawn', parentAgentId: parent, requestId, command, task, dangerouslySkipPermissions,
+        title: title || undefined, workspace: workspace || undefined,
+      }).catch(error => { throw new Error(errorMessage(error) + ' (delegation ID ' + requestId + ')'); });
+      io.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      return 0;
+    }
     const result = await request<{ agentId: string }>('/api/control/agents', {
       method: 'POST',
       body: {
         command: parsed.options.childCommand,
+        customTitle: parsed.options.title || undefined,
+        requestId: parsed.options.requestId || undefined,
         workspace: parsed.options.workspace || undefined,
         task: parsed.options.task || undefined,
         initialInput: parsed.options.task || undefined,

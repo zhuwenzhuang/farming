@@ -84,8 +84,12 @@ function validStages(stages: KanbanStage[]) {
       && (s.progress == null || s.progress >= 0 && s.progress <= 100));
 }
 
+export interface ArchivedParticipant {
+  id: string; providerSessionId: string; project: string;
+}
+
 export interface KanbanRuntimeAgent {
-  display_name?: string; provider?: string; model?: string; provider_session_id?: string; worktree?: string;
+  display_name?: string; bee_color?: number; provider?: string; model?: string; provider_session_id?: string; worktree?: string;
   mode: 'working' | 'resting'; alive: boolean;
 }
 
@@ -95,7 +99,7 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
   const router = express.Router();
   function matchesActor(req: express.Request, res: express.Response, actor: string) {
     const session = req.get('X-Farming-Agent-Id');
-    if (!workflow || !session || session === actor && actor !== 'user') return true;
+    if (!session || session === actor && actor !== 'user') return true;
     res.status(403).json({ error: 'Action must use the current Farming Agent identity' });
     return false;
   }
@@ -153,7 +157,7 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
         else baseline[index] = prior;
       }
     }
-    await atomicWriteJsonAsync(file, store, { mode: 0o600 });
+    if (!await atomicWriteJsonAsync(file, store, { mode: 0o600 })) throw new Error('Kanban write was not confirmed');
   }
   const ready = (items: Item[]) => items.filter(item =>
     item.column === 'backlog' && !item.archived && !item.muted && !blocked(item, items) && !item.active_agents?.length);
@@ -548,5 +552,23 @@ export function createKanbanRouter(configDir: string, resolveAgent?: (agentId: s
       res.status(409).json({ error: error.message });
     }
   });
-  return router;
+  // Acceptance retires the exact participant, not its card. Preserve the
+  // review stage and evidence for the parent, using the regular writer queue.
+  function releaseClaims(child: ArchivedParticipant) {
+    const pending = writes.then(async () => {
+      const store = await readStore();
+      for (const item of store.items) {
+        const claim = item.active_agents?.find(agent => agent.agent_id === child.id);
+        if (!claim || claim.presence_source !== 'runtime' || claim.provider_session_id !== child.providerSessionId) continue;
+        const before = historyCard(item);
+        applyKanbanAction(item, { op: 'release', actor: child.id });
+        item.version++;
+        revision(item, child.id, 'Delegated work accepted');
+        await persistFrame(store, item, 'release', before, child.id);
+      }
+    });
+    writes = pending.catch(() => undefined);
+    return pending;
+  }
+  return Object.assign(router, { releaseClaims });
 }

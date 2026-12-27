@@ -1,7 +1,14 @@
 const assert = require('assert');
-const { acpActivityKind, acpCompactPlanLabel, acpLiveToolActivity, acpRecentToolActivity, acpPlanProgress, acpThoughtActivityLabel, acpThoughtSummary } = require('../../src/components/code/acp/acp-activity-label.ts');
+const { farmingActivity, acpActivityKind, acpCompactPlanLabel, acpLiveToolActivity, acpRecentToolActivity, acpPlanProgress, acpThoughtActivityLabel, acpThoughtSummary } = require('../../src/components/code/acp/acp-activity-label.ts');
 const { codeCopyForLanguage } = require('../../src/components/code/copy.ts');
 
+assert.equal(farmingActivity('"$FARMING_CLI_BIN_DIR/farming" spawn --task "Draw the logo"'), 'delegate');
+assert.equal(farmingActivity('farming children --json'), 'review');
+assert.equal(farmingActivity('farming children send agent --revision 2 -- "change"'), 'organize');
+assert.equal(farmingActivity('\'"$FARMING_CLI_BIN_DIR/farming" kanban show tv-arc | head -c 2300\''), 'board');
+assert.equal(farmingActivity('farming title "Director"; farming kanban prime'), 'organize');
+assert.equal(farmingActivity('echo farming spawn'), null);
+assert.equal(farmingActivity('farming-tool children'), null);
 assert.strictEqual(acpActivityKind([]), 'processing');
 assert.equal(acpRecentToolActivity([]), null);
 assert.equal(acpRecentToolActivity([{ type: 'tool', status: 'in_progress', title: 'not finished' }]), null);
