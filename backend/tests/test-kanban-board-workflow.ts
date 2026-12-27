@@ -61,6 +61,7 @@ async function fixture(t: TestContext, yaml = workflow, authenticated = false) {
   const shared = path.join(root, 'shared');
   const standalone = path.join(root, 'standalone');
   const mounted = [primary, shared, standalone];
+  const names: Record<string, string> = {};
   const harness = path.join(primary, 'harness');
   const agents = new Map([['writer', primary], ['second', shared], ['third', shared], ['other', standalone]]);
   const auth = authenticated ? new TokenAuth({ basePath: '/farming', farmingDir: config, env: {} }) : null;
@@ -77,7 +78,7 @@ async function fixture(t: TestContext, yaml = workflow, authenticated = false) {
       const token = auth.extractToken(req);
       return authenticatedAccessScopeId(token, auth.accessForToken(token));
     }];
-    const projects = createKanbanBoardsRouter(options, () => mounted);
+    const projects = createKanbanBoardsRouter(options, () => mounted, () => names);
     const global = createKanbanRouter(...options);
     release = async child => {
       await projects.releaseClaims(child);
@@ -147,7 +148,7 @@ async function fixture(t: TestContext, yaml = workflow, authenticated = false) {
   await writeFile(path.join(harness, 'profiles/default/plan.md'), 'Watch continuity');
   await writeFile(path.join(harness, 'profiles/default/references/motion.md'), 'Evaluate motion');
   for (const key of ['prime', 'film', 'light', 'start', 'repair', 'redesign']) await writeFile(path.join(harness, key + '.md'), key + ' instructions');
-  return { get release() { return release; }, api, cli, bind, binding, create, show, request, action, deny, restart, harness, primary, shared, standalone, mounted };
+  return { get release() { return release; }, api, cli, bind, binding, create, show, request, action, deny, restart, harness, primary, shared, standalone, mounted, names };
 }
 
 test('Kanban CLI resolves Project membership once, requires an explicit choice, and isolates identical item IDs', async t => {
@@ -968,7 +969,7 @@ test('A parallel review prompt reuses only its own slot evidence when the revisi
 });
 
 test('unbound projects isolate native boards without a Harness and global access is explicit', async t => {
-  const { cli, api, primary, shared, standalone, restart, mounted } = await fixture(t);
+  const { cli, api, primary, shared, standalone, restart, mounted, names } = await fixture(t);
   await cli('writer', 'create', 'A', '--title', 'Primary work');
   await cli('second', 'create', 'A', '--title', 'Other work');
   await api('/items/A', 'GET', undefined, 404);
@@ -979,6 +980,9 @@ test('unbound projects isolate native boards without a Harness and global access
   assert.equal(new Set(registry.projectBoards.map(b => b.id)).size, 3);
   const board = registry.projectBoards.find(b => b.project === primary)!;
   assert.equal(board.name, 'primary');
+  names[primary] = '动画工作室';
+  const renamed = listing.parse(await cli('writer', 'boards', '--project', primary)).projectBoards;
+  assert.deepEqual(renamed, [{ ...board, name: '动画工作室' }]);
   assert.equal(detail.parse(await cli('writer', 'show', 'A')).title, 'Primary work');
   assert.equal(detail.parse(await cli('second', 'show', 'A', '--project', shared)).title, 'Other work');
   assert.equal(detail.parse(await cli('other', 'show', 'A', '--global')).title, 'Shared intentionally');

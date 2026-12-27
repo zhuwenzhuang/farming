@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runtimeExecutableInvocation } from '../../runtime-executable-invocation.cjs';
 import {
   agent,
   type AgentContext,
@@ -28,8 +29,21 @@ function providerToolStatus(status: ToolCallStatus | 'cancelled'): ToolCallStatu
   return status as ToolCallStatus;
 }
 
+function nodeInvocation(args: string[], env = process.env) {
+  return runtimeExecutableInvocation(env.FARMING_NODE_BIN || process.execPath, args, env);
+}
+
+function runFarmingCli(env: NodeJS.ProcessEnv, ...args: string[]) {
+  const invocation = nodeInvocation([fileURLToPath(new URL('../../farming-cli.cjs', import.meta.url)), ...args], env);
+  return new Promise<string>((resolve, reject) => {
+    execFile(invocation.command, invocation.args, { env, timeout: 15000, maxBuffer: 128 * 1024 },
+      (error, stdout, stderr) => error ? reject(new Error(stderr || error.message)) : resolve(stdout));
+  });
+}
+
 if (process.env.FARMING_TEST_ACP_DESCENDANT_PID_FILE) {
-  const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+  const invocation = nodeInvocation(['-e', 'setInterval(() => {}, 1000)']);
+  const descendant = spawn(invocation.command, invocation.args, {
     stdio: 'ignore',
   });
   fs.writeFileSync(process.env.FARMING_TEST_ACP_DESCENDANT_PID_FILE, String(descendant.pid));
@@ -1096,11 +1110,7 @@ class FakeAgent {
     }
     if (promptText === 'farming delegate sample' || promptText.startsWith('Farming reports completed or blocked child work.')) {
       const environment = { ...process.env, ...sessionEnvironments.get(params.sessionId) };
-      const cli = (...args: string[]) => new Promise<string>((resolve, reject) => {
-        execFile(process.execPath, [fileURLToPath(new URL('../../farming-cli.cjs', import.meta.url)), ...args],
-          { env: environment, timeout: 15000, maxBuffer: 128 * 1024 }, (error, stdout, stderr) => error
-            ? reject(new Error(stderr || error.message)) : resolve(stdout));
-      });
+      const cli = (...args: string[]) => runFarmingCli(environment, ...args);
       let response: string;
       if (promptText === 'farming delegate sample') {
         await Promise.all(['Typography', 'Motion'].map(title => cli('spawn', '--id', 'test-' + title, '--title', title,
@@ -1125,12 +1135,8 @@ class FakeAgent {
     const peerTarget = /^farming peer send ([A-Za-z0-9._:-]{1,160})$/.exec(promptText);
     if (peerTarget) {
       const environment = { ...process.env, ...sessionEnvironments.get(params.sessionId) };
-      const output = await new Promise<string>((resolve, reject) => {
-        execFile(process.execPath, [fileURLToPath(new URL('../../farming-cli.cjs', import.meta.url)),
-          'message', 'send', peerTarget[1], '--id', crypto.randomUUID(), '--',
-          'Please review the input validation and return your conclusion.'],
-        { env: environment, timeout: 15000, maxBuffer: 128 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout));
-      });
+      const output = await runFarmingCli(environment, 'message', 'send', peerTarget[1], '--id', crypto.randomUUID(), '--',
+        'Please review the input validation and return your conclusion.');
       const task = JSON.parse(output);
       await client.notify('session/update', { sessionId: params.sessionId, update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Sent the review request. Task: ${String(task.id)}` },

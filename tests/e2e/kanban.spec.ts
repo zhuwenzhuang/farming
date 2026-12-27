@@ -1708,6 +1708,24 @@ test('the board button follows the selected Project, even after explicitly openi
     await open(0, '动画工作室')
     expect(read).not.toContain('/farming/api/kanban/board')
     await page.screenshot({ path: info.outputPath('project-board.png') })
+
+    // A display name is independent of the directory and board identity.
+    const title = page.getByTestId('code-project-title').filter({ hasText: '动画工作室' })
+    await title.click({ button: 'right' })
+    await page.getByTestId('code-project-context-menu').getByRole('menuitem', { name: '重命名项目' }).click()
+    const input = page.getByTestId('code-rename-input')
+    await input.fill('片头设计')
+    await input.press('Enter')
+    await expect(page.getByTestId('code-project-title').filter({ hasText: '片头设计' })).toBeVisible()
+    await page.reload()
+    await expect(boardTrigger(page)).toHaveAccessibleName('片头设计 看板')
+    await expect(page).toHaveURL(url => url.searchParams.get('board') === ids[0])
+    await expect(page.getByRole('link', { name: issue + ' · 动画工作室交付' })).toBeVisible()
+    await boardTrigger(page).click()
+    await page.getByRole('menuitem', { name: '看板设置' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: '新建看板' }).click()
+    await expect(dialog.getByLabel('看板名称')).toHaveValue('片头设计')
   } finally {
     for (const id of agents) await page.request.delete('/farming/api/control/agents/' + id + '?recordHistory=0')
   }

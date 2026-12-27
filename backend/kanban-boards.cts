@@ -11,9 +11,9 @@ import { kanbanBoardBinding, kanbanBoardId, kanbanBoardUpdate, type KanbanBoardB
 
 // The canonical Project path is its existing identity. Keep it out of URLs and
 // keep project data outside the checkout, including for read-only Projects.
-function nativeProjectBoard(project: string) {
+function nativeProjectBoard(project: string, name?: string) {
   const key = createHash('sha256').update(project).digest('hex').slice(0, 24);
-  return { project, name: path.basename(project) || project, id: 'project-' + key };
+  return { project, name: name?.trim() || path.basename(project) || project, id: 'project-' + key };
 }
 
 async function harnessRoot(board: Board) {
@@ -33,12 +33,19 @@ async function harnessRoot(board: Board) {
   return root;
 }
 
-export function createKanbanBoardsRouter(options: Parameters<typeof createKanbanRouter>, mounted: () => string[]) {
+export function createKanbanBoardsRouter(
+  options: Parameters<typeof createKanbanRouter>,
+  mounted: () => string[],
+  projectNames: () => Record<string, string>,
+) {
   const [config, resolveAgent, viewer, telemetry] = options;
   const router = express.Router();
   const registry = path.join(config, 'kanban', 'boards.json');
   const routers = new Map<string, ReturnType<typeof createKanbanRouter>>();
-  const projectBoards = () => [...new Set(mounted())].map(nativeProjectBoard);
+  const projectBoards = () => {
+    const names = projectNames();
+    return [...new Set(mounted())].map(project => nativeProjectBoard(project, names[project]));
+  };
   let writes: Promise<unknown> = Promise.resolve();
   async function read() {
     try { return z.array(kanbanBoardBinding).parse(JSON.parse(await readFile(registry, 'utf8'))); }

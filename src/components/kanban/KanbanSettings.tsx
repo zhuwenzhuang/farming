@@ -34,9 +34,11 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
   const binding = mode === 'edit' ? active : undefined
   const root = binding?.projects[0] || project
   const projects = settings?.projects || []
+  const names = new Map(settings?.projectBoards.map(item => [item.project, item.name]))
+  const projectName = (path: string) => names.get(path) || projectNameForWorkspace(path)
   const nameCounts = new Map<string, number>()
   for (const path of projects) {
-    const name = projectNameForWorkspace(path)
+    const name = projectName(path)
     nameCounts.set(name, (nameCounts.get(name) || 0) + 1)
   }
   const linked = binding?.projects.slice(1) || []
@@ -143,7 +145,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
         <fieldset className="kanban-form" disabled={busy || needsReload}>
           <label className="kb-field">{zh ? '看板名称' : 'Board name'}
             <input className="kb-input" name="name" required maxLength={255}
-              value={customName ?? (binding ? binding.name || binding.id : root ? projectNameForWorkspace(root) : '')}
+              value={customName ?? (binding ? binding.name || binding.id : root ? projectName(root) : '')}
               onChange={event => setCustomName(event.target.value)} />
           </label>
           {binding ? <p><strong>{binding.id}</strong> · {root}/{binding.harness}</p> : <>
@@ -151,7 +153,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
               <select className="kb-select" title={root} required value={root} onChange={event => setProject(event.target.value)}>
                 <option value="" disabled>{zh ? '选择项目' : 'Choose a project'}</option>
                 {projects.map(path => {
-                  const name = projectNameForWorkspace(path)
+                  const name = projectName(path)
                   return <option key={path} value={path}>{nameCounts.get(name) === 1 ? name : path}</option>
                 })}
               </select>
@@ -176,7 +178,7 @@ export function KanbanSettings({ zh, board, source, manage, settings, failed, re
             <span>{zh ? '共用此看板的其他项目' : 'Other projects sharing this board'}</span>
             <div className="kanban-board-projects">{other.map(path => <label key={path}>
               <input type="checkbox" name="linked" value={path} defaultChecked={linked.includes(path)} />
-              <span>{projectNameForWorkspace(path)}{!projects.includes(path) && (zh ? '（未挂载）' : ' (not mounted)')}
+              <span>{projectName(path)}{!projects.includes(path) && (zh ? '（未挂载）' : ' (not mounted)')}
                 <span className="kb-subtitle"> · {path}</span></span>
             </label>)}</div>
           </div>}

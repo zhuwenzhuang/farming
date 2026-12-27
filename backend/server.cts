@@ -1253,7 +1253,10 @@ const kanbanOptions: Parameters<typeof createKanbanRouter> = [configManager.farm
   const token = authEnabled ? tokenAuth.extractToken(request) : '';
   return authenticatedAccessScopeId(token, authEnabled ? tokenAuth.accessForToken(token) : 'owner');
 }, (action, source) => telemetryService.recordKanbanAction(action, source)];
-const projectBoards = createKanbanBoardsRouter(kanbanOptions, () => configManager.getSettings().projectWorkspaces || []);
+const projectBoards = createKanbanBoardsRouter(kanbanOptions,
+  () => configManager.getSettings().projectWorkspaces || [],
+  () => configManager.getSettings().projectNames,
+);
 const globalBoard = createKanbanRouter(...kanbanOptions);
 const delegate = attachAgentDelegation(configManager.farmingDir, agentManager, agentCommunication.credentials, async child => {
   await projectBoards.releaseClaims(child);
