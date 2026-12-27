@@ -194,6 +194,30 @@ async function run() {
     await assert.rejects(farmingCodexPeerHistory({ id: 'receiver', path: outside }), /outside/);
     await fs.symlink(outside, path.join(home, 'sessions', 'escape.jsonl'));
     await assert.rejects(farmingCodexPeerHistory({ id: 'receiver', path: path.join(home, 'sessions', 'escape.jsonl') }), /outside/);
+
+    // Rollouts larger than 256 MiB with >16 MiB compacted lines restore peer history cleanly.
+    const huge = path.join(home, 'sessions', 'huge.jsonl');
+    const hugeHandle = await fs.open(huge, 'w');
+    try {
+      const start = Buffer.from(
+        JSON.stringify({ type: 'session_meta', payload: { id: 'huge' } }) + '\n'
+        + '{"timestamp":"2026-10-11T01:38:00.000Z","type":"compacted","payload":{"message":"',
+      );
+      await hugeHandle.write(start, 0, start.length, 0);
+      const tail = Buffer.from(
+        '"}}\n'
+        + JSON.stringify({ timestamp: receivedAt, type: 'response_item', payload: peer }) + '\n'
+        + JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { id: 'late-answer' } } }) + '\n',
+      );
+      await hugeHandle.write(tail, 0, tail.length, 260 * 1024 * 1024);
+    } finally {
+      await hugeHandle.close();
+    }
+    const hugePeers = await farmingCodexPeerHistory({ id: 'huge', path: huge });
+    assert.equal(hugePeers.length, 1);
+    assert.equal(hugePeers[0].id, 'native-one');
+    assert.equal(hugePeers[0].beforeId, 'late-answer');
+    assert.equal(hugePeers[0].update._meta.peerMessage.timestamp, receivedAt);
   } finally {
     if (oldHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldHome;
     await fs.rm(home, { recursive: true, force: true });

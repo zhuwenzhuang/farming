@@ -25,14 +25,24 @@ export function integrateCodexPeerMessages(source: string): string {
   replace('      case "rawResponseItem/completed":\n', '');
   replace('      // ignored events\n', '      case "rawResponseItem/completed":\n        return farmingCodexPeerUpdate(notification.params.item, notification.params.farmingReceiptTimestamp);\n      // ignored events\n');
   replace('return await this.sendRequest({ method: "thread/start", params });', 'return await this.sendRequest({ method: "thread/start", params: { ...params, experimentalRawEvents: true } });');
-  replace('            if (duringTurn) await promptEventHandler.handleNotification(event);', `            if (duringTurn) {
-              await farmingSyncCodexPeerReceipts(sessionState, event, promptClient.codexClient,
-                receipt => promptEventHandler.handleNotification(receipt));
+  replace(
+    '            if (duringTurn) await promptEventHandler.handleNotification(event);\n            else await promptEventHandler.handleSessionScopedNotification(event);\n            this.handleAsyncQuestion(sessionState, event);',
+    `            let peerReceiptError = null;
+            if (duringTurn) {
+              try {
+                await farmingSyncCodexPeerReceipts(sessionState, event, promptClient.codexClient,
+                  receipt => promptEventHandler.handleNotification(receipt));
+              } catch (error) {
+                peerReceiptError = error;
+              }
               await promptEventHandler.handleNotification(event);
-            }`);
+            } else await promptEventHandler.handleSessionScopedNotification(event);
+            this.handleAsyncQuestion(sessionState, event);
+            if (peerReceiptError) throw peerReceiptError;`,
+  );
   replace(
     'untilSessionClose(historyEntries(entryPages, cursors, this.protocolVersion === 2), checkOpen)',
-    'untilSessionClose(farmingMergePeerHistory(historyEntries(entryPages, cursors, this.protocolVersion === 2), await farmingCodexPeerHistory(thread), true), checkOpen)',
+    'untilSessionClose(farmingMergePeerHistory(historyEntries(entryPages, cursors, this.protocolVersion === 2), await farmingCodexPeerHistory(thread), true, sessionState.delivery === void 0 && sessionState.sessionId === thread.id ? sessionState : void 0), checkOpen)',
   );
   replace('return turn ? turnItemsForReplay(legacyHistoryEntries([turn])) : null;', 'return turn ? farmingMergePeerHistory(turnItemsForReplay(legacyHistoryEntries([turn])), await farmingCodexPeerHistory(legacy.thread, new Set([turn.id]))) : null;');
   replace('if (turn) return turnItemsForReplay(this.codexClient.threadItemEntryPages(sessionId, { turnId: turn.id }));', 'if (turn) return farmingMergePeerHistory(turnItemsForReplay(this.codexClient.threadItemEntryPages(sessionId, { turnId: turn.id })), await farmingCodexPeerHistory(metadata.thread, new Set([turn.id])));');

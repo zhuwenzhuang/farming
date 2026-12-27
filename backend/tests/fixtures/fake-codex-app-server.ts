@@ -53,7 +53,7 @@ function thread(id = sessionId) {
     updatedAt: 2,
     recencyAt: 2,
     status: { type: 'idle' },
-    path: null,
+    path: process.env.FARMING_TEST_ROLLOUT_PATH || null,
     cwd: process.cwd(),
     cliVersion: '0.0.0-test',
     parentThreadId: id.endsWith('-child') ? id.slice(0, -6) : null,
