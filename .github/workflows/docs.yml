@@ -6,6 +6,10 @@ on:
       - main
     paths:
       - 'docs-site/**'
+      - 'README.md'
+      - 'README.zh_cn.md'
+      - 'docs/products/code/assets/*.webp'
+      - 'docs/products/crt/assets/*.webp'
       - 'frontend/**'
       - 'shared/kanban*'
       - 'shared/harness*'
@@ -22,6 +26,10 @@ on:
   pull_request:
     paths:
       - 'docs-site/**'
+      - 'README.md'
+      - 'README.zh_cn.md'
+      - 'docs/products/code/assets/*.webp'
+      - 'docs/products/crt/assets/*.webp'
       - 'frontend/**'
       - 'shared/kanban*'
       - 'shared/harness*'

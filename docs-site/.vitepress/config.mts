@@ -1,3 +1,5 @@
+import { copyFile, mkdir, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { defineConfig } from 'vitepress'
 
 const configuredBase = process.env.FARMING_DOCS_BASE || '/farming/'
@@ -229,7 +231,7 @@ const enTheme = {
 
 export default defineConfig({
   lang: 'zh-CN',
-  title: 'Farming Code',
+  title: 'Farming',
   description: '在浏览器中使用 Codex、Claude Code、Antigravity 和 OpenCode，支持多 Agent 并行开发、看板自动化、增量 Review、手机远程访问和复古 CRT 界面。',
   base,
   cleanUrls: true,
@@ -240,7 +242,7 @@ export default defineConfig({
       label: '简体中文',
       lang: 'zh-CN',
       link: '/cn/',
-      title: 'Farming Code',
+      title: 'Farming',
       description: '在浏览器中使用 Codex、Claude Code、Antigravity 和 OpenCode，支持多 Agent 并行开发、看板自动化、增量 Review、手机远程访问和复古 CRT 界面。',
       themeConfig: zhTheme,
     },
@@ -248,7 +250,7 @@ export default defineConfig({
       label: 'English',
       lang: 'en-US',
       link: '/en/',
-      title: 'Farming Code',
+      title: 'Farming',
       description: 'Run Codex, Claude Code, Antigravity, and OpenCode in your browser. Manage parallel AI coding agents with Kanban workflows, Review with Notes, mobile access, and a retro CRT interface.',
       themeConfig: enTheme,
     },
@@ -266,6 +268,18 @@ export default defineConfig({
       })
     },
   },
+  async buildEnd({ root, outDir }) {
+    // Keep the checked-in previews intact, including animated WebPs.
+    for (const product of ['code', 'crt']) {
+      const assets = join('docs', 'products', product, 'assets')
+      const source = join(root, '..', assets)
+      const target = join(outDir, assets)
+      await mkdir(target, { recursive: true })
+      for (const file of await readdir(source)) {
+        if (file.endsWith('.webp')) await copyFile(join(source, file), join(target, file))
+      }
+    }
+  },
   transformHead({ pageData }) {
     if (pageData.relativePath === '404.md' || pageData.relativePath.startsWith('public/')) {
       return [['meta', { name: 'robots', content: 'noindex, nofollow' }]]
@@ -280,8 +294,8 @@ export default defineConfig({
     const englishUrl = absoluteDocsUrl(routeFromRelativePath(`en/${localizedPath}`))
     const canonical = isRootHome ? chineseUrl : absoluteDocsUrl(relativePath)
     const defaultTitle = english
-      ? 'Farming Code — Self-hosted Web UI for AI Coding Agents'
-      : 'Farming Code — 自部署的多 AI 编程智能体工作台'
+      ? 'Farming — Self-hosted Web UI for AI Coding Agents'
+      : 'Farming — 自部署的多 AI 编程智能体工作台'
     const defaultDescription = english
       ? 'Run Codex, Claude Code, Antigravity, and OpenCode in your browser. Manage parallel AI coding agents with Kanban workflows, Review with Notes, mobile access, and a retro CRT interface.'
       : '在浏览器中使用 Codex、Claude Code、Antigravity 和 OpenCode，支持多 Agent 并行开发、看板自动化、增量 Review、手机远程访问和复古 CRT 界面。'
@@ -297,13 +311,13 @@ export default defineConfig({
       ['meta', { property: 'og:description', content: description }],
       ['meta', { property: 'og:type', content: isHome ? 'website' : 'article' }],
       ['meta', { property: 'og:url', content: canonical }],
-      ['meta', { property: 'og:site_name', content: 'Farming Code' }],
+      ['meta', { property: 'og:site_name', content: 'Farming' }],
       ['meta', { property: 'og:locale', content: english ? 'en_US' : 'zh_CN' }],
       ['meta', { property: 'og:locale:alternate', content: english ? 'zh_CN' : 'en_US' }],
       ['meta', { property: 'og:image', content: image }],
       ['meta', { property: 'og:image:width', content: '1254' }],
       ['meta', { property: 'og:image:height', content: '1254' }],
-      ['meta', { property: 'og:image:alt', content: english ? 'Farming Code browser workspace for AI coding agents' : 'Farming Code 自部署的多 AI 编程智能体工作台' }],
+      ['meta', { property: 'og:image:alt', content: english ? 'Farming browser workspace for AI coding agents' : 'Farming 自部署的多 AI 编程智能体工作台' }],
       ['meta', { name: 'twitter:card', content: 'summary' }],
       ['meta', { name: 'twitter:title', content: title }],
       ['meta', { name: 'twitter:description', content: description }],
@@ -316,8 +330,8 @@ export default defineConfig({
         JSON.stringify({
           '@context': 'https://schema.org',
           '@type': 'SoftwareApplication',
-          name: 'Farming Code',
-          alternateName: ['Farming', 'farming-code', 'Farming CRT'],
+          name: 'Farming',
+          alternateName: ['Farming Code', 'farming-code', 'Farming CRT'],
           applicationCategory: 'DeveloperApplication',
           operatingSystem: 'macOS, Linux',
           url: english ? englishUrl : chineseUrl,
