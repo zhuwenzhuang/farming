@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="https://zhuwenzhuang.github.io/farming/farming-icon.png"><img src="https://zhuwenzhuang.github.io/farming/farming-icon.webp" alt="Farming" width="112" height="112"></a>
+  <a href="https://zhuwenzhuang.github.io/farming/farming-icon.png"><img src="https://zhuwenzhuang.github.io/farming/farming-icon.webp" alt="Farming Code" width="112" height="112"></a>
 </p>
 
-<h1 align="center">Farming</h1>
+<h1 align="center">Farming Code</h1>
 
 <p align="center">
   A browser workspace for your agent farm. 运行在你的开发机上，在浏览器中使用 Codex、Claude Code、Pi、OpenCode 等 Coding Agent，并组成基于看板的自动化产线。
@@ -44,7 +44,7 @@ macOS / Linux；任选一种方式，打开输出的访问地址，选择 **New 
 
 [![Farming Code 工作台](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/01-code-workspace.webp)](./docs/products/code/assets/01-code-workspace.png)
 
-Farming 与代码仓库和 Coding CLI 运行在同一台开发机上。Agent 进程、终端和项目文件都留在这台机器上；电脑或手机浏览器连接并操作这些真实 Session。
+Farming Code 与代码仓库和 Coding CLI 运行在同一台开发机上。Agent 进程、终端和项目文件都留在这台机器上；电脑或手机浏览器连接并操作这些真实 Session。
 
 [![启动 Agent](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/02-start-agent-picker.webp)](./docs/products/code/assets/02-start-agent-picker.png)
 

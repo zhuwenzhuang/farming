@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="https://zhuwenzhuang.github.io/farming/farming-icon.png"><img src="https://zhuwenzhuang.github.io/farming/farming-icon.webp" alt="Farming" width="112" height="112"></a>
+  <a href="https://zhuwenzhuang.github.io/farming/farming-icon.png"><img src="https://zhuwenzhuang.github.io/farming/farming-icon.webp" alt="Farming Code" width="112" height="112"></a>
 </p>
 
-<h1 align="center">Farming</h1>
+<h1 align="center">Farming Code</h1>
 
 <p align="center">
   A browser workspace for your agent farm. Runs on your machine — use Codex, Claude Code, Pi, OpenCode, and other coding agents directly, and connect them into a Kanban-driven automated pipeline.
@@ -44,7 +44,7 @@ See [installation requirements](https://zhuwenzhuang.github.io/farming/en/get-st
 
 [![Farming Code workbench](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/01-code-workspace.webp)](./docs/products/code/assets/01-code-workspace.png)
 
-Farming runs on the same development machine as your repositories and coding CLIs. Agent processes, terminals, and project files stay on that machine; a desktop or phone browser connects to those real sessions.
+Farming Code runs on the same development machine as your repositories and coding CLIs. Agent processes, terminals, and project files stay on that machine; a desktop or phone browser connects to those real sessions.
 
 [![Start an Agent](https://zhuwenzhuang.github.io/farming/docs/products/code/assets/02-start-agent-picker.webp)](./docs/products/code/assets/02-start-agent-picker.png)
 

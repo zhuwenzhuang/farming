@@ -14,7 +14,7 @@ const glyphDelay = (startSeconds: number, index: number, stepSeconds = 0.07) =>
     <img
       class="farming-home-illustration"
       :src="withBase('/farming-hero.webp')"
-      alt="Farming"
+      alt="Farming Code"
     >
 
     <div class="farming-home-crt-streams" aria-hidden="true">
