@@ -198,6 +198,18 @@ async function run() {
     assert.strictEqual(zshEnv.RPROMPT, undefined, 'zsh must source its own right prompt instead of inheriting one');
     assert(resolvedShells.some(shell => String(shell).endsWith('bash')) && resolvedShells.some(shell => String(shell).endsWith('zsh')), 'shell environment capture should be keyed by the target shell');
 
+    const probeCount = resolvedShells.length;
+    const sample = '橘'.repeat(2048);
+    await Promise.all([
+      manager.buildAgentBaseEnv({ category: 'other', command: `"/test shell/sh" -c "echo $1" -- ${sample}` }),
+      manager.buildAgentBaseEnv({ category: 'other', command: 'bash', forkCommand: 'env LANG=C "/test shell/sh" -c "exit 7"' }),
+    ]);
+    assert.deepStrictEqual(resolvedShells.slice(probeCount), ['/test shell/sh'],
+      'only the shell executable may reach discovery, with one probe across different commands and fork arguments');
+    await manager.buildAgentBaseEnv({ category: 'other', command: '"/second shell/sh" -c "echo ok"' });
+    assert.deepStrictEqual(resolvedShells.slice(probeCount), ['/test shell/sh', '/second shell/sh'],
+      'explicit shell paths with the same basename need separate environment captures');
+
     const codingEnv = await manager.buildAgentEnv('agent-coding', { wantsMain: false, category: 'coding' });
     assert.strictEqual(codingEnv.FARMING_SHELL_CONTROLLED_PROMPT, undefined, 'coding CLIs should not inherit shell prompt policy');
     assert.strictEqual(codingEnv.FARMING_ANONYMIZE_SHELL_PROMPT, undefined, 'coding CLIs should not inherit shell anonymization policy');

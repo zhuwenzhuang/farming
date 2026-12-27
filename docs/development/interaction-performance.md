@@ -35,6 +35,8 @@ not whether a newer draft is clean.
 
 Agent startup must use bounded asynchronous shell environment discovery so a
 slow login script cannot block unrelated Chat, Terminal, or read acknowledgements.
+Only the parsed shell executable identifies the probe and its cache entry.
+Preserve explicit shell paths and keep launch arguments out of discovery.
 Concurrent requests share the per-shell probe and cache while retaining their
 existing create admission and lifecycle ownership across the wait. Environment
 filtering, provider-home isolation, probe failure, and timeout semantics are

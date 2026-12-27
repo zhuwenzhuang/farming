@@ -172,7 +172,7 @@ export function writeTerminalOutput(
 
     const previousViewportY = getTerminalViewportY(record.terminal)
     const previousScrollbackLength = getTerminalScrollbackLength(record.terminal)
-    const shouldFollowOutput = record.followOutput
+    const wasFollowing = record.followOutput
     const quiet = options.quiet === true || data.length >= QUIET_TERMINAL_WRITE_THRESHOLD
     const outputObserved = options.isOutputObserved?.() ?? true
 
@@ -181,27 +181,19 @@ export function writeTerminalOutput(
         completeTerminalWrite(done, callback)
         return
       }
-      if (shouldFollowOutput) {
-        if (!outputObserved) {
-          markTerminalOutputUnreadUntilJump(record)
-        } else if (quiet) {
-          scrollRecordToBottom(record, {
-            allowClearUnread: !record.preserveUnreadOutputUntilJump,
-          })
-        } else {
-          setFollowOutputState(record, true, false, {
-            allowClearUnread: !record.preserveUnreadOutputUntilJump,
-          })
-        }
-      } else if (!outputObserved) {
+      // An explicit jump or scroll during xterm's asynchronous write supersedes
+      // the captured position. A later paint must never restore it a second time.
+      if (!outputObserved || (wasFollowing && !record.followOutput)) {
         markTerminalOutputUnreadUntilJump(record)
+      } else if (record.followOutput) {
+        const allowClearUnread = !record.preserveUnreadOutputUntilJump
+        if (quiet || !wasFollowing || getTerminalViewportY(record.terminal) > 0) {
+          scrollRecordToBottom(record, { allowClearUnread })
+        } else {
+          setFollowOutputState(record, true, false, { allowClearUnread })
+        }
       } else {
         restoreUserScrollAfterWrite(record, previousViewportY, previousScrollbackLength)
-        requestAnimationFrame(() => {
-          if (record.disposed) return
-          restoreUserScrollAfterWrite(record, previousViewportY, previousScrollbackLength)
-          forceTerminalRender(record)
-        })
       }
       completeTerminalWrite(done, callback)
     })

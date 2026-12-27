@@ -79,6 +79,50 @@ test('terminal writes remain serialized behind renderer callbacks', async () => 
   await state.record.replication.terminalWriteQueue
 })
 
+for (const when of ['during write', 'before next paint']) {
+  test(`jump to latest ${when} supersedes the previous reading position`, async (t) => {
+    const { record, writes } = outputRecord()
+    const frames: FrameRequestCallback[] = []
+    const raf = globalThis.requestAnimationFrame
+    globalThis.requestAnimationFrame = callback => frames.push(callback)
+    t.after(() => { globalThis.requestAnimationFrame = raf })
+    record.terminal.getScrollbackLength = () => 120
+    record.terminal.scrollToBottom = () => { record.terminal.viewportY = 0 }
+    record.terminal.viewportY = 50
+    record.followOutput = false
+    record.hasUnreadOutput = true
+    record.preserveUnreadOutputUntilJump = true
+    output.writeTerminalOutput(record, 'more output')
+    await startQueuedWrite()
+    if (when === 'during write') output.scrollRecordToBottom(record, { allowClearUnread: true })
+    writes[0].complete()
+    if (when === 'before next paint') {
+      assert.equal(record.terminal.viewportY, 50)
+      assert.equal(record.hasUnreadOutput, true)
+      output.scrollRecordToBottom(record, { allowClearUnread: true })
+    }
+    frames.forEach(frame => frame(0))
+    assert.equal(record.terminal.viewportY, 0)
+    assert.equal(record.followOutput, true)
+    assert.equal(record.hasUnreadOutput, false)
+    assert.equal(record.preserveUnreadOutputUntilJump, false)
+  })
+}
+
+test('scrolling back during a pending write keeps the newer position and unread state', async () => {
+  const { record, writes } = outputRecord()
+  record.terminal.getScrollbackLength = () => 120
+  record.terminal.scrollToBottom = () => { record.terminal.viewportY = 0 }
+  output.writeTerminalOutput(record, 'more output', undefined, { quiet: true })
+  await startQueuedWrite()
+  record.followOutput = false
+  record.terminal.viewportY = 12
+  writes[0].complete()
+  assert.equal(record.terminal.viewportY, 12)
+  assert.equal(record.followOutput, false)
+  assert.equal(record.hasUnreadOutput, true)
+})
+
 test('checkpoint admission is revalidated before reset mutates the terminal', async () => {
   const state = outputRecord()
   let admitted = false

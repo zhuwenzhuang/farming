@@ -65,7 +65,10 @@ export function selectBrowserScreen(files) {
     let mapped = false;
     const select = names => { mapped = true; names.forEach(name => selected.add(name)); };
     if (['backend/local-session-engine.cts', 'backend/native-pty-host.cts',
-      'backend/config-process-ownership.cts', 'backend/tests/test-native-pty-process-ownership.ts'].includes(filename)) {
+      'backend/config-process-ownership.cts', 'backend/tests/test-native-pty-process-ownership.ts',
+      'backend/tests/test-native-pty-generation-lock.ts',
+      'backend/agent-manager.cts', 'backend/tests/test-agent-env.ts',
+      'src/lib/terminal-output.ts', 'tests/terminal-output-lifecycle.test.ts'].includes(filename)) {
       select(['interaction', 'crt-markdown']);
     }
     if (['src/components/code/AgentHomesSettingsPanel.tsx', 'tests/e2e/update-settings.spec.ts',

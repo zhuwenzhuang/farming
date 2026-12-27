@@ -251,7 +251,9 @@ reading anchor; it does not prepend raw ANSI text or create a second output
 ordering path. One expansion may be in flight per surface, and repeated scroll
 intent only raises the desired window. An explicit jump to latest discards the
 parked and persisted reading position before entering follow mode, so a subsequent
-reattach checkpoint cannot select the older parked intent.
+reattach checkpoint cannot select the older parked intent. A live write takes the
+current follow state when the renderer finishes. A jump or scroll made during
+the write takes precedence over its initial position, including on the next paint.
 
 Server-side output-rate accounting uses bounded one-second buckets per Agent.
 Each bucket accumulates output bytes and chunk count, and only the current

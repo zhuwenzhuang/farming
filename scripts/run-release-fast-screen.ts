@@ -210,6 +210,14 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-native-pty-generation-lock.ts'],
   },
   {
+    name: 'terminal output ordering, reading position and jump to latest',
+    args: ['--import', 'tsx', '--test', 'tests/terminal-output-lifecycle.test.ts', 'tests/terminal-checkpoint-write-ordering.test.ts'],
+  },
+  {
+    name: 'shell environment discovery and command argument isolation',
+    args: ['--import', 'tsx', 'backend/tests/test-agent-env.ts'],
+  },
+  {
     name: 'PTY ownership, early process exit and descendant cleanup',
     args: ['--import', 'tsx', 'backend/tests/test-native-pty-process-ownership.ts'],
   },

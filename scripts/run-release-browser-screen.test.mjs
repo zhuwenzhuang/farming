@@ -10,9 +10,12 @@ import { run as runIsolated } from './run-playwright-isolated-lanes.mjs';
 
 const changed = ['src/components/files/FileEditorTouchSource.tsx',
   'src/components/code/CodeComposer.tsx', 'tests/e2e/acp-human-cases.spec.ts'];
-test('PTY ownership changes select Code and CRT terminal checks', () => {
+test('Terminal launch and PTY changes select Code and CRT terminal checks', () => {
   for (const source of ['backend/native-pty-host.cts', 'backend/local-session-engine.cts',
-    'backend/config-process-ownership.cts', 'backend/tests/test-native-pty-process-ownership.ts']) {
+    'backend/config-process-ownership.cts', 'backend/tests/test-native-pty-process-ownership.ts',
+    'backend/tests/test-native-pty-generation-lock.ts',
+    'backend/agent-manager.cts', 'backend/tests/test-agent-env.ts',
+    'src/lib/terminal-output.ts', 'tests/terminal-output-lifecycle.test.ts']) {
     assert.deepEqual(selectBrowserScreen([source]).lanes.map(lane => lane.name), ['interaction', 'crt-markdown']);
   }
 });

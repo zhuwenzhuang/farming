@@ -112,10 +112,30 @@ async function verify(kind: 'controller' | 'runtime') {
     fs.promises.rename = rename;
     await fs.promises.mkdir(lock);
     await fs.promises.utimes(lock, old, old);
-    await Promise.all([
-      assert.rejects(allocate(root), /Unverifiable legacy/),
-      assert.rejects(allocate(root), /Timed out allocating native PTY generation/),
-    ]);
+    // These calls have separate deadlines. Hold the first empty snapshot
+    // until the local waiter expires, so it cannot start its own file probe.
+    const readdir = fs.promises.readdir;
+    const waiterSettled = deferred();
+    let reads = 0;
+    fs.promises.readdir = (async (...args: unknown[]) => {
+      const entries = await Reflect.apply(readdir, fs.promises, args);
+      if (args[0] === lock && ++reads === 1) {
+        assert.equal(entries.length, 0);
+        await waiterSettled.promise;
+      }
+      return entries;
+    }) as typeof fs.promises.readdir;
+    try {
+      await Promise.all([
+        assert.rejects(allocate(root), /Unverifiable legacy/),
+        assert.rejects(allocate(root), /Timed out allocating native PTY generation/)
+          .then(() => assert.equal(reads, 1, 'a queued waiter must time out without entering discovery'))
+          .finally(waiterSettled.resolve),
+      ]);
+    } finally {
+      waiterSettled.resolve();
+      fs.promises.readdir = readdir;
+    }
     assert.equal(fs.existsSync(lock), true, 'legacy unknown owner is not deleted');
     assert.equal(Number(await fs.promises.readFile(file, 'utf8')), 18);
   } finally {

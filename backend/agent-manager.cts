@@ -949,10 +949,13 @@ function resumedSessionFromSource(source: string): ExactResumeSession | null {
   return sessionFromExactResumeSource(source);
 }
 
+function agentProgramExecutable(command?: string): string {
+  return parseCommand(command)
+    .find((token: string) => token !== 'env' && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) || '';
+}
+
 function agentProgramName(command?: string): string {
-  const executable = parseCommand(command)
-    .find((token: string) => token !== 'env' && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
-  return normalizeExecutableBasename(executable || '');
+  return normalizeExecutableBasename(agentProgramExecutable(command));
 }
 
 function agentHomeProviderForProgram(command: string): string {
@@ -973,12 +976,14 @@ function forkTargetRuntime(
   return runtimeKind(agent) === 'acp' ? 'chat' : 'terminal';
 }
 
-function isShellProgram(command: string) {
-  return ['bash', 'zsh', 'sh', 'fish', 'pwsh', 'powershell', 'cmd'].includes(agentProgramName(command).toLowerCase());
+function shellProgramExecutable(command: string): string {
+  const executable = agentProgramExecutable(command);
+  const name = normalizeExecutableBasename(executable).toLowerCase();
+  return ['bash', 'zsh', 'sh', 'fish', 'pwsh', 'powershell', 'cmd'].includes(name) ? executable : '';
 }
 
 function isEphemeralShellAgent(agent: TypedAgentRecord): boolean {
-  return agent && isShellProgram(agent.forkCommand || agent.command || '');
+  return Boolean(agent && shellProgramExecutable(agent.forkCommand || agent.command || ''));
 }
 
 function isStandaloneShellAgent(agent: TypedAgentRecord): boolean {
@@ -4557,9 +4562,11 @@ class AgentManager extends EventEmitter {
 
   async buildAgentBaseEnv(agent: TypedAgentRecord) {
     const command = agent?.forkCommand || agent?.command || '';
-    const shell = agent?.category === 'other' && isShellProgram(command)
-      ? (resolveAgentExecutable(command) || command)
-      : '';
+    const program = agent?.category === 'other' ? shellProgramExecutable(command) : '';
+    // The probe and cache belong to the shell executable, never its script or arguments.
+    const shell = program && path.basename(program) === program
+      ? (resolveAgentExecutable(program) || program)
+      : program;
     return buildInteractiveAgentBaseEnv({
       processEnv: process.env,
       shellEnv: await this.resolveAgentShellEnvAsync(shell),
@@ -4605,7 +4612,7 @@ class AgentManager extends EventEmitter {
       delete env.FARMING_SHELL_CONTROLLED_PROMPT;
       delete env.FARMING_PRESERVE_SHELL_PROMPT;
     }
-    if (agent.category === 'other' && isShellProgram(agent.forkCommand || agent.command || '')) {
+    if (agent.category === 'other' && shellProgramExecutable(agent.forkCommand || agent.command || '')) {
       // Like VS Code, the launched shell's own startup files own its prompt.
       // Never let a different shell's captured prompt leak into this process.
       for (const key of SHELL_PROMPT_ENV_KEYS) delete env[key];
