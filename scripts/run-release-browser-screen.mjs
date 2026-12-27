@@ -97,7 +97,9 @@ export function selectBrowserScreen(files) {
     if (filename === 'src/lib/format.ts') select(['interaction', 'agent-opening']);
     if (['tests/e2e/pet-rest-reminder.spec.ts', 'src/styles/pet.css'].includes(filename)) select(['pet-reminders']);
     if (['src/lib/remark-latex-delimiters.ts', 'tests/e2e/markdown-math-layout.spec.ts'].includes(filename)) select(['math', 'crt-markdown']);
-    if (filename === 'tests/e2e/file-auto-refresh.spec.ts') select(['workspace']);
+    if (['tests/e2e/file-auto-refresh.spec.ts', 'tests/e2e/file-tree-pagination.spec.ts', 'tests/e2e/project-files-performance.spec.ts',
+      'src/hooks/useWorkspaceFiles.ts', 'src/lib/workspace-files.ts', 'src/components/files/ProjectFilesSection.tsx',
+      'backend/workspace-file-service.cts'].includes(filename)) select(['workspace']);
     if (['src/components/files/FileEditorMarkdownPreview.tsx', 'src/components/files/MarkdownOutline.tsx',
       'src/lib/large-markdown-sections.ts', 'src/lib/reading-anchor.ts', 'src/styles/markdown-outline.css',
       'tests/e2e/file-markdown-preview.spec.ts', 'tests/e2e/mobile-interaction.spec.ts'].includes(filename)) select(['markdown-preview']);

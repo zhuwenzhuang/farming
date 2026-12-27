@@ -47,7 +47,9 @@ test('repeated native replies use lossless disclosures across appearances and re
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     }
     // The authoritative stream still contains two replies per input.
-    const snapshot = await page.request.get(`/farming/api/agents/${agentId}/acp-session?includeEntries=1`)
+    // The idle keep-alive socket can close while the appearance checks run. Only retry this read on ECONNRESET.
+    const snapshot = await page.request.get(`/farming/api/agents/${agentId}/acp-session?includeEntries=1`, { maxRetries: 1 })
+    expect(snapshot.ok()).toBeTruthy()
     const { session } = await snapshot.json() as { session: { entries: Array<{ role?: string; type?: string }> } }
     expect(session.entries.filter(entry => entry.type === 'message' && entry.role === 'assistant')).toHaveLength(4)
     await page.reload()

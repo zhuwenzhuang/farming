@@ -1244,7 +1244,15 @@ test('forks the latest ACP answer into a new Chat Agent in the same workspace', 
   const sourceAgentIds = await membershipItems.evaluateAll(elements => (
     elements.map(element => element.getAttribute('data-agent-id')).filter(Boolean)
   ))
-  await page.getByTestId('code-agent-transcript-fork').click()
+  // The lazy diagram replaces its placeholder above the action row.
+  // Click only once the actual answer has laid out, including on compact screens.
+  await expect(page.locator('.code-markdown-mermaid[data-render-state="ready"] .code-markdown-mermaid-canvas > svg')).toBeVisible()
+  const [forkResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().endsWith(`/api/agents/${sourceAgentId}/fork`)),
+    page.getByTestId('code-agent-transcript-fork').click(),
+  ])
+  expect(forkResponse.ok()).toBeTruthy()
   await expect(membershipItems).toHaveCount(sourceAgentIds.length + 1)
 
   const agentIds = await membershipItems.evaluateAll(elements => (
@@ -1252,6 +1260,7 @@ test('forks the latest ACP answer into a new Chat Agent in the same workspace', 
   ))
   const forkedAgentId = agentIds.find(id => !sourceAgentIds.includes(id))
   expect(forkedAgentId).toBeTruthy()
+  expect(forkedAgentId).toBe((await forkResponse.json()).agentId)
   const forkedPane = page.locator(
     `[data-testid="code-agent-work-pane"][data-agent-id="${forkedAgentId}"]`
   )

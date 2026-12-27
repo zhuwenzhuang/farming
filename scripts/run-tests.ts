@@ -64,6 +64,9 @@ const exclusiveTestFiles = new Set([
   // the shared worker pool can starve the first bounded startup on CI and does
   // not add useful concurrency coverage to the isolation assertions.
   'test-multi-config-isolation.ts',
+  // Project routing and claim cleanup launch a complete CLI for each step.
+  // Keep their 45s process budget separate from the other Kanban CLI suites.
+  'test-kanban-project-boards.ts',
   // The shared-group regression runs two complete foreground Servers and
   // native PTY trees. Keep its bounded stop proof independent of pool pressure.
   'test-config-foreground-hard-stop.ts',

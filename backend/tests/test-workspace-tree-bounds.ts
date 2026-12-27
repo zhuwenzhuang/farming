@@ -74,6 +74,11 @@ async function run() {
     await service.listTreePage(root, 'large', { cursor: first.nextCursor!, release: true });
     await assert.rejects(service.listTreePage(root, 'large', { cursor: first.nextCursor! }),
       (error: unknown) => error instanceof WorkspaceFileError && error.statusCode === 409);
+    // Worker memory pressure can discard a listing before its service timer expires.
+    const evicted = await service.listTreePage(root, 'large', { maxPageBytes: budget });
+    service['treeIndex'].release(evicted.nextCursor!.split(':')[0]!);
+    await assert.rejects(service.listTreePage(root, 'large', { cursor: evicted.nextCursor! }),
+      (error: unknown) => error instanceof WorkspaceFileError && error.statusCode === 409 && error.details.reason === 'snapshot-stale');
     // Real timers are reclaimed even when a cancelled first response loses its cursor.
     mock.timers.enable({ apis: ['setTimeout'] });
     try {

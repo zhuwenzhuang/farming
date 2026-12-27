@@ -508,7 +508,9 @@ export function ProjectFilesSection({
     refreshTreeLayout,
     revealExplorerPath,
     revealRequest,
-    rootDirectoryLoaded: Boolean(directories[''] && !directories[''].loading),
+    // Appending a page keeps the root available. A root reload here would
+    // release the cursor still in use by the virtualized pagination row.
+    rootDirectoryLoaded: Boolean(directories[''] && (!directories[''].loading || directories[''].nextCursor)),
     setFileSearchQuery,
     setOpenFileError,
     treeData,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  fetchWorkspaceTreePage,
+  fetchWorkspaceTreeWindow,
   releaseWorkspaceTree,
   fetchWorkspaceTreeDecorations,
   WorkspaceFileApiError,
@@ -14,6 +14,7 @@ interface DirectoryState {
   loading: boolean
   error: string | null
   nextCursor?: string | null
+  pages?: number
   revalidationItems?: WorkspaceFileEntry[]
 }
 
@@ -109,8 +110,8 @@ export function useWorkspaceFiles(agentId: string | null, workspaceKey = agentId
     const inFlightLoad = inFlightDirectoryLoadsRef.current.get(normalizedPath)
     if (inFlightLoad) return inFlightLoad.promise
     const before = directoriesRef.current[normalizedPath]
-    const cursor = append ? before?.nextCursor || undefined : undefined
-    if (append && !cursor) return Promise.resolve(null)
+    const continuation = append && before?.nextCursor ? { nextCursor: before.nextCursor, pages: before.pages ?? 1 } : undefined
+    if (append && !continuation) return Promise.resolve(null)
     if (!append && before?.nextCursor) releaseWorkspaceTree(agentId, normalizedPath, before.nextCursor)
     const generation = generationRef.current
     const abortController = new AbortController()
@@ -133,12 +134,14 @@ export function useWorkspaceFiles(agentId: string | null, workspaceKey = agentId
     let request: Promise<WorkspaceDirectoryTree | null> | null = null
     request = (async () => {
       try {
-        const tree = await fetchWorkspaceTreePage(agentId, normalizedPath, { cursor, signal: abortController.signal })
-        if (!tree.nextCursor && cursor) releaseWorkspaceTree(agentId, normalizedPath, cursor)
-        if (generationRef.current !== generation || abortController.signal.aborted) return null
+        const tree = await fetchWorkspaceTreeWindow(agentId, normalizedPath, continuation, abortController.signal)
+        if (generationRef.current !== generation || abortController.signal.aborted) {
+          if (tree.nextCursor) releaseWorkspaceTree(agentId, normalizedPath, tree.nextCursor)
+          return null
+        }
         const previousItems = directoriesRef.current[normalizedPath]?.items ?? []
-        const items = reconcileWorkspaceFileEntries(previousItems, append ? [...previousItems, ...tree.items] : tree.items)
-        const revalidationItems = (append ? before?.revalidationItems ?? before?.items : before?.items) ?? []
+        const items = reconcileWorkspaceFileEntries(previousItems, tree.append ? [...previousItems, ...tree.items] : tree.items)
+        const revalidationItems = (tree.append ? before?.revalidationItems ?? before?.items : before?.items) ?? []
         const directoryPaths = new Set(items.filter(item => item.type === 'directory').map(item => item.path))
         const removedPaths = tree.nextCursor ? [] : revalidationItems.filter(item => item.type === 'directory' && !directoryPaths.has(item.path)).map(item => item.path)
         const removed = (candidate: string) => removedPaths.some(path => isDescendantPath(path, candidate))
@@ -158,7 +161,7 @@ export function useWorkspaceFiles(agentId: string | null, workspaceKey = agentId
         }
         setDirectories(previous => {
           const current = previous[normalizedPath]
-          const nextDirectory = { items, loading: false, error: null, nextCursor: tree.nextCursor,
+          const nextDirectory = { items, loading: false, error: null, nextCursor: tree.nextCursor, pages: tree.pages,
             revalidationItems: tree.nextCursor ? revalidationItems : undefined }
           if (
             current?.items === items

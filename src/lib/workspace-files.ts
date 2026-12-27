@@ -369,32 +369,61 @@ export function releaseWorkspaceTree(rootId: string, directoryPath: string, curs
   void runWorkspaceRequest({ operation: 'tree', rootId, path: directoryPath, cursor, release: true }).catch(() => {})
 }
 
-export async function fetchWorkspaceTree(rootId: string, directoryPath = '', options: { signal?: AbortSignal } = {}) {
+// A caller which stops at a page boundary owns the remaining cursor.
+// A completed, failed or cancelled transfer releases its snapshot here.
+async function readWorkspaceTreePages(
+  rootId: string,
+  directoryPath: string,
+  maxPages: number,
+  signal?: AbortSignal,
+  startCursor?: string,
+) {
   const items: WorkspaceFileEntry[] = []
-  let cursor: string | undefined
-  let releaseCursor: string | undefined
+  let cursor = startCursor
+  let releaseCursor = cursor
   let resolvedPath = directoryPath
+  let pages = 0
   try {
     do {
-      options.signal?.throwIfAborted()
-      const page = await runWorkspaceRequest<{ path: string; items: WorkspaceFileEntry[]; nextCursor?: string | null }>({
-        operation: 'tree', rootId, path: directoryPath, ...(cursor ? { cursor } : {}),
-      }, { signal: options.signal })
+      signal?.throwIfAborted()
+      const page = await fetchWorkspaceTreePage(rootId, directoryPath, { cursor, signal })
       resolvedPath = page.path
       items.push(...page.items)
+      pages++
       cursor = page.nextCursor || undefined
       if (cursor) releaseCursor = cursor
-    } while (cursor)
-    // Only a complete snapshot may replace a directory or remove cached children.
-    options.signal?.throwIfAborted()
-    return { path: resolvedPath, items }
+    } while (cursor && pages < maxPages)
+    signal?.throwIfAborted()
+    if (cursor) releaseCursor = undefined
+    return { path: resolvedPath, items, nextCursor: cursor }
   } finally {
-    if (releaseCursor) {
-      // Cancellation is best effort; a lost first response is reclaimed by the
-      // server's snapshot TTL. Never let cleanup delay the cancelled UI owner.
-      void runWorkspaceRequest({ operation: 'tree', rootId, path: directoryPath, cursor: releaseCursor, release: true }).catch(() => {})
-    }
+    if (releaseCursor) releaseWorkspaceTree(rootId, directoryPath, releaseCursor)
   }
+}
+
+export async function fetchWorkspaceTreeWindow(
+  rootId: string,
+  directoryPath: string,
+  previous: { nextCursor: string; pages: number } | undefined,
+  signal: AbortSignal,
+) {
+  const pages = (previous?.pages ?? 0) + 1
+  try {
+    const page = await readWorkspaceTreePages(rootId, directoryPath, 1, signal, previous?.nextCursor)
+    return { ...page, pages, append: Boolean(previous) }
+  } catch (error) {
+    if (!previous || signal.aborted || !isWorkspaceSnapshotStale(error)) throw error
+    // A mount change or expiry invalidates the entire listing. Rebuild only
+    // through the requested page and commit that prefix atomically. A second
+    // invalidation must reach the explicit Retry control.
+    const fresh = await readWorkspaceTreePages(rootId, directoryPath, pages, signal)
+    return { ...fresh, pages, append: false }
+  }
+}
+
+export async function fetchWorkspaceTree(rootId: string, directoryPath = '', options: { signal?: AbortSignal } = {}) {
+  const { path, items } = await readWorkspaceTreePages(rootId, directoryPath, Infinity, options.signal)
+  return { path, items }
 }
 
 const MAX_WORKSPACE_TREE_DECORATION_ENTRIES = 4096

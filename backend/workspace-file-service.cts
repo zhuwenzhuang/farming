@@ -2501,7 +2501,10 @@ class WorkspaceFileService {
       return { path: relativePath, items, total, nextCursor: next < total ? `${id}:${next}` : null };
     } catch (error) {
       if (!options.cursor || options.signal?.aborted || error instanceof WorkspaceTreeIndexError) this.releaseTreeSnapshot(id);
-      if (error instanceof WorkspaceTreeIndexError) throw new WorkspaceFileError(error.message, error.status);
+      if (error instanceof WorkspaceTreeIndexError) {
+        // The worker can evict the index before the service-side timer fires.
+        throw new WorkspaceFileError(error.message, error.status, error.status === 409 ? { reason: 'snapshot-stale' } : undefined);
+      }
       throw error;
     }
   }

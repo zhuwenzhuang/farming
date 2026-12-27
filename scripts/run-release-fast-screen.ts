@@ -43,7 +43,8 @@ const tasks: FastScreenTask[] = [
   },
   {
     name: 'native Kanban product CLI, card API and Harness interoperability',
-    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-cli-integration.ts', 'backend/tests/test-kanban-board-workflow.ts'],
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-kanban-cli-integration.ts', 'backend/tests/test-kanban-board-workflow.ts',
+      'backend/tests/test-kanban-project-boards.ts'],
   },
   {
     name: 'native Harness revision, profile and reference isolation',
@@ -395,7 +396,7 @@ const tasks: FastScreenTask[] = [
   },
   {
     name: 'Workspace restoration admission and cancellation',
-    args: ['--import', 'tsx', '--test', 'tests/workspace-request-admission.test.ts'],
+    args: ['--import', 'tsx', '--test', 'tests/workspace-request-admission.test.ts', 'tests/workspace-tree-pages.test.ts'],
   },
   {
     name: 'Workspace view persistence and bounded Transcript reads',

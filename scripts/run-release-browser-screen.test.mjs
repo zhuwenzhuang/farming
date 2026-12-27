@@ -74,6 +74,16 @@ test('restored directory changes execute their owning workspace refresh scenario
   const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert(scripts[lane.script].includes('tests/e2e/file-auto-refresh.spec.ts'));
   assert(scripts[lane.script].includes('one hundred expanded'));
+  for (const file of ['src/hooks/useWorkspaceFiles.ts', 'src/lib/workspace-files.ts', 'src/components/files/ProjectFilesSection.tsx',
+    'backend/workspace-file-service.cts', 'tests/e2e/file-tree-pagination.spec.ts', 'tests/e2e/project-files-performance.spec.ts']) {
+    const input = selectBrowserScreen([file]);
+    assert.deepEqual(input.unmapped, []);
+    assert(input.lanes.some(candidate => candidate.name === 'workspace'), file);
+  }
+  assert(scripts[lane.script].includes('tests/e2e/file-tree-pagination.spec.ts'));
+  assert(scripts[lane.script].includes('directory pagination'));
+  assert(scripts[lane.script].includes('tests/e2e/project-files-performance.spec.ts'));
+  assert(scripts[lane.script].includes('keeps large expanded file trees'));
 });
 test('explicit Git base includes staged/unstaged tracked changes and new untracked product/test files', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'farming-screen-diff-'));
