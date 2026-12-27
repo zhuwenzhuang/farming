@@ -46,6 +46,17 @@ function run(): void {
       executable,
     );
 
+    if (process.platform !== 'win32') {
+      // A fresh executable may take more than two seconds to launch on a busy host.
+      const original = `${executable}.original`;
+      fs.renameSync(executable, original);
+      fs.writeFileSync(executable, '#!/bin/sh\nsleep 3\nexec "$0.original" "$@"\n', { mode: 0o755 });
+      assert.strictEqual(
+        assertManagedRipgrep(platformKey, { FARMING_PACKAGED_RUNTIME_ROOT: packageRoot }),
+        executable,
+      );
+    }
+
     fs.writeFileSync(executable, 'not ripgrep', { mode: 0o755 });
     assert.throws(
       () => assertManagedRipgrep(platformKey, { FARMING_PACKAGED_RUNTIME_ROOT: packageRoot }),

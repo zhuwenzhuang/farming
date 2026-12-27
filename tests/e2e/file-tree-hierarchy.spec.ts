@@ -1432,7 +1432,7 @@ test('completes file-menu copy, share, and refresh actions with focus recovery',
   await expect(tree).toBeFocused()
   const composer = page.getByTestId('code-composer-input')
   await composer.click()
-  await composer.press('Control+V')
+  await composer.press('ControlOrMeta+v')
   await expect(composer).toHaveValue('nested/fixture.txt')
 
   await fileRow.click({ button: 'right' })

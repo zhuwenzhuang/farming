@@ -47,11 +47,20 @@ for (const appearance of ['light', 'dark', 'paper']) {
 
       // Independent recipients can reuse a copied link after the panel revoked its QR.
       for (let index = 0; index < 2; index += 1) {
-        const recipient = await browser.newContext()
+        const recipient = await browser.newContext({ viewport: page.viewportSize() })
         try {
           const guest = await recipient.newPage()
           await guest.goto(ticket.readOnlyUrl)
-          await expect(guest.getByTestId('code-read-only-share-banner')).toBeVisible()
+          const banner = guest.getByTestId('code-read-only-share-banner')
+          const workspace = guest.getByTestId('code-workspace')
+          await expect(banner).toBeVisible()
+          await expect(workspace).toBeVisible()
+          if (mobile) await expect(guest.getByTestId('code-mobile-topbar')).toBeVisible()
+          const notice = await banner.boundingBox()
+          const content = await workspace.boundingBox()
+          expect(notice!.y + notice!.height).toBeLessThanOrEqual(content!.y + 1)
+          expect(content!.y + content!.height).toBeLessThanOrEqual(guest.viewportSize()!.height + 1)
+          if (!index) await guest.screenshot({ path: testInfo.outputPath(`guest-${appearance}-${mobile ? 'mobile' : 'desktop'}.png`) })
           expect(new URL(guest.url()).searchParams.get('token')).toMatch(/^farming-ro-v1\./)
           expect((await guest.request.post(new URL('/farming/api/settings', guest.url()).href, { data: { appearance: 'dark' } })).status()).toBe(403)
         } finally { await recipient.close() }
@@ -76,7 +85,7 @@ for (const appearance of ['light', 'dark', 'paper']) {
       const fileUrl = await page.evaluate(() => navigator.clipboard.readText())
       expect(new URL(fileUrl).pathname).toMatch(/^\/farming\/s\/[\w-]{22}$/)
       expect(fileUrl.length).toBe(ticket.readOnlyUrl.length)
-      const recipient = await browser.newContext()
+      const recipient = await browser.newContext({ viewport: page.viewportSize() })
       try {
         await recipient.addInitScript(() => { window.__FARMING_E2E__ = true })
         const guest = await recipient.newPage()

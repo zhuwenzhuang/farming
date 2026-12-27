@@ -4,6 +4,8 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const MANAGED_RIPGREP_VERSION = '15.2.0';
+// Leave room for the OS to check a newly installed executable on first launch.
+const VERSION_CHECK_TIMEOUT_MS = 10_000;
 
 interface ManagedRipgrepArtifact {
   archiveName: string;
@@ -121,13 +123,20 @@ function assertManagedRipgrep(
     const version = String(execFileSync(executable, ['--version'], {
       encoding: 'utf8',
       maxBuffer: 64 * 1024,
-      timeout: 2_000,
+      timeout: VERSION_CHECK_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
     })).split(/\r?\n/, 1)[0];
     if (version !== `ripgrep ${MANAGED_RIPGREP_VERSION}`
       && !version.startsWith(`ripgrep ${MANAGED_RIPGREP_VERSION} `)) {
       throw new Error(`unexpected version: ${version || 'missing'}`);
     }
   } catch (caught: unknown) {
+    if (caught instanceof Error && 'code' in caught && caught.code === 'ETIMEDOUT') {
+      throw new Error(
+        `Farming managed ripgrep ${MANAGED_RIPGREP_VERSION} version check timed out after ${VERSION_CHECK_TIMEOUT_MS} ms: ${executable}`,
+        { cause: caught },
+      );
+    }
     const detail = caught instanceof Error ? `: ${caught.message}` : '';
     throw new Error(
       `Farming managed ripgrep ${MANAGED_RIPGREP_VERSION} is corrupt: ${executable}${detail}`,
