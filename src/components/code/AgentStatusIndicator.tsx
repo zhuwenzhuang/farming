@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChatFailureGlyph } from '../IconGlyphs'
+import { ChatFailureGlyph, TerminalSquareGlyph } from '../IconGlyphs'
 import type { AgentStatusDisplayState } from './agent-row-state'
 
 function StatusIndicator({ state, className, decorative }: {
@@ -30,16 +30,18 @@ export function AgentStatusIndicator({ state, className, decorative = false }: {
   decorative?: boolean
 }) {
   if (!state.statusIndicatorVisible) return null
-  if (state.failureMessage) {
+  const label = state.failureMessage || state.detachedTitle
+  if (label) {
+    const marker = state.failureMessage ? 'code-agent-chat-failure' : 'code-agent-background-task'
     return (
       <span
-        className={`${className} code-agent-chat-failure`}
-        data-testid="code-agent-chat-failure"
-        title={state.failureMessage}
-        aria-label={state.failureMessage}
+        className={`${className} code-agent-status-glyph ${marker}`}
+        data-testid={marker}
+        title={label}
+        aria-label={label}
         role="img"
       >
-        <ChatFailureGlyph />
+        {state.failureMessage ? <ChatFailureGlyph /> : <TerminalSquareGlyph />}
       </span>
     )
   }

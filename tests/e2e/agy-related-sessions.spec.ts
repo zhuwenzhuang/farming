@@ -162,6 +162,11 @@ test('supervises awaited and independent background commands in the same chat', 
     await page.getByTestId('code-acp-composer-send').click()
     const row = page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`)
     await expect(row.getByTestId('code-agent-row-detail')).toContainText('2 background commands')
+    const foreground = row.locator('.code-agent-dot.turn-active')
+    const detached = row.getByTestId('code-agent-background-task')
+    await expect(foreground).toBeVisible()
+    await expect(foreground).toHaveCSS('animation-name', 'code-agent-running-spin')
+    await expect(detached).toHaveCount(0)
     const status = page.getByTestId('code-agent-transcript-live-activity')
     await expect(status).toContainText('2 background commands')
     const details = page.getByTestId('code-background-task-details')
@@ -182,6 +187,28 @@ test('supervises awaited and independent background commands in the same chat', 
     await expect(details.locator('code')).toHaveText(['dev-server'])
     await expect(status).toContainText('1 independent background task running')
     await expect(row.getByTestId('code-agent-row-detail')).toContainText('1 independent background task running')
+    await expect(foreground).toHaveCount(0)
+    await expect(detached).toHaveAccessibleName('1 independent background task running')
+    await expect(detached).toHaveCSS('animation-name', 'none')
+    await row.hover()
+    await expect(page.getByTestId('code-agent-hover-preview-background')).toHaveText('1 independent background task running')
+    expect(await detached.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    })).toBe(true)
+    await page.mouse.move(0, 0)
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.evaluate(name => {
+        document.body.dataset.appearance = name
+        document.documentElement.dataset.appearance = name
+      }, theme)
+      await row.screenshot({ path: info.outputPath('background-agent-' + theme + '.png'), animations: 'disabled' })
+    }
+    await page.getByTestId('code-acp-composer-input').fill('Finish the previous daemon during this turn')
+    await page.getByTestId('code-acp-composer-send').click()
+    await expect(page.getByTestId('code-agent-chat-view')).toContainText('Second request complete.')
+    await expect(detached).toHaveCount(0)
+    await expect(foreground).toHaveCount(0)
   } finally {
     await page.request.delete(`/farming/api/control/agents/${agentId}`)
     await fs.rm(gate, { force: true })
@@ -194,19 +221,35 @@ test('stops one native background task without interrupting its sibling', async 
   })
   expect(response.ok()).toBeTruthy()
   const { agentId } = await response.json() as { agentId: string }
+  const start = path.join(workspaceRoot, '.start-native-wake')
+  const end = path.join(workspaceRoot, '.end-native-wake')
   try {
     await page.request.post('/farming/api/settings', { data: { language: 'en' } })
     await openFarming(page)
     await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"] .code-agent-name`).click()
     await page.getByTestId('code-acp-composer-input').fill('Verify native background wake')
     await page.getByTestId('code-acp-composer-send').click()
+    const row = page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`)
+    const detached = row.getByTestId('code-agent-background-task')
+    await expect(detached).toHaveAccessibleName('2 independent background tasks running')
     const details = page.getByTestId('code-background-task-details')
     await details.locator('summary').click()
     await details.getByRole('button', { name: 'Stop File watcher' }).click()
     await expect(details.getByRole('button', { name: 'Stop File watcher' })).toHaveCount(0)
     await expect(details.getByRole('button', { name: 'Stop Compile' })).toBeVisible()
+    await expect(detached).toHaveAccessibleName('1 independent background task running')
+    await fs.writeFile(start, '')
+    const foreground = row.locator('.code-agent-dot.turn-active')
+    await expect(foreground).toBeVisible()
+    await expect(detached).toHaveCount(0)
+    await fs.writeFile(end, '')
+    await expect(page.getByTestId('code-agent-chat-view')).toContainText('Native result delivered.')
+    await expect(foreground).toHaveCount(0)
+    await expect(detached).toHaveCount(0)
   } finally {
     await page.request.delete(`/farming/api/control/agents/${agentId}`)
+    await fs.rm(start, { force: true })
+    await fs.rm(end, { force: true })
   }
 })
 

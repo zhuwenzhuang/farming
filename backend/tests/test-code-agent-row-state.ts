@@ -366,6 +366,33 @@ function run() {
 
   const enCopy = codeCopyForLanguage('en');
   const zhCopy = codeCopyForLanguage('zh');
+  const backgroundRow = (state: string, detachedCommands: number, overrides = {}, copy = enCopy) =>
+    buildAgentRowDisplayState({ kind: 'agent', agent: agent({
+      runtimeBinding: { kind: 'acp', state, detachedCommands },
+      ...overrides,
+    }) }, now, { copy });
+  const detached = backgroundRow('idle', 2, { unread: true }, zhCopy);
+  assert.strictEqual(detached.turnActive, false);
+  assert.strictEqual(detached.statusIndicatorVisible, true);
+  assert.strictEqual(detached.detachedTitle, '2 个独立后台任务运行中');
+  assert.ok(detached.rowTitle.includes(detached.detachedTitle));
+  assert.strictEqual(detached.unread, true, 'an independent task does not suppress a settled reply');
+  assert.strictEqual(backgroundRow('idle', 1).detachedTitle, '1 independent background task running');
+  assert.strictEqual(backgroundRow('idle', 0).statusIndicatorVisible, false);
+  for (const state of ['working', 'waiting-for-input', 'waiting-for-permission', 'interrupting']) {
+    const active = backgroundRow(state, 1);
+    assert.strictEqual(active.turnActive, true);
+    assert.strictEqual(active.statusIndicatorVisible, true);
+    assert.ok(!active.detachedTitle, 'foreground status takes precedence over a detached task');
+  }
+  for (const status of ['pending', 'stopped', 'dead']) {
+    assert.ok(!backgroundRow('idle', 1, { status }).detachedTitle);
+  }
+  for (const status of ['active', 'cancelling', 'failed', 'interrupted']) {
+    const chatTurn = { turnId: 'epoch:2', status, message: '', updatedAt: now };
+    assert.ok(!backgroundRow('idle', 1, { chatTurn }).detachedTitle);
+  }
+  for (const state of ['starting', 'unknown']) assert.ok(!backgroundRow(state, 1).detachedTitle);
   assert.strictEqual(formatScheduledWakeCountdown(now + 180_000, now, enCopy), 'Resumes in ~3m');
   assert.strictEqual(formatScheduledWakeCountdown(now + 15_000, now, enCopy), 'Resumes soon');
   assert.strictEqual(formatScheduledWakeSummary(1, now + 180_000, now, enCopy), 'Scheduled · Resumes in ~3m');

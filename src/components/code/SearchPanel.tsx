@@ -477,7 +477,7 @@ function AgentSearchResult({
   onOpen: () => void
 }) {
   const agent = useAgentWithLiveState(sourceAgent)
-  const rowState = buildAgentRowDisplayState({ kind: 'agent', agent })
+  const rowState = buildAgentRowDisplayState({ kind: 'agent', agent }, Date.now(), { copy })
   const providerLabel = agentDisplayName(agent.providerSessionProvider || agent.command)
 
   return (

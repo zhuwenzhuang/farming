@@ -188,46 +188,48 @@
 .code-agent-dot.dead { background: var(--code-danger); }
 
 /* One status recipe across ordinary rows, compact collections and the rail. */
-.code-agent-chat-failure[role="img"] {
+.code-agent-status-glyph[role="img"] {
   display: inline-flex;
   width: 16px;
   height: 16px;
   flex: 0 0 16px;
   align-items: center;
   justify-content: center;
-  color: var(--code-danger);
   background: transparent;
   border: 0;
   animation: none;
   pointer-events: auto;
 }
 
-.code-agent-chat-failure svg {
+.code-agent-chat-failure { color: var(--code-danger); }
+.code-agent-background-task { color: var(--code-success); }
+
+.code-agent-status-glyph svg {
   display: block;
   width: 16px;
   height: 16px;
 }
 
-.code-project-agent-compact-status.code-agent-chat-failure {
+.code-project-agent-compact-status.code-agent-status-glyph {
   inset: auto 0 0 auto;
 }
 
-.code-agent-rail-status.code-agent-chat-failure {
+.code-agent-rail-status.code-agent-status-glyph {
   top: 1px;
   right: 1px;
 }
 
 /* Reserve the rightmost status slot even while row actions are exposed. */
-.code-agent-row:has(.code-agent-chat-failure) .code-agent-row-trailing {
+.code-agent-row:has(.code-agent-status-glyph) .code-agent-row-trailing {
   padding-right: 22px;
 }
 
-.code-agent-row .code-agent-dot.code-agent-chat-failure {
+.code-agent-row .code-agent-dot.code-agent-status-glyph {
   position: absolute;
   right: 6px;
 }
 
-.code-agent-row:has(.code-agent-chat-failure) .code-agent-row-actions {
+.code-agent-row:has(.code-agent-status-glyph) .code-agent-row-actions {
   right: 28px;
 }
 
@@ -903,7 +905,7 @@ body.code-mode:not(.code-compact-layout) .code-agent-row:focus-within:has(.code-
       padding-right: calc(44px - 7px);
     }
 
-  body.code-mode.code-compact-layout .code-agent-row .code-agent-dot.code-agent-chat-failure {
+  body.code-mode.code-compact-layout .code-agent-row .code-agent-dot.code-agent-status-glyph {
       /* The mobile options button already owns the row's rightmost slot. */
       position: static;
     }
@@ -1008,9 +1010,9 @@ body.code-mode.code-compact-layout .code-agent-row.related-child {
 }
 .code-agent-row.has-pending-questions .code-agent-row-trailing { padding-right: 46px; }
 .code-agent-row.has-pending-questions .code-agent-row-actions { right: 52px; }
-.code-agent-row.has-pending-questions:has(.code-agent-chat-failure) .code-agent-row-trailing { padding-right: 68px; }
-.code-agent-row.has-pending-questions:has(.code-agent-chat-failure) .code-agent-row-actions { right: 74px; }
-.code-agent-row.has-pending-questions .code-agent-dot.code-agent-chat-failure { right: 52px; }
+.code-agent-row.has-pending-questions:has(.code-agent-status-glyph) .code-agent-row-trailing { padding-right: 68px; }
+.code-agent-row.has-pending-questions:has(.code-agent-status-glyph) .code-agent-row-actions { right: 74px; }
+.code-agent-row.has-pending-questions .code-agent-dot.code-agent-status-glyph { right: 52px; }
 
 @media (max-width: 767px), (max-width: 980px) and (pointer: coarse) {
   body.code-mode.code-compact-layout .code-agent-row-question { min-height: 32px; }

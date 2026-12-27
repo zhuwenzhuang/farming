@@ -2,6 +2,7 @@ import { agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
 import type { Agent } from '@/types/agent'
 import { agentDisplayName, agentRowTitle, formatRelativeAge } from '@/lib/format'
 import { inferAgentTerminalState } from './capabilities'
+import { codeCopyForLanguage, type CodeCopy } from './copy'
 import { agentSessionId, agentSessionUpdatedAt } from './model'
 import type { AgentSessionHistoryItem } from './types'
 
@@ -14,6 +15,7 @@ export interface AgentRowDisplayState {
   title: string
   rowTitle: string
   commandTitle: string
+  detachedTitle?: string
   detailLabel: string
   lifecycleStatus?: Agent['status']
   turnActive: boolean
@@ -35,7 +37,7 @@ export interface AgentRowDisplayState {
 export interface AgentRowDisplayOptions {
   ageTimestamp?: number
   forceAgeVisible?: boolean
-  copy?: Pick<CodeCopy, 'scheduledWakeActivity' | 'scheduledWakeCountdownMinutes' | 'scheduledWakeCountdownSoon'>
+  copy?: Pick<CodeCopy, 'scheduledWakeActivity' | 'scheduledWakeCountdownMinutes' | 'scheduledWakeCountdownSoon' | 'detachedCommandActivity'>
 }
 
 export type AgentRowKeyBacking =
@@ -114,8 +116,6 @@ function agentCommandTitle(agent: Agent, turnActive: boolean, now: number) {
   return details ? `Last command: ${lastCommand} (${details})` : `Last command: ${lastCommand}`
 }
 
-import type { CodeCopy } from './copy'
-
 export function formatScheduledWakeCountdown(
   wakeAt: number | null | undefined,
   now: number,
@@ -159,12 +159,19 @@ function agentRowStateFromAgent(
     agent.codexTerminalProfile?.reasoningEffort,
   ])
   const detailLabel = commandTitle || (profileLabel.toLowerCase() === title.toLowerCase() ? '' : profileLabel)
-  const scheduledCount = agent.status === 'running' && agent.runtimeBinding.kind === 'acp'
-    ? Math.max(0, Number(agent.runtimeBinding.scheduledTasks || 0))
-    : 0
-  const nextWakeAt = agent.status === 'running' && agent.runtimeBinding.kind === 'acp'
-    ? finiteTimestamp(agent.runtimeBinding.nextWakeAt)
+  const runtime = agent.status === 'running' && agent.runtimeBinding.kind === 'acp'
+    ? agent.runtimeBinding
     : null
+  // Only an idle foreground can yield the status slot. Commands this turn
+  // awaits (chatTurn.backgroundCommands) are still ordinary foreground work.
+  const detachedCount = runtime?.detachedCommands ?? 0
+  const detachedTitle = agent.runtimeObservation.phase === 'idle' && !failureMessage
+    && agent.chatTurn?.status !== 'active' && agent.chatTurn?.status !== 'cancelling'
+    && Number.isSafeInteger(detachedCount) && detachedCount > 0
+    ? (options.copy ?? codeCopyForLanguage('en')).detachedCommandActivity(detachedCount)
+    : undefined
+  const scheduledCount = Math.max(0, Number(runtime?.scheduledTasks || 0))
+  const nextWakeAt = finiteTimestamp(runtime?.nextWakeAt)
   const liveScheduled = !turnActive && scheduledCount > 0
   const scheduleTitle = liveScheduled
     ? (options.copy
@@ -179,12 +186,13 @@ function agentRowStateFromAgent(
   return {
     kind: 'agent',
     title,
-    rowTitle: [title, failureMessage, commandTitle, scheduleTitle, agent.cwd].filter(Boolean).join(' · '),
+    rowTitle: [title, failureMessage, commandTitle, detachedTitle, scheduleTitle, agent.cwd].filter(Boolean).join(' · '),
     commandTitle,
+    detachedTitle,
     detailLabel,
     lifecycleStatus: agent.status,
     turnActive,
-    statusIndicatorVisible: Boolean(failureMessage) || shouldShowAgentStatusIndicator(agent.status, turnActive),
+    statusIndicatorVisible: Boolean(failureMessage || detachedTitle) || shouldShowAgentStatusIndicator(agent.status, turnActive),
     failureMessage,
     statusIndicatorDelayMs: agent.status === 'running'
       && agent.runtimeBinding.kind === 'terminal'
@@ -250,4 +258,4 @@ export function buildAgentRowDisplayState(
 }
 
 export type AgentStatusDisplayState = Pick<AgentRowDisplayState,
-  'statusIndicatorVisible' | 'statusIndicatorDelayMs' | 'statusIndicatorKey' | 'failureMessage' | 'commandTitle' | 'lifecycleStatus' | 'turnActive'>
+  'statusIndicatorVisible' | 'statusIndicatorDelayMs' | 'statusIndicatorKey' | 'failureMessage' | 'commandTitle' | 'detachedTitle' | 'lifecycleStatus' | 'turnActive'>

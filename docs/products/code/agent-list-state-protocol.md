@@ -359,6 +359,16 @@ without claiming the operating system displayed it. Test notifications close
 when replaced or when Settings closes. Ordinary Agent notifications retain their
 background-only delivery and deduplication rules.
 
+## Independent background tasks
+
+The Agent row keeps its running indicator throughout a foreground turn,
+including tool calls and waits for command output. When a live ACP session
+is idle and still reports independent tasks, the row shows one static terminal
+icon. Its accessible label and hover preview include the current task count.
+A new turn takes the slot back immediately. Failure and interruption markers
+take priority. Reconnecting uses the latest runtime snapshot. A background
+task alone never keeps the turn active or suppresses unread results.
+
 ## Shell activity and attention
 
 Code's shared row-status presentation delays the running indicator for an

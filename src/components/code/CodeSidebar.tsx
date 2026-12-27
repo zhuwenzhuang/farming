@@ -1108,6 +1108,7 @@ export const CodeSidebar = memo(function CodeSidebar({
       {visibleAgentPreview && (
         <AgentHoverPreview
           preview={visibleAgentPreview}
+          copy={copy}
           now={now}
           surfaceRef={previewSurfaceRef}
           onKeepOpen={clearPreviewTimer}
@@ -1176,6 +1177,7 @@ function AgentRail({
       {items.map((item, index) => (
         <AgentRailButton
           key={agentRowKey({ kind: 'agent', agent: item.agent })}
+          copy={copy}
           item={item}
           index={index}
           activeTerminalId={activeTerminalId}
@@ -1191,6 +1193,7 @@ function AgentRail({
 
 function AgentRailButton({
   item,
+  copy,
   index,
   activeTerminalId,
   now,
@@ -1199,6 +1202,7 @@ function AgentRailButton({
   onHidePreview,
 }: {
   item: SidebarRailItem
+  copy: CodeCopy
   index: number
   activeTerminalId: string | null
   now: number
@@ -1208,9 +1212,9 @@ function AgentRailButton({
 }) {
   const agent = useAgentWithLiveState(item.agent)
   const backing = { kind: 'agent' as const, agent }
-  const rowState = buildAgentRowDisplayState(backing, now)
+  const rowState = buildAgentRowDisplayState(backing, now, { copy })
   const active = item.agent.id === activeTerminalId
-  const title = [rowState.title, rowState.commandTitle, item.projectName].filter(Boolean).join(' · ')
+  const title = [rowState.title, rowState.commandTitle, rowState.detachedTitle, item.projectName].filter(Boolean).join(' · ')
   const openItem = () => {
     onOpenAgent(item.agent.id)
   }
@@ -1238,6 +1242,7 @@ function AgentRailButton({
 
 function ProjectAgentCompactStrip({
   agents,
+  copy,
   activeTerminalId,
   claimedAgentSessionKeyByAgentId,
   now,
@@ -1247,6 +1252,7 @@ function ProjectAgentCompactStrip({
   onHidePreview,
 }: {
   agents: Agent[]
+  copy: CodeCopy
   activeTerminalId: string | null
   claimedAgentSessionKeyByAgentId: ReadonlyMap<string, string>
   now: number
@@ -1260,6 +1266,7 @@ function ProjectAgentCompactStrip({
       {agents.map((agent, index) => (
         <AgentCompactButton
           key={agentRowKey({ kind: 'agent', agent, claimedSessionKey: claimedAgentSessionKeyByAgentId.get(agent.id) })}
+          copy={copy}
           backing={{ kind: 'agent', agent }}
           index={index}
           testId="code-project-agent-compact"
@@ -1277,6 +1284,7 @@ function ProjectAgentCompactStrip({
 
 function PinnedItemCompactStrip({
   items,
+  copy,
   activeTerminalId,
   claimedAgentSessionKeyByAgentId,
   now,
@@ -1288,6 +1296,7 @@ function PinnedItemCompactStrip({
   onHidePreview,
 }: {
   items: PinnedSidebarItem[]
+  copy: CodeCopy
   activeTerminalId: string | null
   claimedAgentSessionKeyByAgentId: ReadonlyMap<string, string>
   now: number
@@ -1302,6 +1311,7 @@ function PinnedItemCompactStrip({
     <div className="code-project-agent-strip code-pinned-agent-strip" data-testid="code-pinned-agent-strip" aria-label="Pinned agents">
       {items.map((item, index) => (
         <AgentCompactButton
+          copy={copy}
           key={item.kind === 'agent'
             ? agentRowKey({ kind: 'agent', agent: item.agent, claimedSessionKey: claimedAgentSessionKeyByAgentId.get(item.agent.id) })
             : agentRowKey({ kind: 'history', session: item.session })}
@@ -1329,10 +1339,11 @@ function PinnedItemCompactStrip({
 }
 
 function AgentCompactButton({
-  backing, index, testId, activeTerminalId,
+  backing, copy, index, testId, activeTerminalId,
   now, onOpen, onOpenMenu, onShowPreview, onHidePreview,
 }: {
   backing: AgentRowBacking
+  copy: CodeCopy
   index: number
   testId: string
   activeTerminalId: string | null
@@ -1344,7 +1355,7 @@ function AgentCompactButton({
 }) {
   const agent = useAgentWithLiveState(backing.kind === 'agent' ? backing.agent : null)
   const session = backing.kind === 'history' ? backing.session : null
-  const rowState = buildAgentRowDisplayState(agent ? { kind: 'agent', agent } : backing, now)
+  const rowState = buildAgentRowDisplayState(agent ? { kind: 'agent', agent } : backing, now, { copy })
   const sessionHandle = session ? agentSessionId(session) : null
   const active = agent ? agent.id === activeTerminalId : false
   return (
@@ -1492,6 +1503,7 @@ function PinnedSection({
           {compressed ? (
             <PinnedItemCompactStrip
               items={items}
+              copy={copy}
               activeTerminalId={activeTerminalId}
               claimedAgentSessionKeyByAgentId={claimedAgentSessionKeyByAgentId}
               now={now}
@@ -2656,6 +2668,7 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
                     {compactProjectAgents ? (
                       <ProjectAgentCompactStrip
                         agents={sortedAgents}
+                        copy={copy}
                         activeTerminalId={activeTerminalId}
                         claimedAgentSessionKeyByAgentId={claimedAgentSessionKeyByAgentId}
                         now={now}
@@ -2909,18 +2922,22 @@ function ProjectHoverPreview({ preview, copy, ...interaction }: PreviewInteracti
   )
 }
 
-function AgentHoverPreview({ preview, now, ...interaction }: PreviewInteraction & {
+function AgentHoverPreview({ preview, now, copy, ...interaction }: PreviewInteraction & {
   preview: AgentPreviewTarget & { anchor: HTMLElement; branch: string }
+  copy: CodeCopy
   now: number
 }) {
   const agent = useAgentWithLiveState(preview.agent)
-  const failureMessage = agent ? buildAgentRowDisplayState({ kind: 'agent', agent }, now).failureMessage : ''
+  const row = agent ? buildAgentRowDisplayState({ kind: 'agent', agent }, now, { copy }) : null
   return (
     <InfoCard anchor={preview.anchor} testId="code-agent-hover-preview"
       icon={preview.provider ? <AgentLaunchIcon name={preview.provider} variant="color" /> : <ChatBubblesGlyph />}
       title={preview.title} meta={formatRelativeAge(preview.lastActive, now)} {...interaction}>
-      {failureMessage && <InfoCardRow icon={<ChatFailureGlyph />} testId="code-agent-hover-preview-failure">
-        {failureMessage}
+      {row?.failureMessage && <InfoCardRow icon={<ChatFailureGlyph />} testId="code-agent-hover-preview-failure">
+        {row.failureMessage}
+      </InfoCardRow>}
+      {row?.detachedTitle && <InfoCardRow icon={<TerminalSquareGlyph />} testId="code-agent-hover-preview-background">
+        {row.detachedTitle}
       </InfoCardRow>}
       <InfoCardRow icon={<AgentPreviewFolderIcon />}>{preview.project}</InfoCardRow>
       {preview.branch && (
