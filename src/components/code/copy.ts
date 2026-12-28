@@ -689,6 +689,7 @@ export interface CodeCopy {
   spreadsheetLoading: string
   blend: Record<'preview' | 'loading' | 'failed' | 'large' | 'unsupported' | 'webgl' | 'curves' | 'wire' | 'full' | 'reset', string>
   videoPlaybackFailed: string
+  videoUnavailable: (label: string) => string
   spreadsheetSheet: string
   spreadsheetFind: string
   spreadsheetFindPlaceholder: string
@@ -1643,6 +1644,7 @@ const EN_COPY: CodeCopy = {
     webgl: '3D preview requires WebGL 2.', curves: 'Curves', wire: 'Wireframe', full: 'Full scene', reset: 'Reset view',
   },
   videoPlaybackFailed: 'Could not play this video. The file may have changed or the browser may not support its encoding.',
+  videoUnavailable: label => `Video unavailable: ${label}`,
   spreadsheetSheet: 'Sheet',
   spreadsheetFind: 'Find',
   spreadsheetFindPlaceholder: 'Find in sheet',
@@ -2631,6 +2633,7 @@ const ZH_COPY: CodeCopy = {
     webgl: '三维预览需要浏览器支持 WebGL 2。', curves: '曲线', wire: '线框', full: '完整场景', reset: '重置视角',
   },
   videoPlaybackFailed: '视频无法播放，文件可能已更改，或浏览器不支持该编码。',
+  videoUnavailable: label => `视频不可用：${label}`,
   spreadsheetSheet: '工作表',
   spreadsheetFind: '查找',
   spreadsheetFindPlaceholder: '在工作表中查找',

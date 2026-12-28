@@ -72,7 +72,7 @@ export function fitAppendedTranscriptTurnRunway(element: HTMLElement) {
   let previous = turn.previousElementSibling
   while (previous && !previous.matches('.code-agent-transcript-turn')) previous = previous.previousElementSibling
   if (!previous) return
-  const blocks = previous.querySelectorAll<HTMLElement>('.code-agent-transcript-assistant :is(p, pre, h1, h2, h3, h4, h5, h6, tr, li)')
+  const blocks = previous.querySelectorAll<HTMLElement>('.code-agent-transcript-assistant :is(p, pre, h1, h2, h3, h4, h5, h6, tr, li, figure)')
   const tail = Array.from(blocks).reverse().find(block => block.getClientRects().length > 0)
     || Array.from(previous.querySelectorAll<HTMLElement>('.code-agent-transcript-assistant'))
       .reverse().find(block => block.getClientRects().length > 0)

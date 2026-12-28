@@ -8,12 +8,15 @@ import {
   hasQualifiedTranscriptFileReference,
   isBareDomainTranscriptHref,
   isExternalTranscriptHref,
+  isRemoteVideoUrl,
   isTranscriptFileLineHref,
+  isTranscriptVideoSource,
   normalizeTranscriptHref,
   stripCandidateLocationSuffix,
   transcriptFileTargetFromHref,
   transcriptFileTargetFromText,
   transcriptImageFilePath,
+  transcriptVideoFilePath,
 } from '../src/lib/transcript-file-links'
 
 const WORKSPACE_ROOT = '/repo'
@@ -306,4 +309,45 @@ test('transcript image detection covers rendered preview image formats including
   assert.equal(transcriptImageFilePath('icon.bmp'), true)
   assert.equal(transcriptImageFilePath('icon.ico'), true)
   assert.equal(transcriptImageFilePath('u.md'), false)
+})
+
+test('transcript video detection covers supported local and remote video sources and rejects unsafe schemes', () => {
+  for (const extension of ['mp4', 'm4v', 'webm', 'mov', 'ogv']) {
+    assert.equal(TRANSCRIPT_FILE_EXTENSIONS.has(extension), true)
+    assert.equal(transcriptVideoFilePath(`clips/demo.${extension}`), true)
+    assert.equal(transcriptVideoFilePath(`clips/demo.${extension.toUpperCase()}`), true)
+  }
+  assert.equal(transcriptVideoFilePath('clips/demo.png'), false)
+  assert.equal(transcriptVideoFilePath('clips/demo.mp4.txt'), false)
+
+  assert.equal(isRemoteVideoUrl('https://cdn.example.com/path/bee.mp4?sig=1#t=2'), true)
+  assert.equal(isRemoteVideoUrl('http://media.example.test/demo.webm'), true)
+  assert.equal(isRemoteVideoUrl('https://cdn.example.com/path/bee.png'), false)
+  assert.equal(isRemoteVideoUrl('file:///repo/demo.mp4'), false)
+  assert.equal(isRemoteVideoUrl('javascript:alert(1).mp4'), false)
+  assert.equal(isRemoteVideoUrl('data:video/mp4;base64,AAAA'), false)
+
+  for (const source of [
+    './output/preview.mp4',
+    '访花 01.MP4',
+    '/repo/output/clip.webm',
+    'file:///repo/output/clip%2001.mov',
+    '../outside/clip.mp4',
+    'https://cdn.example.com/preview.ogv?v=2',
+  ]) {
+    assert.equal(isTranscriptVideoSource(source), true, source)
+  }
+
+  for (const source of [
+    '',
+    '#section',
+    './cover.png',
+    'src/clip.mp4:12',
+    'https://cdn.example.com/cover.png',
+    'javascript:alert(1).mp4',
+    'data:video/mp4;base64,AAAA',
+    'mailto:test@example.com/clip.mp4',
+  ]) {
+    assert.equal(isTranscriptVideoSource(source), false, source)
+  }
 })

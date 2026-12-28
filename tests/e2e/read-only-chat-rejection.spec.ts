@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { expect, test } from './fixtures'
 
 test('read-only language requests receive correlated permission failures after reconnect', async ({ page, browser }) => {
@@ -106,6 +108,86 @@ test('read-only Chat rejection settles delivery and preserves the draft across r
   } finally {
     // Attempt both exact-owner cleanups even if the browser has already closed.
     // Teardown errors must not replace the action or assertion that failed first.
+    const cleanup = await Promise.allSettled([
+      recipient.close(),
+      page.request.delete(`/farming/api/control/agents/${encodeURIComponent(agentId)}?recordHistory=0`, { timeout: 10_000 })
+        .then(response => expect(response.ok()).toBe(true)),
+    ])
+    if (!primaryFailure) {
+      const failed = cleanup.find(result => result.status === 'rejected')
+      if (failed?.status === 'rejected') throw failed.reason
+    }
+  }
+})
+
+test('read-only share plays workspace inline videos while blocking external video files', async ({ page, browser, workspaceRoot }) => {
+  test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires isolated token authentication')
+  const sampleVideo = Buffer.from(
+    'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIsEU2bdLpNu4tTq4QVSalmU6yBoU27i1Or'
+    + 'hBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggIW7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    + 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrX'
+    + 'sYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCG'
+    + 'hVZfVlA4g4EBI+ODhB3NZQDgkLCBoLqBWpqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSH'
+    + 'i0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMi4wMDAwMDAwMDAAH0O2dUCo54EAo9WBAACA8AUAnQEqoABa'
+    + 'AABHCIWFiIWEiAICAnWqA/gCBpoWpOevRl4jnr0ZeI569GXiOevRl4jnr0ZeI5QA/vtol/89M15g/yc//bkf7cj/bkf/tsIA'
+    + 'o5iBAfQAEQIABRCsABgAGFgv9AAIgIEAAACjmIED6AARAgAFEKwAGAAYWC/0AAiAgQAAAKOYgQXcABECAAUQrAAYABhYL/QA'
+    + 'CICBAAAAHFO7a5G7j7OBALeK94EB8YIBaPCBAw==', 'base64',
+  )
+  const workspace = path.join(workspaceRoot, 'readonly-inline-video')
+  fs.mkdirSync(workspace, { recursive: true })
+  const workspaceVideo = path.join(workspace, 'clip.webm')
+  const externalVideo = path.join(workspaceRoot, 'readonly-external.webm')
+  fs.writeFileSync(workspaceVideo, sampleVideo)
+  fs.writeFileSync(externalVideo, sampleVideo)
+
+  await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
+  await expect(page.getByTestId('app-shell')).toBeVisible()
+  expect((await page.request.post('/farming/api/settings', { data: { language: 'en' } })).ok()).toBe(true)
+  const created = await page.request.post('/farming/api/control/agents', { data: {
+    command: 'codex', workspace, agentRuntimeMode: 'acp',
+  } })
+  expect(created.ok()).toBe(true)
+  const { agentId } = await created.json() as { agentId: string }
+
+  const recipient = await browser.newContext()
+  let primaryFailure: unknown
+  try {
+    const mobileMenu = page.getByTestId('code-mobile-menu')
+    if (await mobileMenu.isVisible()) await mobileMenu.click()
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"] .code-agent-name`).click()
+    const input = page.getByTestId('code-acp-composer-input')
+    await expect(input).toBeEditable({ timeout: 20_000 })
+    await input.fill([
+      'markdown image response',
+      '![Workspace clip](./clip.webm)',
+      '',
+      `![External clip](<${externalVideo}>)`,
+    ].join('\n'))
+    await page.getByTestId('code-acp-composer-send').click()
+    await expect(page.locator('video[aria-label="Workspace clip"]')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('video[aria-label="External clip"]')).toBeVisible({ timeout: 20_000 })
+
+    const share = await page.request.post('/farming/api/share/qr-ticket', { data: { target: { kind: 'agent', agentId } } })
+    expect(share.ok()).toBe(true)
+    const { readOnlyUrl } = await share.json() as { readOnlyUrl: string }
+    const guest = await recipient.newPage()
+    const guestExternalRequests: string[] = []
+    guest.on('request', req => {
+      if (req.url().includes('wroot_global')) guestExternalRequests.push(req.url())
+    })
+    await guest.goto(readOnlyUrl)
+    await expect(guest.getByTestId('code-read-only-share-banner')).toBeVisible()
+    const guestAnswer = guest.locator('.code-agent-transcript-answer').first()
+    const guestVideo = guestAnswer.locator('video[aria-label="Workspace clip"]')
+    await guestVideo.scrollIntoViewIfNeeded()
+    await expect.poll(() => guestVideo.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1)
+    await expect(guestAnswer.locator('video[aria-label="External clip"]')).toHaveCount(0)
+    await expect(guestAnswer.locator('[data-testid="code-agent-transcript-video"].unavailable', { hasText: 'External clip' })).toBeVisible()
+    expect(guestExternalRequests).toEqual([])
+  } catch (error) {
+    primaryFailure = error
+    throw error
+  } finally {
     const cleanup = await Promise.allSettled([
       recipient.close(),
       page.request.delete(`/farming/api/control/agents/${encodeURIComponent(agentId)}?recordHistory=0`, { timeout: 10_000 })

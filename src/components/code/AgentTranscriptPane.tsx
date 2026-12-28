@@ -108,6 +108,7 @@ import { isCompactViewport } from '@/lib/responsive-mode'
 import { useScheduledCountdownNow, useSharedNow } from '@/lib/shared-now'
 import { isPageActive } from '@/hooks/usePageVisibility'
 import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
+import { VideoPlayer } from '@/components/VideoPlayer'
 import { ContentViewerDialog } from '@/components/ContentViewerDialog'
 import { remarkStreamingContent, richContentPhase } from '@/lib/streaming-markdown'
 import { rehypeGuardInvalidKatex } from '@/lib/markdown-preview-compatibility'
@@ -126,10 +127,13 @@ import {
   hasQualifiedTranscriptFileReference,
   isBareDomainTranscriptHref,
   isExternalTranscriptHref,
+  isRemoteVideoUrl,
+  isTranscriptVideoSource,
   normalizeTranscriptHref,
   transcriptFileTargetFromHref,
   inferredTranscriptFileTarget,
   transcriptImageFilePath,
+  transcriptVideoFilePath,
 } from '@/lib/transcript-file-links'
 import {
   captureTranscriptReadingAnchor,
@@ -509,10 +513,12 @@ function agentTranscriptUrlTransform(value: string, key: string) {
   if (key === 'src' && /^data:image\/(?:png|gif|jpe?g|webp|svg\+xml);base64,/i.test(value)) {
     return value
   }
-  // Preserve local file URLs until the image renderer can route them through
+  // Preserve local file URLs until the media renderer can route them through
   // the authorized file endpoint; never use them as browser file:// requests.
-  const localImage = key === 'src' ? transcriptFileTargetFromHref(value) : null
-  if (localImage && transcriptImageFilePath(localImage.filePath)) return value
+  const localMedia = key === 'src' ? transcriptFileTargetFromHref(value) : null
+  if (localMedia && (transcriptImageFilePath(localMedia.filePath) || transcriptVideoFilePath(localMedia.filePath))) {
+    return value
+  }
   // Local references are opened by the authorized Farming file viewer, never
   // by browser file:// navigation. Preserve them even without a line suffix.
   if (key === 'href' && transcriptFileTargetFromHref(value)) {
@@ -844,6 +850,52 @@ function transcriptLocalImageUrl(
   )
 }
 
+function transcriptLocalVideoUrl(
+  href: string,
+  workspaceRoot?: string,
+  rootId?: string,
+  allowGlobalExternal = true,
+  workspaceRootSubpath?: string,
+) {
+  const target = transcriptFileTargetFromHref(href, rootId ? workspaceRoot : (allowGlobalExternal ? undefined : workspaceRoot))
+  if (!target || target.target.lineNumber || !transcriptVideoFilePath(target.filePath)) return ''
+  const exactExternal = target.target.globalRoot === true
+  if (exactExternal && !allowGlobalExternal) return ''
+  const effectiveRootId = exactExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : rootId
+  if (!effectiveRootId) return ''
+  const resolvedPath = exactExternal ? target.filePath : rebaseWorkspaceRelativePath(target.filePath, workspaceRootSubpath)
+  return rawWorkspaceFileUrl(
+    effectiveRootId,
+    resolvedPath,
+    undefined,
+    { exactExternal },
+  )
+}
+
+function transcriptEmbeddedVideoUrl(
+  source: string,
+  workspaceRoot?: string,
+  rootId?: string,
+  allowGlobalExternal = true,
+  workspaceRootSubpath?: string,
+) {
+  if (isRemoteVideoUrl(source)) return source
+  return transcriptLocalVideoUrl(source, workspaceRoot, rootId, allowGlobalExternal, workspaceRootSubpath)
+}
+
+function TranscriptVideo({ src, label, copy }: { src: string; label: string; copy: CodeCopy }) {
+  const { active } = useContext(TranscriptFileOpenContext)
+  return (
+    <VideoPlayer
+      src={src}
+      label={label}
+      copy={copy}
+      active={active !== false}
+      testId="code-agent-transcript-video"
+    />
+  )
+}
+
 function TranscriptImageReference({ reference }: { reference: TranscriptImageTarget }) {
   const open = useContext(TranscriptImagePreviewContext)
   const { items, index, label } = reference
@@ -855,13 +907,16 @@ function TranscriptImageReference({ reference }: { reference: TranscriptImageTar
 
 function TranscriptParagraphImages({ node, children, as: Tag }: { node?: HastElement; children?: ReactNode; as: 'p' | 'li' }) {
   const layout = node?.data?.transcriptGallery
-  if (!layout) return <Tag>{children}</Tag>
+  const hasBlockMedia = Tag === 'p' && Boolean(node?.data?.transcriptBlockMedia)
+  const Wrapper = hasBlockMedia ? 'div' : Tag
+  const className = hasBlockMedia ? 'code-markdown-video-paragraph' : undefined
+  if (!layout) return <Wrapper className={className}>{children}</Wrapper>
   const items = layout.items
   if (!layout.prose && !items?.length) return null
-  return <Tag>
+  return <Wrapper className={className}>
     {layout.prose && children}
     {items && <TranscriptImageStrip items={items} />}
-  </Tag>
+  </Wrapper>
 }
 
 function TranscriptImageStrip({ items }: { items: TranscriptImageTarget['items'] }) {
@@ -922,8 +977,8 @@ function safeResourceHref(uri?: string) {
   }
 }
 
-function AgentTranscriptUserFiles({ files }: { files: AgentTranscriptUserFile[] }) {
-  const { agentId, workspaceRoot, workspaceRootId, workspaceRootSubpath, allowGlobalExternal, onOpenFile } = useContext(TranscriptFileOpenContext)
+function AgentTranscriptUserFiles({ files, copy }: { files: AgentTranscriptUserFile[]; copy: CodeCopy }) {
+  const { agentId, active, workspaceRoot, workspaceRootId, workspaceRootSubpath, allowGlobalExternal, onOpenFile } = useContext(TranscriptFileOpenContext)
   const fileOwnerId = workspaceRootId || agentId
   if (files.length <= 0) return null
   return (
@@ -951,6 +1006,29 @@ function AgentTranscriptUserFiles({ files }: { files: AgentTranscriptUserFile[] 
                   undefined,
                   { exactExternal },
                 )}
+              />
+            )
+          }
+        }
+        if (workspaceResource && !file.error && transcriptVideoFilePath(workspaceResource.filePath)) {
+          const exactExternal = workspaceResource.target.globalRoot === true
+          const effectiveRootId = exactExternal ? (allowGlobalExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : '') : fileOwnerId
+          if (effectiveRootId) {
+            return (
+              <VideoPlayer
+                key={file.id}
+                src={rawWorkspaceFileUrl(
+                  effectiveRootId,
+                  exactExternal
+                    ? workspaceResource.filePath
+                    : rebaseWorkspaceRelativePath(workspaceResource.filePath, workspaceRootSubpath),
+                  undefined,
+                  { exactExternal },
+                )}
+                label={fileReferenceDisplayText(file.name)}
+                copy={copy}
+                active={active !== false}
+                testId="code-agent-transcript-video"
               />
             )
           }
@@ -1312,7 +1390,7 @@ function AgentTranscriptSubagentAction({ item, copy }: { item: AgentTranscriptPr
       {detail ? plainTextBlock(detail) : null}
       <AgentTranscriptResultImages images={item.images || []} groupLabel={copy.agentTranscriptImageGroup} />
       <AgentTranscriptAudios audios={item.audios || []} />
-      <AgentTranscriptUserFiles files={item.files || []} />
+      <AgentTranscriptUserFiles files={item.files || []} copy={copy} />
     </div>
   )
   const changes = item.changes || []
@@ -1748,7 +1826,7 @@ function AgentTranscriptSteerItem({ item, copy }: { item: AgentTranscriptProcess
         </div> : null}
         <AgentTranscriptUserImages images={images} />
         <AgentTranscriptAudios audios={audios} />
-        <AgentTranscriptUserFiles files={files} />
+        <AgentTranscriptUserFiles files={files} copy={copy} />
         <AgentTranscriptTerminals copy={copy} terminals={terminals} />
         <div className="code-agent-transcript-steer-meta" data-testid="code-agent-transcript-steer-meta">
           <span className="code-agent-transcript-steer-label" data-testid="code-agent-transcript-steer-label">
@@ -2108,7 +2186,7 @@ function AgentTranscriptProcessItemView({
       <TranscriptMessageText document={item.document} text={item.detail || ''} source={item.peerMessage} copy={copy} />
       <AgentTranscriptUserImages images={item.images || []} />
       <AgentTranscriptAudios audios={item.audios || []} />
-      <AgentTranscriptUserFiles files={item.files || []} />
+      <AgentTranscriptUserFiles files={item.files || []} copy={copy} />
     </div>
   </AgentTranscriptIncomingMessage>
   if (isUserSteerProcessItem(item)) {
@@ -2155,7 +2233,7 @@ function AgentTranscriptProcessItemView({
       ) : null}
       <AgentTranscriptProcessImages images={images} />
       <AgentTranscriptAudios audios={audios} />
-      <AgentTranscriptUserFiles files={files} />
+      <AgentTranscriptUserFiles files={files} copy={copy} />
       <AgentTranscriptLocations locations={locations} />
       {terminalOutcomeSyncFailed ? (
         <div
@@ -2310,9 +2388,12 @@ function PerformanceObservedTranscriptMarkdown({
     [rehypeTranscriptImages, {
       resolve(source: string, embedded: boolean) {
         const safe = agentTranscriptUrlTransform(source, embedded ? 'src' : 'href')
-        return safe && (transcriptLocalImageUrl(safe, workspaceRoot, workspaceRootId || agentId,
-          allowGlobalExternal, workspaceRootSubpath) || (embedded ? safe : ''))
+        if (!safe) return ''
+        if (embedded && isTranscriptVideoSource(safe)) return ''
+        return transcriptLocalImageUrl(safe, workspaceRoot, workspaceRootId || agentId,
+          allowGlobalExternal, workspaceRootSubpath) || (embedded ? safe : '')
       },
+      isVideo: (source: string) => isTranscriptVideoSource(agentTranscriptUrlTransform(source, 'src')),
       fallback: (source: string) => source.startsWith('data:') ? 'Image' : fileReferenceDisplayText(source),
     }],
   ], [phase, workspaceRoot, workspaceRootId, agentId, allowGlobalExternal, workspaceRootSubpath])
@@ -2389,7 +2470,7 @@ function AgentTranscriptProgressUpdate({
       </LocalErrorBoundary> : null}
       <AgentTranscriptResultImages images={images} groupLabel={copy.agentTranscriptImageGroup} />
       <AgentTranscriptAudios audios={audios} />
-      <AgentTranscriptUserFiles files={files} />
+      <AgentTranscriptUserFiles files={files} copy={copy} />
     </div>
   )
 }
@@ -3190,8 +3271,13 @@ function AgentTranscriptTurnView({
       ? <TranscriptParagraphImages as="li" node={node}>{children}</TranscriptParagraphImages>
       : <li {...props}>{children}</li>,
     img: ({ src, alt, node }) => {
-      if (node?.data?.transcriptImage) return <TranscriptImageReference reference={node.data.transcriptImage} />
       const source = typeof src === 'string' ? src : ''
+      if (isTranscriptVideoSource(source)) {
+        const url = transcriptEmbeddedVideoUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath)
+        const label = (alt || '').trim() || fileReferenceDisplayText(source) || 'Video'
+        return <TranscriptVideo src={url} label={label} copy={copy} />
+      }
+      if (node?.data?.transcriptImage) return <TranscriptImageReference reference={node.data.transcriptImage} />
       const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath) || source
       return <AgentTranscriptMarkdownImage url={url} label={alt || 'Image'} />
     },
@@ -3302,7 +3388,7 @@ function AgentTranscriptTurnView({
         {turn.userMessage ? <div><AgentTranscriptUserMessage turn={turn} copy={copy} /></div> : null}
         <AgentTranscriptUserImages images={userImages} />
         <AgentTranscriptAudios audios={userAudios} />
-        <AgentTranscriptUserFiles files={userFiles} />
+        <AgentTranscriptUserFiles files={userFiles} copy={copy} />
         {!turn.userSource ? <AgentTranscriptMessageTime timestamp={turn.startedAt} kind="user" /> : null}
       </div>
     </AgentTranscriptIncomingMessage>
@@ -3534,7 +3620,7 @@ function AgentTranscriptTurnView({
           ) : null}
           <AgentTranscriptResultImages images={resultImages} groupLabel={copy.agentTranscriptImageGroup} />
           <AgentTranscriptAudios audios={resultAudios} />
-          <AgentTranscriptUserFiles files={resultFiles} />
+          <AgentTranscriptUserFiles files={resultFiles} copy={copy} />
           {answerMessage ? <div className="code-agent-transcript-answer-actions">
             <button
               type="button"
@@ -5398,7 +5484,7 @@ export function AgentTranscriptPane({
     if (!isScrollKey) return
     const target = event.target
     if (target instanceof Element) {
-      if (target.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (target.closest('input, textarea, select, video, audio, [contenteditable="true"]')) return
       if (event.key === ' ' && target.closest('button, summary, a, [role="button"]')) return
     }
     markUserScrollGesture()
@@ -5434,7 +5520,7 @@ export function AgentTranscriptPane({
     const target = event.target
     if (
       target instanceof Element
-      && target.closest('button, a, input, textarea, select, summary, [role="button"]')
+      && target.closest('button, a, input, textarea, select, summary, video, audio, [role="button"]')
     ) {
       return
     }

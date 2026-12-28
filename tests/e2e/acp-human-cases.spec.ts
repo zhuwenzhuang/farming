@@ -646,6 +646,235 @@ test.describe('ACP human-like browser matrix', () => {
     await page.keyboard.press('Escape')
   })
 
+  test('plays embedded Markdown videos inline in Chat without breaking links, galleries, focus, or reload', { tag: '@iphone-human' }, async ({ page, workspaceRoot }, info) => {
+    // Two seconds of silent solid-color VP8, independent of OS codecs and local tools.
+    const sampleVideo = Buffer.from(
+      'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIsEU2bdLpNu4tTq4QVSalmU6yBoU27i1Or'
+      + 'hBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggIW7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      + 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrX'
+      + 'sYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCG'
+      + 'hVZfVlA4g4EBI+ODhB3NZQDgkLCBoLqBWpqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSH'
+      + 'i0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMi4wMDAwMDAwMDAAH0O2dUCo54EAo9WBAACA8AUAnQEqoABa'
+      + 'AABHCIWFiIWEiAICAnWqA/gCBpoWpOevRl4jnr0ZeI569GXiOevRl4jnr0ZeI5QA/vtol/89M15g/yc//bkf7cj/bkf/tsIA'
+      + 'o5iBAfQAEQIABRCsABgAGFgv9AAIgIEAAACjmIED6AARAgAFEKwAGAAYWC/0AAiAgQAAAKOYgQXcABECAAUQrAAYABhYL/QA'
+      + 'CICBAAAAHFO7a5G7j7OBALeK94EB8YIBaPCBAw==', 'base64',
+    )
+    const workspace = path.join(workspaceRoot, 'markdown-inline-video')
+    const otherWorkspace = path.join(workspaceRoot, 'markdown-inline-video-other')
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(otherWorkspace, { recursive: true })
+    const primaryPath = path.join(workspace, '访花 01.webm')
+    const relativePath = path.join(workspace, '相对路径.webm')
+    const fileUrlPath = path.join(workspace, '文件 URL.webm')
+    const resourceVideoPath = path.join(workspace, 'resource-clip.webm')
+    const recoverablePath = path.join(workspace, 'recoverable.webm')
+    const externalPath = path.join(workspaceRoot, 'external-clip.webm')
+    const coverPath = path.join(workspace, 'cover.png')
+    fs.writeFileSync(primaryPath, sampleVideo)
+    fs.writeFileSync(relativePath, sampleVideo)
+    fs.writeFileSync(fileUrlPath, sampleVideo)
+    fs.writeFileSync(resourceVideoPath, sampleVideo)
+    fs.writeFileSync(externalPath, sampleVideo)
+    fs.copyFileSync(path.resolve('public/farming-2/github-social-preview.png'), coverPath)
+
+    const remoteUrl = 'https://media.example.test/remote.webm'
+    await page.route(remoteUrl, route => {
+      const range = route.request().headers()['range']
+      if (range) {
+        const match = /^bytes=(\d+)-(\d*)$/.exec(range)
+        const start = match ? Number(match[1]) : 0
+        const end = match && match[2] ? Math.min(sampleVideo.length - 1, Number(match[2])) : sampleVideo.length - 1
+        const slice = sampleVideo.subarray(start, end + 1)
+        return route.fulfill({
+          status: 206,
+          headers: {
+            'Content-Type': 'video/webm',
+            'Accept-Ranges': 'bytes',
+            'Content-Range': `bytes ${start}-${end}/${sampleVideo.length}`,
+            'Content-Length': String(slice.length),
+          },
+          body: slice,
+        })
+      }
+      return route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': String(sampleVideo.length) },
+        body: sampleVideo,
+      })
+    })
+
+    const unauthorizedRequests: string[] = []
+    const mediaResponses: Array<{ path: string | null; status: number }> = []
+    page.on('request', request => {
+      const pathname = new URL(request.url()).pathname
+      if (pathname.startsWith(workspaceRoot) || request.url().includes('outside.webm')) {
+        unauthorizedRequests.push(request.url())
+      }
+    })
+    page.on('response', response => {
+      if (response.url().includes('/api/files/raw')) {
+        mediaResponses.push({
+          path: new URL(response.url()).searchParams.get('path'),
+          status: response.status(),
+        })
+      }
+    })
+
+    await page.request.post('/farming/api/settings', { data: { language: 'en' } })
+    const agentId = await createCodexAcpAgent(page, workspace)
+    const otherAgentId = await createCodexAcpAgent(page, otherWorkspace)
+    const openAgent = async (targetId: string) => {
+      const mobileBack = page.getByTestId('code-mobile-back')
+      if (await mobileBack.isVisible()) {
+        await mobileBack.click()
+      }
+      if (await page.getByTestId('code-mobile-menu').isVisible()) {
+        await page.getByTestId('code-mobile-menu').click()
+      }
+      await agentRow(page, targetId).locator('.code-agent-name').click()
+      await expect(page.locator(`[data-testid="code-agent-work-pane"][data-agent-id="${targetId}"]`)).toBeVisible()
+    }
+    await openFarming(page)
+    await openAgent(agentId)
+    await expect(page.getByTestId('code-acp-composer-input')).toBeEditable({ timeout: 20_000 })
+
+    await sendAcpMessage(page, [
+      'markdown image response',
+      '[正常速度](<./访花 01.webm>) · [四倍慢放](./相对路径.webm)',
+      '',
+      '请看[封面](./cover.png)和修正后的低清样片：',
+      '',
+      `![修正后的低清样片](<${primaryPath}>)`,
+      '',
+      '![相对路径](./相对路径.webm)',
+      '',
+      `![文件 URL](<file://${fileUrlPath}>)`,
+      '',
+      `![外部路径](<${externalPath}>)`,
+      '',
+      `![远程视频](${remoteUrl})`,
+      '',
+      '![恢复后可播](./recoverable.webm)',
+      '',
+      '![越界视频](../outside.webm)',
+    ].join('\n'))
+
+    const answer = page.locator('.code-agent-transcript-answer').last()
+    // Plain video links stay links; only embedded videos render inline players.
+    await expect(answer.locator('a')).toHaveCount(2)
+    await expect(answer.locator('.code-agent-transcript-markdown-image-strip img')).toHaveCount(1)
+    await expect(answer.locator('img')).toHaveCount(1)
+    await expect(answer.locator('p figure, p video')).toHaveCount(0)
+
+    for (const label of ['修正后的低清样片', '相对路径', '文件 URL', '外部路径', '远程视频']) {
+      const video = answer.locator(`video[aria-label="${label}"]`)
+      await video.scrollIntoViewIfNeeded()
+      await expect(video).toHaveJSProperty('controls', true)
+      await expect(video).toHaveJSProperty('playsInline', true)
+      await expect(video).toHaveJSProperty('paused', true)
+      await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1)
+      const source = await video.getAttribute('src')
+      if (label === '远程视频') {
+        expect(source).toBe(remoteUrl)
+      } else {
+        expect(source).toContain('/farming/api/files/raw?')
+        if (label === '外部路径') expect(source).toMatch(/rootId=wroot_global.*exact=1/)
+      }
+    }
+    expect(mediaResponses.some(entry => entry.path === '访花 01.webm' && [200, 206].includes(entry.status))).toBe(true)
+
+    // Play and seek directly inside the chat window.
+    const primaryVideo = answer.locator('video[aria-label="修正后的低清样片"]')
+    await primaryVideo.scrollIntoViewIfNeeded()
+    const primaryMedia = await primaryVideo.evaluateHandle((v: HTMLVideoElement) => v)
+    await primaryMedia.evaluate(async video => {
+      video.muted = true
+      video.currentTime = video.duration / 2
+      await video.play()
+    })
+    await expect(primaryVideo).toHaveJSProperty('paused', false)
+    await expect.poll(() => primaryMedia.evaluate(v => v.currentTime / v.duration)).toBeGreaterThan(0.5)
+
+    // Clicking a plain video link opens the File Editor video tab on demand and pauses the Chat player.
+    const plainLink = answer.locator('a').first()
+    await plainLink.scrollIntoViewIfNeeded()
+    await plainLink.click()
+    await expect(page.getByTestId('code-file-video-preview')).toBeVisible()
+    await expect.poll(() => primaryMedia.evaluate(v => v.paused)).toBe(true)
+
+    // Return to Chat, resume playback, and verify switching away to another Agent releases the media stream.
+    await openAgent(agentId)
+    const resumedPrimary = page.locator('.code-agent-transcript-answer').last().locator('video[aria-label="修正后的低清样片"]')
+    await resumedPrimary.scrollIntoViewIfNeeded()
+    const resumedMedia = await resumedPrimary.evaluateHandle((v: HTMLVideoElement) => v)
+    await expect.poll(() => resumedMedia.evaluate(v => v.readyState)).toBeGreaterThanOrEqual(1)
+    await resumedMedia.evaluate(async video => {
+      video.muted = true
+      await video.play()
+    })
+    await expect(resumedPrimary).toHaveJSProperty('paused', false)
+    await openAgent(otherAgentId)
+    await expect(page.locator(`[data-testid="code-agent-work-pane"][data-agent-id="${otherAgentId}"]`)).toBeVisible()
+    await expect.poll(() => resumedMedia.evaluate(v => v.paused && !v.hasAttribute('src'))).toBe(true)
+    await primaryMedia.dispose()
+    await resumedMedia.dispose()
+    await openAgent(agentId)
+    await expect(page.locator('.code-agent-transcript-answer').last().locator('video[aria-label="修正后的低清样片"]')).toHaveJSProperty('paused', true)
+
+    // Missing video surfaces an explicit error with Retry and recovers once created.
+    const errorCard = answer.locator('[data-testid="code-agent-transcript-video"].error')
+    await errorCard.scrollIntoViewIfNeeded()
+    await expect(errorCard.getByRole('alert')).toContainText('恢复后可播')
+    fs.writeFileSync(recoverablePath, sampleVideo)
+    await errorCard.getByRole('button', { name: 'Retry' }).click()
+    const recoveredVideo = answer.locator('video[aria-label="恢复后可播"]')
+    await expect.poll(() => recoveredVideo.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1)
+
+    // Unauthorized traversal path shows explicit unavailable status without retrying or requesting.
+    const unavailableCard = answer.locator('[data-testid="code-agent-transcript-video"].unavailable')
+    await unavailableCard.scrollIntoViewIfNeeded()
+    await expect(unavailableCard.getByRole('status')).toContainText('Video unavailable: 越界视频')
+    await expect(unavailableCard.getByRole('button')).toHaveCount(0)
+
+    // Verify bounded layout and appearance themes (Light, Dark, Paper).
+    expect(await answer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    const primaryCard = answer.locator('[data-testid="code-agent-transcript-video"]').first()
+    await primaryCard.scrollIntoViewIfNeeded()
+    for (const appearance of ['light', 'dark', 'paper'] as const) {
+      await page.evaluate(value => {
+        document.documentElement.dataset.appearance = value
+        document.body.dataset.appearance = value
+      }, appearance)
+      await primaryCard.scrollIntoViewIfNeeded()
+      const shotPath = info.outputPath(`chat-inline-video-${appearance}.png`)
+      await primaryCard.screenshot({ path: shotPath, animations: 'disabled' })
+      await info.attach(`chat-inline-video-${appearance}`, { path: shotPath, contentType: 'image/png' })
+    }
+    await page.evaluate(() => {
+      document.documentElement.dataset.appearance = 'light'
+      document.body.dataset.appearance = 'light'
+    })
+
+    // Structured ACP resource_link videos also render inline.
+    await sendAcpMessage(page, `local image resource ${resourceVideoPath}`)
+    const resourceTurn = page.locator('.code-agent-transcript-turn').last()
+    await resourceTurn.getByTestId('code-agent-transcript-process-summary').click()
+    const resourceGroup = resourceTurn.getByTestId('code-agent-transcript-process-group-toggle')
+    if (await resourceGroup.count()) await resourceGroup.click()
+    await resourceTurn.getByTestId('code-agent-transcript-process-item-toggle').first().click()
+    const resourceVideo = resourceTurn.locator('video[aria-label="resource-clip.webm"]')
+    await resourceVideo.scrollIntoViewIfNeeded()
+    await expect.poll(() => resourceVideo.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1)
+
+    // Reload restores inline video players cleanly.
+    await page.reload()
+    const afterReload = page.locator('.code-agent-transcript-answer').first().locator('video[aria-label="修正后的低清样片"]')
+    await afterReload.scrollIntoViewIfNeeded()
+    await expect.poll(() => afterReload.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1)
+
+    expect(unauthorizedRequests).toEqual([])
+  })
+
   test('renders workspace and external local image links as bounded inline previews', { tag: '@iphone-human' }, async ({ page, workspaceRoot }) => {
     const workspace = path.join(workspaceRoot, 'acp-local-image-link')
     fs.mkdirSync(workspace, { recursive: true })

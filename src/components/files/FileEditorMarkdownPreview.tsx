@@ -25,13 +25,22 @@ import { parse as parseYaml } from 'yaml'
 import { LocalErrorBoundary, LocalRenderFault } from '@/components/LocalErrorBoundary'
 import { RefreshGlyph, CopyGlyph, ScreenFullGlyph } from '@/components/IconGlyphs'
 import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
+import { VideoPlayer } from '@/components/VideoPlayer'
 import { ContentViewerDialog } from '@/components/ContentViewerDialog'
+import { hastContainsEmbeddedVideo } from '../code/transcript-images'
 import { useMermaidRender } from '@/hooks/useMermaidRender'
 import { createMermaidRenderer } from '@/lib/mermaid-renderer'
 import type { PendingRichContent } from '@/lib/streaming-markdown'
 import { writeClipboardText } from '@/lib/clipboard'
 import { decodeFileUrlPath } from '@/lib/file-url-path'
-import { isExternalTranscriptHref, transcriptFileTargetFromHref } from '@/lib/transcript-file-links'
+import {
+  fileReferenceDisplayText,
+  isExternalTranscriptHref,
+  isRemoteVideoUrl,
+  isTranscriptVideoSource,
+  transcriptFileTargetFromHref,
+  transcriptVideoFilePath,
+} from '@/lib/transcript-file-links'
 import {
   markdownHeadingSlug,
   splitLargeMarkdownSections,
@@ -143,6 +152,22 @@ function markdownImageUrl(openFile: OpenWorkspaceFile, src: string, previewRefre
     : src
 }
 
+function markdownVideoUrl(openFile: OpenWorkspaceFile, src: string, previewRefreshRevision: number) {
+  if (!src || src.startsWith('#')) return ''
+  if (isRemoteVideoUrl(src)) return src
+  if (src.startsWith('/') || /^file:\/\/\//i.test(src)) {
+    const target = transcriptFileTargetFromHref(src, openFile.workspaceRoot)
+    if (!target || target.target.lineNumber || target.target.globalRoot || !transcriptVideoFilePath(target.filePath)) {
+      return ''
+    }
+    return `${rawWorkspaceFileUrl(openFile.agentId, target.filePath, undefined, { exactExternal: openFile.exactExternal })}&previewRefresh=${previewRefreshRevision}`
+  }
+  const workspacePath = normalizeWorkspaceResourcePath(openFile.file.path, src)
+  return workspacePath && transcriptVideoFilePath(workspacePath)
+    ? `${rawWorkspaceFileUrl(openFile.agentId, workspacePath, undefined, { exactExternal: openFile.exactExternal })}&previewRefresh=${previewRefreshRevision}`
+    : ''
+}
+
 function markdownWorkspaceLinkTarget(openFile: OpenWorkspaceFile, href: string) {
   if (!href || href.startsWith('#') || isExternalTranscriptHref(href)) return null
   if (href.startsWith('/') || /^file:\/\/\//i.test(href)) {
@@ -153,8 +178,10 @@ function markdownWorkspaceLinkTarget(openFile: OpenWorkspaceFile, href: string) 
 }
 
 function markdownPreviewUrlTransform(value: string, key: string) {
-  // Only preserve file URLs when the click handler can route them through Farming.
+  // Only preserve file URLs when the click handler or video player can route them through Farming.
   if (key === 'href' && transcriptFileTargetFromHref(value)) return value
+  const localVideo = key === 'src' ? transcriptFileTargetFromHref(value) : null
+  if (localVideo && transcriptVideoFilePath(localVideo.filePath)) return value
   return defaultUrlTransform(value)
 }
 
@@ -460,8 +487,20 @@ const MarkdownLink: Components['a'] = ({ href, children, onClick, ...props }) =>
   )
 }
 
+const MarkdownParagraph: Components['p'] = ({ node, children, ...props }) => {
+  if (hastContainsEmbeddedVideo(node, isTranscriptVideoSource)) {
+    return <div className="code-markdown-video-paragraph">{children}</div>
+  }
+  return <p {...props}>{children}</p>
+}
+
 const MarkdownImage: Components['img'] = ({ src, alt, ...props }) => {
-  const { openFile, previewRefreshRevision } = useMarkdownPreviewContext()
+  const { copy, openFile, previewRefreshRevision } = useMarkdownPreviewContext()
+  if (src && isTranscriptVideoSource(src)) {
+    const videoUrl = markdownVideoUrl(openFile, src, previewRefreshRevision)
+    const label = (alt || '').trim() || fileReferenceDisplayText(src) || workspaceEditorBasename(openFile.file.path)
+    return <VideoPlayer src={videoUrl} label={label} copy={copy} testId="code-markdown-video" />
+  }
   const nextSrc = src ? markdownImageUrl(openFile, src, previewRefreshRevision) : undefined
   return (
     <img
@@ -519,6 +558,7 @@ const MARKDOWN_COMPONENTS: Components = {
   h4: MarkdownH4,
   h5: MarkdownH5,
   h6: MarkdownH6,
+  p: MarkdownParagraph,
   a: MarkdownLink,
   img: MarkdownImage,
   pre: MarkdownPre,

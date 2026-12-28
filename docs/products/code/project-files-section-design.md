@@ -137,9 +137,11 @@ outline again. Large previews navigate from the section index and mount only nea
 
 Markdown supports safe GFM/math and bounded compatibility without rewriting source
 or executing arbitrary HTML. Static HTML uses the existing preview isolation.
-Images, PDFs and binary content remain read-only. Video previews use native
-browser controls and versioned byte ranges. Opening a video does not start
-playback, and switching files stops playback. Codec support depends on the browser.
+Images, PDFs and binary content remain read-only. Video previews—both opened video
+files and embedded videos (`![alt](path)`) in Markdown preview—use native browser
+controls and byte-range requests (versioned when opened as a file). Opening or
+rendering a video does not start playback, and switching files stops playback.
+Codec support depends on the browser.
 
 The read-only `.blend` preview decodes supported Blender 5 meshes and curves in a worker.
 It never runs Blender scripts. It limits the input to 128 MiB and decoded data

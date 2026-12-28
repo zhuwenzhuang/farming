@@ -1116,3 +1116,74 @@ test('preserves diagram inspection through file refresh, repaint and terminal re
   await expect(trigger).toBeFocused()
   await expect(page.locator('#root')).not.toHaveAttribute('inert')
 })
+
+test('plays embedded Markdown videos inline in file preview and releases media on tab switch', async ({ page, workspaceRoot }, info) => {
+  const sampleVideo = Buffer.from(
+    'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIsEU2bdLpNu4tTq4QVSalmU6yBoU27i1Or'
+    + 'hBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggIW7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    + 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrX'
+    + 'sYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCG'
+    + 'hVZfVlA4g4EBI+ODhB3NZQDgkLCBoLqBWpqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSH'
+    + 'i0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMi4wMDAwMDAwMDAAH0O2dUCo54EAo9WBAACA8AUAnQEqoABa'
+    + 'AABHCIWFiIWEiAICAnWqA/gCBpoWpOevRl4jnr0ZeI569GXiOevRl4jnr0ZeI5QA/vtol/89M15g/yc//bkf7cj/bkf/tsIA'
+    + 'o5iBAfQAEQIABRCsABgAGFgv9AAIgIEAAACjmIED6AARAgAFEKwAGAAYWC/0AAiAgQAAAKOYgQXcABECAAUQrAAYABhYL/QA'
+    + 'CICBAAAAHFO7a5G7j7OBALeK94EB8YIBaPCBAw==', 'base64',
+  )
+  const workspace = path.join(workspaceRoot, 'file-markdown-video')
+  fs.mkdirSync(workspace, { recursive: true })
+  fs.writeFileSync(path.join(workspace, 'clip.webm'), sampleVideo)
+  fs.writeFileSync(path.join(workspace, 'other.md'), '# Other document\n\nNo video here.\n')
+  fs.writeFileSync(path.join(workspace, 'video.md'), [
+    '# Video preview',
+    '',
+    'See [clip link](./clip.webm).',
+    '',
+    '![Embedded demo](./clip.webm)',
+    '',
+    '![Blocked clip](../outside.webm)',
+  ].join('\n'))
+
+  const blockedRequests: string[] = []
+  page.on('request', req => {
+    if (req.url().includes('outside.webm')) blockedRequests.push(req.url())
+  })
+
+  await openFarming(page)
+  await openNewAgentDialog(page)
+  await startAgentFromOpenDialog(page, 'bash', workspace)
+  await openProjectFile(page, 'file-markdown-video', 'video.md')
+  const preview = page.getByTestId('code-file-markdown-preview')
+  await expect(preview.locator('p figure, p video')).toHaveCount(0)
+  await expect(preview.getByRole('link', { name: 'clip link' })).toBeVisible()
+
+  const video = preview.locator('video[aria-label="Embedded demo"]')
+  await expect(video).toHaveJSProperty('controls', true)
+  await expect(video).toHaveJSProperty('paused', true)
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(2)
+  const media = await video.evaluateHandle((el: HTMLVideoElement) => el)
+  await media.evaluate(async el => {
+    el.muted = true
+    el.currentTime = el.duration / 2
+    await el.play()
+  })
+  await expect.poll(() => media.evaluate(el => el.currentTime / el.duration)).toBeGreaterThan(0.5)
+  await expect(preview.locator('[data-testid="code-markdown-video"].unavailable')).toContainText('Blocked clip')
+  expect(blockedRequests).toEqual([])
+
+  for (const appearance of ['light', 'dark', 'paper'] as const) {
+    await page.evaluate(value => {
+      document.documentElement.dataset.appearance = value
+      document.body.dataset.appearance = value
+    }, appearance)
+    const shotPath = info.outputPath(`markdown-preview-video-${appearance}.png`)
+    await preview.locator('[data-testid="code-markdown-video"]').first().screenshot({
+      path: shotPath,
+      animations: 'disabled',
+    })
+    await info.attach(`markdown-preview-video-${appearance}`, { path: shotPath, contentType: 'image/png' })
+  }
+
+  await openProjectFile(page, 'file-markdown-video', 'other.md')
+  await expect.poll(() => media.evaluate(el => el.paused && !el.hasAttribute('src'))).toBe(true)
+  await media.dispose()
+})

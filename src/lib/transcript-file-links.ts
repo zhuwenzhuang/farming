@@ -62,6 +62,11 @@ export const TRANSCRIPT_FILE_EXTENSIONS = new Set([
   'avif',
   'bmp',
   'ico',
+  'mp4',
+  'm4v',
+  'webm',
+  'mov',
+  'ogv',
 ])
 
 export const TRANSCRIPT_SPECIAL_FILENAMES = new Set([
@@ -196,6 +201,35 @@ export function inferredTranscriptFileTarget(text: string, workspaceRoot?: strin
 
 export function transcriptImageFilePath(filePath: string) {
   return /\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i.test(filePath)
+}
+
+export function transcriptVideoFilePath(filePath: string) {
+  return /\.(?:m4v|mov|mp4|ogv|webm)$/i.test(filePath)
+}
+
+export function isRemoteVideoUrl(source: string) {
+  const trimmed = source.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && transcriptVideoFilePath(parsed.pathname)
+  } catch {
+    return false
+  }
+}
+
+export function isTranscriptVideoSource(source: string) {
+  const trimmed = source.trim()
+  if (!trimmed || trimmed.startsWith('#')) return false
+  if (isRemoteVideoUrl(trimmed)) return true
+  if (isExternalTranscriptHref(trimmed)) return false
+  const target = transcriptFileTargetFromHref(trimmed)
+  if (target) return !target.target.lineNumber && transcriptVideoFilePath(target.filePath)
+  const [rawPath] = trimmed.split(/[?#]/, 1)
+  if (!rawPath) return false
+  const decoded = decodeFileUrlPath(rawPath)
+  return !/[\0\r\n]/.test(decoded) && transcriptVideoFilePath(decoded)
 }
 
 export function hasQualifiedTranscriptFileReference(text: string) {
