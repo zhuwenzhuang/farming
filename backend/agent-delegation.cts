@@ -25,6 +25,7 @@ export interface DeliveryResult {
 }
 export interface DelegationPorts {
   agent(id: string): DelegationAgent | null;
+  senderName(id: string): string;
   launch(job: DelegationJob): Promise<DelegationSession>;
   execute(run: DelegationDelivery, current: () => boolean): Promise<DeliveryResult>;
   reconcile(run: DelegationDelivery): Promise<DeliveryResult | 'pending' | null>;
@@ -470,6 +471,8 @@ export class AgentDelegationCoordinator {
     update(job, 'running');
     state.runs.push({
       target: job.child, sender: job.parent, requestId: job.id + '.v' + job.revision,
+      // The peer receipt hashes the source. Recovery must reuse this revision's name.
+      senderName: this.ports.senderName(job.parent.id).slice(0, 240),
       revision: job.revision, createdAt: Date.now(), text: job.task,
     });
   }

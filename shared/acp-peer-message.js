@@ -20,6 +20,7 @@ function normalizeAcpPeerMessage(value) {
         ...(bounded('inReplyToTaskId', 160) ? { inReplyToTaskId: bounded('inReplyToTaskId', 160) } : {}),
         ...(bounded('senderTaskId') ? { senderTaskId: bounded('senderTaskId') } : {}),
         ...(bounded('senderName', 240) ? { senderName: bounded('senderName', 240) } : {}),
+        ...(bounded('senderSessionTitle', 240) ? { senderSessionTitle: bounded('senderSessionTitle', 240) } : {}),
         ...(bounded('timestamp', 80) ? { timestamp: bounded('timestamp', 80) } : {}),
         ...(source.bodyUnavailable === 'encrypted' ? { bodyUnavailable: 'encrypted' } : {}),
     };

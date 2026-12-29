@@ -8,6 +8,17 @@ import { normalizeAcpPeerMessage, type AcpPeerMessage } from '../../shared/acp-p
 const source: AcpPeerMessage = { version: 1, direction: 'incoming', senderAddress: 'peer:builder', senderName: 'Builder' };
 const prompt = [{ type: 'text', text: 'Please verify the build.' }];
 
+test('delegation title survives replay without changing the prompt sent to the child', () => {
+  const peer = { version: 1, direction: 'incoming', senderAddress: 'agent:parent',
+    senderAgentId: 'parent', senderSessionKey: 'parent-session', senderTaskId: 'job.v1' } as const;
+  const named = { ...peer, senderSessionTitle: 'Parent review' };
+  assert.deepEqual(acpPeerPrompt(prompt, named), acpPeerPrompt(prompt, peer));
+  const state = new AcpSessionState({ provider: 'codex', sessionId: 'child' });
+  state.beginPrompt(prompt, null, named);
+  const restored = AcpSessionState.fromCheckpoint(state.exportCheckpoint());
+  assert.deepEqual(normalizeAcpPeerMessage(restored?.entries[0]._meta?.peerMessage), named);
+});
+
 test('host deduplication distinguishes identical text from different senders', () => {
   assert.notEqual(promptContentHash(prompt, 'prompt', source), promptContentHash(prompt, 'prompt'));
   assert.notEqual(promptContentHash(prompt, 'prompt', source), promptContentHash(prompt, 'prompt', { ...source, senderAddress: 'peer:reviewer' }));

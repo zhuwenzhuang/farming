@@ -42,6 +42,7 @@ const delivery = z.object({
   target: identity, requestId: key, revision: z.number().int().positive().optional(),
   createdAt: timestamp, text,
   sender: identity.optional(),
+  senderName: z.string().min(1).max(240).optional(),
   // A single review continuation can cover several sibling results.
   reviews: z.array(owned).max(128).optional(),
 });

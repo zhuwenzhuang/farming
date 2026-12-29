@@ -38,6 +38,7 @@ async function setup(t: TestContext) {
   const pending = new Map<string, (result: DeliveryResult) => void>();
   const ports: DelegationPorts = {
     agent: id => agents.get(id) || null,
+    senderName: id => 'Original ' + id,
     launch: async job => {
       const child = agent(job.id);
       agents.set(job.id, child);
@@ -115,6 +116,8 @@ test('sibling slots, retries, strict review and recovery keep the exact child an
   const [a, b, c, dup] = await Promise.all(['titles', 'motion', 'music', 'titles'].map(key => h.start(key)));
   assert.equal(dup, a);
   await until(() => h.calls.length === 3, 'all three children must start');
+  assert.ok(h.calls.every(run => run.senderName === 'Original director'));
+  h.ports.senderName = () => 'Renamed director';
   const slots = () => [a, b, c].map(id => h.service.projection(id)?.slot);
   const initial = slots();
   assert.equal(new Set(initial).size, 3);
@@ -135,6 +138,7 @@ test('sibling slots, retries, strict review and recovery keep the exact child an
   assert.deepEqual(slots(), [undefined, initial[1], initial[2]]);
   await h.send(c, 'adjust the music');
   await until(() => h.pending.has(c), 'revision runs on same child');
+  assert.equal(h.calls.at(-1)?.senderName, 'Renamed director');
   await assert.rejects(h.accept(c), /Work changed/);
   assert.deepEqual(slots(), [undefined, initial[1], initial[2]]);
   h.end(c, 'revised', 2);
@@ -245,9 +249,11 @@ test('restart recovers from a correlated receipt without repeating work and retr
   const id = await h.start('compose');
   await until(() => h.pending.has(id), 'first operation');
   const request = h.calls[0]!.requestId;
+  h.ports.senderName = () => 'Renamed during delivery';
   let reads = 0;
   h.ports.reconcile = async run => {
     assert.equal(run.requestId, request);
+    assert.equal(run.senderName, 'Original director');
     return ++reads === 1 ? 'pending' : { text: 'recovered', through: 6, outcome: 'completed', turnHandle: 'receipt' };
   };
   const releases: string[] = [];

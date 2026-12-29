@@ -9,6 +9,7 @@ export function continuesPeerMessageGroup(previous: AgentTranscriptTurn | undefi
     || previous.processItems.length || previous.completedGoals?.length
     || previous.resultImages?.length || previous.resultFiles?.length || previous.resultAudios?.length) return false
   // Preserve every receive-time name, including a new name on the same identity.
+  if (before.senderSessionTitle !== after.senderSessionTitle) return false
   if ((before.senderName || before.senderAddress) !== (after.senderName || after.senderAddress)) return false
   if (before.senderSessionKey || after.senderSessionKey) {
     return Boolean(before.senderSessionKey && before.senderSessionKey === after.senderSessionKey

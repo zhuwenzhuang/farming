@@ -10,6 +10,8 @@ export interface AcpPeerMessage {
   senderTaskId?: string
   inReplyToTaskId?: string
   senderName?: string
+  /** Display-only title saved when delegating. Keep it out of provider prompts. */
+  senderSessionTitle?: string
   timestamp?: string
   bodyUnavailable?: 'encrypted'
 }
@@ -29,6 +31,7 @@ export function normalizeAcpPeerMessage(value: unknown): AcpPeerMessage | null {
     ...(bounded('inReplyToTaskId', 160) ? { inReplyToTaskId: bounded('inReplyToTaskId', 160) } : {}),
     ...(bounded('senderTaskId') ? { senderTaskId: bounded('senderTaskId') } : {}),
     ...(bounded('senderName', 240) ? { senderName: bounded('senderName', 240) } : {}),
+    ...(bounded('senderSessionTitle', 240) ? { senderSessionTitle: bounded('senderSessionTitle', 240) } : {}),
     ...(bounded('timestamp', 80) ? { timestamp: bounded('timestamp', 80) } : {}),
     ...(source.bodyUnavailable === 'encrypted' ? { bodyUnavailable: 'encrypted' } : {}),
   }

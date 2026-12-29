@@ -11,6 +11,7 @@ import type { AcpPeerMessage } from '../shared/acp-peer-message.js';
 function message(run: DelegationDelivery) {
   const source: AcpPeerMessage = run.sender ? {
     version: 1, direction: 'incoming', senderAddress: 'agent:' + run.sender.id,
+    ...(run.senderName && { senderSessionTitle: run.senderName }),
     senderAgentId: run.sender.id, senderSessionKey: run.sender.sessionKey, senderTaskId: run.requestId,
   } : { version: 1, direction: 'incoming', senderAddress: 'farming:children', senderName: 'Farming', senderTaskId: run.requestId };
   return {
@@ -70,6 +71,7 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
   }
   const coordinator = new AgentDelegationCoordinator(configDir, {
     agent, launch,
+    senderName: id => manager.resolveCommunicationAgent(id).name,
     abandon: async child => {
       const current = agent(child.id);
       if (!current || !sameSession(current, child) || current.busy || current.attention) return;

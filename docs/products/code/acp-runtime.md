@@ -645,11 +645,14 @@ unrevoked grants. Internal Agent communication is independent of this switch.
 See the [extension model](extension-model.md#external-agent-access-a2a) for ownership
 and recovery contracts.
 
-Incoming bubbles retain receive-time sender names, recorded times and distinct
-message IDs across replay and renames. Native navigation requires exact
-Provider/Home/Session identity; local Farming navigation also requires the exact
-sender Agent ID and Session key. Missing, ambiguous and external identities remain
-plain labels. Clicking a source selects it without resuming execution.
+Incoming Agent messages align left, with the avatar before the bubble and the
+sender's current Session title above it. Human messages align right. Title lookup
+and navigation require an exact Provider/Home/Session match for native messages
+or an exact sender Agent ID and Session key for local Farming messages. Unmatched
+and external senders keep a plain recorded label. Each delegated request records
+the parent's title at dispatch and reuses it during recovery. If a local sender has no saved
+name, show “Agent” in place of its internal address. Renames leave recorded names,
+timestamps and message IDs intact. Clicking a source selects it without resuming execution.
 Native encrypted receipts show unavailable readable content, never ciphertext or
 sender-side reconstruction. Outgoing native collaboration is a chronological
 activity feed: send success is neither a read receipt nor task completion. Outgoing

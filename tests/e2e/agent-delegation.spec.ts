@@ -47,6 +47,22 @@ test('delegated work stays under one conversation and collects itself without ch
       await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, appearance)
       await capture('02-expanded-' + appearance)
     }
+    const child = section.getByTestId('code-agent-row').filter({ hasText: 'Typography' })
+    const childId = await child.getAttribute('data-agent-id')
+    await child.click()
+    const source = page.getByTestId('code-agent-message-source')
+    await expect(source).toHaveText('复古片头的字标与动效')
+    const renamed = await page.request.patch(`/farming/api/agents/${agentId}`, { data: { customTitle: '片头制作' } })
+    expect(renamed.ok()).toBeTruthy()
+    await expect(source).toHaveText('片头制作')
+    const saved = await page.request.get(`/farming/api/agents/${childId}/acp-transcript`)
+    expect((await saved.json()).transcript.entries).toContainEqual(expect.objectContaining({
+      _meta: expect.objectContaining({ peerMessage: expect.objectContaining({
+        senderAgentId: agentId, senderSessionTitle: '复古片头的字标与动效',
+      }) }),
+    }))
+    await source.click()
+    await expect(page.getByTestId('code-agent-chat-view')).toContainText('I split the typography')
     await toggle.click()
     await input.fill('最后一镜多停留半秒')
     const original = await input.boundingBox()

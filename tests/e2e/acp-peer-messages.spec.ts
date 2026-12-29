@@ -49,6 +49,18 @@ test('incoming Agent messages use ordinary bubbles and stable attribution in eve
   await expect(page.getByTestId('code-agent-transcript-peer-time')).toHaveCount(3)
   await expect(continuation.getByTestId('code-agent-transcript-peer-time')).toHaveAttribute('datetime', '2026-01-01T10:31:00.000Z')
   await expect(peerMessage.getByTestId('code-agent-transcript-peer-time')).toHaveCount(0)
+  const checkAlignment = async () => {
+    const avatar = await peerMessage.locator('.code-agent-transcript-peer-avatar').boundingBox()
+    const bubble = await peerBubble.boundingBox()
+    const turnLeft = await peerMessage.evaluate(node => node.closest('article')!.getBoundingClientRect().left)
+    expect(avatar!.x).toBeCloseTo(turnLeft, 0)
+    expect(bubble!.x - (avatar!.x + avatar!.width)).toBeCloseTo(10, 0)
+    expect((await sources.first().boundingBox())!.x).toBeCloseTo(bubble!.x, 0)
+    expect((await continuation.locator('.code-agent-transcript-user').boundingBox())!.x).toBeCloseTo(bubble!.x, 0)
+    expect((await continuation.getByTestId('code-agent-transcript-peer-time').boundingBox())!.x).toBeCloseTo(bubble!.x, 0)
+    const user = page.locator('.code-agent-transcript-user').filter({ hasText: 'peer incoming appearance' })
+    expect((await user.boundingBox())!.x).toBeGreaterThan(bubble!.x)
+  }
   for (const appearance of ['light', 'dark', 'paper']) {
     await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, appearance)
     await page.evaluate(() => document.fonts.ready)
@@ -69,9 +81,8 @@ test('incoming Agent messages use ordinary bubbles and stable attribution in eve
     expect(sourceStyle.color).not.toBe(bodyStyle.color)
     const bubbleBounds = await peerBubble.boundingBox()
     const nameBounds = await sources.first().boundingBox()
-    const avatarBounds = await peerMessage.locator('.code-agent-transcript-peer-avatar').boundingBox()
     expect(nameBounds!.y + nameBounds!.height).toBeLessThanOrEqual(bubbleBounds!.y)
-    expect(avatarBounds!.x - (bubbleBounds!.x + bubbleBounds!.width)).toBeCloseTo(10, 0)
+    await checkAlignment()
     const firstBounds = await peerBubble.boundingBox()
     const nextBounds = await continuation.locator('.code-agent-transcript-user').boundingBox()
     expect(nextBounds!.y - (firstBounds!.y + firstBounds!.height)).toBeCloseTo(4, 0)
@@ -94,6 +105,7 @@ test('incoming Agent messages use ordinary bubbles and stable attribution in eve
     expect(bounds!.x).toBeGreaterThanOrEqual(0)
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390)
     const firstBubble = await peerBubble.boundingBox()
+    await checkAlignment()
     const nextBubble = await continuation.locator('.code-agent-transcript-user').boundingBox()
     expect(nextBubble!.y - (firstBubble!.y + firstBubble!.height)).toBeCloseTo(4, 0)
     expect(await continuation.getByTestId('code-agent-transcript-peer-time').evaluate(element => getComputedStyle(element).opacity)).toBe('1')
@@ -150,16 +162,55 @@ test('Farming A2A messages show trusted local sender and navigate across provide
     expect(image.readUInt32BE(16)).toBeGreaterThan(500)
     expect(image.readUInt32BE(20)).toBeGreaterThan(300)
   }
-  const renamed = await page.request.patch(`/farming/api/agents/${sender}`, { data: { customTitle: 'API author renamed' } })
-  expect(renamed.ok()).toBeTruthy()
+  const row = page.locator(`[data-testid="code-agent-row"][data-agent-id="${sender}"]`)
+  const editName = async (title: string) => {
+    await row.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Rename Agent', exact: true }).click()
+    await page.getByTestId('code-rename-input').fill(title)
+  }
+  const save = page.getByTestId('code-rename-dialog').getByRole('button', { name: 'Save', exact: true })
+  await editName('Cancelled')
+  await page.getByTestId('code-rename-input').press('Escape')
   await expect(source).toHaveText('API author')
-  await source.click()
+  let rejectRename!: () => void
+  const rejected = new Promise<void>(resolve => { rejectRename = resolve })
+  await page.route(`**/api/agents/${sender}`, async route => {
+    if (route.request().method() !== 'PATCH' || route.request().postDataJSON().customTitle !== 'Pending') return route.continue()
+    await rejected
+    await route.fulfill({ status: 409, json: { error: 'Rename rejected' } })
+  })
+  try {
+    await editName('Pending')
+    await save.click()
+    await expect(source).toHaveText('Pending')
+  } finally { rejectRename() }
+  await expect(source).toHaveText('API author')
+  await editName('API author renamed')
+  await save.click()
+  await expect(row.locator('.code-agent-name')).toHaveText('API author renamed')
+  await expect(source).toHaveText('API author renamed')
+  await source.press('Enter')
   await expect(page.getByTestId('code-agent-chat-view')).toContainText('Sent the review request.')
   await page.locator(`[data-testid="code-agent-row"][data-agent-id="${recipient}"]`).click()
   await page.reload()
   await expect(page.getByTestId('code-agent-message-source')).toHaveCount(1)
-  await expect(peer.getByTestId('code-agent-message-source')).toHaveText('API author')
+  await expect(peer.getByTestId('code-agent-message-source')).toHaveText('API author renamed')
   await expect(peer.getByTestId('code-agent-message-source')).toHaveJSProperty('tagName', 'BUTTON')
+  const reset = await page.request.patch(`/farming/api/agents/${sender}`, { data: { customTitle: '' } })
+  expect(reset.ok()).toBeTruthy()
+  await expect(row.locator('.code-agent-name')).not.toHaveText('API author renamed')
+  await expect(source).toHaveText(await row.locator('.code-agent-name').innerText())
+  const longTitle = '跨项目验收与回归测试'.repeat(7)
+  const renamed = await page.request.patch(`/farming/api/agents/${sender}`, { data: { customTitle: longTitle } })
+  expect(renamed.ok()).toBeTruthy()
+  await expect(source).toHaveText(longTitle)
+  const pane = page.locator('.code-agent-work-pane.active')
+  await pane.getByTestId('code-chat-width-toggle').click()
+  await pane.evaluate(element => { element.style.width = '520px' })
+  const controls = await pane.getByTestId('code-terminal-mode-toggle').boundingBox()
+  const title = await source.boundingBox()
+  expect(title!.x + title!.width).toBeLessThan(controls!.x)
+  await pane.evaluate(element => { element.style.removeProperty('width') })
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('body')).toHaveClass(/code-compact-layout/)
   for (const appearance of ['light', 'dark', 'paper']) {
@@ -171,8 +222,59 @@ test('Farming A2A messages show trusted local sender and navigate across provide
     expect(await peer.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
     await page.getByTestId('code-agent-chat-view').screenshot({ path: testInfo.outputPath(`a2a-compact-${appearance}.png`), animations: 'disabled' })
   }
+  const archived = await page.request.patch(`/farming/api/agents/${sender}`, { data: { archived: true } })
+  expect(archived.ok()).toBeTruthy()
+  await expect(source).toHaveText('API author')
+  await expect(source).toHaveJSProperty('tagName', 'DIV')
+  await page.reload()
+  await expect(source).toHaveText('API author')
+  await expect(source).toHaveJSProperty('tagName', 'DIV')
 })
 
+
+test('old delegations resolve only exact identities and keep unmatched senders non-interactive', async ({ page, workspaceRoot }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const create = async (customTitle: string) => {
+    const response = await page.request.post('/farming/api/control/agents', {
+      data: { command: 'codex', customTitle, workspace: workspaceRoot, agentRuntimeMode: 'chat' },
+    })
+    expect(response.ok()).toBeTruthy()
+    return (await response.json() as { agentId: string }).agentId
+  }
+  const sender = await create('Shared title')
+  const recipient = await create('Shared title')
+  const inventory = await (await page.request.get('/farming/api/control/agents')).json() as {
+    agents: { id: string; providerSessionKey: string; providerSessionId: string }[]
+  }
+  const parent = inventory.agents.find(agent => agent.id === sender)!
+  const child = inventory.agents.find(agent => agent.id === recipient)!
+  expect(parent.providerSessionKey).toBeTruthy()
+  expect(child.providerSessionKey).not.toBe(parent.providerSessionKey)
+  const legacy = { senderAddress: `agent:${sender}`, senderAgentId: sender, senderSessionKey: parent.providerSessionKey }
+  const envelope = await (await page.request.get(`/farming/api/agents/${recipient}/acp-transcript`)).json()
+  const entries = [
+    legacy,
+    { ...legacy, senderSessionKey: child.providerSessionKey },
+    { ...legacy, senderAgentId: 'unavailable', senderSessionTitle: 'Recorded parent' },
+    { senderAddress: '/root/reviewer', senderSessionId: parent.providerSessionId, senderName: 'Recorded reviewer' },
+  ].map((peer, i) => ({
+    id: `request-${i}`, type: 'message', role: 'user', content: [{ type: 'text', text: `Review item ${i}` }],
+    _meta: { peerMessage: { version: 1, direction: 'incoming', ...peer } },
+  }))
+  const revision = envelope.toRevision + 10000
+  await page.route(`**/api/agents/${recipient}/acp-transcript?*`, route => route.fulfill({ json: {
+    ...envelope, toRevision: revision, replace: true, settled: true,
+    transcript: { ...envelope.transcript, revision, entries, state: 'idle', includesLatest: true },
+  } }))
+  await openFarming(page)
+  await page.locator(`[data-testid="code-agent-row"][data-agent-id="${recipient}"]`).click()
+  const labels = page.getByTestId('code-agent-message-source')
+  await expect(labels).toHaveText(['Shared title', 'Agent', 'Recorded parent', 'Shared title'])
+  expect(await labels.evaluateAll(nodes => nodes.map(node => node.tagName))).toEqual(['BUTTON', 'DIV', 'DIV', 'BUTTON'])
+  const renamed = await page.request.patch(`/farming/api/agents/${sender}`, { data: { customTitle: 'New parent' } })
+  expect(renamed.ok()).toBeTruthy()
+  await expect(labels).toHaveText(['New parent', 'Agent', 'Recorded parent', 'New parent'])
+})
 
 test('receiver inputs without sender metadata stay visible once per message across appearances and reload', async ({ page, workspaceRoot }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })

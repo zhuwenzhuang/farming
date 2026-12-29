@@ -7,7 +7,7 @@ import { continuesPeerMessageGroup, peerMessageTimestamp } from './acp/peer-mess
 import { FileLinkAccess } from '@/lib/file-link-access'
 import { requestWorkspace } from '@/lib/workspace-request-client'
 import type { Agent } from '@/types/agent'
-import { useAgentWithLiveState } from '@/lib/agent-live-state'
+import { useAgentWithLiveRuntimeState, useAgentWithLiveState } from '@/lib/agent-live-state'
 import { agentRowTitle } from '@/lib/format'
 import { formatScheduledWakeCountdown, formatScheduledWakeSummary } from './agent-row-state'
 import { AgentGoalCompletion } from './AgentActivityDock'
@@ -1900,17 +1900,38 @@ function AgentTranscriptPeerReceipts({ items, copy }: { items: AgentTranscriptPr
     </summary>
     <div className="code-agent-transcript-message-unavailable">{copy.agentTranscriptPeerBodyUnavailable}</div>
     {items.map(item => <div key={item.id} data-process-item-id={item.id}>
-      <span>{item.peerReceipt?.senderName || item.peerReceipt?.senderAddress}</span>
+      {item.peerReceipt ? <AgentTranscriptMessageSource source={item.peerReceipt} copy={copy} receipt /> : null}
       {item.peerReceipt?.timestamp ? <AgentTranscriptMessageTime timestamp={Date.parse(item.peerReceipt.timestamp)} kind="peer" /> : null}
     </div>)}
   </details>
+}
+
+function AgentTranscriptMessageSource({ source, copy, receipt = false }: {
+  source: NonNullable<AgentTranscriptTurn['userSource']>
+  copy: CodeCopy
+  receipt?: boolean
+}) {
+  const navigation = useContext(CommunicationPeerNavigation)
+  const { agentId } = useContext(TranscriptFileOpenContext)
+  const peer = source.senderAgentId && source.senderSessionKey
+    ? navigation?.resolveAgent?.(source.senderAgentId, source.senderSessionKey)
+    : agentId && source.senderSessionId ? navigation?.resolve(agentId, source.senderSessionId) : null
+  const currentPeer = useAgentWithLiveRuntimeState(peer)
+  const fallback = source.senderSessionTitle?.trim() || source.senderName?.trim()
+    || (source.senderAddress.startsWith('agent:') ? 'Agent' : source.senderAddress)
+  const title = currentPeer ? agentRowTitle(currentPeer) : fallback
+  if (receipt) return <span>{title}</span>
+  const name = source.initiatedBy === 'user' ? `${title} · ${copy.userInitiatedMessage}` : title
+  return peer && navigation?.open
+    ? <button type="button" className="code-agent-transcript-message-source" data-testid="code-agent-message-source"
+        onClick={() => navigation.open?.(peer.id)}>{name}</button>
+    : <div className="code-agent-transcript-message-source" data-testid="code-agent-message-source">{name}</div>
 }
 
 function AgentTranscriptIncomingMessage({ copy, turn, continued = false, hasNext = false, children }: {
   copy: CodeCopy; turn: Pick<AgentTranscriptTurn, 'userSource' | 'startedAt'> & Partial<Pick<AgentTranscriptTurn, 'userMessage'>>; continued?: boolean; hasNext?: boolean; children: ReactNode
 }) {
   const source = turn.userSource
-  const navigation = useContext(CommunicationPeerNavigation)
   const { agentId } = useContext(TranscriptFileOpenContext)
   if (!source) return <>{children}</>
   if (source.senderAddress === 'farming:children') {
@@ -1918,23 +1939,15 @@ function AgentTranscriptIncomingMessage({ copy, turn, continued = false, hasNext
       {copy.delegatedUpdates(Number(turn.userMessage) || 1)}
     </div>
   }
-  const peer = source.senderAgentId && source.senderSessionKey
-    ? navigation?.resolveAgent?.(source.senderAgentId, source.senderSessionKey)
-    : agentId && source.senderSessionId ? navigation?.resolve(agentId, source.senderSessionId) : null
-  // Names are the receive-time snapshot. Current inventory is used only for navigation.
-  const name = `${source.senderName || source.senderAddress}${source.initiatedBy === 'user' ? ` · ${copy.userInitiatedMessage}` : ''}`
   const identity = source.senderSessionKey || source.senderSessionId || `${agentId}:${source.senderAddress}`
-  const label = peer && navigation?.open
-    ? <button type="button" className="code-agent-transcript-message-source" data-testid="code-agent-message-source"
-        onClick={() => navigation.open?.(peer.id)}>{name}</button>
-    : <div className="code-agent-transcript-message-source" data-testid="code-agent-message-source">{name}</div>
   return <div className={`code-agent-transcript-peer-message ${hasNext ? 'peer-group-open' : ''}`}>
-    <div className="code-agent-transcript-peer-content">
-      {!continued ? label : null}{children}
-      {!hasNext ? <AgentTranscriptMessageTime timestamp={peerMessageTimestamp(turn)} kind="peer" /> : null}
-    </div>
     <div className={`code-agent-transcript-peer-avatar ${continued ? 'peer-avatar-spacer' : ''}`} aria-hidden="true">
       {!continued ? <CollaborationAgentIcon sessionId={identity} /> : null}
+    </div>
+    <div className="code-agent-transcript-peer-content">
+      {!continued ? <AgentTranscriptMessageSource source={source} copy={copy} /> : null}
+      {children}
+      {!hasNext ? <AgentTranscriptMessageTime timestamp={peerMessageTimestamp(turn)} kind="peer" /> : null}
     </div>
   </div>
 }

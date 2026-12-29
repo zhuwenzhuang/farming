@@ -167,8 +167,7 @@
 
 .code-agent-work-pane.runtime-switchable .code-agent-transcript-outbox .code-pending-followup-actions,
 .code-agent-work-pane.runtime-switchable .code-agent-transcript-outbox .code-agent-transcript-queue-status,
-.code-agent-work-pane.runtime-switchable .code-agent-transcript-user,
-.code-agent-work-pane.runtime-switchable .code-agent-transcript-peer-message {
+.code-agent-work-pane.runtime-switchable .code-agent-transcript-user {
   margin-right: var(--code-transcript-controls-space, 68px);
 }
 
@@ -327,13 +326,17 @@
   gap: 10px;
   width: fit-content;
   max-width: min(758px, 88%);
-  margin: 0 0 20px auto;
+  margin: 0 auto 20px 0;
+}
+
+.code-agent-work-pane.runtime-switchable .code-agent-transcript-peer-message {
+  max-width: min(758px, 88%, calc(100% - var(--code-transcript-controls-space, 68px)));
 }
 
 .code-agent-transcript-peer-content {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   min-width: 0;
 }
 
@@ -364,7 +367,7 @@
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
-  text-align: end;
+  text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -895,10 +898,6 @@ button.code-agent-transcript-message-source {
   width: fit-content;
   max-width: 100%;
   margin: 10px 0 12px;
-}
-
-.code-agent-transcript-outgoing > .code-agent-transcript-message-source {
-  text-align: start;
 }
 
 .code-agent-transcript-outgoing-bubble {
