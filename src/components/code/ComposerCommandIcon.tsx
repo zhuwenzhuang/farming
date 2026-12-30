@@ -1,7 +1,7 @@
 import {
   BookGlyph,
   DifferenceGlyph,
-  FieldFlagGlyph,
+  GoalGlyph,
   HandGlyph,
   McpGlyph,
   SettingsGlyph,
@@ -16,7 +16,7 @@ export function ComposerCommandIcon({ command }: { command: SlashCommandOption }
   const name = command.command.toLowerCase()
   if (name === '/model' || name === '/reasoning' || name === '/mode') return <SettingsGlyph />
   if (name === '/permissions') return <HandGlyph />
-  if (name === '/goal') return <FieldFlagGlyph />
+  if (name === '/goal') return <GoalGlyph />
   if (name === '/review') return <DifferenceGlyph />
   if (name === '/mcp') return <McpGlyph />
   if (name === '/fast') return <SpeedGlyph />

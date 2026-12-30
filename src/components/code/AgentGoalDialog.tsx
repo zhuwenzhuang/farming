@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { CheckGlyph, CloseGlyph, CopyGlyph, FieldFlagGlyph } from '../IconGlyphs'
+import { CheckGlyph, CloseGlyph, CopyGlyph, GoalGlyph } from '../IconGlyphs'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import { writeClipboardText } from '@/lib/clipboard'
 import { sameAgentGoal, type AgentGoal, type AgentGoalAction, type AgentGoalSnapshot } from '../../../shared/agent-goal'
@@ -134,7 +134,7 @@ export function AgentGoalDialog({ goal, removed, agentId, sessionId, copy, onClo
       ref={dialog} data-testid="code-goal-dialog" aria-busy={busy}
       onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}>
       <header>
-        <FieldFlagGlyph width={18} height={18} />
+        <GoalGlyph width={18} height={18} />
         <h2>{editing ? copy.goal.edit : copy.goalMode}</h2>
         <span className="code-agent-transcript-goal-status" data-status={removed ? 'cancelled' : display.status} role="status">
           {removed ? copy.goal.status.cancelled : goalStatus(display, copy)}

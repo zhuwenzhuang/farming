@@ -44,6 +44,17 @@ export function FieldFlagGlyph({ filled = false, ...props }: IconGlyphProps & { 
   )
 }
 
+export function GoalGlyph(props: IconGlyphProps) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" {...props}>
+      <path d="M9 2.56a6.125 6.125 0 1 0 4.44 4.44M8 5.16a3.375 3.375 0 1 0 2.84 2.84" />
+      <circle cx="7.5" cy="8.5" r="1.1" fill="currentColor" stroke="none" />
+      <path d="m7.5 8.5 4-4" />
+      <path d="M11.25 4.75V3L13.5.75V2.5h1.75L13 4.75Z" fill="currentColor" strokeWidth=".65" />
+    </svg>
+  )
+}
+
 export function ImagesGlyph(props: IconGlyphProps) {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" {...props}>
