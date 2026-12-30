@@ -5,7 +5,7 @@ import { createWorkspaceHtmlPreview, deleteWorkspaceHtmlPreview, renewWorkspaceH
 import { workspaceHtmlPreviewRefreshDelay } from '@/lib/workspace-html-preview'
 import { buildWorkspaceInlineVisualizationDocument } from '@/lib/workspace-inline-visualization'
 import { visualizationTheme } from '@/lib/visualization-runtime'
-import { appPath } from '@/lib/base-path'
+import { appPath, desktopVisualizationPath } from '@/lib/base-path'
 import type { AgentTranscriptUserFile } from './acp/acp-entry-projection'
 
 const INLINE_HEIGHT_LIMIT = 1600
@@ -66,7 +66,7 @@ export function AgentTranscriptVisualization({ rootId, exactExternal, file, file
         const baseUrl = rootUrl + (preview.basePath ? `${preview.basePath}/` : '')
         const documentHtml = buildWorkspaceInlineVisualizationDocument(preview.source || '', baseUrl, rootUrl, key, root.current ? visualizationTheme(root.current) : undefined, icons)
         if (window.farmingDesktop) {
-          const response = await fetch('/__desktop_visualization', {
+          const response = await fetch(desktopVisualizationPath(), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ html: documentHtml, baseUrl, rootUrl }),
@@ -76,7 +76,7 @@ export function AgentTranscriptVisualization({ rootId, exactExternal, file, file
           const registered = await response.json() as { id?: string; url?: string }
           if (!registered.id || !registered.url) throw new Error('Desktop visualization setup returned an invalid document URL.')
           if (controller.signal.aborted) {
-            void fetch(`/__desktop_visualization/${encodeURIComponent(registered.id)}`, { method: 'DELETE' }).catch(() => {})
+            void fetch(desktopVisualizationPath(registered.id), { method: 'DELETE' }).catch(() => {})
             return
           }
           ownedDesktopVisualizationId = registered.id
@@ -104,7 +104,7 @@ export function AgentTranscriptVisualization({ rootId, exactExternal, file, file
     return () => {
       controller.abort(); clearTimeout(deadline); clearTimeout(timer); clearTimeout(readyTimer)
       observer.disconnect(); window.removeEventListener('message', receive)
-      if (ownedDesktopVisualizationId) void fetch(`/__desktop_visualization/${encodeURIComponent(ownedDesktopVisualizationId)}`, { method: 'DELETE' }).catch(() => {})
+      if (ownedDesktopVisualizationId) void fetch(desktopVisualizationPath(ownedDesktopVisualizationId), { method: 'DELETE' }).catch(() => {})
       if (ownedId) void deleteWorkspaceHtmlPreview(ownedId).catch(() => {})
     }
   }, [rootId, filePath, exactExternal, file.resourceRoot, revision, stateKey])

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  desktopVisualizationPath,
   normalizeAppBasePath,
   resolveAppBasePath,
   resolveAppPath,
 } from '../src/lib/base-path'
+
+test('desktop visualization registration and deletion use the gateway root', () => {
+  assert.equal(desktopVisualizationPath(), '/__desktop_visualization')
+  assert.equal(desktopVisualizationPath('clip 1/2'), '/__desktop_visualization/clip%201%2F2')
+})
 
 test('runtime base path overrides a mismatched build-time base path', () => {
   const basePath = resolveAppBasePath('/farming', '/')

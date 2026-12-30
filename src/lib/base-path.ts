@@ -30,6 +30,13 @@ export function appPath(path = '/') {
   return resolveAppPath(basePath, path)
 }
 
+// DesktopGateway owns these routes at the origin root, independently of
+// the proxied Farming instance's mount point.
+export function desktopVisualizationPath(id?: string) {
+  const route = '/__desktop_visualization'
+  return id ? `${route}/${encodeURIComponent(id)}` : route
+}
+
 export function appWsUrl() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${protocol}//${location.host}${appPath('/ws')}`
