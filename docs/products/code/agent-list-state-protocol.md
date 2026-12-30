@@ -494,6 +494,12 @@ cancel subagents, or close the current view; empty groups expose no control.
 Resource sections retain their own inner disclosure. Storage failure preserves
 the in-memory choice, and simultaneous events resolve in UI event order.
 
+Hover or focus the **Finished** heading to reveal Archive. Touch layouts show
+it directly. Archive hides every native child in that group, including rows
+beyond Show more. The browser remembers this choice per parent Session.
+The selected child stays outside the group. A child that resumes appears
+again. This sidebar action leaves provider history and runtimes unchanged.
+
 Project titles and single-line Agent rows share navigation row height and vertical
 spacing, including compact touch targets. A collapsed Project renders only its
 title and applicable actions: branch/worktree metadata and the Agent-list

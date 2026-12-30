@@ -77,6 +77,7 @@ export interface CodeCopy {
   relatedWaitingInput: string
   relatedStatusUnavailable: string
   relatedFinished: (count: number) => string
+  archiveFinishedRelated: string
   relatedOpenDetails: string
   relatedShowMore: string
   relatedShowLess: string
@@ -972,6 +973,7 @@ const EN_COPY: CodeCopy = {
   relatedWaitingInput: 'Waiting for input',
   relatedStatusUnavailable: 'Status unavailable',
   relatedFinished: count => `Finished · ${count}`,
+  archiveFinishedRelated: 'Archive finished subagents in this sidebar',
   relatedOpenDetails: 'Open subagent details',
   relatedShowMore: 'Show more',
   relatedShowLess: 'Show less',
@@ -1929,6 +1931,7 @@ const ZH_COPY: CodeCopy = {
   relatedWaitingInput: '等待输入',
   relatedStatusUnavailable: '状态不可用',
   relatedFinished: count => `已结束 · ${count}`,
+  archiveFinishedRelated: '在此侧栏归档已结束的子 Agent',
   relatedOpenDetails: '查看子 Agent 详情',
   relatedShowMore: '显示更多',
   relatedShowLess: '收起',

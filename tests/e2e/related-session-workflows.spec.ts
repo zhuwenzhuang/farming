@@ -224,8 +224,75 @@ test('keeps active children visible and pages past 200 historical turns', { tag:
   await panel.getByRole('button', { name: 'Return to latest' }).click()
   await expect(panel).toContainText('Answer 259')
   await expect(panel).not.toContainText('Question 0')
+  if (!isMobile) {
+    await expect(finished.locator('summary')).toHaveText('Finished · 11')
+    await finished.locator('summary').hover()
+    await finished.getByTestId('code-native-related-archive').click()
+    await expect(finished).toHaveCount(0)
+    await expect(rows.filter({ hasText: 'Review 0' })).toBeVisible()
+    await expect(panel).toContainText('Answer 259')
+    await panel.getByRole('button', { name: 'Collapse related session' }).click()
+    await expect(finished.locator('summary')).toHaveText('Finished · 1')
+  }
 })
 
+
+test('archives the full finished group from the sidebar', { tag: '@iphone-human' }, async ({ page, workspaceRoot, isMobile }, testInfo) => {
+  await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
+  const response = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'codex', workspace: workspaceRoot, customTitle: '解析器审查', agentRuntimeMode: 'chat' },
+  })
+  expect(response.ok()).toBeTruthy()
+  const { agentId } = await response.json() as { agentId: string }
+  const parent = page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`)
+  const openParent = async () => {
+    if (isMobile) await page.getByTestId('code-mobile-menu').click()
+    await parent.locator('.code-agent-name').click({ position: { x: 5, y: 8 } })
+  }
+  await openFarming(page)
+  await openParent()
+  await page.getByTestId('code-acp-composer-input').fill('related workflow demo')
+  await page.getByTestId('code-acp-composer-send').click()
+  await expect(page.getByTestId('code-agent-chat-view')).toContainText('Review group ready.')
+  if (isMobile) await page.getByTestId('code-mobile-menu').click()
+  const group = page.getByTestId('code-native-related-finished')
+  const summary = group.locator('summary')
+  const actions = summary.locator('.code-agent-row-actions')
+  const archive = summary.getByRole('button', { name: '在此侧栏归档已结束的子 Agent' })
+  await expect(summary).toHaveText('已结束 · 12')
+  if (!isMobile) {
+    await page.mouse.move(1000, 600)
+    await expect(actions).toHaveCSS('opacity', '0')
+    await summary.focus()
+    await page.keyboard.press('Tab')
+    await expect(archive).toBeFocused()
+    await expect(actions).toHaveCSS('opacity', '1')
+    await archive.blur()
+    await expect(actions).toHaveCSS('opacity', '0')
+    await summary.hover()
+  }
+  await expect(actions).toHaveCSS('opacity', '1')
+  await expect(archive).toBeVisible()
+  for (const appearance of ['light', 'dark', 'paper']) {
+    await page.evaluate(theme => { document.body.dataset.appearance = document.documentElement.dataset.appearance = theme }, appearance)
+    const png = await summary.screenshot({ path: testInfo.outputPath(`archive-${appearance}.png`), animations: 'disabled' })
+    expect(png.readUInt32BE(16)).toBeGreaterThan(150)
+    expect(png.readUInt32BE(20)).toBeGreaterThan(20)
+  }
+  await expect(group).toHaveJSProperty('open', false)
+  await archive.click()
+  const rows = page.getByTestId('code-native-related-row')
+  for (const reload of [false, true]) {
+    if (reload) {
+      await page.reload()
+      await openParent()
+      if (isMobile) await page.getByTestId('code-mobile-menu').click()
+    }
+    await expect(rows.filter({ hasText: 'Review 12' })).toBeVisible()
+    await expect(rows.filter({ hasText: 'Review 13' })).toBeVisible()
+    await expect(group).toHaveCount(0)
+  }
+})
 
 test('streams a side-chat reply while the parent stays selected', async ({ page, workspaceRoot }, testInfo) => {
   let watchedAgentIds: string[] = []
