@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page, TestInfo } from '@playwright/test'
+import type { Agent } from '../../src/types/agent'
+import type { ServerMessage, StateDeltaMessage } from '../../src/types/messages'
 import { expect, openFarming, test } from './fixtures'
 
 const DYNAMIC_PIN_ACTIVITY_WINDOW_MS = 60 * 60 * 1000
@@ -190,6 +192,7 @@ for (const appearance of ['light', 'dark', 'paper']) {
     await pinAgent(page, manual)
     const recovering = new Set<string>()
     const timestamp = Date.now()
+    let finishRecovery!: () => void
     await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
       const server = socket.connectToServer()
       socket.onMessage(message => server.send(message))
@@ -204,7 +207,26 @@ for (const appearance of ['light', 'dark', 'paper']) {
         }
         return Object.fromEntries(Object.entries(record).map(([key, child]) => [key, projectRecovery(child)]))
       }
-      server.onMessage(message => socket.send(JSON.stringify(projectRecovery(JSON.parse(String(message))))))
+      let pending: Agent | undefined
+      let generation: string
+      let sequence: number
+      server.onMessage(message => {
+        const projected = projectRecovery(JSON.parse(String(message))) as ServerMessage
+        if (projected.type === 'state' || projected.type === 'state-delta') {
+          const agents = projected.type === 'state' ? projected.state.agents : projected.upserts
+          pending = agents.find(agent => agent.id === unread) ?? pending
+          generation = projected.generation
+          sequence = projected.sequence
+        }
+        socket.send(JSON.stringify(projected))
+      })
+      finishRecovery = () => {
+        if (pending?.status !== 'pending') throw new Error('Missing pending Agent in recovery snapshot')
+        socket.send(JSON.stringify({
+          type: 'state-delta', generation, sequence: sequence + 1,
+          upserts: [{ ...pending, status: 'running' }], removedAgentIds: [],
+        } satisfies StateDeltaMessage))
+      }
     })
     await openFarming(page)
     const pinned = page.getByTestId('code-pinned-section')
@@ -235,8 +257,8 @@ for (const appearance of ['light', 'dark', 'paper']) {
     await expect.poll(() => agentIds(pinned)).toEqual([manual])
     await expect(unreadBell).toHaveCount(0)
 
-    // Recovery only changes the lifecycle. The unread receipt must still be there.
-    await updateAgentLiveState(page, unread, { status: 'running' })
+    // Lifecycle belongs to the inventory, not the activity stream. Keep the unread receipt unchanged.
+    finishRecovery()
     const recovered = pinned.locator(`[data-agent-id="${unread}"][data-testid="code-agent-row"]`)
     await expect(recovered.locator('.code-agent-unread')).toBeVisible()
     await expect(unreadBell).toBeVisible()

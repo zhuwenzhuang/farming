@@ -233,6 +233,16 @@ removes the Agent from the open workspace. Such stopped Agents are not automatic
 another Agent is removed. Ordinary Shell exit and materialized Provider Session
 history replacement keep their existing behavior.
 
+In an expanded Project, the Agent list reserves space for the current selection,
+active turns (including those waiting for input), and unread results. Finishing
+a turn does not hide an unread result. Once read, it remains visible while
+selected. Active or unread children keep their parent row visible without
+overriding an explicit collapse. Read, idle rows fill
+the remaining slots in Project order. If the required rows exceed the page size,
+the list temporarily grows in the same order, even after Show less. Live updates
+and reconnects recompute visibility without changing the saved page size.
+Show more counts only hidden rows and adds them to the visible list.
+
 Collapsed Project session pagination is cut before claimed Provider Sessions
 are replaced by their live Agent rows. A user resume therefore replaces the
 selected Session row in the existing window; it does not backfill another
@@ -278,6 +288,10 @@ structural commit supersedes queued snapshots; a failed one preserves live state
 An abrupt stop may lose unflushed attention changes, so recovery derives Unread
 from the last committed cursors. This does not weaken durable lifecycle intents,
 ordering, or structural flag updates.
+
+An active Terminal automatically acknowledges output only when its screen is ready,
+it is following the latest output, and the rendered position covers the unread event.
+Opening a Terminal that is still loading or scrolled back leaves the result unread.
 
 An active, visible Chat acknowledges an empty history only after its authoritative complete snapshot has settled. Loading, failed, partial or hidden history does not count as read. Explicitly marking the current Agent unread remains protected until the user leaves it; merely focusing the page cannot undo that choice.
 

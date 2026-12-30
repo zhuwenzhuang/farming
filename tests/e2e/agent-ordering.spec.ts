@@ -3,9 +3,9 @@ import path from 'node:path'
 import { projectFilesWorkspaceId } from '../../src/lib/project-workspaces'
 import { expect, openFarming, test } from './fixtures'
 
-async function createControlAgent(page: import('@playwright/test').Page, workspace: string) {
+async function createControlAgent(page: import('@playwright/test').Page, workspace: string, customTitle?: string) {
   const response = await page.request.post('/farming/api/control/agents', {
-    data: { command: 'bash', workspace },
+    data: { command: 'bash', workspace, customTitle },
   })
   expect(response.ok()).toBeTruthy()
   const data = await response.json() as { agentId?: string }
@@ -188,6 +188,110 @@ test('reveals Project Agents in progressive batches', {
   await showLess.click()
   await expect(project.getByTestId('code-agent-row')).toHaveCount(5)
   await expect(showMore).toHaveAttribute('aria-label', 'Show 5 more Agents')
+})
+
+test('keeps background turns visible across pagination, selection and completion', async ({ page, workspaceRoot }, testInfo) => {
+  const workspace = path.join(workspaceRoot, 'garden-demo')
+  fs.mkdirSync(workspace)
+  const settings = await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
+  expect(settings.ok()).toBeTruthy()
+  for (let index = 0; index < 13; index += 1) {
+    await createControlAgent(page, workspace, `花园模拟实验 ${index + 1}`)
+  }
+  await openFarming(page)
+  const project = page.getByTestId('code-project-group').filter({ hasText: 'garden-demo' })
+  const rows = project.getByTestId('code-agent-row')
+  const more = project.getByTestId('code-agent-show-more')
+  const less = project.getByTestId('code-agent-show-less')
+  await more.click()
+  await more.click()
+  await expect(rows).toHaveCount(13)
+  const order = await projectAgentIds(project)
+  await rows.first().click()
+  await less.click()
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 5))
+
+  const send = async (id: string, input: string) => {
+    const response = await page.request.post(`/farming/api/control/agents/${id}/input`, { data: { input } })
+    expect(response.ok()).toBeTruthy()
+  }
+  // Start work behind Show more, then finish through stdin without a timer race.
+  const working = order.slice(-6)
+  await Promise.all(working.map(id => send(id, "read -r result && printf '\\033]9;Simulation complete\\007'\r")))
+  await expect.poll(() => projectAgentIds(project)).toEqual([order[0], ...working])
+  await expect(project.locator('.code-agent-dot.turn-active:visible')).toHaveCount(6)
+  await expect(more).toHaveAttribute('aria-label', '再显示 5 个 Agent')
+  const captureProject = async (state: string) => {
+    for (const appearance of ['light', 'dark', 'paper']) {
+      await page.evaluate(value => {
+        document.documentElement.dataset.appearance = value
+        document.body.dataset.appearance = value
+      }, appearance)
+      await project.screenshot({ path: testInfo.outputPath(`${state}-${appearance}.png`), animations: 'disabled' })
+    }
+  }
+  await captureProject('active-turns')
+  await more.click()
+  await expect(rows).toHaveCount(12)
+  await expect(more).toHaveAttribute('aria-label', '再显示 1 个 Agent')
+  await rows.nth(2).click()
+  await less.click()
+  await expect.poll(() => projectAgentIds(project)).toEqual([order[2], ...working])
+  await Promise.all(working.map(id => send(id, 'done\r')))
+  await expect(project.locator('.code-agent-dot.turn-active')).toHaveCount(0)
+  await expect(project.locator('.code-agent-unread')).toHaveCount(6)
+  await expect.poll(() => projectAgentIds(project)).toEqual([order[2], ...working])
+  await more.click()
+  await less.click()
+  await expect.poll(() => projectAgentIds(project)).toEqual([order[2], ...working])
+  await captureProject('unread-results')
+
+  // Reading keeps the selected result visible until the user switches away.
+  await rows.last().click()
+  await expect(project.locator('.code-agent-unread')).toHaveCount(5)
+  await expect.poll(() => projectAgentIds(project)).toEqual(working)
+  await rows.first().click()
+  await expect(project.locator('.code-agent-unread')).toHaveCount(4)
+  await expect.poll(() => projectAgentIds(project)).toEqual(working.slice(0, -1))
+  await expect(less).toHaveCount(0)
+})
+
+test('reveals a waiting turn even when its unread flag stays set', async ({ page, workspaceRoot }) => {
+  const workspace = path.join(workspaceRoot, 'waiting-turn')
+  fs.mkdirSync(workspace)
+  const ids = []
+  for (let index = 0; index < 6; index += 1) ids.push(await createControlAgent(page, workspace))
+  // Hold server heartbeats after hydration so only the observation changes.
+  let hydrate = true
+  await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
+    const server = socket.connectToServer()
+    server.onMessage(payload => { if (hydrate) socket.send(payload) })
+  })
+  await openFarming(page)
+  const project = page.getByTestId('code-project-group').filter({ hasText: 'waiting-turn' })
+  await expect(project.getByTestId('code-agent-show-more')).toBeVisible()
+  const initial = await projectAgentIds(project)
+  const hidden = ids.find(id => !initial.includes(id))!
+  hydrate = false
+  const observe = (phase: 'idle' | 'waiting', unread: boolean) => page.evaluate(({ id, phase, unread }) => {
+    if (!window.__farmingAgentActivityTest) throw new Error('Agent activity fixture is unavailable')
+    window.__farmingAgentActivityTest.update(id, {
+      unread,
+      runtimeObservation: {
+        kind: 'codex', phase, confidence: 'authoritative', source: 'structured-runtime',
+        observerVersion: 'waiting-test', observedAt: Date.now(),
+      },
+    })
+  }, { id: hidden, phase, unread })
+  const row = project.locator(`[data-testid="code-agent-row"][data-agent-id="${hidden}"]`)
+  await observe('waiting', true)
+  await expect(row.locator('.code-agent-dot.turn-active')).toBeVisible()
+  await expect(project.getByTestId('code-agent-row')).toHaveCount(5)
+  await observe('idle', true)
+  await expect(row.locator('.code-agent-dot.turn-active')).toHaveCount(0)
+  await expect(row.locator('.code-agent-unread')).toBeVisible()
+  await observe('idle', false)
+  await expect.poll(() => projectAgentIds(project)).toEqual(initial)
 })
 
 test('keeps Agent pagination size stable while selecting rows', {

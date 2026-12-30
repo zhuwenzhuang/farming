@@ -141,7 +141,7 @@ declare global {
   interface Window {
     __FARMING_E2E__?: boolean
     __farmingAgentActivityTest?: {
-      update: (agentId: string, activity: AgentLiveActivity) => void
+      update: (agentId: string, patch: AgentLivePatch) => void
     }
   }
 }
@@ -288,6 +288,8 @@ function dynamicPinProjectionChanged(
 ) {
   if (!previous || !next) return previous !== next
   if (previous.unread !== next.unread || agentUnreadVisible(previous) !== agentUnreadVisible(next)) return true
+  // A waiting turn can finish while the row stays unread and dynamically pinned.
+  if (agentTurnActiveFromState(previous) !== agentTurnActiveFromState(next)) return true
   const previousAttention = agentHasCurrentDynamicPinAttention(previous)
   const nextAttention = agentHasCurrentDynamicPinAttention(next)
   if (previousAttention !== nextAttention) return true

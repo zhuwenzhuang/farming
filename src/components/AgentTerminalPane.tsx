@@ -201,8 +201,10 @@ export function AgentTerminalPane({
   }, [terminalRecoveryStatus.phase, terminalRecoveryStatus.startedAt])
 
   useEffect(() => {
+    // Follow mode can be known before a newly opened terminal has rendered its checkpoint.
     if (
       !active
+      || terminalRecoveryStatus.phase !== 'ready'
       || !followOutputStateKnown
       || agent.unread !== true
       || !followOutputState.following
@@ -231,6 +233,7 @@ export function AgentTerminalPane({
     followOutputStateKnown,
     getReadCutNow,
     onReadLatest,
+    terminalRecoveryStatus.phase,
   ])
 
   const refreshVisibleTerminalLayout = useCallback((autoFocus = false) => {

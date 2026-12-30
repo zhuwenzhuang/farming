@@ -1,4 +1,4 @@
-import { agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
+import { agentTurnActiveFromState, agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
 import { useAgentSidebarDisclosure } from './AgentSidebarDisclosure'
 import { useScheduledCountdownNow } from '@/lib/shared-now'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
@@ -608,6 +608,26 @@ export const CodeSidebar = memo(function CodeSidebar({
     () => new Map(liveAgents.map(agent => [agent.id, agent])),
     [liveAgents],
   )
+  const attentionRowIds = useMemo(() => {
+    const ids = new Set<string>()
+    const parentSessions = new Set<string>()
+    for (const agent of liveAgents) {
+      if (!agentTurnActiveFromState(agent) && !agentUnreadVisible(agent)) continue
+      if (agent.subagentParentSessionKey) parentSessions.add(agent.subagentParentSessionKey)
+      else ids.add(agent.id)
+    }
+    if (parentSessions.size) {
+      for (const agent of liveAgents) {
+        if (agent.providerSessionKey && parentSessions.has(agent.providerSessionKey)) ids.add(agent.id)
+      }
+    }
+    // Nested workers share their top-level parent's pagination slot.
+    for (const id of ids) {
+      const worker = liveAgentById.get(id)
+      if (worker?.delegation?.parentId && nestedWorker(worker, liveAgentById)) ids.add(worker.delegation.parentId)
+    }
+    return ids
+  }, [liveAgents, liveAgentById])
   const dynamicallyPinnedAgentIds = useMemo(() => {
     const ids = new Set<string>()
     if (!dynamicPinningEnabled) return ids
@@ -746,6 +766,7 @@ export const CodeSidebar = memo(function CodeSidebar({
     <RelatedSidebarRows.Provider value={{
       agents: liveAgents,
       byId: liveAgentById,
+      attentionRowIds,
       activeId: activeTerminalId,
       selected: relatedSession,
       onOpen: onOpenRelatedSession,
@@ -2212,6 +2233,7 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
     : visibleAgentsWithForcedRows(
       sortedAgents,
       projectAgentVisibleLimit,
+      related.attentionRowIds,
       [activeTerminalId, selectedParent, selectedRoot].filter((key): key is string => Boolean(key)),
       paginationExcludedAgentIds,
     )
@@ -2737,14 +2759,7 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
                           : copy.showMoreAgentSessions(project.agentSessionRevealCount ?? 0)}
                         onClick={() => {
                           if (canRevealProjectAgents) {
-                            setProjectAgentVisibleLimit(current => Math.min(
-                              sortedAgents.length,
-                              current + (
-                                current === PROJECT_AGENT_INITIAL_VISIBLE_LIMIT
-                                  ? PROJECT_AGENT_FIRST_REVEAL_COUNT
-                                  : PROJECT_AGENT_NEXT_REVEAL_COUNT
-                              ),
-                            ))
+                            setProjectAgentVisibleLimit(visibleProjectAgents.length + projectAgentRevealCount)
                             return
                           }
                           onToggleProjectSessions(project.id, 'more')
@@ -2845,21 +2860,20 @@ function ProjectNewAgentIcon() {
 function visibleAgentsWithForcedRows(
   agents: Agent[],
   limit: number,
-  forcedIds: Array<string | null | undefined>,
+  attentionRowIds: ReadonlySet<string>,
+  selectedIds: string[],
   excludedIds: ReadonlySet<string>,
 ) {
   if (agents.length <= limit) return agents
-  const visible = agents.slice(0, limit)
-  const visibleIds = new Set(visible.map(agent => agent.id))
-  const forced = new Set(forcedIds.filter((id): id is string => Boolean(id)))
-  for (const agent of agents) {
-    if (excludedIds.has(agent.id) || !forced.has(agent.id) || visibleIds.has(agent.id)) continue
-    const removed = visible[visible.length - 1]!
-    visibleIds.delete(removed.id)
-    visible[visible.length - 1] = agent
-    visibleIds.add(agent.id)
-  }
-  return visible
+  const required = (agent: Agent) => attentionRowIds.has(agent.id)
+    || (selectedIds.includes(agent.id) && !excludedIds.has(agent.id))
+  let remaining = limit - agents.filter(required).length
+  return agents.filter(agent => {
+    if (required(agent)) return true
+    if (remaining <= 0) return false
+    remaining -= 1
+    return true
+  })
 }
 
 function previewTargetForAgent(agent: Agent, rowState: ReturnType<typeof buildAgentRowDisplayState>, project?: string): AgentPreviewTarget {
@@ -3031,10 +3045,11 @@ function nestedWorker(agent: Agent, byId: ReadonlyMap<string, Agent>) {
 const RelatedSidebarRows = createContext<{
   agents: Agent[]
   byId: ReadonlyMap<string, Agent>
+  attentionRowIds: ReadonlySet<string>
   activeId: string | null
   selected?: RelatedSessionTarget | null
   onOpen?: (target: RelatedSessionTarget) => void
-}>({ agents: [], byId: new Map(), activeId: null })
+}>({ agents: [], byId: new Map(), attentionRowIds: new Set(), activeId: null })
 
 function AgentRow({
   agent,
