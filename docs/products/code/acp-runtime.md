@@ -556,6 +556,9 @@ creates a child using the current provider unless a different Chat command
 is supplied after `--`. Use a stable key for retries. Reusing a key with a
 different task is rejected. `--independent` keeps a standalone launch.
 Terminal, taskless and ephemeral launches retain their existing behavior.
+Unless an explicit permission choice is supplied, spawned children follow
+Farming's default skip-permissions setting and inherit full-access permissions
+from a full-access parent.
 
 The user can stay in one conversation. The sidebar groups work by its
 immediate parent and retains each sibling's icon through edits and recovery.

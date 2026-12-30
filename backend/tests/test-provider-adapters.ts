@@ -4,9 +4,11 @@ const {
   assertProviderCatalogIntegrity,
   getProviderAdapter,
   isFreshAcpSessionSource,
+  isFullAccessApprovalMode,
   listProviderAdapters,
   listProviderDescriptors,
   normalizeProviderAcpExtensionNotification,
+  providerAcpApprovalMode,
   providerAcpMcpServersError,
   providerAcpSessionSourceError,
   providerArgsContinueSession,
@@ -1148,6 +1150,76 @@ function run() {
     supportsChat: true,
     supportsSteer: false,
   });
+
+  // Provider-neutral ACP approval mode resolution and full-access detection.
+  assert.strictEqual(isFullAccessApprovalMode('full'), true);
+  assert.strictEqual(isFullAccessApprovalMode('bypassPermissions'), true);
+  assert.strictEqual(isFullAccessApprovalMode('approve'), false);
+  assert.strictEqual(isFullAccessApprovalMode('default'), false);
+  assert.strictEqual(isFullAccessApprovalMode('ask'), false);
+  assert.strictEqual(isFullAccessApprovalMode('plan'), false);
+  assert.strictEqual(isFullAccessApprovalMode(''), false);
+
+  const providerCases: ReadonlyArray<[
+    string,
+    { id: string; category: string; type: string; currentValue: string },
+    string,
+    string,
+    string,
+  ]> = [
+    ['codex', { id: 'mode', category: 'mode', type: 'select', currentValue: 'agent-full-access' }, 'full', 'agent', 'approve'],
+    ['claude', { id: 'mode', category: 'mode', type: 'select', currentValue: 'bypassPermissions' }, 'bypassPermissions', 'plan', 'plan'],
+    ['qoder', { id: 'mode', category: 'mode', type: 'select', currentValue: 'bypassPermissions' }, 'full', 'default', 'approve'],
+    ['qwen', { id: 'mode', category: 'mode', type: 'select', currentValue: 'yolo' }, 'full', 'default', 'approve'],
+    ['agy', { id: 'mode', category: 'mode', type: 'select', currentValue: 'bypassPermissions' }, 'full', 'default', 'approve'],
+    ['copilot', { id: 'allow_all', category: 'permissions', type: 'select', currentValue: 'on' }, 'full', 'off', 'approve'],
+  ];
+  for (const [provider, modeOption, expectedFull, restrictedValue, expectedRestricted] of providerCases) {
+    assert.strictEqual(
+      providerAcpApprovalMode(provider, { configOptions: [modeOption] }, 'approve'),
+      expectedFull,
+      `${provider} live full-access config option must resolve to ${expectedFull}`,
+    );
+    assert.strictEqual(
+      isFullAccessApprovalMode(providerAcpApprovalMode(provider, { configOptions: [modeOption] }, 'approve')),
+      true,
+      `${provider} live full-access config option must satisfy isFullAccessApprovalMode`,
+    );
+    assert.strictEqual(
+      providerAcpApprovalMode(provider, { configOptions: [{ ...modeOption, currentValue: restrictedValue }] }, 'full'),
+      expectedRestricted,
+      `${provider} live downgrade must supersede launch full-access fallback`,
+    );
+    assert.strictEqual(
+      isFullAccessApprovalMode(providerAcpApprovalMode(provider, { configOptions: [{ ...modeOption, currentValue: restrictedValue }] }, 'full')),
+      false,
+      `${provider} live downgrade must not report full access`,
+    );
+    assert.strictEqual(
+      providerAcpApprovalMode(provider, null, expectedFull),
+      expectedFull,
+      `${provider} must fall back to launchPermissionMode when no live ACP session exists`,
+    );
+  }
+  assert.strictEqual(
+    providerAcpApprovalMode('codex', { configOptions: [], currentModeId: 'agent-full-access' }, 'approve'),
+    'full',
+    'legacy currentModeId must resolve when no mode config option is present',
+  );
+  assert.strictEqual(
+    providerAcpApprovalMode('agy', { configOptions: [], currentModeId: 'bypassPermissions' }, 'full'),
+    'approve',
+    'clientFullAccess providers must require the active mode option rather than legacy currentModeId',
+  );
+  assert.strictEqual(
+    providerAcpApprovalMode('opencode', { configOptions: [] }, 'full'),
+    'full',
+    'providers without ACP approval modes must retain their launch approvalMode',
+  );
+  assert.strictEqual(
+    providerAcpApprovalMode('pi', { configOptions: [] }, ''),
+    '',
+  );
   console.log('provider adapter contract tests passed');
 }
 

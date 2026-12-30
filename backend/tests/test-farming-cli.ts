@@ -40,8 +40,21 @@ async function test() {
   assert.strictEqual(spawn.options.workspace, '/repo');
   assert.strictEqual(spawn.options.task, 'Inspect optimizer bugs');
   assert.strictEqual(spawn.options.parent, 'agent-main');
+  assert.strictEqual(spawn.options.dangerouslySkipPermissions, undefined);
   assert.strictEqual(spawn.options.ephemeralProject, false);
   assert.strictEqual(spawn.options.childCommand, 'claude --model sonnet');
+
+  const dangerousSpawn = parseArgs([
+    'spawn',
+    '--dangerously-skip-permissions',
+    '--task',
+    'Run full access child',
+    '--',
+    'agy',
+  ]);
+  assert.strictEqual(dangerousSpawn.command, 'spawn');
+  assert.strictEqual(dangerousSpawn.options.dangerouslySkipPermissions, true);
+  assert.strictEqual(dangerousSpawn.options.childCommand, 'agy');
 
   const ephemeralSpawn = parseArgs([
     'spawn',
@@ -334,20 +347,55 @@ async function test() {
     }
     lastControlRequests = [];
     await run(['spawn', '--workspace', '/tmp/release-lane', '--ephemeral-project', '--', 'bash'], io);
+    await run(['spawn', '--workspace', '/tmp/release-lane', '--dangerously-skip-permissions', '--independent', '--', 'agy'], io);
     await run(['kill', 'agent-ephemeral', '--remove-project'], io);
     await run(['project', 'remove', '/tmp/release-lane'], io);
     assert.strictEqual(lastControlRequests[0].method, 'POST');
     assert.strictEqual(lastControlRequests[0].path, '/api/control/agents');
     assert.strictEqual(lastControlRequests[0].body.ephemeralProject, true);
-    assert.strictEqual(lastControlRequests[1].method, 'DELETE');
-    assert.strictEqual(lastControlRequests[1].path, '/api/control/agents/agent-ephemeral?removeProject=1');
-    assert.strictEqual(lastControlRequests[2].method, 'GET');
-    assert.strictEqual(lastControlRequests[2].path, '/api/control/agents');
-    assert.strictEqual(lastControlRequests[3].method, 'POST');
-    assert.strictEqual(lastControlRequests[3].path, '/api/projects/remove');
-    assert.deepStrictEqual(lastControlRequests[3].body, { workspace: '/tmp/release-lane', requireIdle: true });
+    assert.strictEqual(
+      Object.prototype.hasOwnProperty.call(lastControlRequests[0].body, 'dangerouslySkipPermissions'),
+      false,
+      'omitting --dangerously-skip-permissions must not send dangerouslySkipPermissions: false',
+    );
+    assert.strictEqual(lastControlRequests[1].method, 'POST');
+    assert.strictEqual(lastControlRequests[1].path, '/api/control/agents');
+    assert.strictEqual(lastControlRequests[1].body.dangerouslySkipPermissions, true);
+    assert.strictEqual(lastControlRequests[2].method, 'DELETE');
+    assert.strictEqual(lastControlRequests[2].path, '/api/control/agents/agent-ephemeral?removeProject=1');
+    assert.strictEqual(lastControlRequests[3].method, 'GET');
+    assert.strictEqual(lastControlRequests[3].path, '/api/control/agents');
+    assert.strictEqual(lastControlRequests[4].method, 'POST');
+    assert.strictEqual(lastControlRequests[4].path, '/api/projects/remove');
+    assert.deepStrictEqual(lastControlRequests[4].body, { workspace: '/tmp/release-lane', requireIdle: true });
     assert(lifecycleOut.includes('Killed (project removed)'));
     assert(lifecycleOut.includes('Removed project /tmp/release-lane'));
+
+    const prevRuntime = process.env.FARMING_AGENT_RUNTIME;
+    const prevCommToken = process.env.FARMING_COMMUNICATION_TOKEN;
+    process.env.FARMING_AGENT_RUNTIME = 'chat';
+    process.env.FARMING_COMMUNICATION_TOKEN = 'ada_test_token';
+    try {
+      lastControlRequests = [];
+      await run(['spawn', '--id', 'child-default', '--title', 'Check defaults', '--task', 'Run checks', '--', 'agy'], io);
+      await run([
+        'spawn', '--id', 'child-skip', '--title', 'Check skip', '--task', 'Run checks',
+        '--dangerously-skip-permissions', '--', 'agy',
+      ], io);
+      assert.strictEqual(lastControlRequests[0].path, '/api/control/children');
+      assert.strictEqual(
+        Object.prototype.hasOwnProperty.call(lastControlRequests[0].body, 'dangerouslySkipPermissions'),
+        false,
+        'managed Chat spawn without --dangerously-skip-permissions must omit dangerouslySkipPermissions',
+      );
+      assert.strictEqual(lastControlRequests[1].path, '/api/control/children');
+      assert.strictEqual(lastControlRequests[1].body.dangerouslySkipPermissions, true);
+    } finally {
+      if (prevRuntime === undefined) delete process.env.FARMING_AGENT_RUNTIME;
+      else process.env.FARMING_AGENT_RUNTIME = prevRuntime;
+      if (prevCommToken === undefined) delete process.env.FARMING_COMMUNICATION_TOKEN;
+      else process.env.FARMING_COMMUNICATION_TOKEN = prevCommToken;
+    }
 
     activeAgentsForRemove = [{ id: 'agent-busy', archived: false, projectWorkspace: '/tmp/release-lane' }];
     await assert.rejects(

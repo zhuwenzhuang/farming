@@ -1718,6 +1718,47 @@ function providerTreatsLegacyAcpRequestAsChat(provider: unknown): boolean {
   return getProviderAdapter(provider)?.legacyAcpRequestIsChat === true;
 }
 
+function isFullAccessApprovalMode(mode: unknown): boolean {
+  const normalized = String(mode || '').trim();
+  return normalized === 'full' || normalized === 'bypassPermissions';
+}
+
+function providerAcpApprovalMode(
+  provider: unknown,
+  session: {
+    configOptions?: readonly Record<string, unknown>[];
+    currentModeId?: unknown;
+  } | null | undefined,
+  fallbackApprovalMode = '',
+): string {
+  const adapter = getProviderAdapter(provider);
+  const configPolicy = adapter?.acp.config;
+  const approvalModes = configPolicy?.approvalModes;
+  const fallback = String(fallbackApprovalMode || '').trim();
+  if (!approvalModes || !session) return fallback;
+  const configOptions = Array.isArray(session.configOptions) ? session.configOptions : [];
+  const approvalOption = configPolicy.approvalConfigId
+    ? configOptions.find(option => option && option.type === 'select' && option.id === configPolicy.approvalConfigId)
+    : configOptions.find(option => option && option.type === 'select' && option.category === 'mode');
+  const currentValue = typeof approvalOption?.currentValue === 'string' ? approvalOption.currentValue : '';
+  const currentMode = currentValue
+    || ((configPolicy.clientFullAccess || configPolicy.approvalConfigId)
+      ? ''
+      : (typeof session.currentModeId === 'string' ? session.currentModeId : ''));
+  if (!currentMode) {
+    return configPolicy.clientFullAccess ? 'approve' : fallback;
+  }
+  const matchingKeys = Object.entries(approvalModes)
+    .filter(([, mode]) => mode === currentMode)
+    .map(([key]) => key);
+  if (matchingKeys.length === 0) return 'approve';
+  const restartModes = adapter?.sessionPolicy?.permissionRestartModes;
+  const canonical = restartModes
+    ? matchingKeys.find(key => restartModes.includes(key))
+    : undefined;
+  return canonical || matchingKeys[0];
+}
+
 function providerPermissionRestartPolicy(
   provider: unknown,
   requestedMode: unknown,
@@ -1823,6 +1864,8 @@ export {
   applyProviderLaunchEnvironment,
   clearProviderHomeEnvironment,
   isFreshAcpSessionSource,
+  isFullAccessApprovalMode,
+  providerAcpApprovalMode,
   providerAcpMcpServersError,
   providerAcpSessionSourceError,
   listProviderAdapters,

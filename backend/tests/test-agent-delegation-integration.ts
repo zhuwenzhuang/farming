@@ -84,3 +84,192 @@ test('one Chat delegates via its own CLI, reviews grouped receipts and archives 
     }
   }
 });
+
+test('delegated children honor default skip-permissions and inherit live parent full access across providers', { timeout: 60000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farm-dp-'));
+  const config = new ConfigManager({ configDir: root });
+  config.init();
+  const socketPath = path.join(root, 'host.sock');
+  const fixture = path.resolve('backend/tests/fixtures/permission-acp-agent.mts');
+  const engine = new AcpRuntime({
+    configDir: root,
+    resolveLaunch: (provider: string) => ({
+      command: process.execPath,
+      args: ['--import', require.resolve('tsx'), fixture, provider],
+      version: 'test',
+    }),
+  });
+  const host = new AcpRuntimeHostProcess({ configDir: root, socketPath, runtime: engine, exitOnShutdown: false });
+  const facade = new AcpRuntimeHostRuntime({ configDir: root, socketPath, connectRetries: 5 });
+  const communication: AgentCommunicationRuntime = new AgentCommunicationRuntime(root, () => manager);
+  const manager = new AgentManager(config, {
+    acpRuntime: facade,
+    archiveCodexSession: async () => ({ archived: true }),
+    skipExecutablePreflight: true,
+    authDisabled: true,
+    agentShellEnvProvider: () => ({ ...process.env, FARMING_E2E_FAKE_EXECUTABLES: '1' }),
+    communicationToken: id => communication.tokenForLaunch(id),
+  });
+  const delegate = attachAgentDelegation(root, manager, communication.credentials);
+  const waitUntil = async (predicate: () => Promise<boolean> | boolean, message: string, timeoutMs = 15000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    assert.fail(message);
+  };
+  const spawnAndWaitForReview = async (
+    parentId: string,
+    grant: string,
+    requestId: string,
+    command: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    const created = await delegate(grant, {
+      action: 'spawn',
+      parentAgentId: parentId,
+      requestId,
+      command,
+      task: `Write proof for ${command}`,
+      title: `Child ${command}`,
+      ...extra,
+    }) as { agentId: string };
+    const list = async () => (
+      await delegate(grant, { action: 'list', parentAgentId: parentId }) as {
+        children: Array<{ agentId: string; status: string; revision: number; through?: number; error?: string }>;
+      }
+    ).children;
+    let entry: { agentId: string; status: string; revision: number; through?: number; error?: string } | undefined;
+    await waitUntil(async () => {
+      entry = (await list()).find(child => child.agentId === created.agentId);
+      return Boolean(entry && (entry.status === 'review' || entry.status === 'blocked'));
+    }, `${command} child ${requestId} did not settle`);
+    return entry!;
+  };
+  try {
+    await host.start();
+    await manager.recoveryGate.wait();
+
+    // 1. Global skip-permissions OFF, restricted parent: agy child must stay restricted and wait for approval.
+    config.updateSettings({ dangerouslySkipAgentPermissionsByDefault: false });
+    const parentId = await manager.startAgent('codex', root, null, { agentRuntimeMode: 'chat', wantsMain: false });
+    assert.ok(parentId);
+    assert.equal(manager.agentHasFullAccess(manager.agents.get(parentId)), false);
+    const parentGrant = await communication.tokenForLaunch(parentId);
+    const restrictedChild = await delegate(parentGrant, {
+      action: 'spawn',
+      parentAgentId: parentId,
+      requestId: 'restricted-agy',
+      command: 'agy',
+      task: 'Write restricted proof',
+      title: 'Restricted agy',
+    }) as { agentId: string };
+    await waitUntil(() => {
+      const child = manager.agents.get(restrictedChild.agentId);
+      return Boolean(child?.runtimeBinding && 'pendingPermissions' in child.runtimeBinding && child.runtimeBinding.pendingPermissions.length > 0);
+    }, 'restricted parent without global bypass must leave agy child waiting for human approval');
+    await delegate(parentGrant, { action: 'stop', parentAgentId: parentId, agentId: restrictedChild.agentId, revision: 1 });
+    await manager.archiveAgent(restrictedChild.agentId, { reason: 'test-cleanup', recordHistory: false });
+
+    // 2. Global skip-permissions ON, restricted parent: omitted permission choice must honor global bypass across providers.
+    config.updateSettings({ dangerouslySkipAgentPermissionsByDefault: true });
+    for (const provider of ['agy', 'codex', 'claude', 'qoder', 'qwen', 'copilot', 'opencode']) {
+      const child = await spawnAndWaitForReview(parentId, parentGrant, `global-${provider}`, provider);
+      assert.equal(child.status, 'review', `${provider} child must auto-approve when global skip-permissions is enabled: ${child.error || ''}`);
+      const childRecord = manager.agents.get(child.agentId);
+      assert.ok(childRecord?.providerSessionId);
+      assert.equal(await fs.readFile(path.join(root, `${childRecord.providerSessionId}.proof`), 'utf8'), provider);
+      assert.equal(manager.agentHasFullAccess(childRecord), true, `${provider} child must report full access`);
+      await delegate(parentGrant, {
+        action: 'accept', parentAgentId: parentId, agentId: child.agentId,
+        revision: child.revision, through: child.through,
+      });
+    }
+
+    // 3. Explicit dangerouslySkipPermissions: false still opts out even when global skip-permissions is ON.
+    const optedOut = await delegate(parentGrant, {
+      action: 'spawn',
+      parentAgentId: parentId,
+      requestId: 'explicit-opt-out-agy',
+      command: 'agy',
+      task: 'Stay restricted',
+      title: 'Opted out agy',
+      dangerouslySkipPermissions: false,
+    }) as { agentId: string };
+    await waitUntil(() => {
+      const child = manager.agents.get(optedOut.agentId);
+      return Boolean(child?.runtimeBinding && 'pendingPermissions' in child.runtimeBinding && child.runtimeBinding.pendingPermissions.length > 0);
+    }, 'explicit dangerouslySkipPermissions: false must keep agy child restricted');
+    await delegate(parentGrant, { action: 'stop', parentAgentId: parentId, agentId: optedOut.agentId, revision: 1 });
+    await manager.archiveAgent(optedOut.agentId, { reason: 'test-cleanup', recordHistory: false });
+
+    // 4. Global skip-permissions OFF, parent switched LIVE to full access: cross-provider children inherit full access,
+    // and live downgrade stops inheritance.
+    config.updateSettings({ dangerouslySkipAgentPermissionsByDefault: false });
+    await manager.setAcpSessionConfigOption(parentId, 'permission', 'agent-full-access');
+    assert.equal(manager.effectivePermissionModeForAgent(manager.agents.get(parentId)), 'full');
+    assert.equal(manager.agentHasFullAccess(manager.agents.get(parentId)), true);
+
+    for (const provider of ['agy', 'claude', 'qwen', 'copilot', 'opencode']) {
+      const inherited = await spawnAndWaitForReview(parentId, parentGrant, `inherited-${provider}`, provider);
+      assert.equal(inherited.status, 'review', `${provider} child must inherit parent live full access: ${inherited.error || ''}`);
+      const childRecord = manager.agents.get(inherited.agentId);
+      assert.ok(childRecord?.providerSessionId);
+      assert.equal(await fs.readFile(path.join(root, `${childRecord.providerSessionId}.proof`), 'utf8'), provider);
+      await delegate(parentGrant, {
+        action: 'accept', parentAgentId: parentId, agentId: inherited.agentId,
+        revision: inherited.revision, through: inherited.through,
+      });
+    }
+
+    // 5. Grandchild (depth 2) inherits full access from an inherited full-access child even with global bypass OFF.
+    // Keep parent in full access, spawn a lead child, and verify a child spawned from that full-access agent inherits too.
+    const fullRootId = await manager.startAgent('agy', root, null, {
+      agentRuntimeMode: 'chat',
+      wantsMain: false,
+      dangerouslySkipPermissions: true,
+    });
+    assert.ok(fullRootId);
+    assert.equal(manager.agentHasFullAccess(manager.agents.get(fullRootId)), true);
+    const fullRootGrant = await communication.tokenForLaunch(fullRootId);
+    const agyToCodex = await spawnAndWaitForReview(fullRootId, fullRootGrant, 'agy-to-codex', 'codex');
+    assert.equal(agyToCodex.status, 'review', `codex child of full-access agy parent must inherit full access: ${agyToCodex.error || ''}`);
+    const agyToCodexRecord = manager.agents.get(agyToCodex.agentId);
+    assert.ok(agyToCodexRecord?.providerSessionId);
+    assert.equal(await fs.readFile(path.join(root, `${agyToCodexRecord.providerSessionId}.proof`), 'utf8'), 'codex');
+    await delegate(fullRootGrant, {
+      action: 'accept', parentAgentId: fullRootId, agentId: agyToCodex.agentId,
+      revision: agyToCodex.revision, through: agyToCodex.through,
+    });
+
+    // Downgrade parent live back to restricted mode: next child must NOT inherit full access.
+    await manager.setAcpSessionConfigOption(parentId, 'permission', 'agent');
+    assert.equal(manager.effectivePermissionModeForAgent(manager.agents.get(parentId)), 'approve');
+    assert.equal(manager.agentHasFullAccess(manager.agents.get(parentId)), false);
+    const afterDowngrade = await delegate(parentGrant, {
+      action: 'spawn',
+      parentAgentId: parentId,
+      requestId: 'downgraded-agy',
+      command: 'agy',
+      task: 'Should ask after parent downgrade',
+      title: 'Downgraded agy',
+    }) as { agentId: string };
+    await waitUntil(() => {
+      const child = manager.agents.get(afterDowngrade.agentId);
+      return Boolean(child?.runtimeBinding && 'pendingPermissions' in child.runtimeBinding && child.runtimeBinding.pendingPermissions.length > 0);
+    }, 'downgraded parent must not keep granting full access to new children');
+    await delegate(parentGrant, { action: 'stop', parentAgentId: parentId, agentId: afterDowngrade.agentId, revision: 1 });
+    await manager.archiveAgent(afterDowngrade.agentId, { reason: 'test-cleanup', recordHistory: false });
+  } finally {
+    try { await manager.dispose(); }
+    finally {
+      facade.disconnect();
+      try { await host.dispose(); }
+      finally {
+        try { await manager.sessionPersistence.flushState(); }
+        finally { await fs.rm(root, { recursive: true, force: true }); }
+      }
+    }
+  }
+});

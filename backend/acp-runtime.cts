@@ -41,6 +41,7 @@ import {
   getProviderAdapter,
   listProviderAdapters,
   normalizeProviderAcpExtensionNotification,
+  providerAcpApprovalMode,
   providerConversationForkCapability,
   providerSessionIdentityRollbackArgs,
   providerSupportsSharedAcpRuntime,
@@ -4459,7 +4460,15 @@ class AcpRuntime extends EventEmitter {
           // them one by one is necessary, but broadcasting every replay step
           // makes clients repeatedly abort/refetch and remount rich content.
           // prepareAgent emits one complete snapshot after the replay settles.
-          if (!binding.historyReplayActive) this.emitSession(binding);
+          if (!binding.historyReplayActive) {
+            if (
+              isPrimarySession
+              && (update?.sessionUpdate === 'current_mode_update' || update?.sessionUpdate === 'config_option_update')
+            ) {
+              this.emitRuntime(binding);
+            }
+            this.emitSession(binding);
+          }
         }
         };
         const update = notification.update as UnknownRecord | undefined;
@@ -4605,14 +4614,18 @@ class AcpRuntime extends EventEmitter {
       return { outcome: { outcome: 'cancelled' } };
     }
     const configPolicy = providerAcpConfigPolicy(binding.provider);
-    const approvalModes = configPolicy?.approvalModes;
     const currentMode = this.findApprovalConfigOption(binding.configOptions, configPolicy)?.currentValue
       || ((configPolicy?.clientFullAccess || configPolicy?.approvalConfigId) ? '' : binding.sessionState?.currentModeId);
     // A later explicit Session choice supersedes the launch default. Providers
     // without permission modes (e.g. OpenCode) delegate approvals to the client.
-    const approvalMode = approvalModes && (currentMode || configPolicy?.clientFullAccess)
-      ? Object.entries(approvalModes).find(([, mode]) => mode === currentMode)?.[0] || 'approve'
-      : binding.approvalMode;
+    const approvalMode = providerAcpApprovalMode(
+      binding.provider,
+      {
+        configOptions: binding.configOptions as unknown as readonly Record<string, unknown>[],
+        currentModeId: binding.sessionState?.currentModeId,
+      },
+      binding.approvalMode,
+    );
     // Host Full access must not create persistent allow rules that survive a
     // later downgrade to manual/auto. Approve only this exact tool request.
     const clientFullAccess = this.hasClientFullAccess(binding)
@@ -6317,6 +6330,7 @@ class AcpRuntime extends EventEmitter {
     sessionState.currentModeId = String(modeId || '');
     if (binding.modes) binding.modes = { ...binding.modes, currentModeId: sessionState.currentModeId };
     this.scheduleCheckpoint(binding, { exact: true });
+    this.emitRuntime(binding);
     this.emitSession(binding);
     return { sessionId: binding.sessionId, modeId: sessionState.currentModeId };
   }
@@ -6368,6 +6382,7 @@ class AcpRuntime extends EventEmitter {
         await this.refreshCodexSessionModel(binding, String(value ?? ''), reasoning.currentValue);
         return this.applySessionConfigOption(binding, configId, value, { ...options, force: true });
       }
+      this.emitRuntime(binding);
       this.emitSession(binding);
       return { sessionId: binding.sessionId, configOptions: binding.configOptions };
     }
@@ -6958,7 +6973,10 @@ class AcpRuntime extends EventEmitter {
     }
     this.syncSessionPermissionMode(binding);
     this.scheduleCheckpoint(binding, { exact: true });
-    if (options.emit !== false) this.emitSession(binding);
+    if (options.emit !== false) {
+      this.emitRuntime(binding);
+      this.emitSession(binding);
+    }
     return { sessionId: binding.sessionId, configOptions: binding.configOptions };
   }
 

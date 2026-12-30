@@ -179,6 +179,8 @@ import {
   clearProviderHomeEnvironment,
   getProviderAdapter,
   isFreshAcpSessionSource,
+  isFullAccessApprovalMode,
+  providerAcpApprovalMode,
   providerAcpMcpServersError,
   providerAcpSessionSourceError,
   providerCapabilities,
@@ -5282,6 +5284,41 @@ class AgentManager extends EventEmitter {
     }
   }
 
+  effectivePermissionModeForAgent(agent: TypedAgentRecord | null | undefined): string {
+    if (!agent) return '';
+    const fallback = typeof agent.launchPermissionMode === 'string' ? agent.launchPermissionMode.trim() : '';
+    if (runtimeKind(agent) !== 'acp' || !this.acpRuntime || typeof this.acpRuntime.getSession !== 'function') {
+      return fallback;
+    }
+    const provider = String(agent.providerSessionProvider || '').trim();
+    if (!provider) return fallback;
+    let session: Record<string, unknown> | null = null;
+    try {
+      if (typeof this.acpRuntime.hasBinding !== 'function' || this.acpRuntime.hasBinding(agent.id)) {
+        const snapshot = this.acpRuntime.getSession(agent.id, { includeEntries: false, includeUpdates: false });
+        if (snapshot && typeof snapshot === 'object') session = snapshot as Record<string, unknown>;
+      }
+    } catch {
+      session = null;
+    }
+    return providerAcpApprovalMode(
+      provider,
+      session
+        ? {
+            configOptions: Array.isArray(session.configOptions)
+              ? session.configOptions as readonly Record<string, unknown>[]
+              : undefined,
+            currentModeId: session.currentModeId,
+          }
+        : null,
+      fallback,
+    );
+  }
+
+  agentHasFullAccess(agent: TypedAgentRecord | null | undefined): boolean {
+    return isFullAccessApprovalMode(this.effectivePermissionModeForAgent(agent));
+  }
+
   async startAgentUnreserved(
     command: string,
     customWorkspace: string | null,
@@ -5322,11 +5359,15 @@ class AgentManager extends EventEmitter {
       return null;
     }
 
+    const parentAgentId = typeof options.parentAgentId === 'string' ? options.parentAgentId : '';
+    const parentAgent = parentAgentId ? this.agents.get(parentAgentId) : null;
     const dangerouslySkipPermissions = options.dangerouslySkipPermissions === true
       || (
         options.dangerouslySkipPermissions !== false
-        && this.configManager
-        && this.configManager.getDangerouslySkipAgentPermissionsByDefault()
+        && (
+          Boolean(this.configManager && this.configManager.getDangerouslySkipAgentPermissionsByDefault())
+          || this.agentHasFullAccess(parentAgent)
+        )
       );
     const preserveProviderSessionProfile = options.preserveProviderSessionProfile === true
       || providerCommandContinuesSession(command);
@@ -5410,8 +5451,6 @@ class AgentManager extends EventEmitter {
       ? getEnvValueCaseInsensitive(process.env, 'PATH')
       : (process.env.PATH || '');
 
-    const parentAgentId = typeof options.parentAgentId === 'string' ? options.parentAgentId : '';
-    const parentAgent = parentAgentId ? this.agents.get(parentAgentId) : null;
     const defaultWorkspace = wantsMain
       ? (this.configManager ? this.configManager.getWorkspace() : process.env.HOME)
       : ((parentAgent && (parentAgent.projectWorkspace || parentAgent.cwd)) || process.env.PWD || process.cwd() || process.env.HOME);
@@ -10726,7 +10765,7 @@ class AgentManager extends EventEmitter {
         lifecycleToken,
         ...acpSessionOptions,
         ...providerSessionResumeOptions(provider, {
-          permissionMode: agent.launchPermissionMode,
+          permissionMode: this.effectivePermissionModeForAgent(agent),
           preserveProfile: true,
           requiredCliVersion: typeof agent.requiredCliVersion === 'string' ? agent.requiredCliVersion : '',
         }),
@@ -10829,7 +10868,7 @@ class AgentManager extends EventEmitter {
                 preparedSessionId = String(prepared?.sessionId || '').trim();
               },
               ...providerSessionResumeOptions(provider, {
-                permissionMode: typeof agent.launchPermissionMode === 'string' ? agent.launchPermissionMode : '',
+                permissionMode: this.effectivePermissionModeForAgent(agent as TypedAgentRecord),
                 preserveProfile: true,
                 requiredCliVersion: typeof agent.requiredCliVersion === 'string' ? agent.requiredCliVersion : '',
               }),

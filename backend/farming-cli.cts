@@ -104,7 +104,7 @@ type ParsedArgs =
         task: string;
         parent: string;
         json: boolean;
-        dangerouslySkipPermissions: boolean;
+        dangerouslySkipPermissions?: boolean;
         ephemeralProject: boolean;
         childCommand: string;
         independent: boolean;
@@ -275,12 +275,23 @@ function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (command === 'spawn') {
-    const options = {
+    const options: {
+      workspace: string;
+      task: string;
+      parent: string;
+      json: boolean;
+      dangerouslySkipPermissions?: boolean;
+      ephemeralProject: boolean;
+      childCommand: string;
+      independent: boolean;
+      requestId: string;
+      title: string;
+    } = {
       workspace: '',
       task: '',
       parent: process.env.FARMING_AGENT_ID || '',
       json: false,
-      dangerouslySkipPermissions: false,
+      dangerouslySkipPermissions: undefined,
       ephemeralProject: false,
       childCommand: '',
       independent: false,
@@ -687,7 +698,8 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
       const { parent, workspace, childCommand: command, task, dangerouslySkipPermissions, title } = parsed.options;
       const requestId = parsed.options.requestId || randomUUID();
       const result = await childCommand({
-        action: 'spawn', parentAgentId: parent, requestId, command, task, dangerouslySkipPermissions,
+        action: 'spawn', parentAgentId: parent, requestId, command, task,
+        ...(dangerouslySkipPermissions !== undefined ? { dangerouslySkipPermissions } : {}),
         title: title || undefined, workspace: workspace || undefined,
       }).catch(error => { throw new Error(errorMessage(error) + ' (delegation ID ' + requestId + ')'); });
       io.stdout.write(JSON.stringify(result, null, 2) + '\n');
@@ -703,7 +715,9 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
         task: parsed.options.task || undefined,
         initialInput: parsed.options.task || undefined,
         parentAgentId: parsed.options.parent || undefined,
-        dangerouslySkipPermissions: parsed.options.dangerouslySkipPermissions,
+        ...(parsed.options.dangerouslySkipPermissions !== undefined
+          ? { dangerouslySkipPermissions: parsed.options.dangerouslySkipPermissions }
+          : {}),
         ...(parsed.options.ephemeralProject ? { ephemeralProject: true } : {}),
       },
     });

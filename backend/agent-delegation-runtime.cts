@@ -50,7 +50,9 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
       ...(job.workspace ? {} : { projectWorkspace: parent.projectWorkspace || parent.cwd }),
       ...(provider === parent.providerSessionProvider ? { providerHomeId: parent.providerHomeId } : {}),
       customTitle: job.title || Array.from(job.task.split(/\r?\n/, 1)[0]).slice(0, 44).join(''),
-      dangerouslySkipPermissions: job.dangerouslySkipPermissions === true,
+      ...(typeof job.dangerouslySkipPermissions === 'boolean'
+        ? { dangerouslySkipPermissions: job.dangerouslySkipPermissions }
+        : {}),
     });
     const child = id === job.id && agent(job.id);
     if (!child) throw new Error(failure || 'Child did not establish a durable Chat session');
