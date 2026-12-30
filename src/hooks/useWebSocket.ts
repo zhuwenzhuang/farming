@@ -949,7 +949,7 @@ export function useWebSocket() {
                   4002,
                 )
               } else {
-                setTerminalSessionTransportReady(true)
+                setTerminalSessionTransportReady(true, accessMode)
                 setWorkspaceRequestTransportReady(
                   true,
                   msg.maxInlineWorkspaceMessageBytes,

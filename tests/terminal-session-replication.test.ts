@@ -120,6 +120,27 @@ test('releasing a held checkpoint completion consumes it exactly once', () => {
   assert.equal(record.replication.heldCheckpointInstallCompletionForTest, null)
 })
 
+test('read-only and unknown websocket access modes block terminal resize mutations', async () => {
+  const client = await import('../src/lib/terminal-session-client')
+  const { record, attach } = replicationRecord()
+  attach()
+  record.replication.bootstrappingSnapshot = false
+
+  try {
+    client.setTerminalSessionTransport(() => true)
+    client.setTerminalSessionTransportReady(false)
+    assert.equal(replication.terminalReplicationCanMutateResize(record), false)
+
+    client.setTerminalSessionTransportReady(true, 'read-only')
+    assert.equal(replication.terminalReplicationCanMutateResize(record), false)
+
+    client.setTerminalSessionTransportReady(true, 'owner')
+    assert.equal(replication.terminalReplicationCanMutateResize(record), true)
+  } finally {
+    client.setTerminalSessionTransport(null)
+  }
+})
+
 test('a detached replacement snapshot explicitly requires checkpoint recovery', () => {
   const state = replicationRecord()
   state.record.replication.bootstrappingSnapshot = false

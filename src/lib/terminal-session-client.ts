@@ -3,6 +3,7 @@ import type {
   TerminalSessionClientMessage,
 } from '@/types/messages'
 import type { SessionDataPayload } from '@/lib/terminal-bootstrap'
+import type { WebSocketAccessMode } from '@/lib/websocket-access'
 
 type TerminalSessionTransport = (message: TerminalSessionClientMessage) => boolean
 
@@ -28,6 +29,7 @@ declare global {
 
 let transport: TerminalSessionTransport | null = null
 let transportReady = false
+let transportAccessMode: WebSocketAccessMode = 'owner'
 let requestSequence = 0
 const pendingCheckpointRequests = new Map<string, PendingTerminalCheckpointRequest>()
 
@@ -72,14 +74,19 @@ export function setTerminalSessionTransport(next: TerminalSessionTransport | nul
   transport = next
   if (!next) {
     transportReady = false
+    transportAccessMode = 'owner'
     pendingCheckpointRequests.forEach(request => {
       request.sent = false
     })
   }
 }
 
-export function setTerminalSessionTransportReady(ready: boolean) {
+export function setTerminalSessionTransportReady(
+  ready: boolean,
+  accessMode: WebSocketAccessMode = ready ? 'owner' : 'unknown',
+) {
   transportReady = ready && transport !== null
+  transportAccessMode = ready ? accessMode : 'unknown'
   if (!transportReady) {
     pendingCheckpointRequests.forEach(request => {
       request.sent = false
@@ -87,6 +94,10 @@ export function setTerminalSessionTransportReady(ready: boolean) {
     return
   }
   drainPendingCheckpointRequests()
+}
+
+export function canMutateTerminalSession() {
+  return transportAccessMode === 'owner'
 }
 
 export function sendTerminalSessionMessage(message: TerminalSessionClientMessage) {

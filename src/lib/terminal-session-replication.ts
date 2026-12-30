@@ -12,6 +12,7 @@ import {
 } from '@/lib/terminal-output'
 import { TerminalCheckpointRequestScheduler } from '@/lib/terminal-checkpoint-request-scheduler'
 import {
+  canMutateTerminalSession,
   requestTerminalSessionCheckpoint,
 } from '@/lib/terminal-session-client'
 import {
@@ -1119,6 +1120,7 @@ export function retryTerminalReplication(record: TerminalReplicationRecord) {
 
 export function terminalReplicationCanMutateResize(record: TerminalReplicationRecord) {
   return !record.disposed
+    && canMutateTerminalSession()
     && record.replicationPorts.isAttached()
     && !record.replication.replayInProgress
     && !record.replication.bootstrappingSnapshot
