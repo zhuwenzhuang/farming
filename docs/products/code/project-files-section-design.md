@@ -153,7 +153,12 @@ File tree opens, inferred references, line links, external files, unsaved drafts
 restored views and read-only shares retain static preview with scoped assets.
 Desktop retains its static HTML policy.
 
-Images, PDFs and binary content remain read-only. Video previews—both opened video
+Images, PDFs and binary content remain read-only. Chat, Markdown, file tabs and
+scoped HTML previews stream local raster images at the original resolution
+beyond the 8 MiB buffered preview limit. File tabs request the selected version.
+SVG keeps its separate text and sandbox rules.
+
+Video previews—both opened video
 files and embedded videos (`![alt](path)`) in Markdown preview—use native browser
 controls and byte-range requests (versioned when opened as a file). Opening or
 rendering a video does not start playback, and switching files stops playback.

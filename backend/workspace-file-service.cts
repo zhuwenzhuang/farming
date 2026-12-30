@@ -791,6 +791,12 @@ function previewForPath(filePath: string, options: { includeTextImages?: boolean
   return mediaType ? { kind: 'image', mediaType } : null;
 }
 
+// Keep text images (SVG) on the bounded path with its sandbox policy.
+function rasterPreviewMediaType(filePath: unknown) {
+  const preview = typeof filePath === 'string' ? previewForPath(filePath) : null;
+  return preview?.kind === 'image' ? preview.mediaType : undefined;
+}
+
 async function validateSpreadsheetArchive(target: string): Promise<void> {
   let archive;
   try {
@@ -3248,7 +3254,7 @@ class WorkspaceFileService {
     }
     this.searchIndex.recordPathAccess(root, relativePath);
     const preview = previewForPath(relativePath);
-    if (preview) {
+    if (preview && preview.kind !== 'image') {
       if (stat.size > this.maxPreviewFileSize) {
         throw new WorkspaceFileError('file is too large to preview', 413, { size: stat.size });
       }
@@ -3266,11 +3272,13 @@ class WorkspaceFileService {
         ...(readOnly ? { readOnly: true } : {}),
       };
     }
-    // Videos use the binary metadata version. The browser fetches byte ranges
-    // separately, so opening a tab never buffers or hashes the entire movie.
+    // Streamed media use the binary metadata version. Opening a tab never
+    // buffers or hashes a full-resolution image, movie or Blender scene.
     const videoType = videoPreviewMediaType(relativePath);
-    const blend = isBlendFile(relativePath);
-    if (blend || videoType || await isProbablyBinaryFile(target)) {
+    const binaryPreview = preview ?? (isBlendFile(relativePath)
+      ? { kind: 'blend', mediaType: 'application/octet-stream' }
+      : videoType ? { kind: 'video', mediaType: videoType } : null);
+    if (binaryPreview || await isProbablyBinaryFile(target)) {
       return {
         path: relativePath,
         content: '',
@@ -3278,7 +3286,7 @@ class WorkspaceFileService {
         mtimeMs: stat.mtimeMs,
         sha1: metadataFileVersion(relativePath, stat),
         binary: true,
-        preview: blend ? { kind: 'blend', mediaType: 'application/octet-stream' } : videoType ? { kind: 'video', mediaType: videoType } : {
+        preview: binaryPreview ?? {
           kind: 'binary',
           mediaType: 'application/octet-stream',
         },
@@ -5199,6 +5207,7 @@ export {
   WorkspaceFileService,
   WorkspaceFileError,
   isBlendFile,
+  rasterPreviewMediaType,
   videoPreviewMediaType,
   metadataFileVersion,
   DEFAULT_MAX_FILE_SIZE,

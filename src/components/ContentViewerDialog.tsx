@@ -1,11 +1,11 @@
-import { useRef, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { CloseGlyph } from '@/components/IconGlyphs'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 
 // Full-viewport content inspection shares one shell, focus scope and toolbar
 // geometry. The content renderer retains zoom, pan and source ownership.
-export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef, actions, children, testId, dismissOnClick = false }: {
+interface ContentViewerProps {
   title: string
   closeLabel: string
   onClose: () => void
@@ -15,7 +15,9 @@ export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef
   testId?: string
   // Static images close on a completed click/tap; interactive diagrams do not.
   dismissOnClick?: boolean
-}) {
+}
+
+export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef, actions, children, testId, dismissOnClick = false }: ContentViewerProps) {
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const dialogRef = useModalFocusScope<HTMLDivElement>({ open: true, initialFocusRef: closeRef, returnFocusRef, onEscape: onClose })
   return createPortal(
@@ -30,5 +32,54 @@ export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef
       </header>
       <div className="code-content-viewer-body">{children}</div>
     </div>, document.body,
+  )
+}
+
+export function ImageViewerDialog({ src, actions, ...props }: Omit<ContentViewerProps, 'children' | 'dismissOnClick'> & { src?: string }) {
+  const frame = useRef<HTMLDivElement>(null)
+  const image = useRef<HTMLImageElement>(null)
+  const [scaled, setScaled] = useState(false)
+  const [actualSource, setActualSource] = useState<string>()
+  const actual = Boolean(src && actualSource === src)
+
+  useLayoutEffect(() => {
+    const viewport = frame.current
+    const photo = image.current
+    if (!viewport || !photo) return
+    if (actual) {
+      viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2
+      viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2
+      return
+    }
+    // Gallery navigation keeps the dialog open but starts each image fitted.
+    setActualSource(undefined)
+    const measure = () => setScaled(photo.naturalWidth > photo.clientWidth || photo.naturalHeight > photo.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(photo)
+    photo.addEventListener('load', measure)
+    return () => {
+      observer.disconnect()
+      photo.removeEventListener('load', measure)
+    }
+  }, [src, actual])
+
+  return (
+    <ContentViewerDialog {...props} dismissOnClick actions={<>
+      {(scaled || actual) && (
+        <div className="code-content-toolbar">
+          <button type="button" className="code-content-toolbar-text" aria-pressed={actual}
+            onClick={event => {
+              event.stopPropagation()
+              setActualSource(actual ? undefined : src)
+            }}>100%</button>
+        </div>
+      )}
+      {actions}
+    </>}>
+      <div ref={frame} className="code-content-viewer-image" data-actual={actual}>
+        <img key={src} ref={image} src={src} alt={props.title} draggable={false} />
+      </div>
+    </ContentViewerDialog>
   )
 }

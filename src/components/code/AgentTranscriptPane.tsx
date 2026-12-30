@@ -110,7 +110,7 @@ import { useScheduledCountdownNow, useSharedNow } from '@/lib/shared-now'
 import { isPageActive } from '@/hooks/usePageVisibility'
 import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
 import { VideoPlayer } from '@/components/VideoPlayer'
-import { ContentViewerDialog } from '@/components/ContentViewerDialog'
+import { ImageViewerDialog } from '@/components/ContentViewerDialog'
 import { remarkStreamingContent, richContentPhase } from '@/lib/streaming-markdown'
 import { rehypeGuardInvalidKatex } from '@/lib/markdown-preview-compatibility'
 import type { PluggableList } from 'unified'
@@ -5922,13 +5922,13 @@ export function AgentTranscriptPane({
         const activeImage = imagePreview ? imagePreview.items[imagePreview.index] ?? null : null
         if (!imagePreview || !activeImage) return null
         return (
-          <ContentViewerDialog
+          <ImageViewerDialog
+            src={activeImage.url}
             title={activeImage.label}
             closeLabel="Close image preview"
             testId="code-agent-transcript-image-overlay"
             onClose={closeImagePreview}
             returnFocusRef={imagePreviewTriggerRef}
-            dismissOnClick
             actions={imagePreview.items.length > 1 ? (
               <div className="code-content-toolbar" onClick={event => event.stopPropagation()}>
                 <span className="code-content-viewer-counter" data-testid="code-agent-transcript-image-counter">
@@ -5962,14 +5962,7 @@ export function AgentTranscriptPane({
                 </button>
               </div>
             ) : undefined}
-          >
-            <div className="code-content-viewer-image">
-              <img
-                src={activeImage.url}
-                alt={activeImage.label}
-              />
-            </div>
-          </ContentViewerDialog>
+          />
         )
       })()}
       {checkpointModalId && turnCheckpoints.length > 0 ? (

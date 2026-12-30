@@ -418,6 +418,42 @@ async function run() {
       fs.appendFileSync(path.join(workspace, moviePath), 'x');
       assert.strictEqual((await seek('bytes=0-')).response.status, 409);
 
+      // The reference photo is larger than this service's buffered limit.
+      // Chat has no version, the image tab supplies one, and HTML uses a scoped URL.
+      const photoPath = 'site/原图 01.JPEG';
+      const photo = Buffer.alloc(512, 0x6d);
+      fs.writeFileSync(path.join(workspace, photoPath), photo);
+      const reference = await executeWorkspaceFileRequest(agentManager, service, {
+        operation: 'read-file', rootId: 'agent-main', path: photoPath,
+      });
+      assert.deepStrictEqual(reference.preview, { kind: 'image', mediaType: 'image/jpeg' });
+      assert.strictEqual(reference.content, '');
+      assert.strictEqual(reference.binary, true);
+      const photoUrl = '/api/files/raw?rootId=agent-main&path=' + encodeURIComponent(photoPath);
+      const fullPhoto = await fetchRaw(baseUrl, photoUrl);
+      assert.strictEqual(fullPhoto.response.status, 200);
+      assert.strictEqual(fullPhoto.response.headers.get('content-type'), 'image/jpeg');
+      assert.strictEqual(fullPhoto.response.headers.get('x-content-type-options'), 'nosniff');
+      assert.strictEqual(fullPhoto.response.headers.get('x-workspace-file-sha1'), reference.sha1);
+      assert.deepStrictEqual(fullPhoto.buffer, photo);
+      const versionedPhoto = photoUrl + '&sha1=' + reference.sha1;
+      const crop = await fetchRaw(baseUrl, versionedPhoto, { headers: { Range: 'bytes=100-149' } });
+      assert.strictEqual(crop.response.status, 206);
+      assert.deepStrictEqual(crop.buffer, photo.subarray(100, 150));
+      assert.deepStrictEqual((await fetchRaw(baseUrl, versionedPhoto + '&transfer=1')).buffer, photo);
+      const embeddedPhoto = '/api/files/previews/' + preview.id + '/base/' + encodeURIComponent(path.basename(photoPath));
+      assert.deepStrictEqual((await fetchRaw(baseUrl, embeddedPhoto)).buffer, photo);
+      assert.strictEqual((await fetchRaw(baseUrl, embeddedPhoto, { headers: { 'X-Test-Access': 'read-only' } })).response.status, 404);
+      fs.symlinkSync(outsideAllowedSearchFile, path.join(workspace, 'site', 'escape.png'));
+      assert.strictEqual((await fetchRaw(baseUrl, `/api/files/previews/${preview.id}/base/escape.png`)).response.status, 403);
+      fs.writeFileSync(path.join(workspace, photoPath), photo.subarray(0, 64));
+      assert.strictEqual((await fetchRaw(baseUrl, versionedPhoto)).response.status, 409);
+      assert.strictEqual((await fetchRaw(baseUrl, photoUrl)).buffer.length, 64);
+      for (const extension of ['svg', 'pdf', 'csv']) {
+        fs.writeFileSync(path.join(workspace, 'oversized.' + extension), photo);
+        assert.strictEqual((await fetchRaw(baseUrl, '/api/files/raw?rootId=agent-main&path=oversized.' + extension)).response.status, 413);
+      }
+
       fs.writeFileSync(path.join(workspace, 'diagram.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>');
       const svgRaw = await fetchRaw(baseUrl, '/api/files/raw?agentId=agent-main&path=diagram.svg');
       assert.strictEqual(svgRaw.response.status, 200);

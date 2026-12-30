@@ -98,7 +98,7 @@ export function FileEditorPreviewPanel({
   } else if (visible && imagePreview) {
     activePreview = (
       <section
-        className="code-file-preview-panel"
+        className="code-file-preview-panel image"
         data-testid="code-file-preview-panel"
         role="tabpanel"
         aria-labelledby={activeTabDomId}

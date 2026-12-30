@@ -78,10 +78,12 @@ its existing operation owner determines the next state; dismissal never retries 
 filesystem mutation. Deferred focus recovery must preserve the user's current
 selection when an inline editor already owns focus.
 
-Fullscreen image previews in Chat and composer attachments share a tap-to-close
-contract: the invoking component owns the closed/open state, and a completed
-click or tap anywhere in the viewer (including the image, padding and title)
-closes it synchronously. The opening tap must not immediately close the viewer,
+Fullscreen images in Chat and composer attachments initially fit the available
+space. For larger images the **100%** button switches between fit and a
+scrollable, original-size view centered on the image. Each gallery image starts
+fitted. The invoking component owns the closed/open state. A completed click
+or tap on the image, padding or title closes the viewer synchronously.
+Toolbar actions keep it open. The opening tap must not immediately close the viewer,
 and dismissal must not activate content underneath or alter the draft. The
 shared modal scope releases isolation and restores the invoking control without
 scrolling; Close and Escape retain the same behavior. This opt-in image behavior

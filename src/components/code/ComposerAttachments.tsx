@@ -1,4 +1,4 @@
-import { ContentViewerDialog } from '@/components/ContentViewerDialog'
+import { ImageViewerDialog } from '@/components/ContentViewerDialog'
 import { attachmentPreviewUrl } from './composer-intake'
 import { useRef, useState } from 'react'
 import { useInteractionLayer } from '@/hooks/useInteractionLayer'
@@ -126,9 +126,8 @@ export function ComposerAttachments({ attachments, onRemove, references = [], on
       {references.length > 4 ? <button type="button" className="code-composer-context-overflow" onClick={() => setExpanded(value => !value)}>
         {expanded ? 'Show less' : `+${references.length - 4}`}
       </button> : null}
-      {imagePreview ? <ContentViewerDialog title={imagePreview.name} closeLabel="Close preview" onClose={() => setImagePreview(null)} returnFocusRef={imageTriggerRef} testId="composer-image-viewer" dismissOnClick>
-        <div className="code-content-viewer-image"><img src={imagePreview.previewUrl} alt={imagePreview.name} /></div>
-      </ContentViewerDialog> : null}
+      {imagePreview ? <ImageViewerDialog title={imagePreview.name} src={imagePreview.previewUrl}
+        closeLabel="Close preview" onClose={() => setImagePreview(null)} returnFocusRef={imageTriggerRef} testId="composer-image-viewer" /> : null}
       {preview ? <div className="code-menu-surface code-composer-context-preview" role="dialog" aria-label={preview.label}>
         <strong>{preview.label}</strong>
         <span>{preview.kind === 'skill' ? preview.command : `${preview.workspace}/${preview.path}`}</span>

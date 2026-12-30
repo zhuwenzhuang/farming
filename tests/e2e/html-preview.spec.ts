@@ -125,6 +125,40 @@ async function openChatLinks(page: Page, workspace: string, text: string) {
 }
 
 test.describe('HTML Preview', () => {
+  test('opens an oversized reference image from Chat, an HTML review and the file tree', async ({ page, workspaceRoot }) => {
+    await page.setViewportSize({ width: 1180, height: 580 })
+    const workspace = path.join(workspaceRoot, 'photo-review')
+    fs.mkdirSync(workspace, { recursive: true })
+    const photo = path.join(workspace, '高清原图.png')
+    fs.copyFileSync(path.resolve('public/farming-2/github-social-preview.png'), photo)
+    // Sparse padding after IEND crosses the buffered 8 MiB limit without a large fixture.
+    fs.truncateSync(photo, 10 * 1024 * 1024)
+    fs.writeFileSync(path.join(workspace, 'index.html'), '<img alt="Reference" src="高清原图.png">')
+    const { links } = await openChatLinks(page, workspace, '[Full photo](./高清原图.png) · [Review](./index.html)')
+    const answer = page.locator('.code-agent-transcript-answer')
+    await expect(answer.getByRole('img', { name: 'Full photo' })).toHaveJSProperty('naturalWidth', 1280)
+    await answer.locator('.code-agent-transcript-image-reference').click()
+    const overlay = page.getByTestId('code-agent-transcript-image-overlay')
+    const image = overlay.locator('img')
+    await expect(image).toHaveJSProperty('naturalHeight', 640)
+    await expect(image).toBeInViewport({ ratio: 1 })
+    const scale = overlay.getByRole('button', { name: '100%' })
+    await scale.click()
+    await expect(scale).toHaveAttribute('aria-pressed', 'true')
+    await expect(image).toHaveJSProperty('clientWidth', 1280)
+    const frameBox = overlay.locator('.code-content-viewer-image')
+    await expect.poll(() => frameBox.evaluate(e => e.scrollLeft > 0 && e.scrollTop > 0)).toBe(true)
+    await scale.click()
+    await expect(image).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await links.first().click()
+    const frame = page.frameLocator('[data-testid="code-file-html-preview"]')
+    await expect(frame.getByRole('img', { name: 'Reference' })).toHaveJSProperty('naturalWidth', 1280)
+    await openProjectFile(page, 'photo-review', '高清原图.png')
+    await expect(page.getByTestId('code-file-image-preview')).toHaveJSProperty('naturalWidth', 1280)
+    await expect(page.getByTestId('code-file-image-preview')).toBeInViewport({ ratio: 1 })
+  })
+
   test('opens a complete interactive replay only on explicit Chat navigation', async ({ page, workspaceRoot }) => {
     const workspace = path.join(workspaceRoot, 'html-replay')
     fs.mkdirSync(workspace, { recursive: true })

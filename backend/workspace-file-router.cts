@@ -14,7 +14,7 @@ interface WorkspaceFileApiError extends Error {
   statusCode: number;
 }
 
-import { isBlendFile, metadataFileVersion, videoPreviewMediaType, WorkspaceFileError } from './workspace-file-service.cjs';
+import { isBlendFile, metadataFileVersion, rasterPreviewMediaType, videoPreviewMediaType, WorkspaceFileError } from './workspace-file-service.cjs';
 import { PreviewSessionManager } from './preview-session-manager.cjs';
 import { GLOBAL_WORKSPACE_FILES_AGENT_ID, GLOBAL_WORKSPACE_FILES_ROOT, GLOBAL_WORKSPACE_ROOT_ID, WorkspaceRootRegistry } from './workspace-root-registry.cjs';
 import type { WorkspaceRequest } from '../shared/browser-protocol.js';
@@ -886,8 +886,10 @@ function createWorkspaceFileRouter(
       if (htmlPreview && (transfer || !expectedSha1 || typeof requestPath !== 'string' || !/\.html?$/i.test(requestPath))) {
         throw new WorkspaceFileError('HTML preview requires a versioned HTML file', 400);
       }
-      const streamType = htmlPreview ? 'text/plain' : isBlendFile(requestPath) ? 'application/octet-stream' : videoPreviewMediaType(requestPath);
-      if (streamType && !transfer) {
+      const rasterType = rasterPreviewMediaType(requestPath);
+      const streamType = htmlPreview ? 'text/plain' : isBlendFile(requestPath) ? 'application/octet-stream'
+        : rasterType ?? videoPreviewMediaType(requestPath);
+      if (streamType && (!transfer || rasterType)) {
         const { target, relativePath } = await fileService.resolvePath(root, requestPath, readOptions);
         const stat = await fs.promises.stat(target);
         if (!stat.isFile()) throw new WorkspaceFileError('path must be a file', 400);
@@ -953,14 +955,14 @@ function createWorkspaceFileRouter(
         throw new WorkspaceFileError('preview path must stay inside the authorized root', 403);
       }
 
-      const videoType = videoPreviewMediaType(resourcePath);
-      if (videoType) {
+      const mediaType = videoPreviewMediaType(resourcePath) ?? rasterPreviewMediaType(resourcePath);
+      if (mediaType) {
         const { target } = await fileService.resolvePath(session.workspaceRoot, resourcePath, { allowedExternalRoots: [] });
         if (!isSameOrDescendantPath(session.authorizedRoot, target)) {
           throw new WorkspaceFileError('preview path must stay inside the authorized root', 403);
         }
         if (!(await fs.promises.stat(target)).isFile()) throw new WorkspaceFileError('path must be a file', 400);
-        sendPreviewStream(res, target, videoType);
+        sendPreviewStream(res, target, mediaType);
         return;
       }
       const file = await fileService.readResourceFile(session.workspaceRoot, resourcePath, {
