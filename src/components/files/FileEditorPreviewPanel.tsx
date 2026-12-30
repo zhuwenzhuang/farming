@@ -5,6 +5,7 @@ import {
   isWorkspaceHtmlFile,
   isWorkspaceSvgFile,
   workspaceEditorBasename as basename,
+  workspaceEditorModelContentVersion,
   workspaceEditorModelKey,
 } from '@/lib/workspace-editor-model'
 import type { OpenWorkspaceFile } from '@/lib/workspace-open-files'
@@ -13,6 +14,7 @@ import type { CodeCopy } from '../code/copy'
 import { FileEditorHtmlPreview } from './FileEditorHtmlPreview'
 
 interface FileEditorPreviewPanelProps {
+  allowHtmlInteraction: boolean
   openFile: OpenWorkspaceFile
   activeTabDomId: string
   copy: CodeCopy
@@ -37,6 +39,7 @@ const FileEditorSpreadsheetPreview = lazy(async () => {
 })
 
 export function FileEditorPreviewPanel({
+  allowHtmlInteraction,
   openFile,
   activeTabDomId,
   copy,
@@ -85,10 +88,11 @@ export function FileEditorPreviewPanel({
   if (visible && sourcePreviewOpen && isWorkspaceHtmlFile(openFile.file.path)) {
     activePreview = (
       <FileEditorHtmlPreview
+        key={JSON.stringify([openFile.agentId, openFile.exactExternal, workspaceEditorModelContentVersion(openFile), previewRefreshRevision, allowHtmlInteraction])}
+        allowInteraction={allowHtmlInteraction}
         activeTabDomId={activeTabDomId}
         copy={copy}
         openFile={openFile}
-        previewRefreshRevision={previewRefreshRevision}
       />
     )
   } else if (visible && imagePreview) {

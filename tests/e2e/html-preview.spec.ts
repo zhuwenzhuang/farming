@@ -97,7 +97,104 @@ function writePreviewWorkspace(workspace: string) {
   fs.writeFileSync(path.join(workspace, 'site', 'error.html'), '<h1>Error retry</h1>\n')
 }
 
+async function openChatLinks(page: Page, workspace: string, text: string) {
+  const created = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'codex', workspace, agentRuntimeMode: 'chat' },
+  })
+  expect(created.ok()).toBeTruthy()
+  const { agentId } = await created.json() as { agentId: string }
+  const response = await page.request.get(`/farming/api/agents/${agentId}/acp-transcript?maxTurns=5&media=external-v1`)
+  const { sessionId, runtimeEpoch, toRevision } = await response.json() as {
+    sessionId: string; runtimeEpoch: string; toRevision: number
+  }
+  const revision = Number(toRevision) + 1_000_000
+  await page.route(`**/api/agents/${agentId}/acp-transcript**`, route => route.fulfill({
+    json: {
+      version: 1, agentId, sessionId, runtimeEpoch, fromRevision: null, toRevision: revision,
+      replace: true, settled: true, hasMoreBefore: false,
+      transcript: { sessionId, provider: 'codex', revision, state: 'idle', entries: [
+        { id: 'question', type: 'message', role: 'user', content: [{ type: 'text', text: 'Show the replay.' }] },
+        { id: 'answer', type: 'message', role: 'assistant', _meta: { codex: { phase: 'final_answer' } }, content: [{ type: 'text', text }] },
+      ] },
+    },
+  }))
+  await openFarming(page)
+  const agent = page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`)
+  await agent.click()
+  return { agent, links: page.locator('.code-agent-transcript-answer .code-agent-transcript-markdown-file-link') }
+}
+
 test.describe('HTML Preview', () => {
+  test('opens a complete interactive replay only on explicit Chat navigation', async ({ page, workspaceRoot }) => {
+    const workspace = path.join(workspaceRoot, 'html-replay')
+    fs.mkdirSync(workspace, { recursive: true })
+    const file = path.join(workspace, 'replay.HTM')
+    fs.writeFileSync(path.join(workspace, 'thumb.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="10"/>')
+    fs.writeFileSync(file, [
+      '<!doctype html><html><head><title>Replay</title></head><body>',
+      '<!--' + 'x'.repeat(10 * 1024 * 1024) + '-->',
+      '<img src="thumb.svg" alt="Replay thumbnail">',
+      '<button onclick="this.textContent = \'Paused\'">Pause</button>',
+      '<script>document.body.dataset.running = "yes";',
+      'fetch("https://preview-external.invalid/check").catch(() => document.body.dataset.blocked = "yes")</script>',
+      '</body></html>',
+    ].join(''))
+    let leaks = 0
+    await page.route('https://preview-external.invalid/**', route => { leaks++; return route.abort() })
+    const { links, agent } = await openChatLinks(page, workspace, `[View replay](${file})`)
+    await links.first().click()
+    const iframe = page.getByTestId('code-file-html-preview')
+    const frame = page.frameLocator('[data-testid="code-file-html-preview"]')
+    await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
+    await expect(frame.locator('body')).toHaveAttribute('data-running', 'yes')
+    await expect(frame.locator('body')).toHaveAttribute('data-blocked', 'yes')
+    expect(await frame.locator('body').evaluate(() => window.origin)).toBe('null')
+    expect(await frame.locator('body').evaluate(() => document.baseURI)).toMatch(/\/api\/files\/previews\/[^/]+\/base\/$/)
+    await expect.poll(() => frame.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(12)
+    await frame.getByRole('button', { name: 'Pause' }).click()
+    await expect(frame.getByRole('button', { name: 'Paused' })).toBeVisible()
+    await expect(page.getByTestId('code-file-large-text-alert')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Show source' }).click()
+    await expect(page.getByTestId('code-file-large-text-alert')).toBeVisible()
+    await expect(iframe).toHaveCount(0)
+    await agent.click()
+    await links.first().click()
+    await expect(frame.locator('body')).toHaveAttribute('data-running', 'yes')
+    await openProjectFile(page, 'html-replay', 'replay.HTM')
+    await expect(iframe).toHaveAttribute('sandbox', '')
+    await expect(frame.getByRole('button', { name: 'Pause' })).toBeVisible()
+    await expect(frame.locator('body')).not.toHaveAttribute('data-running', 'yes')
+    expect(leaks).toBe(0)
+  })
+
+  test('refuses a partial document, retries the same version and disarms scripts on file change', async ({ page, workspaceRoot }) => {
+    const workspace = path.join(workspaceRoot, 'replay-version')
+    fs.mkdirSync(workspace, { recursive: true })
+    const file = path.join(workspace, 'index.html')
+    const script = '<script>document.body.dataset.running = "yes"</script>'
+    fs.writeFileSync(file, '<p>Original</p>' + script + ' '.repeat(10 * 1024 * 1024))
+    await page.route('**/api/files/raw?*htmlPreview=1', route => {
+      const version = new URL(route.request().url()).searchParams.get('sha1')
+      return route.fulfill({
+        headers: { 'X-Workspace-File-Sha1': version || '' },
+        body: '<p>Incomplete</p>' + script,
+      })
+    }, { times: 1 })
+    const { links } = await openChatLinks(page, workspace, '[View](index.html)')
+    await links.first().click()
+    const iframe = page.getByTestId('code-file-html-preview')
+    const panel = page.getByTestId('code-file-html-preview-panel')
+    await expect(panel.getByRole('alert')).toContainText('Could not load')
+    await expect(iframe).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Retry' }).click()
+    const frame = page.frameLocator('[data-testid="code-file-html-preview"]')
+    await expect(frame.locator('body')).toHaveAttribute('data-running', 'yes')
+    fs.writeFileSync(file, '<p>Changed</p>' + script)
+    await expect(iframe).toHaveAttribute('sandbox', '')
+    await expect(frame.locator('p')).toHaveText('Changed')
+    await expect(frame.locator('body')).not.toHaveAttribute('data-running', 'yes')
+  })
+
   test('renders relative and root assets while keeping active content sandboxed', async ({ page, workspaceRoot }) => {
     const workspace = path.join(workspaceRoot, 'html-preview-matrix')
     writePreviewWorkspace(workspace)

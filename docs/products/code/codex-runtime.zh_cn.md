@@ -70,7 +70,8 @@ Composer 使用已公布模型目录与推理选项，保留版本标签和未�
 
 ## HTML 可视化边界
 
-只有 Provider 归一化的宿主可视化指令启用脚本预览，普通 HTML 链接不启用。绝对路径指向
+只有 Provider 归一化的宿主可视化指令启用内联可视化和对应资源租约。普通 HTML 链接
+使用独立的[文件预览](project-files-section-design.zh_cn.md)。绝对路径指向
 后端可读文件，只有文件名的引用从来源 Codex Home 解析。Fork/恢复保留路径，不复制文件或
 生成不可变快照。
 

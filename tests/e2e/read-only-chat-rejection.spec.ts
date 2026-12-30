@@ -120,6 +120,46 @@ test('read-only Chat rejection settles delivery and preserves the draft across r
   }
 })
 
+test('the same HTML Chat link runs for the owner and stays static in a read-only share', async ({ page, browser, workspaceRoot }) => {
+  test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires isolated token authentication')
+  const workspace = path.join(workspaceRoot, 'shared-html')
+  fs.mkdirSync(workspace, { recursive: true })
+  fs.writeFileSync(path.join(workspace, 'index.html'), '<h1>Static</h1><script>document.querySelector("h1").textContent="Running"</script>')
+  await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
+  await expect(page.getByTestId('app-shell')).toBeVisible()
+  const created = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'codex', workspace, agentRuntimeMode: 'acp' },
+  })
+  expect(created.ok()).toBe(true)
+  const { agentId } = await created.json() as { agentId: string }
+  const recipient = await browser.newContext()
+  try {
+    const mobileMenu = page.getByTestId('code-mobile-menu')
+    if (await mobileMenu.isVisible()) await mobileMenu.click()
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"] .code-agent-name`).click()
+    const input = page.getByTestId('code-acp-composer-input')
+    await expect(input).toBeEditable({ timeout: 20_000 })
+    await input.fill('markdown image response\n[View](./index.html)')
+    await page.getByTestId('code-acp-composer-send').click()
+    const link = '.code-agent-transcript-answer .code-agent-transcript-markdown-file-link'
+    await page.locator(link).first().click()
+    const viewer = '[data-testid="code-file-html-preview"]'
+    await expect(page.frameLocator(viewer).locator('h1')).toHaveText('Running')
+    const share = await page.request.post('/farming/api/share/qr-ticket', { data: { target: { kind: 'agent', agentId } } })
+    expect(share.ok()).toBe(true)
+    const { readOnlyUrl } = await share.json() as { readOnlyUrl: string }
+    const guest = await recipient.newPage()
+    await guest.goto(readOnlyUrl)
+    await expect(guest.getByTestId('code-read-only-share-banner')).toBeVisible()
+    const guestLink = guest.locator(`[data-testid="code-agent-work-pane"][data-agent-id="${agentId}"]`).locator(link).first()
+    await guestLink.click()
+    await expect(guest.locator(viewer)).toHaveAttribute('sandbox', '')
+    await expect(guest.frameLocator(viewer).locator('h1')).toHaveText('Static')
+  } finally {
+    await recipient.close()
+  }
+})
+
 test('read-only share plays workspace inline videos while blocking external video files', async ({ page, browser, workspaceRoot }) => {
   test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires isolated token authentication')
   const sampleVideo = Buffer.from(

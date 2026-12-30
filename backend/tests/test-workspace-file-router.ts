@@ -340,8 +340,46 @@ async function run() {
       const binary = await fetchJson(baseUrl, '/api/files/raw?agentId=agent-main&path=binary.bin');
       assert.strictEqual(binary.response.status, 415);
 
+      const replayPath = path.join(workspace, 'replay.HTM');
+      const replay = '<!doctype html>' + ' '.repeat(300) + '<script>play()</script>';
+      fs.writeFileSync(replayPath, replay);
+      const replayFile = await executeWorkspaceFileRequest(agentManager, service, {
+        operation: 'read-file', rootId: 'agent-main', path: 'replay.HTM',
+      });
+      assert.strictEqual(replayFile.preview.truncated, true);
+      const replayUrl = '/api/files/raw?rootId=agent-main&path=replay.HTM&htmlPreview=1';
+      const versionedReplay = replayUrl + '&sha1=' + replayFile.sha1;
+      const htmlSource = await fetchRaw(baseUrl, versionedReplay);
+      assert.strictEqual(htmlSource.response.status, 200);
+      assert.match(htmlSource.response.headers.get('content-type') || '', /^text\/plain/);
+      assert.match(htmlSource.response.headers.get('content-security-policy') || '', /sandbox/);
+      assert.strictEqual(htmlSource.response.headers.get('x-content-type-options'), 'nosniff');
+      assert.strictEqual(htmlSource.response.headers.get('x-workspace-file-sha1'), replayFile.sha1);
+      assert.strictEqual(htmlSource.buffer.toString('utf8'), replay);
+      assert.strictEqual((await fetchRaw(baseUrl, replayUrl)).response.status, 400);
+      assert.strictEqual((await fetchRaw(baseUrl, versionedReplay + '&transfer=1')).response.status, 400);
+      assert.strictEqual((await fetchRaw(baseUrl, versionedReplay.replace('replay.HTM', 'large.log'))).response.status, 400);
+      assert.strictEqual((await fetchRaw(baseUrl, versionedReplay.replace('replay.HTM', '../outside.html'))).response.status, 403);
+      fs.appendFileSync(replayPath, 'changed');
+      assert.strictEqual((await fetchRaw(baseUrl, versionedReplay)).response.status, 409);
+      fs.truncateSync(replayPath, 64 * 1024 * 1024 + 1);
+      assert.strictEqual((await fetchRaw(baseUrl, versionedReplay)).response.status, 413);
+
       // Larger than the buffered preview budget. A seek must read just its requested slice.
       const movie = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+      fs.writeFileSync(path.join(workspace, 'site', 'replay.mp4'), movie);
+      const embedded = await fetchRaw(baseUrl, `/api/files/previews/${preview.id}/base/replay.mp4`, {
+        headers: { Range: 'bytes=8-23' },
+      });
+      assert.strictEqual(embedded.response.status, 206);
+      assert.strictEqual(embedded.response.headers.get('content-type'), 'video/mp4');
+      assert.deepStrictEqual(embedded.buffer, movie.subarray(8, 24));
+      const hiddenVideo = await fetchRaw(baseUrl, `/api/files/previews/${preview.id}/base/replay.mp4`, {
+        headers: { 'X-Test-Access': 'read-only' },
+      });
+      assert.strictEqual(hiddenVideo.response.status, 404);
+      fs.symlinkSync(outsideAllowedSearchFile, path.join(workspace, 'site', 'escape.mp4'));
+      assert.strictEqual((await fetchRaw(baseUrl, `/api/files/previews/${preview.id}/base/escape.mp4`)).response.status, 403);
       fs.writeFileSync(path.join(workspace, 'bee.BLEND'), movie);
       const model = await executeWorkspaceFileRequest(agentManager, service, {
         operation: 'read-file', rootId: 'agent-main', path: 'bee.BLEND',

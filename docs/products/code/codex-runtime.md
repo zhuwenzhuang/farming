@@ -113,8 +113,10 @@ labels and unknown model families; styling cannot filter available models.
 
 ## HTML Visualization Boundary
 
-Only a provider-normalized host visualization directive enables the scripted
-preview path; an ordinary HTML link does not. Absolute paths refer to files
+Only a provider-normalized host visualization directive enables the inline
+visualization and its resource lease. Ordinary HTML links open the separate
+[file viewer](project-files-section-design.md#editor-and-preview-boundaries).
+Absolute paths refer to files
 readable by the backend. Basename references resolve against the originating
 Codex Home. Fork/resume retain paths, not copied files or immutable snapshots.
 

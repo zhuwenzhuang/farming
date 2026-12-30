@@ -35,6 +35,16 @@ assert(document.includes(`img src="${rootUrl}assets/logo.png"`));
 assert(document.includes('href="styles.css"'));
 assert(document.indexOf('<base') < document.indexOf('<title>'));
 
+const inlineScript = '<script>play()</script><head></head>';
+const replay = buildWorkspaceHtmlPreviewDocument(inlineScript, baseUrl, rootUrl, true);
+assert(replay.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"'));
+assert(replay.includes("script-src 'unsafe-inline'"));
+assert(replay.includes("connect-src 'none'"));
+assert(!replay.includes('unsafe-eval'));
+assert(!replay.includes('cdn.jsdelivr.net'));
+assert(replay.includes(`base href="${baseUrl}"`));
+assert(replay.endsWith(inlineScript));
+
 const inlineVisualizationDocument = buildWorkspaceInlineVisualizationDocument(
   '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@vscode/codicons/dist/codicon.css"><script>document.body.dataset.ready = "1"</script>',
   baseUrl,

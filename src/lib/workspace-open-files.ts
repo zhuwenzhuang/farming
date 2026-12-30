@@ -10,6 +10,7 @@ import {
 import { isWorkspaceWorkingCopyClean, workspaceFileCacheKey } from './workspace-working-copy'
 
 export interface WorkspaceFileOpenTarget {
+  interactiveHtml?: boolean
   lineNumber?: number
   column?: number
   endLineNumber?: number
@@ -37,6 +38,7 @@ export interface WorkspaceFileCursor {
 }
 
 export interface WorkspaceOpenFileRequest {
+  interactiveHtml?: boolean
   cursor?: WorkspaceFileCursor
   diffRequestId?: number
   diffOnly?: boolean
@@ -59,6 +61,7 @@ function normalizeWorkspaceOpenFileRequest(options: WorkspaceOpenFileRequestInpu
 }
 
 export interface OpenWorkspaceFile {
+  htmlPreviewRequest?: { path: string; version: string }
   agentId: string
   sourceAgentId?: string
   workspaceRoot?: string
@@ -162,6 +165,7 @@ export function workspaceOpenFileRequestForTarget(
 ): WorkspaceOpenFileRequest {
   return {
     cursor: workspaceFileCursorForTarget(target, requestIds.cursorRequestId),
+    ...(target?.interactiveHtml ? { interactiveHtml: true } : {}),
     diffRequestId: workspaceFileDiffRequestForTarget(target, requestIds.diffRequestId),
     diffOnly: workspaceFileDiffOnlyForTarget(target),
     revealInTree: target?.revealInTree,
@@ -456,6 +460,7 @@ export function openWorkspaceFileFromRead(
     && isWorkspaceWorkingCopyClean(baseFile)
   const nextFile = {
     ...baseFile,
+    htmlPreviewRequest: request.interactiveHtml ? { path: file.path, version: file.sha1 } : undefined,
     agentId,
     sourceAgentId: request.sourceAgentId ?? baseFile.sourceAgentId,
     workspaceRoot: request.workspaceRoot ?? baseFile.workspaceRoot,
@@ -500,7 +505,9 @@ export function selectWorkspaceOpenFile(
     && request.exactExternal !== Boolean(nextFile.exactExternal)
   if (accessOwnerChanged || accessModeChanged || nextFile.watchError) return null
   const hasViewRequest = Boolean(
-    request.cursor
+    request.interactiveHtml
+    || nextFile.htmlPreviewRequest
+    || request.cursor
     || request.diffRequestId
     || request.diffOnly !== undefined
     || request.revealInTree !== undefined
@@ -520,6 +527,7 @@ export function selectWorkspaceOpenFile(
     ? {
         ...nextFile,
         agentId,
+        htmlPreviewRequest: request.interactiveHtml ? { path: nextFile.file.path, version: nextFile.file.sha1 } : undefined,
         sourceAgentId: request.sourceAgentId ?? nextFile.sourceAgentId,
         workspaceRoot: request.workspaceRoot ?? nextFile.workspaceRoot,
         cursor: request.cursor ?? nextFile.cursor,

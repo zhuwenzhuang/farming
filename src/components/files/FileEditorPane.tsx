@@ -220,10 +220,19 @@ export function FileEditorPane({
     }
   }, [activeFileKey])
   const canPreviewMarkdown = !editorMode.preview && !editorMode.diffOnly && isWorkspaceMarkdownFile(openFile.file.path)
-  const canPreviewSource = !editorMode.preview && !editorMode.diffOnly && (
-    isWorkspaceSvgFile(openFile.file.path) || isWorkspaceHtmlFile(openFile.file.path)
+  const canPreviewSource = !editorMode.diffOnly && (
+    (!editorMode.preview && isWorkspaceSvgFile(openFile.file.path))
+    || (!editorMode.visualPreview && isWorkspaceHtmlFile(openFile.file.path))
   )
   const sourcePreviewPreference = sourcePreviewByFileKey[activeFileKey]
+  const htmlRequest = openFile.htmlPreviewRequest
+  const interactiveHtml = !globalReadOnly && !isGlobalWorkspaceFilesAgentId(openFile.agentId)
+    && !openFile.exactExternal && !openFile.file.external && !openFile.dirty && !openFile.externalChanged
+    && htmlRequest?.path === openFile.file.path && htmlRequest.version === openFile.file.sha1
+  useEffect(() => {
+    if (htmlRequest) setSourcePreviewByFileKey(previous => previous[activeFileKey] === false
+      ? { ...previous, [activeFileKey]: true } : previous)
+  }, [activeFileKey, htmlRequest])
   const sourcePreviewOpen = canPreviewMarkdown || canPreviewSource
     ? sourcePreviewPreference !== false
     : false
@@ -732,12 +741,13 @@ export function FileEditorPane({
               </div>
             )}
             {selectionQuoteError && <div className="code-file-editor-alert" role="alert">{selectionQuoteError}</div>}
-            {largeTextPreview && (
+            {largeTextPreview && !sourceVisualPreviewOpen && (
               <div className="code-file-editor-alert" data-testid="code-file-large-text-alert" role="status">
                 {largeTextPreview.truncated ? copy.largeFileTruncated : copy.largeFileReadOnly}
               </div>
             )}
             <FileEditorSurface
+              allowHtmlInteraction={interactiveHtml}
               onQuoteSelection={globalReadOnly ? undefined : onQuoteSelection}
               activeTabDomId={activeTabDomId}
               blame={blame}

@@ -136,7 +136,23 @@ Hovering over the outline reveals a close button. Reopening the file shows the
 outline again. Large previews navigate from the section index and mount only nearby rows.
 
 Markdown supports safe GFM/math and bounded compatibility without rewriting source
-or executing arbitrary HTML. Static HTML uses the existing preview isolation.
+or executing arbitrary HTML.
+
+HTML files open in preview mode. The source limits above still apply when
+switching to code. For truncated HTML up to 64 MiB the viewer separately reads
+the full, authorized version as inert text. Failed, stale or oversized reads
+show an error instead of rendering a prefix. Switching files cancels the read.
+
+In the web app, an owner's explicit Chat link to a saved Project HTML page
+can run inline scripts in an opaque sandbox. This applies only to the selected
+path and version. The existing scoped preview supplies local styles, images and
+media. Local videos use byte ranges beyond the buffered asset size limit.
+Same-origin access, external scripts, fetch, forms and top navigation
+remain disabled.
+File tree opens, inferred references, line links, external files, unsaved drafts,
+restored views and read-only shares retain static preview with scoped assets.
+Desktop retains its static HTML policy.
+
 Images, PDFs and binary content remain read-only. Video previews—both opened video
 files and embedded videos (`![alt](path)`) in Markdown preview—use native browser
 controls and byte-range requests (versioned when opened as a file). Opening or

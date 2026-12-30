@@ -33,6 +33,7 @@ type FileEditorCursorPosition = {
 type FileEditorBlameLine = WorkspaceFileBlame['lines'][number]
 
 interface FileEditorSurfaceProps {
+  allowHtmlInteraction: boolean
   activeTabDomId: string
   blame: WorkspaceFileBlame | null
   blameAuthorProfileUrl: string
@@ -113,6 +114,7 @@ function FilePreviewRenderError({
 }
 
 export function FileEditorSurface({
+  allowHtmlInteraction,
   activeTabDomId,
   blame,
   blameAuthorProfileUrl,
@@ -288,6 +290,7 @@ export function FileEditorSurface({
           identity={`${previewIdentity}:visual`}
         >
           <FileEditorPreviewPanel
+            allowHtmlInteraction={allowHtmlInteraction}
             onQuoteSelection={onQuoteSelection}
             openFile={openFile}
             activeTabDomId={activeTabDomId}

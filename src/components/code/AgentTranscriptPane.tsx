@@ -5,6 +5,7 @@ import { fetchAgentTurnCheckpoints, type TurnCheckpointItem } from '@/lib/turn-c
 import type { ComposerDocument } from '../../../shared/composer-document.js'
 import { continuesPeerMessageGroup, peerMessageTimestamp } from './acp/peer-message-layout'
 import { FileLinkAccess } from '@/lib/file-link-access'
+import { isWorkspaceHtmlFile } from '@/lib/workspace-editor-model'
 import { requestWorkspace } from '@/lib/workspace-request-client'
 import type { Agent } from '@/types/agent'
 import { useAgentWithLiveRuntimeState, useAgentWithLiveState } from '@/lib/agent-live-state'
@@ -287,7 +288,11 @@ function TranscriptFileLink({ filePath, literalFilePath, target, children, fallb
     onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
     onClick={event => {
       event.preventDefault()
-      void onOpenFile(path, { ...target, ...(target?.globalRoot ? { exactExternal: true } : {}) })
+      void onOpenFile(path, {
+        ...target,
+        ...(target?.globalRoot ? { exactExternal: true } : {}),
+        ...(!inferred && !target?.lineNumber && isWorkspaceHtmlFile(path) ? { interactiveHtml: true } : {}),
+      })
     }}><TranscriptFileLinkLabelContext.Provider value>
       {inferred ? <TranscriptFileLinkLabel filePath={path} lineNumber={target?.lineNumber} /> : children}
     </TranscriptFileLinkLabelContext.Provider></a>

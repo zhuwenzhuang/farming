@@ -4082,7 +4082,19 @@ export function CodeWorkspace({
     return true
   }, [clearSearch, closeContextMenu, closeSidebarForMobile, createWorkspaceOpenFileRequest, onWorkspaceViewChange, resolveWorkspaceFileIdentity, setMainPaneMode, workspaceOpenFiles])
 
+  const clearWorkspaceShareLocation = useCallback(() => {
+    if (typeof window === 'undefined') return
+    const nextSearch = clearWorkspaceShareTargetSearch(window.location.search)
+    replaceInteractionHistoryState(window.history.state, `${window.location.pathname}${nextSearch}${window.location.hash}`)
+  }, [])
+
   const openWorkspaceFilePath = useCallback(async (agentId: string, filePath: string, target?: WorkspaceFileOpenTarget) => {
+    // The transcript can be clickable before the initial inventory finishes.
+    // A later retry of the same share target must not close the user's file.
+    if (pendingShareTarget?.kind === 'agent' && pendingShareTarget.agentId === agentId) {
+      setPendingShareTarget(null)
+      clearWorkspaceShareLocation()
+    }
     const intentLease = workspaceFileOpenRequestRef.current.begin()
     const requestedFilesId = target?.globalRoot ? GLOBAL_WORKSPACE_FILES_AGENT_ID : agentId
     let identity = resolveWorkspaceFileIdentity(
@@ -4174,7 +4186,7 @@ export function CodeWorkspace({
         focusWorkspaceFilesSearch(filesId, resolvedFilePath)
       }
     }
-  }, [copy, setCopyNotice, focusWorkspaceFilesSearch, openProjectFile, resolveAbsoluteWorkspaceFileTarget, resolveWorkspaceFile, resolveWorkspaceFileIdentity, revealWorkspaceFileInExplorer, selectOpenWorkspaceFile])
+  }, [clearWorkspaceShareLocation, copy, setCopyNotice, focusWorkspaceFilesSearch, openProjectFile, pendingShareTarget, resolveAbsoluteWorkspaceFileTarget, resolveWorkspaceFile, resolveWorkspaceFileIdentity, revealWorkspaceFileInExplorer, selectOpenWorkspaceFile])
 
   // All path entry points share exact resolution and one navigation lease.
   // Terminal links have already passed exact metadata resolution.
@@ -4465,12 +4477,6 @@ export function CodeWorkspace({
   ])
   const restoreWorkspaceShareTargetRef = useRef(restoreWorkspaceShareTarget)
   restoreWorkspaceShareTargetRef.current = restoreWorkspaceShareTarget
-
-  const clearWorkspaceShareLocation = useCallback(() => {
-    if (typeof window === 'undefined') return
-    const nextSearch = clearWorkspaceShareTargetSearch(window.location.search)
-    replaceInteractionHistoryState(window.history.state, `${window.location.pathname}${nextSearch}${window.location.hash}`)
-  }, [])
 
   useEffect(() => {
     if (!pendingShareTarget || accessMode === 'unknown') return undefined

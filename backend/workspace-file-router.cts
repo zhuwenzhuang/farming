@@ -148,6 +148,17 @@ interface HttpResponse {
 
 type HttpHandler = (request: HttpRequest, response: HttpResponse) => void | Promise<void>;
 
+// Only pass an authorized real path. Express handles HEAD, byte ranges and cancellation.
+function sendPreviewStream(res: HttpResponse, target: string, mediaType: string) {
+  res.type(mediaType)
+    .set('Cache-Control', 'no-store')
+    .set('X-Content-Type-Options', 'nosniff');
+  res.sendFile(target, { dotfiles: 'allow' }, error => {
+    if (!error || res.headersSent) return;
+    res.status(error.statusCode || 500).send('');
+  });
+}
+
 interface ExpressRouter {
   get(path: string, handler: HttpHandler): ExpressRouter;
   put(path: string, handler: HttpHandler): ExpressRouter;
@@ -871,25 +882,26 @@ function createWorkspaceFileRouter(
       const transfer = req.query.transfer === '1';
       const expectedSha1 = String(req.query.sha1 || '');
       const readOptions = readOptionsForAgent(agentManager, rootRef);
-      const streamType = isBlendFile(requestPath) ? 'application/octet-stream' : videoPreviewMediaType(requestPath);
+      const htmlPreview = req.query.htmlPreview === '1';
+      if (htmlPreview && (transfer || !expectedSha1 || typeof requestPath !== 'string' || !/\.html?$/i.test(requestPath))) {
+        throw new WorkspaceFileError('HTML preview requires a versioned HTML file', 400);
+      }
+      const streamType = htmlPreview ? 'text/plain' : isBlendFile(requestPath) ? 'application/octet-stream' : videoPreviewMediaType(requestPath);
       if (streamType && !transfer) {
-        // Only pass the authorized, real path to Express. sendFile handles
-        // HEAD, byte ranges, backpressure and cancellation during a seek.
         const { target, relativePath } = await fileService.resolvePath(root, requestPath, readOptions);
         const stat = await fs.promises.stat(target);
         if (!stat.isFile()) throw new WorkspaceFileError('path must be a file', 400);
+        if (htmlPreview) {
+          if (stat.size > 64 * 1024 * 1024) throw new WorkspaceFileError('HTML preview exceeds 64 MiB', 413);
+          // Only the sandboxed viewer renders HTML. Direct navigation must stay inert.
+          res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+        }
         const version = metadataFileVersion(relativePath, stat);
         if (expectedSha1 && version !== expectedSha1) {
           throw new WorkspaceFileError('file changed before preview', 409);
         }
-        res.type(streamType)
-          .set('Cache-Control', 'no-store')
-          .set('X-Content-Type-Options', 'nosniff')
-          .set('X-Workspace-File-Sha1', version);
-        res.sendFile(target, { dotfiles: 'allow' }, error => {
-          if (!error || res.headersSent) return;
-          res.status(error.statusCode || 500).send('');
-        });
+        res.set('X-Workspace-File-Sha1', version);
+        sendPreviewStream(res, target, streamType);
         return;
       }
       const file = transfer
@@ -941,6 +953,16 @@ function createWorkspaceFileRouter(
         throw new WorkspaceFileError('preview path must stay inside the authorized root', 403);
       }
 
+      const videoType = videoPreviewMediaType(resourcePath);
+      if (videoType) {
+        const { target } = await fileService.resolvePath(session.workspaceRoot, resourcePath, { allowedExternalRoots: [] });
+        if (!isSameOrDescendantPath(session.authorizedRoot, target)) {
+          throw new WorkspaceFileError('preview path must stay inside the authorized root', 403);
+        }
+        if (!(await fs.promises.stat(target)).isFile()) throw new WorkspaceFileError('path must be a file', 400);
+        sendPreviewStream(res, target, videoType);
+        return;
+      }
       const file = await fileService.readResourceFile(session.workspaceRoot, resourcePath, {
         allowedExternalRoots: [],
       });

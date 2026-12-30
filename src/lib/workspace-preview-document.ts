@@ -16,8 +16,9 @@ export function buildWorkspacePreviewDocument(
   source: string,
   baseUrl: string,
   rootUrl: string,
-  inlineVisualization: boolean,
+  mode: 'static' | 'interactive' | 'visualization',
 ) {
+  const inlineVisualization = mode === 'visualization'
   const safeBaseUrl = escapeHtmlAttribute(baseUrl)
   const safeRootUrl = escapeHtmlAttribute(rootUrl)
   const visualizationCdn = 'https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com https://fonts.bunny.net'
@@ -25,7 +26,7 @@ export function buildWorkspacePreviewDocument(
     "default-src 'none'",
     inlineVisualization
       ? `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: ${safeBaseUrl} ${safeRootUrl} ${visualizationCdn}`
-      : "script-src 'none'",
+      : mode === 'interactive' ? "script-src 'unsafe-inline'" : "script-src 'none'",
     `style-src ${safeBaseUrl} ${safeRootUrl} 'unsafe-inline' blob: data:${inlineVisualization ? ` ${visualizationCdn}` : ''}`,
     `img-src ${safeBaseUrl} ${safeRootUrl} blob: data:${inlineVisualization ? ` ${visualizationCdn}` : ''}`,
     `font-src ${safeBaseUrl} ${safeRootUrl} blob: data:${inlineVisualization ? ` ${visualizationCdn}` : ''}`,
@@ -42,6 +43,9 @@ export function buildWorkspacePreviewDocument(
     `<base href="${safeBaseUrl}">`,
   ].join('')
   const rewritten = rewriteRootRelativeReferences(String(source || ''), safeRootUrl)
+
+  // Never let a script precede the policy, even in a fragment or malformed document.
+  if (mode === 'interactive') return `<!doctype html>${headContent}${rewritten}`
 
   if (/<head\b[^>]*>/i.test(rewritten)) {
     return rewritten.replace(/<head\b[^>]*>/i, match => `${match}${headContent}`)
