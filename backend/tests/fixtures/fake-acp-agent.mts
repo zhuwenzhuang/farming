@@ -328,6 +328,17 @@ function validateRequestedSessionScope(params) {
   }
 }
 
+const goalProfile = process.env.FARMING_TEST_ACP_GOAL_PROFILE || path.basename(process.cwd());
+const goalActions = goalProfile === 'goal-native' ? ['set', 'pause', 'resume', 'clear']
+  : goalProfile === 'goal-restart' ? ['set', 'clear'] : [];
+const objectives = new Map<string, string>();
+const qwenGoals = new Map<string, {
+  goalId: string; revision: number; objective: string; status: string; turnCount: number; turnBudget: number;
+  activeTimeMs: number; activeTimeBudgetMs: number;
+}>();
+const qwenProfile = goalProfile.startsWith('goal-qwen-');
+const qoderProfile = goalProfile === 'goal-qoder';
+
 class FakeAgent {
   authenticated = false;
   stoppableTasks = new Map<string, string>();
@@ -348,14 +359,19 @@ class FakeAgent {
     }
     return {
       protocolVersion: PROTOCOL_VERSION,
-      ...(nativeSteeringTransport ? {} : { _meta: { steering: { supported: true } } }),
+      _meta: {
+        ...(nativeSteeringTransport || goalProfile === 'goal-no-steer' ? {} : { steering: { supported: true } }),
+        ...(goalActions.length ? { jetbrains: { air: { version: 1, goal: {
+          version: 1, controlMethod: '_session/goal', actions: goalActions,
+        } } } } : {}),
+      },
       agentCapabilities: {
         auth: { logout: {} },
         loadSession: true,
         promptCapabilities: { image: true, audio: true, embeddedContext: true },
         sessionCapabilities: { list: {}, resume: {}, fork: {}, delete: {}, close: {} },
         _meta: {
-          ...(nativeSteeringTransport ? {} : { codex: { steer: { method: '_codex/session/steer', version: 1 } } }),
+          ...(nativeSteeringTransport || goalProfile === 'goal-no-steer' ? {} : { codex: { steer: { method: '_codex/session/steer', version: 1 } } }),
           sessionArchive: { method: '_session/archive', version: 1 },
         },
       },
@@ -374,7 +390,9 @@ class FakeAgent {
         type: 'terminal',
         args: ['--fake-terminal-login'],
       }],
-      agentInfo: { name: nativeSteeringTransport === 'concurrent-prompt' || agyMediaFixture ? 'Antigravity ACP Server' : 'Farming fake ACP Agent', version: agyMediaFixture ? '1.5.27' : '1.5.5' },
+      agentInfo: { name: qwenProfile ? 'qwen-code' : qoderProfile ? 'qoder-cli'
+        : nativeSteeringTransport === 'concurrent-prompt' || agyMediaFixture || goalProfile === 'goal-command'
+          ? 'Antigravity ACP Server' : 'Farming fake ACP Agent', version: agyMediaFixture ? '1.5.27' : '1.5.5' },
     };
   }
 
@@ -392,6 +410,17 @@ class FakeAgent {
     }
     bindSessionEnvironment(sessionId, params);
     loadPermissionFixture(sessionId);
+    if (goalProfile === 'goal-command' || qwenProfile || qoderProfile) {
+      const advertise = () => client.notify('session/update', { sessionId, update: {
+        sessionUpdate: 'available_commands_update', availableCommands: [{
+          name: 'goal', description: 'Run until the specified goal is completely finished.',
+          ...(qwenProfile ? { _meta: { source: 'builtin-command', isSkill: false } } : {}),
+          ...(qoderProfile ? { input: { hint: '<objective> [--turns <number>] | status | clear | pause | resume' } } : {}),
+        }],
+      } });
+      if (goalProfile === 'goal-qwen-hook') setTimeout(() => void advertise(), 80);
+      else await advertise();
+    }
     return {
       sessionId,
       configOptions: sessionConfigOptions(sessionId),
@@ -1332,6 +1361,72 @@ class FakeAgent {
           content: { type: 'text', text: 'ACP reconnect reply' },
         },
       });
+      return { stopReason: 'end_turn' };
+    }
+    if (qoderProfile && promptText.startsWith('/goal ')) {
+      const project = fs.realpathSync.native(process.cwd()).replace(/[^A-Za-z0-9-]/g, '-');
+      const folder = path.join(process.env.QODER_CONFIG_DIR || process.cwd(), 'projects', project, 'goals');
+      const file = path.join(folder, params.sessionId + '.json');
+      const previous = fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8'));
+      const arg = promptText.slice(6);
+      let text = 'Command /goal requires interactive UI and is not available in ACP.';
+      fs.mkdirSync(folder, { recursive: true });
+      if (arg === 'clear') {
+        fs.rmSync(file, { force: true });
+        text = 'Goal cleared.';
+      } else if (arg === 'pause' || arg === 'resume') {
+        if (!previous) throw RequestError.invalidParams('Missing Qoder goal');
+        fs.writeFileSync(file, JSON.stringify({ ...previous, status: arg === 'pause' ? 'paused' : 'active' }));
+        if (arg === 'pause') text = 'Goal paused: ' + previous.objective;
+      } else {
+        const objective = arg.replace(/ --turns \d+$/, '');
+        fs.writeFileSync(file, JSON.stringify({ id: 'goal-' + Date.now(), objective, status: 'active',
+          turnsUsed: 0, maxTurns: Number(arg.match(/ --turns (\d+)$/)?.[1] || 100), createdAt: Date.now() }));
+        if (objective === 'Run within the Qoder command') {
+          await new Promise<void>(resolve => {
+            const timeout = setTimeout(resolve, 5000);
+            cancelledSessions.set(params.sessionId, () => { clearTimeout(timeout); resolve(); });
+          });
+          cancelledSessions.delete(params.sessionId);
+          return { stopReason: 'cancelled' };
+        }
+      }
+      await client.notify('session/update', { sessionId: params.sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
+      } });
+      return { stopReason: 'end_turn' };
+    }
+    if (goalProfile === 'goal-qwen-hook' && promptText.startsWith('/goal ')) {
+      const condition = promptText.slice(6);
+      objectives.set(params.sessionId, condition);
+      await client.notify('session/update', { sessionId: params.sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '' },
+        _meta: { goalStatus: { kind: 'set', condition, setAt: Date.now() } },
+      } });
+      if (condition === 'Hold legacy goal') {
+        await new Promise<void>(resolve => cancelledSessions.set(params.sessionId, resolve));
+        cancelledSessions.delete(params.sessionId);
+        throw RequestError.internalError({ details: 'Request was aborted.' });
+      }
+      return { stopReason: 'end_turn' };
+    }
+    if (/^(Work toward this goal|Continue with this updated working goal) and report clearly/.test(promptText)
+      || promptText.startsWith('Goal mode: Treat the following as the working goal')
+      || (qoderProfile && promptText.startsWith('Work toward the active session goal'))
+      || (goalProfile === 'goal-command' && promptText.startsWith('/goal '))) {
+      if (promptText.includes('Hold this goal')) {
+        await new Promise<void>(resolve => {
+          activeSteerTurn = { sessionId: params.sessionId, turnId: 'goal-turn', expected: Infinity, delayAcceptanceMs: 0,
+            received: 0, release: resolve, echoUserMessage: true, acceptedAsCommentary: false };
+          cancelledSessions.set(params.sessionId, resolve);
+        });
+        activeSteerTurn = null;
+        cancelledSessions.delete(params.sessionId);
+        return { stopReason: 'cancelled' };
+      }
+      await client.notify('session/update', { sessionId: params.sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Goal attempt finished.' },
+      } });
       return { stopReason: 'end_turn' };
     }
     if (promptText === 'goal cancellation fixture') {
@@ -3576,6 +3671,59 @@ class FakeAgent {
 const fake = new FakeAgent();
 agent()
   .onConnect(connection => { client = connection.client; })
+  .onRequest('qwen/control/session/goal/get', value => value as { sessionId: string }, ({ params }) => {
+    if (goalProfile === 'goal-qwen-v2') return { snapshot: { v: 2, goal: qwenGoals.get(params.sessionId) ?? null, activity: 'idle' } };
+    if (goalProfile !== 'goal-qwen-hook') throw RequestError.invalidParams('The Qwen goal method is unavailable');
+    const condition = objectives.get(params.sessionId);
+    return { active: condition ? { condition } : null };
+  })
+  .onRequest('qwen/control/session/goal/clear', value => value as { sessionId: string }, ({ params }) => {
+    if (goalProfile !== 'goal-qwen-hook') throw RequestError.invalidParams('Wrong Qwen protocol');
+    return { cleared: objectives.delete(params.sessionId) };
+  })
+  .onRequest('qwen/control/session/goal/control', value => value as { sessionId: string; request: {
+    action: string; expectedGoalId?: string; expectedRevision?: number; objective?: string;
+  } }, async ({ params }) => {
+    const { sessionId, request } = params;
+    const previous = qwenGoals.get(sessionId);
+    if (goalProfile !== 'goal-qwen-v2' || previous?.goalId !== request.expectedGoalId
+      || previous?.revision !== request.expectedRevision) throw RequestError.invalidParams('Stale Qwen goal');
+    if (request.action === 'create' && !previous) {
+      qwenGoals.set(sessionId, { goalId: 'fixture', revision: 1, objective: request.objective!, status: 'active',
+        turnCount: 2, turnBudget: 8, activeTimeMs: 8000, activeTimeBudgetMs: 600_000 });
+    } else if (previous && request.action === 'edit') {
+      previous.revision++;
+      if (request.objective === 'Simulate a conflict') {
+        previous.objective = 'Changed elsewhere';
+        throw RequestError.invalidParams('Stale Qwen goal');
+      }
+      previous.objective = request.objective!;
+    } else if (previous && request.action === 'clear') qwenGoals.delete(sessionId);
+    else if (previous && ['pause', 'resume'].includes(request.action)) previous.status = request.action === 'pause' ? 'paused' : 'active';
+    else throw RequestError.invalidParams('Unexpected Qwen action');
+    const snapshot = { v: 2, goal: qwenGoals.get(sessionId) ?? null, activity: 'idle' };
+    if (request.action !== 'edit') await client.notify('session/update', { sessionId, update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '' }, _meta: { goalState: snapshot },
+    } });
+    return { snapshot };
+  })
+  .onRequest('_session/goal', value => value as { sessionId: string; action: string; objective?: string }, async ({ params }) => {
+    if (!goalActions.includes(params.action)) throw RequestError.invalidParams('Unsupported goal action');
+    if (params.objective === 'Reject this goal') throw RequestError.invalidParams('Rejected goal');
+    if (params.objective === 'Unconfirmed goal') return {};
+    if (params.objective === 'Delayed goal') await new Promise(resolve => setTimeout(resolve, 100));
+    if (params.action === 'set') objectives.set(params.sessionId, params.objective!);
+    if (params.action === 'clear') objectives.delete(params.sessionId);
+    const goal = params.action === 'clear' ? null : {
+      objective: objectives.get(params.sessionId) || 'Verify service recovery and stability',
+      status: params.action === 'pause' ? 'paused' : 'active', createdAt: 100,
+      tokensUsed: 1240, tokenBudget: 5000, timeUsedSeconds: 125,
+    };
+    await client.notify('session/update', { sessionId: params.sessionId, update: {
+      sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { version: 1, goal } } },
+    } });
+    return {};
+  })
   .onRequest('_session/async_task/stop', value => value as {sessionId: string; asyncTaskId: string}, async ({ params }) => {
     if (fake.stoppableTasks.get(params.sessionId) !== params.asyncTaskId) throw RequestError.invalidParams('Unknown task');
     fake.stoppableTasks.delete(params.sessionId);

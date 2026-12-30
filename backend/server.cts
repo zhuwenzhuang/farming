@@ -248,7 +248,8 @@ import { InteractionPerformanceJournal, createInteractionPerformanceRouter } fro
 import { performanceRequestKind } from '../shared/interaction-performance.js';
 import { createWebSocketFocusScopeHandlers } from './websocket-focus-scope-handlers.cjs';
 import { createWebSocketAgentLifecycleHandlers } from './websocket-agent-lifecycle-handlers.cjs';
-import { createWebSocketAcpHandlers } from './websocket-acp-handlers.cjs';
+import { buildComposerContent, createWebSocketAcpHandlers } from './websocket-acp-handlers.cjs';
+import { CHAT_PROMPT_MAX_ENCODED_BYTES } from '../shared/chat-capacity.js';
 import { createWebSocketWorkspaceRequestHandlers } from './websocket-workspace-request-handlers.cjs';
 import { TokenAuth, authenticatedAccessScopeId } from './auth.cjs';
 import { rejectReadOnlyClientMutation } from './read-only-access.cjs';
@@ -2026,6 +2027,29 @@ app.delete(routePath(BASE_PATH, '/api/agents/:agentId/acp-notices/:sessionId/:no
     res.json(await agentManager.dismissAcpNotice(req.params.agentId, req.params.sessionId, req.params.noticeId));
   } catch (caught) {
     res.status(409).json({ error: caughtError(caught).message || 'Failed to dismiss ACP notice' });
+  }
+});
+
+app.post(routePath(BASE_PATH, '/api/agents/:agentId/acp-goal'), express.json({ limit: CHAT_PROMPT_MAX_ENCODED_BYTES }), async (req, res) => {
+  try {
+    const { action, sessionId, runtimeEpoch, goalVersion, objective, context } = req.body || {};
+    let goalPrompt: unknown[] | undefined;
+    if (context !== undefined) {
+      const payload = context && typeof context === 'object' ? context as Record<string, unknown> : {};
+      if (action !== 'set' || typeof objective !== 'string' || !objective.trim()
+        || typeof payload.message !== 'string' || !payload.message.includes(objective.trim())
+        || !Array.isArray(payload.attachments)) throw new Error('Invalid goal context.');
+      const attachmentsRoot = path.resolve(attachmentUploadStore.attachmentsDir);
+      goalPrompt = await buildComposerContent({ attachmentsRoot, readAttachment: async file => {
+        if (path.dirname(file) !== attachmentsRoot || !ATTACHMENT_FILENAME_RE.test(path.basename(file))
+          || !(await fs.promises.lstat(file)).isFile()) throw new Error('Invalid goal attachment.');
+        return fs.promises.readFile(file);
+      } }, { message: payload.message, document: payload.document, attachments: payload.attachments });
+      if (goalPrompt.length !== payload.attachments.length + 1) throw new Error('Reattach the missing file before sending this goal.');
+    }
+    res.json(await agentManager.controlAcpGoal(req.params.agentId, { action, sessionId, runtimeEpoch, goalVersion, objective, goalPrompt }));
+  } catch (caught) {
+    res.status(409).json({ error: caughtError(caught).message || 'Goal change could not be confirmed.' });
   }
 });
 

@@ -211,6 +211,23 @@ async function main() {
     const providerSessionId = String(createdAgent.providerSessionId || '');
     assert(providerSessionId);
 
+    const session = async () => {
+      const { body } = await fetchJson(baseUrl, `/api/agents/${agentId}/acp-session`);
+      if (!isRecord(body.session)) throw new Error('Missing test Session');
+      return body.session;
+    };
+    const changeGoal = (goalControl: unknown, action: string, objective?: string) =>
+      fetchJson(baseUrl, `/api/agents/${agentId}/acp-goal`, {
+        method: 'POST',
+        body: JSON.stringify({ ...(isRecord(goalControl) ? goalControl : {}), action, objective }),
+      });
+    const goal = await changeGoal((await session()).goalControl, 'set', 'Hold this goal');
+    assert.strictEqual(goal.response.status, 200, JSON.stringify(goal.body));
+    const paused = await changeGoal(goal.body.goalControl, 'pause');
+    assert.strictEqual(paused.response.status, 200, JSON.stringify(paused.body));
+    const saved = await changeGoal(paused.body.goalControl, 'set', 'Paused during Host recovery');
+    assert.strictEqual(saved.response.status, 200, JSON.stringify(saved.body));
+
     const promptRequestId = `host-sigkill-prompt-${Date.now()}`;
     const submitted = await fetchJson(baseUrl, `/api/control/agents/${agentId}/messages`, {
       method: 'POST',
@@ -262,6 +279,11 @@ async function main() {
     const replacementHost = await pingHost(socketPath);
     replacementHostPid = Number(replacementHost.pid || 0);
     assert.notStrictEqual(replacementHostPid, hostPid);
+    const recovered = await session();
+    assert.deepStrictEqual(recovered.goal, saved.body.goal);
+    assert(isRecord(recovered.goal) && recovered.goal.status === 'paused');
+    const stale = await changeGoal(saved.body.goalControl, 'resume');
+    assert.strictEqual(stale.response.status, 409, 'pre-crash controls cannot restart a goal');
 
     const explicitRequestId = `host-sigkill-explicit-${Date.now()}`;
     const explicit = await fetchJson(baseUrl, `/api/control/agents/${agentId}/messages`, {
@@ -279,6 +301,7 @@ async function main() {
       return result.response.ok && JSON.stringify(result.body).includes('ACP reconnect reply') ? result.body : null;
     }, 'explicit post-SIGKILL reply', 30_000);
     assert(JSON.stringify(transcript).includes('ACP reconnect reply'));
+    assert.deepStrictEqual((await session()).goal, saved.body.goal, 'ordinary requests do not claim the paused goal');
     const markerDirectory = path.join(configDir, 'fake-acp-session-state');
     const marker = fs.readdirSync(markerDirectory).find(name => name.endsWith('.host-sigkill-prompt-count'));
     assert(marker);

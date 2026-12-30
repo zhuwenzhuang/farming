@@ -117,6 +117,180 @@
   transform: rotate(90deg);
 }
 
+.code-agent-transcript-goal-driver .code-agent-transcript-plan-driver-chevron {
+  opacity: 0.8;
+}
+
+.code-agent-transcript-goal-driver .code-agent-transcript-plan-driver-summary > span,
+.code-agent-transcript-goal-driver .code-agent-transcript-goal-status {
+  flex: none;
+  white-space: nowrap;
+}
+
+.code-agent-transcript-goal-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 48%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--code-text-muted);
+}
+
+.code-agent-transcript-goal-status::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.code-agent-transcript-goal-status:is([data-status="active"], [data-status="complete"])::before {
+  background: var(--code-success);
+}
+
+.code-agent-transcript-goal-backdrop {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.code-brand-dialog.code-agent-transcript-goal-dialog {
+  box-sizing: border-box;
+  width: min(100%, 720px);
+  max-height: min(100%, 85dvh);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(3.4em, 1fr) auto;
+  justify-items: stretch;
+  padding: 22px 26px;
+  overflow: auto;
+  font-size: 13px;
+}
+
+.code-agent-transcript-goal-dialog header,
+.code-agent-transcript-goal-usage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.code-agent-transcript-goal-dialog h2 {
+  font-size: 17px;
+  font-weight: 550;
+  margin: 0;
+  flex: none;
+}
+
+.code-agent-transcript-goal-dialog header > button:first-of-type {
+  margin-left: auto;
+}
+
+.code-agent-transcript-goal-text,
+.code-agent-transcript-goal-dialog textarea.code-field {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  font-size: 16px;
+  line-height: 1.7;
+  padding-right: 8px;
+  scrollbar-gutter: stable;
+}
+
+.code-agent-transcript-goal-dialog textarea.code-field {
+  height: min(48dvh, 460px);
+  max-height: 100%;
+  resize: none;
+}
+
+.code-agent-transcript-goal-dialog .code-agent-transcript-goal-text:focus-visible {
+  outline: 2px solid var(--code-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--code-field-radius);
+}
+
+.code-agent-transcript-goal-dialog footer {
+  display: grid;
+  gap: 12px;
+  color: var(--code-text-muted);
+}
+
+.code-agent-transcript-goal-usage {
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--code-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.code-agent-transcript-goal-usage strong {
+  color: var(--code-text);
+  font-weight: 500;
+}
+
+.code-agent-transcript-goal-dialog p {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.code-agent-transcript-goal-dialog p[role="alert"],
+.code-agent-transcript-goal-dialog .code-dialog-actions button.code-agent-transcript-goal-clear {
+  color: var(--code-danger);
+}
+
+.code-agent-transcript-goal-dialog .code-dialog-actions {
+  flex-wrap: wrap;
+}
+
+.code-agent-transcript-goal-dialog .code-agent-transcript-goal-clear {
+  margin-right: auto;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .code-brand-backdrop.code-agent-transcript-goal-backdrop {
+    box-sizing: border-box;
+    inset: var(--app-visual-offset-top, 0) auto auto var(--app-visual-offset-left, 0);
+    width: var(--app-visual-width, 100vw);
+    height: var(--app-visual-height, 100dvh);
+  }
+
+  body.code-mode .code-brand-dialog.code-agent-transcript-goal-dialog {
+    max-height: 100%;
+    padding: 16px 16px max(16px, env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+
+  .code-agent-transcript-goal-dialog .code-dialog-actions button {
+    min-height: var(--code-touch-target-size);
+  }
+
+  body.code-mobile-keyboard-active .code-brand-dialog.code-agent-transcript-goal-dialog {
+    padding-block: 8px;
+    gap: 8px;
+  }
+}
+
+@media (max-height: 450px) {
+  body.code-mode .code-brand-dialog.code-agent-transcript-goal-dialog {
+    max-height: 100%;
+    padding-block: 8px;
+    gap: 8px;
+  }
+
+  .code-agent-transcript-goal-dialog footer {
+    gap: 6px;
+  }
+
+  .code-agent-transcript-goal-usage {
+    padding-top: 6px;
+  }
+}
+
 .code-agent-transcript-plan-driver .code-agent-transcript-plan-list {
   margin: 3px 0 0;
   padding: 6px 0 0 24px;

@@ -587,6 +587,8 @@ export function AcpComposer({
       aria-busy={preparing || (active && Boolean(agentId) && !sessionAuthoritative)}
     >
       {feedback}
+      {composerMode === 'goal' && (attachments.length > 0 || contextReferences.length > 0) &&
+        <section className="code-acp-feedback" role="status"><p>{copy.goal.context}</p></section>}
       {transferError ? <div role="alert" className="code-related-session-error">{transferError}</div> : null}
       {active && sessionAuthoritative && session ? <AcpSessionNotices
         notices={session.notices} agentId={agentId} sessionId={session.sessionId} copy={copy}

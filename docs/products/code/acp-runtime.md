@@ -349,10 +349,43 @@ the client extension and continue using the existing protocol. OpenCode starts
 its ACP process in the Project directory and receives each Session's working
 directory through ACP.
 
-Goal metadata is provider-owned and read-only. Omission preserves it; explicit
-null clears it; invalid data cannot erase valid state. Completion retains one
-durable record with reported usage. Goal state is distinct from Turn activity,
-and Composer Goal text alone does not create a persistent Goal binding.
+### Chat Goals
+
+The Host owns one Goal per live Session. Open its summary to read the full
+objective and usage in a scrollable dialog. Completed records and shared views
+are read-only. Goal control requires the exact Agent, Session, runtime epoch and
+Goal revision. Usage updates preserve an edit. A change of objective, identity,
+owner or status invalidates earlier edits and cancellation confirmations.
+Only one change may be pending. Rejection leaves the draft available. On timeout
+or disconnect, read current state without replaying the change.
+
+The ACP [command list](https://agentclientprotocol.com/protocol/slash-commands)
+can arrive before or after the Session opens. Only commands belonging to that
+Session count. A skill named `goal` does not grant control. The Host publishes
+the available actions in `goalControl`. A reported Goal without control support
+remains read-only. Omission preserves the Goal, explicit null clears it and
+malformed data cannot erase it.
+
+| Agent | Negotiated behavior |
+| --- | --- |
+| [Codex](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/goal-extension.md) | AIR v1 `_session/goal` supports set, pause, resume and clear. A matching Session update confirms the change even when the request remains open. Editing a paused Goal resumes it. Pause and clear leave the current Turn running. |
+| [Claude Code](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/docs/air-extensions.md) | With AIR set and clear only, pause clears the native Goal and retains the objective in Farming. Resume sets it again. Progress can reset. |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/goals/) | The read extension identifies the protocol. V2 control includes the Goal ID and revision and preserves pause on edit. The legacy hook uses the advertised command and clear operation. Pause retains the objective for an explicit restart. |
+| [Qoder](https://docs.qoder.com/cli/goal-reference) | Requires the management subcommands. The Host verifies the provider's exact Session record without writing it. When set or resume explicitly reports an unavailable interactive view but saves an active Goal, Farming starts one work request. Qoder normalizes whitespace and replacing the objective can restart progress. |
+| [Antigravity](https://antigravity.google/docs/commands/goal/) | The advertised `/goal` runs a request. Farming also tracks a manually typed invocation. Pause stops the Goal's foreground Turn. Resume sends the objective again. Review and mark completion manually. |
+| [Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) | Use the advertised `/autopilot` objective only in a Session already using Autopilot and Allow All. Otherwise use a regular request with the existing permissions. |
+| OpenCode, Pi, DeepSeek Harness and other Sessions without a supported extension | Farming manages the objective using an ordinary ACP request. |
+
+For Chat Agents without native Goal control, a text Goal starts one ordinary
+prompt. Farming tracks the objective, with no automatic loop or inferred success.
+Pause and cancel can interrupt only the Turn started for that Goal. Paused edits
+stay paused. Resume sends the current objective once. Users can mark a settled
+Goal complete. Session recovery retains Farming objectives paused and never
+starts work on its own. Provider updates take precedence. Completion retains
+one transcript record with reported usage. A Goal containing attachments or
+references uses this path too. The original context travels with the first
+request. Resume uses the same Session and does not resend the attachments.
+Terminal input retains the provider's existing command or text behavior.
 
 ## Transcript Protocol
 

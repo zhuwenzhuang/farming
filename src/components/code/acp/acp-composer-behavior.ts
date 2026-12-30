@@ -18,6 +18,8 @@ import {
 import type { ComposerMode } from '../types'
 import type { ComposerFollowUpBehavior } from '@/lib/ui-preferences'
 import { observedComposerTurn } from './acp-transcript-session-pool'
+import { changeGoal, readGoal } from './goal-control'
+import type { CodeCopy } from '../copy'
 
 interface SubmitAcpDraftInput {
   agent: Agent | null
@@ -28,6 +30,9 @@ interface SubmitAcpDraftInput {
   contextReferences?: ComposerContextReference[]
   contextValid?: boolean
   composerMode: ComposerMode
+  copy: CodeCopy
+  onGoalError: (message: string) => void
+  goalSignal?: AbortSignal
   turnActive: boolean
   followUpBehavior?: ComposerFollowUpBehavior
   updateComposerState: (
@@ -85,6 +90,9 @@ export function submitAcpDraft({
   contextReferences = [],
   contextValid = true,
   composerMode,
+  copy,
+  onGoalError,
+  goalSignal,
   turnActive,
   followUpBehavior = 'queue',
   updateComposerState,
@@ -129,6 +137,40 @@ export function submitAcpDraft({
       contextReferences: [],
       mode: state.mode === composerMode ? 'default' as const : state.mode,
     }
+  }
+  // Goal control is an immediate, versioned Session operation. Never put a
+  // stale set into a queue or reinterpret attached media as objective text.
+  if (composerMode === 'goal') {
+    const objective = (editableDocument ? composerDocumentPrompt(editableDocument)
+      : composerMessageForNativeAttachments(draft, attachments)).trim()
+    const context = attachments.length || contextReferences.length ? { message: text, document, attachments: promptAttachments } : undefined
+    if (!objective) {
+      onGoalError(copy.goal.required)
+      return false
+    }
+    return (async () => {
+      try {
+        const { goal, goalControl } = await readGoal(agent.id, copy)
+        if (goalSignal?.aborted) return false
+        if (goalControl.sessionId !== agent.providerSessionId) throw new Error(copy.goal.changed)
+        if (goal && goal.status !== 'complete') throw new Error(copy.goal.exists)
+        if (!goalControl.actions.includes('set')) throw new Error(copy.goal.unavailable)
+        if (!context && objective.length > goalControl.maxLength) throw new Error(copy.goal.limit(goalControl.maxLength))
+        await changeGoal(agent.id, { goal, goalControl }, 'set', objective, copy, context)
+        updateComposerState(composerKey, state => {
+          const cleared = state.mode === composerMode ? clearOwnedDraft(state) : state
+          if (cleared !== state) attachments.forEach(revokeComposerAttachmentPreview)
+          return {
+            ...cleared,
+            history: addComposerHistoryEntry(state.history, draft, undefined, { attachments, contextReferences, draftDocument: editableDocument }),
+          }
+        })
+        return true
+      } catch (reason) {
+        if (!goalSignal?.aborted) onGoalError(reason instanceof Error ? reason.message : copy.goal.uncertain)
+        return false
+      }
+    })()
   }
   const queueFollowUp = () => {
     updateComposerState(composerKey, state => {

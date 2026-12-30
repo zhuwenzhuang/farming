@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { AgentGoal } from '../../../shared/agent-goal'
 import type { AgentTranscriptProcessItem } from './acp/acp-entry-projection'
 import { ChevronRightGlyph } from '../IconGlyphs'
 import { planDetailItems } from './agent-plan'
+import { AgentGoalDialog, goalStatus } from './AgentGoalDialog'
+import type { CodeCopy } from './copy'
 
 export function AgentPlanActivityPreview({
   plan,
@@ -61,35 +63,39 @@ export function AgentPlanActivityPreview({
   )
 }
 
-export function AgentGoalActivityPreview({ goal, expanded, onToggle, history = false }: {
+export function AgentGoalActivityPreview({ goal, expanded, onExpandedChange, history = false, agentId, sessionId, copy }: {
+  agentId?: string
+  sessionId?: string
+  copy: CodeCopy
   history?: boolean
-  goal: AgentGoal
+  goal: AgentGoal | null
   expanded: boolean
-  onToggle: () => void
+  onExpandedChange: (expanded: boolean) => void
 }) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  // A remote clear must not unmount the dialog or discard an edit in progress.
+  const [openedGoal, setOpenedGoal] = useState<AgentGoal | null>(null)
+  const preview = goal ?? (expanded ? openedGoal : null)
+  if (!preview) return null
   return (
-    <aside className={`code-agent-transcript-plan-driver ${expanded ? 'expanded' : ''}`}
+    <aside className={`code-agent-transcript-plan-driver code-agent-transcript-goal-driver ${expanded ? 'expanded' : ''}`}
       data-testid={history ? 'code-agent-goal-completion' : 'code-agent-goal-driver'}
       aria-label={history ? 'Completed goal' : 'Current goal'}>
-      <button type="button" className="code-agent-transcript-plan-driver-summary"
-        aria-expanded={expanded} onClick={onToggle}>
-        <span>Goal</span>
-        <small>{goal.status}</small>
-        <em title={goal.objective}>{goal.objective}</em>
+      <button type="button" className="code-agent-transcript-plan-driver-summary" ref={trigger} aria-haspopup="dialog"
+        aria-expanded={expanded} onClick={() => { setOpenedGoal(goal); onExpandedChange(!expanded) }}>
+        <span>{copy.goalMode}</span>
+        <small className="code-agent-transcript-goal-status" data-status={preview.status}>{goalStatus(preview, copy)}</small>
+        <em title={preview.objective}>{preview.objective}</em>
         <ChevronRightGlyph className="code-agent-transcript-plan-driver-chevron" />
       </button>
-      {expanded ? <div className="code-agent-transcript-plan-driver-detail">
-        <div>{goal.objective}</div>
-        {goal.tokensUsed !== undefined ? <div>Tokens used: {goal.tokensUsed.toLocaleString()}</div> : null}
-        {goal.tokenBudget !== undefined ? <div>Token budget: {goal.tokenBudget.toLocaleString()}</div> : null}
-        {goal.timeUsedSeconds !== undefined ? <div>Time used: {goal.timeUsedSeconds.toLocaleString()} s</div> : null}
-      </div> : null}
+      {expanded && <AgentGoalDialog key={sessionId} goal={preview} removed={!goal} copy={copy} agentId={history ? undefined : agentId}
+        sessionId={sessionId} trigger={trigger} onClose={() => onExpandedChange(false)} />}
     </aside>
   )
 }
 
-export function AgentGoalCompletion({ goal }: { goal: AgentGoal }) {
+export function AgentGoalCompletion({ goal, copy }: { goal: AgentGoal; copy: CodeCopy }) {
   const [expanded, setExpanded] = useState(false)
-  return <AgentGoalActivityPreview goal={goal} history expanded={expanded}
-    onToggle={() => setExpanded(value => !value)} />
+  return <AgentGoalActivityPreview goal={goal} copy={copy} history expanded={expanded}
+    onExpandedChange={setExpanded} />
 }

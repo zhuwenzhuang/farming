@@ -20,6 +20,7 @@ import { AgyBackgroundTaskControl } from './agy-background-task-control.cjs';
 import type { readAgyBackgroundTaskIds } from './agy-conversation-store.cjs';
 import { readDshSessionReplayUpdates } from './dsh-session-store.cjs';
 import { AcpBackgroundCommands } from './acp-background-commands.cjs';
+import { AcpGoalController } from './acp-goal-controller.cjs';
 import { acpSessionProviderPolicy, airBackgroundTool } from './acp-session-provider-policy.cjs';
 import { AcpCheckpointStore } from './acp-checkpoint-store.cjs';
 import {
@@ -167,6 +168,7 @@ interface SessionResponse extends UnknownRecord {
 type AcpPromptOutcome = { ok: true; response: UnknownRecord } | { ok: false; error: unknown };
 
 interface AcpTurn {
+  managedGoalVersion?: string;
   background?: AcpBackgroundCommands;
   commandIds?: Set<string>;
   id: number;
@@ -272,7 +274,7 @@ interface AcpBinding {
   deferredModeGeneration: number;
   deferredModeId: string;
   codexInlineVisualizationStreams: Map<string, ReturnType<typeof createCodexInlineVisualizationStreamState>>;
-  preOpenNotices: Array<{ sessionId: string; notification: UnknownRecord; receivedAt: number }>;
+  preOpenUpdates: Array<{ sessionId: string; notification: UnknownRecord; receivedAt: number }>;
   stderr: string; exited: boolean; retryableReconnect: boolean; updatedAt: string;
 }
 interface AcpProcessOwner {
@@ -372,6 +374,7 @@ interface PrepareAgentOptions extends UnknownRecord {
   onTurnAdmitted?: (admission?: { previousState: string }) => Promise<void> | void;
   onTurnSettled?: (settlement: { stopReason: string }) => Promise<void> | void;
   beforePromptDispatch?: () => void;
+  onGoalCommandReply?: (reply: string) => void;
   expectedTurnId?: string;
   onSubmitted?: (submission?: { steered: boolean }) => Promise<void> | void; delivery?: string;
 }
@@ -1426,6 +1429,7 @@ class AcpRuntime extends EventEmitter {
   private readonly replayDetails = new Map<string, ReturnType<AcpSessionState['captureReplayDetails']>>();
   private readonly readAgyBackgroundTaskIds?: typeof readAgyBackgroundTaskIds;
   private readonly backgroundStops = new WeakMap<TranscriptEntry, Promise<{ stopped: boolean }>>();
+  private readonly goals = new AcpGoalController(this, { withTimeout, acpErrorMessage, steeringMethod });
   declare bindings: Map<string, AcpBinding>;
   declare runtimeProcesses: Map<string, AcpRuntimeProcess>;
   declare runtimeStarts: Map<string, Promise<AcpRuntimeProcess>>;
@@ -2064,7 +2068,7 @@ class AcpRuntime extends EventEmitter {
       deferredModeGeneration: 0,
       deferredModeId: '',
       codexInlineVisualizationStreams: new Map(),
-      preOpenNotices: [],
+      preOpenUpdates: [],
       stderr: '',
       exited: false,
       retryableReconnect: false,
@@ -2340,11 +2344,13 @@ class AcpRuntime extends EventEmitter {
             item => recordValue(item?.update).sessionUpdate === 'available_commands_update',
           )) {
             binding.sessionState.availableCommands = clone(forkUpdates.availableCommands);
+            binding.sessionState.commandsAdvertised = true;
           }
           sessionResponse = {
             ...loadedSource,
             ...forked,
             sessionId: forkedSessionId,
+            availableCommands: forked.availableCommands,
             modes: forked?.modes || loadedSource?.modes,
             configOptions: forked?.configOptions || loadedSource?.configOptions,
           };
@@ -2504,6 +2510,9 @@ class AcpRuntime extends EventEmitter {
           } else {
             if (!opened) throw new Error(`${provider} ACP Agent cannot load or resume session ${requestedSessionId}`);
           }
+          // Never import a parent's objective through fork input metadata.
+          const savedState = recordValue(saved?.state);
+          binding.sessionState.restoreGoalMetadata(savedState.version === 2 ? savedState.sessionState : savedState);
         } else {
           startupStage = 'session_new';
           sessionResponse = await this.openUnknownRuntimeSession(runtime, binding, async () => {
@@ -2520,16 +2529,10 @@ class AcpRuntime extends EventEmitter {
             }
             binding.sessionId = returnedSessionId;
             this.claimRuntimeSession(binding, returnedSessionId);
-            const preOpenAvailableCommands = Array.isArray(binding.sessionState?.availableCommands)
-              ? binding.sessionState.availableCommands
-              : [];
-            const preOpenNotices = binding.preOpenNotices.filter(item => item.sessionId === returnedSessionId);
-            binding.preOpenNotices = [];
+            const preOpenUpdates = binding.preOpenUpdates.filter(item => item.sessionId === returnedSessionId);
+            binding.preOpenUpdates = [];
             binding.sessionState = new AcpSessionState({ provider, sessionId: binding.sessionId, cwd: binding.cwd, maxUpdates: this.maxUpdates });
-            if (preOpenAvailableCommands.length > 0) {
-              binding.sessionState.availableCommands = JSON.parse(JSON.stringify(preOpenAvailableCommands));
-            }
-            for (const item of preOpenNotices) {
+            for (const item of preOpenUpdates) {
               binding.sessionState.apply(item.notification, { receivedAt: item.receivedAt });
             }
             return response;
@@ -2547,9 +2550,15 @@ class AcpRuntime extends EventEmitter {
         if (
           Array.isArray(responseAvailableCommands)
           && responseAvailableCommands.length > 0
-          && initializedSessionState.availableCommands.length === 0
+          && !initializedSessionState.commandsAdvertised
         ) {
           initializedSessionState.availableCommands = JSON.parse(JSON.stringify(responseAvailableCommands));
+          initializedSessionState.commandsAdvertised = true;
+        }
+        const goalInitialization = this.goals.initialize(binding);
+        if (goalInitialization) {
+          await goalInitialization;
+          this.requireOpenBinding(binding);
         }
         if (options.forkOriginSessionId) {
           initializedSessionState.captureForkOrigin(options.forkOriginSessionId);
@@ -2961,6 +2970,10 @@ class AcpRuntime extends EventEmitter {
 
   finishTurn(binding: AcpBinding, turn: AcpTurn, result: unknown, flushConfig = true) {
     if (binding.activeTurn !== turn) return false;
+    const state = binding.sessionState;
+    if (turn.managedGoalVersion === state?.goalVersion && (state?.localGoal === 'prompt' || state?.localGoal === 'command') && state.goal) {
+      state.setLocalGoal(state.localGoal, { ...state.goal, status: binding.stopReason === 'end_turn' ? 'waiting' : 'paused' });
+    }
     this.rejectUndeliveredSteers(turn);
     turn.background?.close();
     binding.activeTurn = null;
@@ -3829,6 +3842,7 @@ class AcpRuntime extends EventEmitter {
       && binding.state === 'working';
     if (
       binding.sessionMutation
+      || this.goals.changing(binding)
       || binding.configMutationTail
       || binding.patchDecisionInFlight.size > 0
       || (binding.activeTurn && !activeTurnAllowed)
@@ -3849,6 +3863,7 @@ class AcpRuntime extends EventEmitter {
     this.requireOpenBinding(binding);
     if (
       binding.sessionMutation
+      || this.goals.changing(binding)
       || binding.patchDecisionInFlight.size > 0
       || binding.activeTurn
       || !['idle', 'error'].includes(binding.state)
@@ -4235,10 +4250,12 @@ class AcpRuntime extends EventEmitter {
             if (child && native.title) child.title = String(native.title);
           }
         const notificationSessionId = String(notification?.sessionId || '');
-        if (native?.sessionUpdate === 'notice') {
+        // Commands and notices can precede the session/new result. Apply
+        // only those for the exact returned session, even on shared hosts.
+        if (native?.sessionUpdate === 'notice' || native?.sessionUpdate === 'available_commands_update') {
           if (!binding.sessionId && binding.runtime?.openingBinding === binding && notificationSessionId) {
-            if (binding.preOpenNotices.length < 64) {
-              binding.preOpenNotices.push({
+            if (binding.preOpenUpdates.length < 64) {
+              binding.preOpenUpdates.push({
                 sessionId: notificationSessionId,
                 notification,
                 receivedAt: Date.now(),
@@ -4246,7 +4263,9 @@ class AcpRuntime extends EventEmitter {
             }
             return;
           }
-          if (notificationSessionId !== binding.sessionId
+          // Fork targets can advertise commands before session/fork returns.
+          // Route those to their own temporary state below.
+          if (native.sessionUpdate === 'notice' && notificationSessionId !== binding.sessionId
             && !binding.subagentStates.has(notificationSessionId)) return;
         }
         const isPrimarySession = !binding.sessionId || !notificationSessionId || notificationSessionId === binding.sessionId;
@@ -4928,6 +4947,9 @@ class AcpRuntime extends EventEmitter {
       this.admissionRemaining(options);
       this.submissionPhase(binding, options, 'dispatching');
       const responsePromise = binding.connection.prompt({ sessionId: binding.sessionId, prompt: acpPeerPrompt(content, options.peerMessage) });
+      if (!handoffContext && !options.peerMessage && content.length === 1 && content[0].type === 'text') {
+        this.goals.noteCommand(binding, turn, String(content[0].text));
+      }
       try {
         options.onSubmitted?.({ steered: false });
       } catch {
@@ -4943,6 +4965,7 @@ class AcpRuntime extends EventEmitter {
         }, error => {
           turn.originalSettled = true;
           this.settleConcurrentPromptOwner(binding, turn, -1, false);
+          if (this.goals.isGoalInterruption(binding, turn, error)) return { ok: true, response: { stopReason: 'cancelled' } };
           return { ok: false, error };
         },
       );
@@ -5045,6 +5068,11 @@ class AcpRuntime extends EventEmitter {
         };
       }
       this.requireSessionState(binding).completePrompt(binding.stopReason, this.independentTasks(binding));
+      const goalRefresh = this.goals.refreshAfterTurn(binding, String(inputEntry.id), options.onGoalCommandReply);
+      if (goalRefresh) {
+        await goalRefresh;
+        this.requireCurrentTurn(binding, turn);
+      }
       const peerReplyText = options.peerMessage
         ? acpPeerReplyText(this.requireSessionState(binding).entries, String(inputEntry.id))
         : undefined;
@@ -5350,6 +5378,10 @@ class AcpRuntime extends EventEmitter {
     return dispatched.receipt;
   }
 
+  controlGoal(agentId: string, input: unknown) {
+    return this.goals.controlGoal(agentId, input);
+  }
+
   async cancelBackgroundTask(agentId: string, taskId: string, expectedEpoch: string) {
     const binding = this.requireBinding(agentId);
     this.requireOpenBinding(binding);
@@ -5419,7 +5451,7 @@ class AcpRuntime extends EventEmitter {
     finally { this.off('agent-runtime', check); }
   }
 
-  async cancel(agentId: string) {
+  async cancel(agentId: string, managedGoalVersion?: string) {
     const binding = this.requireBinding(agentId);
     this.requireOpenBinding(binding);
     if (binding.state === 'closed') throw new Error('ACP session is closed');
@@ -5440,8 +5472,13 @@ class AcpRuntime extends EventEmitter {
 
     const stateBeforeCancellation = binding.state;
     let cancelAcknowledged = false;
+    let cancellationStarted = false;
     const cancelOperation = async () => {
       const activeSubagentSessionIds = this.activeSubagentSessionIds(binding);
+      if (managedGoalVersion && (turn?.managedGoalVersion !== managedGoalVersion
+        || binding.sessionState.goalVersion !== managedGoalVersion || activeSubagentSessionIds.length || binding.detachedCommands.size)) {
+        throw new Error('Cannot isolate the goal turn. Check the current turn and background work before stopping it.');
+      }
       const tasksToStop = [...binding.detachedCommands].filter(([id, entry]) => {
         const input = recordValue(entry.rawInput);
         return acpSessionProviderPolicy(binding.provider).asyncTaskEvents && input.canStop === true && id === 'air-task:' + input.asyncTaskId;
@@ -5457,6 +5494,7 @@ class AcpRuntime extends EventEmitter {
           binding.chatTurn = { ...binding.chatTurn, status: 'cancelling', updatedAt: Date.now() };
         }
       }
+      cancellationStarted = true;
       binding.state = 'interrupting';
       for (const resolve of binding.permissionResolvers.values()) {
         resolve({ outcome: { outcome: 'cancelled' } });
@@ -5502,7 +5540,7 @@ class AcpRuntime extends EventEmitter {
         return true;
       } catch (error) {
         const runtimeError = new Error(acpErrorMessage(error), { cause: error });
-        if (!this.isOpenBinding(binding)) throw runtimeError;
+        if (!this.isOpenBinding(binding) || (managedGoalVersion && !cancellationStarted)) throw runtimeError;
         const markBlocked = () => {
           if (turn && binding.activeTurn !== turn) return;
           if (turn) turn.phase = 'blocked';
@@ -5915,6 +5953,7 @@ class AcpRuntime extends EventEmitter {
     if (binding.runtime && binding.runtime.bindings.size > 1 && !binding.initializeResponse?.agentCapabilities?.sessionCapabilities?.close) {
       throw new Error('Provider cannot independently release this shared side session');
     }
+    if (this.goals.changing(binding)) return { retained: false, sessionId: binding.sessionId };
     if (force && binding.sessionMutation) throw new Error('Session mutation is still in progress');
     if (force) this.flushPendingDeferredWakePassive(binding);
     const hasIndependentWork = () => Boolean(
@@ -6960,6 +6999,7 @@ class AcpRuntime extends EventEmitter {
     // actual process environment determines which sign-in options work.
     const processEnv = binding.runtime?.env;
     const runtimeState = {
+      goalControl: this.goals.snapshot(binding).goalControl,
       state: binding.state,
       error: binding.error,
       errorKind,
@@ -7783,6 +7823,9 @@ class AcpRuntime extends EventEmitter {
 }
 
 export {
+  type AcpBinding,
+  type AcpTurn,
+  type PromptBlock,
   AcpRuntime,
   ADAPTER_VERSIONS,
   acpSessionRequestOptions,

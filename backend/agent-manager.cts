@@ -7599,6 +7599,22 @@ class AgentManager extends EventEmitter {
     return this.acpRuntime.cancelBackgroundTask(agentId, taskId, expectedEpoch);
   }
 
+  async controlAcpGoal(agentId: AgentId, input: unknown) {
+    this.assertAgentOperationAdmission();
+    this.assertSubagentParentAvailable(agentId);
+    this.assertProjectInputAvailable(agentId);
+    const agent = this.requireLiveAcpAgent(agentId);
+    const result = await this.acpRuntime.controlGoal(agentId, input);
+    if (this.agents.get(agentId) !== agent || this.acpRuntime.bindingEpoch(agentId) !== result.goalControl.runtimeEpoch) {
+      throw new Error('The Agent changed during goal control.');
+    }
+    if (result.goal && result.goal.status !== 'paused' && !agent.providerSessionMaterialized) {
+      agent.providerSessionMaterialized = true;
+      this.sessionPersistence.scheduleState(agent);
+    }
+    return result;
+  }
+
   cancelAcpSubagent(agentId: AgentId, sessionId: string, expectedEpoch = '') {
     if (expectedEpoch && this.acpRuntime.bindingEpoch(agentId) !== expectedEpoch) throw new Error('Subagent belongs to an earlier parent runtime');
     this.assertAgentOperationAdmission();

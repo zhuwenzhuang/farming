@@ -2267,7 +2267,8 @@ export function CodeWorkspace({
     if (!activeComposerKey || textarea.dataset.plainPaste === 'true') return false
     let prepared
     try {
-      prepared = prepareComposerPaste(text, html, true)
+      // The objective itself must remain editable, including long pastes.
+      prepared = prepareComposerPaste(text, html, composerMode !== 'goal' || activeAgent?.runtimeBinding.kind !== 'acp')
     }
     catch (error) {
       setCopyNotice({ id: Date.now(), kind: 'error', message: error instanceof Error ? error.message : String(error) })
@@ -2282,7 +2283,7 @@ export function CodeWorkspace({
       if (textarea.isConnected) textarea.setSelectionRange(start, start)
     })
     return true
-  }, [activeComposerKey, updateComposerStateForKey])
+  }, [activeAgent?.runtimeBinding.kind, activeComposerKey, composerMode, updateComposerStateForKey])
 
   const handleAttachmentFiles = useCallback((event: ReactChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? [])
@@ -2790,6 +2791,8 @@ export function CodeWorkspace({
     )
     const observedAgent = agentForComposerInput(activeAgent)
     const submitted = submitAcpComposerDraft({
+      copy,
+      onGoalError: message => setCopyNotice({ id: Date.now(), kind: 'error', message }),
       agent: observedAgent,
       composerKey: activeComposerKey,
       draft: latestDraft,
@@ -2811,7 +2814,7 @@ export function CodeWorkspace({
       focusComposerTextarea()
     }
     return submitted
-  }, [activeAgent, activeAgentTurnActive, activeComposerKey, activeComposerState.draftDocument, activePromptStartFenced, composerAttachments, composerContextReferences, composerContextSendable, composerMode, draft, focusComposerTextarea, uiPreferences.composerFollowUpBehavior, updateComposerStateForKey])
+  }, [activeAgent, activeAgentTurnActive, activeComposerKey, activeComposerState.draftDocument, activePromptStartFenced, composerAttachments, composerContextReferences, composerContextSendable, composerMode, copy, draft, focusComposerTextarea, uiPreferences.composerFollowUpBehavior, updateComposerStateForKey])
 
   const reconnectActiveAcpAgent = useCallback(() => {
     if (!activeAgent || !isAcpRuntime(activeAgent)) return
@@ -5918,13 +5921,16 @@ export function CodeWorkspace({
   }, [autoSizeComposerTextarea, activeComposerKey, composerMode, draft])
 
   useEffect(() => {
+    // ACP and history have their own menus, independent of the provider's
+    // terminal controls. A runtime refresh must not discard a selected Goal.
+    if (activeAcpRuntime || historyChat) return
     if (activeAgentCapabilities.composer.permissionMode || activeAgentCapabilities.composer.modelPicker) return
     updateActiveComposerState(state => {
       const closed = closeComposerMenusForState(state)
       if (activeAgentCapabilities.composer.plusMenu || closed.mode === 'default') return closed
       return { ...closed, mode: 'default' }
     })
-  }, [activeAgentCapabilities, updateActiveComposerState])
+  }, [activeAcpRuntime, activeAgentCapabilities, historyChat, updateActiveComposerState])
 
   useEffect(() => {
     if (activeView !== 'search' && searchOpen) {

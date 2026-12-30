@@ -26,7 +26,7 @@ export function SubagentBody({ agent: structuralAgent, active, readOnly, stickyT
   const [goal, setGoal] = useState<AgentGoal | null>(null)
   const [plan, setPlan] = useState<AgentTranscriptProcessItem | undefined>(undefined)
   const [expanded, setExpanded] = useState<'goal' | 'plan' | null>(null)
-  const visibleGoal = goal && goal.status !== 'complete' ? goal : null
+  const visibleGoal = goal && (goal.status !== 'complete' || expanded === 'goal') ? goal : null
   const readLatest = useCallback(() => onReadLatest(agent.id), [agent.id, onReadLatest])
   const quoteSelection = useCallback((text: string) => onQuoteSelection(agent.id, text), [agent.id, onQuoteSelection])
   return renderComposer(agent, active, (outbox, followLatestSignal) => <>
@@ -36,9 +36,11 @@ export function SubagentBody({ agent: structuralAgent, active, readOnly, stickyT
       refreshSignal={runtime?.sessionRevision || 0} runtimeState={runtime?.state || ''}
       onReadLatest={readLatest} onOpenWorkspaceFilePath={onOpenFile} onQuoteSelection={quoteSelection} onQuoteSelectionInParent={onQuoteInParent}
       onGoalChange={setGoal} onActivePlanChange={setPlan} />
-    {visibleGoal || plan ? <section className="code-agent-activity-dock" data-testid="code-agent-activity-dock" aria-label="Agent activity"
+    {visibleGoal || expanded === 'goal' || plan ? <section className="code-agent-activity-dock" data-testid="code-agent-activity-dock" aria-label="Agent activity"
       onKeyDown={event => { if (event.key === 'Escape' && expanded) { event.stopPropagation(); setExpanded(null) } }}>
-      {visibleGoal ? <AgentGoalActivityPreview goal={visibleGoal} expanded={expanded === 'goal'} onToggle={() => setExpanded(value => value === 'goal' ? null : 'goal')} /> : null}
+      {visibleGoal || expanded === 'goal' ? <AgentGoalActivityPreview key={agent.id} goal={visibleGoal} copy={copy}
+        agentId={readOnly ? undefined : agent.id} sessionId={agent.providerSessionId || undefined}
+        expanded={expanded === 'goal'} onExpandedChange={open => setExpanded(value => open ? 'goal' : value === 'goal' ? null : value)} /> : null}
       {plan ? <AgentPlanActivityPreview plan={plan} expanded={expanded === 'plan'} onToggle={() => setExpanded(value => value === 'plan' ? null : 'plan')} /> : null}
     </section> : null}
   </>)

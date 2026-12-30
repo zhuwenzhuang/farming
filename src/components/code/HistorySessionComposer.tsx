@@ -128,7 +128,9 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
       }
       if (expired()) return
       let staged = false
-      submitAcpDraft({
+      const goalAbort = new AbortController()
+      const submission = submitAcpDraft({
+        copy, onGoalError: setError, goalSignal: goalAbort.signal,
         agent, composerKey: acpComposerStateKeyForAgent(agent),
         draft: submitted.draft, draftDocument: submitted.draftDocument,
         attachments: submitted.attachments, contextReferences: submitted.contextReferences,
@@ -140,6 +142,16 @@ export function HistorySessionComposer({ target, agents, history, sessions, comp
           return staged ? { ...next, selection: undefined } : next
         }),
       })
+      if (typeof submission !== 'boolean') {
+        applyingRef.current = goalAbort
+        setApplying(true)
+        const accepted = await submission
+        if (goalAbort.signal.aborted) return
+        applyingRef.current = null
+        setApplying(false)
+        if (accepted) onOpen(id)
+        return
+      }
       if (!staged) {
         setError(zh ? '消息未加入发送队列，请稍后重试。' : 'Message could not be queued. Try again shortly.')
         return

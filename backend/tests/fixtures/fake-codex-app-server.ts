@@ -23,6 +23,8 @@ const emitSubagentAfterResume = process.env.FARMING_TEST_EMIT_SUBAGENT_AFTER_RES
 const backgroundChild = process.env.FARMING_TEST_BACKGROUND_CHILD === '1';
 const childCompletionGate = process.env.FARMING_TEST_CHILD_COMPLETION_GATE || '';
 const goalCompletionGate = process.env.FARMING_TEST_GOAL_COMPLETION_GATE || '';
+const goalControl = process.env.FARMING_TEST_GOAL_CONTROL === '1';
+let currentGoal: { objective: string; status: string } | null = null;
 let nextTurn = 1;
 let nextThread = 1;
 const archivedThreads = new Set<string>();
@@ -143,7 +145,7 @@ async function resultFor(method, params) {
       serviceTier: null,
     };
   }
-  if (method === 'thread/start' && (stallPrompt || multiSession || backgroundChild || userInputResultFile || goalCompletionGate)) {
+  if (method === 'thread/start' && (stallPrompt || multiSession || backgroundChild || userInputResultFile || goalCompletionGate || goalControl)) {
     const id = multiSession || backgroundChild
       ? `019f0000-0000-7000-8000-${String(nextThread++).padStart(12, '0')}`
       : sessionId;
@@ -321,7 +323,19 @@ async function resultFor(method, params) {
       nextCursor: null,
     };
   }
+  if (goalControl && method === 'thread/settings/update') return {};
+  if (goalControl && method === 'thread/goal/set') {
+    const goal = { threadId: params.threadId, objective: params.objective ?? currentGoal?.objective,
+      status: params.status, tokensUsed: 3, timeUsedSeconds: 5, createdAt: 1, updatedAt: 2, tokenBudget: null };
+    currentGoal = goal;
+    return { goal };
+  }
+  if (goalControl && method === 'thread/goal/clear') {
+    currentGoal = null;
+    return { cleared: true };
+  }
   if (method === 'thread/goal/get') {
+    if (goalControl) return { goal: currentGoal };
     if (goalCompletionGate) return { goal: {
       threadId: params.threadId, objective: 'Continue the goal', status: 'active',
       tokensUsed: fs.existsSync(goalCompletionGate) ? 42 : 0,
@@ -466,6 +480,12 @@ async function run() {
         result,
       });
       if (request.method === 'turn/steer' && steerEchoOrder === 'after') await emitSteerEcho();
+      if (goalControl && request.method === 'thread/goal/set') {
+        await enqueueResponse({ method: 'thread/goal/updated', params: { threadId: request.params.threadId, goal: result.goal } });
+      }
+      if (goalControl && request.method === 'thread/goal/clear') {
+        await enqueueResponse({ method: 'thread/goal/cleared', params: { threadId: request.params.threadId } });
+      }
       if (asyncQuestion && request.method === 'turn/steer') {
         const { threadId, expectedTurnId: turnId, clientUserMessageId: clientId, input: content } = request.params;
         fs.writeFileSync(userInputResultFile, JSON.stringify(request.params));
@@ -510,13 +530,17 @@ async function run() {
         await enqueueResponse({ method: 'turn/completed', params: { threadId: request.params.threadId,
           turn: { ...result.turn, status: 'completed' } } });
       }
-      if (goalCompletionGate && request.method === 'turn/start' && !request.params.outputSchema) {
+      const controlStartsTurn = goalControl && request.method === 'thread/goal/set'
+        && request.params.objective === 'First objective';
+      if (goalCompletionGate && (controlStartsTurn || (request.method === 'turn/start' && !request.params.outputSchema))) {
         const threadId = request.params.threadId;
         const emitTurn = (turn, status) => enqueueResponse({ method: status === 'inProgress' ? 'turn/started' : 'turn/completed',
           params: { threadId, turn: { ...turn, status } } });
-        await emitTurn(result.turn, 'inProgress');
-        await emitTurn(result.turn, 'completed');
-        const autonomous = { ...result.turn, id: 'goal-continuation' };
+        if (!controlStartsTurn) {
+          await emitTurn(result.turn, 'inProgress');
+          await emitTurn(result.turn, 'completed');
+        }
+        const autonomous = { items: [], error: null, ...result.turn, id: 'goal-continuation' };
         await emitTurn(autonomous, 'inProgress');
         await enqueueResponse({ method: 'item/agentMessage/delta', params: {
           threadId, turnId: autonomous.id, itemId: 'goal-answer', delta: 'Autonomous goal work is visible.',

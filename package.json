@@ -177,7 +177,7 @@
     "release:fast-screen:identity-files": "playwright test tests/e2e/project-subdirectory-scope.spec.ts tests/e2e/transcript-file-links.spec.ts --project=chromium --grep 'groups symlink and real directory Agents in one Project|keeps explicit and inferred file references stable'",
     "release:fast-screen:wire-state": "playwright test tests/e2e/crt-agent-state-protocol.spec.ts --project=chromium --grep 'CRT keeps a focused Pi session title and read state synchronized|Code consumes the same paged Agent state and delta sequence contract'",
     "release:fast-screen:computer-resource": "playwright test tests/e2e/computer-resources.spec.ts --project=chromium --grep 'shows an Agent-owned Desktop only when present and switches Viewer control epochs'",
-    "release:fast-screen:structured-composer": "playwright test tests/e2e/composer-rich-document.spec.ts tests/e2e/acp-goal.spec.ts --project=chromium --workers=1 --retries=0",
+    "release:fast-screen:structured-composer": "playwright test tests/e2e/composer-rich-document.spec.ts tests/e2e/acp-goal.spec.ts tests/e2e/acp-goal-controls.spec.ts --project=chromium --workers=1 --retries=0",
     "release:fast-screen:quoted-side": "playwright test tests/e2e/quoted-side-flow.spec.ts --project=chromium --project=iphone-webkit --workers=1 --retries=0",
     "release:fast-screen:dynamic-pinning": "playwright test tests/e2e/dynamic-pinning.spec.ts --project=chromium --workers=1 --retries=0",
     "release:fast-screen:search-checkpoints": "playwright test tests/e2e/search-index-and-fts5.spec.ts tests/e2e/content-search-and-checkpoints.spec.ts tests/e2e/global-directory-search.spec.ts --project=chromium --workers=1 --retries=0",

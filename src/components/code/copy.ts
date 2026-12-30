@@ -421,6 +421,38 @@ export interface CodeCopy {
   serviceTierDescription: (value: string, fallback: string) => string
   messageMode: string
   goalMode: string
+  goal: {
+    status: Record<string, string>
+    edit: string
+    pause: string
+    resume: string
+    clear: string
+    complete: string
+    keep: string
+    confirm: string
+    clearPrompt: string
+    saveResume: string
+    pauseSave: string
+    usage: string
+    budget: string
+    elapsed: string
+    turns: string
+    timeUnits: [string, string, string]
+    native: string
+    restart: string
+    command: string
+    autopilot: string
+    persistent: string
+    prompt: string
+    readOnly: string
+    changed: string
+    unavailable: string
+    uncertain: string
+    exists: string
+    context: string
+    required: string
+    limit: (length: number) => string
+  }
   planMode: string
   askFollowUpChanges: string
   signIn: {
@@ -1369,6 +1401,30 @@ const EN_COPY: CodeCopy = {
   serviceTierDescription: (_value, fallback) => fallback,
   messageMode: 'Message',
   goalMode: 'Goal',
+  goal: {
+    status: { active: 'active', paused: 'paused', blocked: 'blocked', waiting: 'awaiting review', complete: 'complete', cancelled: 'cancelled',
+      limited: 'limited', budgetLimited: 'budget limit', usageLimited: 'usage limit' },
+    edit: 'Edit goal', pause: 'Pause', resume: 'Resume', clear: 'Cancel goal', complete: 'Mark complete',
+    keep: 'Keep goal', confirm: 'Remove this goal? The conversation will be kept. Work already in progress may continue.',
+    clearPrompt: 'Remove this goal and stop its turn if it is still running? The conversation will be kept.',
+    saveResume: 'Save and resume', pauseSave: 'Pause and save', usage: 'Tokens used', budget: 'Token budget', elapsed: 'Time used',
+    timeUnits: ['h', 'm', 's'],
+    turns: 'Turns',
+    autopilot: 'Uses the current Autopilot mode. Pause stops the goal’s turn. Resume resends the objective. Your permission settings stay unchanged.',
+    persistent: 'The agent saves the goal. If the command cannot start a turn, Farming sends one work request. Editing or pausing stops that request.',
+    command: 'Uses the agent’s /goal command. Pause stops its foreground turn. Resume sends the goal again. Review the result to confirm completion.',
+    native: 'Pausing stops future goal turns. Use Stop in Chat to interrupt the current turn.',
+    restart: 'Pause clears the agent’s goal and saves the text in Farming. Resume sets it again and may reset progress.',
+    prompt: 'Farming sends one request per attempt. Review the result, then continue or mark the goal complete.',
+    readOnly: 'This agent only reports goal status.',
+    changed: 'The goal changed elsewhere. Review the latest version before continuing.',
+    unavailable: 'Goal controls are unavailable. Check the session and try again.',
+    uncertain: 'Could not confirm this change. Check the current goal before trying again.',
+    exists: 'A goal is already set. Open it above to edit or cancel it.',
+    context: 'Farming will track this goal. Attachments and references are included in the first turn.',
+    required: 'Describe the goal to continue.',
+    limit: length => `Enter a goal of up to ${length.toLocaleString()} characters.`,
+  },
   planMode: 'Plan',
   askFollowUpChanges: 'Ask for follow-up changes',
   signIn: {
@@ -2361,6 +2417,30 @@ const ZH_COPY: CodeCopy = {
   }[value] ?? fallback),
   messageMode: '消息',
   goalMode: '目标',
+  goal: {
+    status: { active: '进行中', paused: '已暂停', blocked: '受阻', waiting: '待验收', complete: '已完成', cancelled: '已取消',
+      limited: '已达上限', budgetLimited: '已达预算上限', usageLimited: '已达用量上限' },
+    edit: '编辑目标', pause: '暂停', resume: '恢复', clear: '取消目标', complete: '标记完成',
+    keep: '保留目标', confirm: '确定取消目标？对话记录会保留，正在执行的工作可能继续。',
+    clearPrompt: '确定取消目标并停止它正在执行的轮次？对话记录会保留。',
+    saveResume: '保存并恢复', pauseSave: '暂停并保存', usage: '已用 Token', budget: 'Token 预算', elapsed: '用时',
+    timeUnits: ['小时', '分', '秒'],
+    turns: '轮次',
+    autopilot: '使用已开启的 Autopilot 模式。暂停会停止目标轮次，恢复时重新发送目标。权限设置保持不变。',
+    persistent: '目标由 Agent 保存。命令无法启动任务时，Farming 会发送一轮工作请求。编辑或暂停会停止该请求。',
+    command: '使用 Agent 的 /goal 命令。暂停会停止目标的前台轮次，恢复时重新发送目标。请查看结果后标记完成。',
+    native: '暂停后不再自动开启下一轮。如需中断当前轮次，请在对话中点击停止。',
+    restart: '暂停会清除 Agent 的原生目标，Farming 会保留目标文本。恢复时重新设置，进度可能重置。',
+    prompt: 'Farming 每次发送一轮任务。查看结果后，可继续执行或标记完成。',
+    readOnly: '此 Agent 仅提供目标状态查询。',
+    changed: '目标已在别处更新，请核对最新版本再操作。',
+    unavailable: '暂时无法管理目标，请检查会话后重试。',
+    uncertain: '尚未确认操作结果，请先核对当前目标再重试。',
+    exists: '已有目标，请打开上方的目标进行编辑或取消。',
+    context: '含附件或引用的目标由 Farming 管理，附件和引用随第一轮任务发送。',
+    required: '请输入目标内容。',
+    limit: length => `请输入不超过 ${length.toLocaleString()} 个字符的目标。`,
+  },
   planMode: '计划',
   askFollowUpChanges: '输入后续修改要求',
   signIn: {

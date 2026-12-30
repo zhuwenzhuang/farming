@@ -1,4 +1,5 @@
 import { interruptChatTurn } from '../shared/chat-turn-state.js';
+import type { AgentGoalSnapshot } from '../shared/agent-goal.js';
 'use strict';
 
 import { EventEmitter } from 'events';
@@ -677,6 +678,10 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
     // The Host bounds identity verification and provider confirmation. Allow its
     // explicit outcome to reach the client before the transport deadline.
     return this.client.request('cancelBackgroundTask', { agentId, taskId, expectedEpoch }, { timeoutMs: 45_000 });
+  }
+
+  controlGoal(agentId: string, input: unknown) {
+    return this.client.request<AgentGoalSnapshot>('controlGoal', { agentId, input }, { timeoutMs: 45_000 });
   }
 
   cancelSubagent(agentId: string, sessionId: string): Promise<unknown> {

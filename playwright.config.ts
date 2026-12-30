@@ -111,7 +111,7 @@ export default defineConfig({
     chromiumProject,
     {
       name: 'iphone-webkit',
-      testMatch: /(mobile-interaction|navigation-highlight|highlight-protocol|file-touch-selection|iphone-mobile-layout|mobile-composer|mobile-unread-navigation|composer-formatting|quoted-side-flow|global-file-search|sidebar-surface-appearance|sidebar-spacing|ui-design-protocol|file-tree-scroll|file-tree-pagination|file-header-context|file-editor-reveal|markdown-math-layout|markdown-code-copy|rich-content-viewer|review-responsive|acp-peer-messages|acp-citations)\.spec\.ts/,
+      testMatch: /(acp-goal-controls|mobile-interaction|navigation-highlight|highlight-protocol|file-touch-selection|iphone-mobile-layout|mobile-composer|mobile-unread-navigation|composer-formatting|quoted-side-flow|global-file-search|sidebar-surface-appearance|sidebar-spacing|ui-design-protocol|file-tree-scroll|file-tree-pagination|file-header-context|file-editor-reveal|markdown-math-layout|markdown-code-copy|rich-content-viewer|review-responsive|acp-peer-messages|acp-citations)\.spec\.ts/,
       use: {
         ...devices['iPhone 14 Pro'],
         browserName: 'webkit',
@@ -128,7 +128,7 @@ export default defineConfig({
     },
     {
       name: 'android-human-chromium',
-      testMatch: /(file-touch-selection|related-session-workflows|acp-human-cases|backend-connection-status|background-chat-continuity|human-story|markdown-code-copy|file-tree-scroll|file-tree-pagination)\.spec\.ts/,
+      testMatch: /(acp-goal-controls|file-touch-selection|related-session-workflows|acp-human-cases|backend-connection-status|background-chat-continuity|human-story|markdown-code-copy|file-tree-scroll|file-tree-pagination)\.spec\.ts/,
       grep: /@iphone-human|@native-file-scroll/,
       use: {
         ...devices['Pixel 7'],

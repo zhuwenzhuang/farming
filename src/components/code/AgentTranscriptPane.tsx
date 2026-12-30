@@ -3702,7 +3702,7 @@ function AgentTranscriptTurnView({
         </section>
       ))}
 
-      {turn.completedGoals?.map(record => <AgentGoalCompletion key={record.id} goal={record.goal} />)}
+      {turn.completedGoals?.map(record => <AgentGoalCompletion key={record.id} goal={record.goal} copy={copy} />)}
 
       {patchResults.length > 0 ? (
         <div className="code-agent-transcript-results code-agent-transcript-status-row">

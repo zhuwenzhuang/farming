@@ -2,6 +2,47 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from './fixtures'
 
+test('A read-only guest can expand goals but cannot change them by UI or HTTP', async ({ page, browser, workspaceRoot }) => {
+  test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires isolated token authentication')
+  await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
+  await expect(page.getByTestId('app-shell')).toBeVisible()
+  const workspace = path.join(workspaceRoot, 'goal-native')
+  fs.mkdirSync(workspace, { recursive: true })
+  const created = await page.request.post('/farming/api/control/agents', {
+    data: { command: 'codex', workspace, agentRuntimeMode: 'chat' },
+  })
+  expect(created.ok()).toBe(true)
+  const { agentId } = await created.json()
+  const api = '/farming/api/agents/' + agentId
+  const recipient = await browser.newContext()
+  try {
+    const read = async () => (await (await page.request.get(api + '/acp-session')).json()).session
+    await expect.poll(async () => (await read())?.goalControl?.mode).toBe('native')
+    const set = await page.request.post(api + '/acp-goal', {
+      data: { ...(await read()).goalControl, action: 'set', objective: 'Read this shared objective' },
+    })
+    expect(set.ok()).toBe(true)
+    const { goalControl } = await set.json()
+    const share = await page.request.post('/farming/api/share/qr-ticket', { data: { target: { kind: 'agent', agentId } } })
+    const { readOnlyUrl } = await share.json()
+    const guest = await recipient.newPage()
+    await guest.goto(readOnlyUrl)
+    await expect(guest.getByTestId('code-read-only-share-banner')).toBeVisible()
+    await guest.getByTestId('code-agent-goal-driver').getByRole('button').click()
+    const dialog = guest.getByTestId('code-goal-dialog')
+    await expect(dialog).toContainText('Read this shared objective')
+    await expect(dialog.locator('.code-dialog-actions')).toHaveCount(0)
+    const denied = await guest.request.post(new URL(api + '/acp-goal', readOnlyUrl).href, {
+      data: { ...goalControl, action: 'clear' },
+    })
+    expect(denied.status()).toBe(403)
+    expect((await read()).goal.objective).toBe('Read this shared objective')
+  } finally {
+    await recipient.close()
+    await page.request.delete('/farming/api/control/agents/' + agentId + '?recordHistory=0')
+  }
+})
+
 test('read-only language requests receive correlated permission failures after reconnect', async ({ page, browser }) => {
   test.skip(process.env.FARMING_PLAYWRIGHT_AUTH !== '1', 'Requires isolated token authentication')
   await page.goto('/farming/?token=mobile-auth-owner-fixture-token')

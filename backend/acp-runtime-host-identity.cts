@@ -7,6 +7,10 @@ import * as path from 'path';
 const ACP_RUNTIME_HOST_PROTOCOL_VERSION = 2;
 const ACP_RUNTIME_HOST_RUNTIME_FILES = Object.freeze([
   'acp-checkpoint-store.cjs',
+  'acp-goal-control.cjs',
+  'acp-goal-controller.cjs',
+  'acp-qoder-goal.cjs',
+  'acp-qwen-goal.cjs',
   'acp-runtime.cjs',
   'acp-runtime-host-client.cjs',
   'acp-runtime-host-controller.cjs',
@@ -16,6 +20,8 @@ const ACP_RUNTIME_HOST_RUNTIME_FILES = Object.freeze([
   'acp-runtime-host-runtime.cjs',
   'acp-runtime-host-service.cjs',
   'acp-runtime-host-state.cjs',
+  'acp-session-provider-policy.cjs',
+  'acp-session-state.cjs',
   'acp-transcript.cjs',
   'acp-turn-summary.cjs',
   'codex-transcript-sanitizer.cjs',

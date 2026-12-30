@@ -89,7 +89,7 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, r
     if (textarea.dataset.plainPaste === 'true') return false
     let prepared
     try {
-      prepared = prepareComposerPaste(text, html, true)
+      prepared = prepareComposerPaste(text, html, state.mode !== 'goal')
     }
     catch (error) {
       setError(error instanceof Error ? error.message : String(error))
@@ -114,9 +114,11 @@ export function SubagentComposer({ agent: structuralAgent, active, controller, r
     requestAnimationFrame(() => { if (textarea.isConnected) { textarea.focus({ preventScroll: true }); textarea.setSelectionRange(start + text.length, start + text.length) } })
   }
   const submit = (text?: string, options?: { oppositeFollowUpBehavior?: boolean }) => {
+    setError('')
     if (agent.subagentParentSessionKey) attachSubagent(agent.subagentParentSessionKey)
     const observedAgent = agentForComposerInput(agent)
     const result = submitAcpDraft({
+      copy, onGoalError: setError,
       agent: observedAgent, composerKey: key, draft: text ?? textareaRef.current?.value ?? state.draft,
       draftDocument: state.draftDocument,
       attachments: state.attachments, composerMode: state.mode,

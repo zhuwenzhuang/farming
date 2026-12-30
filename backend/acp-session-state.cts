@@ -339,6 +339,11 @@ interface AutonomousBoundaryAnchor {
   turnStopReason?: string;
 }
 
+interface GoalCompletionAnchor {
+  userPrefixHash: string;
+  goal: AgentGoal;
+}
+
 const MAX_AUTONOMOUS_BOUNDARIES = 64;
 
 interface ReplayDetails {
@@ -446,12 +451,17 @@ class AcpSessionState {
   plan: unknown;
   usage: unknown;
   availableCommands: unknown[];
+  // A checkpoint can populate the menu, but cannot authorize a command.
+  commandsAdvertised = false;
   currentModeId: string;
   configOptions: unknown[];
   title: string;
   updatedAt: string;
   promptSuggestion: AcpPromptSuggestion | null;
   goal: AgentGoal | null = null;
+  goalVersion: string = randomUUID();
+  goalProtocol: 'qwen-v2' | 'qwen-hook' | 'qoder' | null = null;
+  localGoal: 'prompt' | 'command' | 'parked' | null = null;
   codexSubagents: CodexSubagents | null;
   nativeSubagent: NativeSubagentAssociation | null = null;
   truncated: boolean;
@@ -552,13 +562,21 @@ class AcpSessionState {
       : null;
     state.plan = clone(source.plan ?? state.activePlanEntry?.plan ?? null);
     state.usage = clone(source.usage ?? null);
-    state.availableCommands = clone(source.availableCommands || []) as unknown[];
+    if (source.sessionId === state.sessionId && source.provider === state.provider) {
+      state.availableCommands = Array.isArray(source.availableCommands) ? clone(source.availableCommands) : [];
+    }
     state.currentModeId = String(source.currentModeId || '');
     state.configOptions = clone(source.configOptions || []) as unknown[];
     state.title = String(source.title || '');
     state.updatedAt = String(source.updatedAt || '');
-    state.goal = normalizeAgentGoal(source.goal);
-    state.recordCompletedGoal(state.goal);
+    // A fork can inherit completed entries, but never the source's live goal.
+    if (source.sessionId === state.sessionId && source.provider === state.provider) {
+      if (source.localGoal) state.restoreGoalMetadata(source);
+      else {
+        state.goal = normalizeAgentGoal(source.goal);
+        state.recordCompletedGoal(state.goal);
+      }
+    }
     state.codexSubagents = clone(source.codexSubagents ?? null) as CodexSubagents | null;
     state.nativeSubagent = clone(source.nativeSubagent ?? null);
     state.truncated = source.truncated === true;
@@ -656,7 +674,7 @@ class AcpSessionState {
     if (savedBoundaries.length) this.restoreAutonomousBoundaries(savedBoundaries);
   }
 
-  captureAutonomousBoundaries(): AutonomousBoundaryAnchor[] {
+  captureAutonomousBoundaries(goals?: GoalCompletionAnchor[]): AutonomousBoundaryAnchor[] {
     const captured: AutonomousBoundaryAnchor[] = [];
     const seenTurnIds = new Set<string>();
     let prefix = '';
@@ -673,6 +691,11 @@ class AcpSessionState {
       if (entry.type === 'message' && entry.role === 'assistant') {
         assistantText += entryTextContent(entry);
         continue;
+      }
+      // Reuse this pass over the ordered inputs for completion anchors.
+      if (goals && entry.type === 'goal_completion') {
+        const goal = normalizeAgentGoal(entry.goal);
+        if (goal?.status === 'complete') goals.push({ userPrefixHash: prefix, goal });
       }
       if (entry.type !== 'autonomous_turn') continue;
       const turnId = String(entry.turnId || entry.id || '').trim();
@@ -1239,7 +1262,8 @@ class AcpSessionState {
     } else if (kind === 'usage_update') {
       this.usage = clone(update);
     } else if (kind === 'available_commands_update') {
-      this.availableCommands = clone(update.availableCommands || []) as unknown[];
+      this.commandsAdvertised = Array.isArray(update.availableCommands);
+      this.availableCommands = Array.isArray(update.availableCommands) ? clone(update.availableCommands) : [];
     } else if (kind === 'current_mode_update') {
       this.currentModeId = String(update.currentModeId || '');
     } else if (kind === 'config_option_update') {
@@ -1249,8 +1273,13 @@ class AcpSessionState {
       if (update._meta && Object.prototype.hasOwnProperty.call(update._meta, 'goal')) {
         const goal = normalizeAgentGoal(update._meta.goal);
         // Invalid extension payloads cannot erase the last authoritative value.
-        if (update._meta.goal === null || goal) {
-          metadataChanged = JSON.stringify(goal) !== JSON.stringify(this.goal);
+        if (goal || (update._meta.goal === null && !this.localGoal)) {
+          metadataChanged = Boolean(this.localGoal) || JSON.stringify(goal) !== JSON.stringify(this.goal);
+          if (this.localGoal || (metadataChanged && (!sameAgentGoal(this.goal, goal) || this.goal?.status !== goal?.status
+            || this.goal?.revision !== goal?.revision))) {
+            this.goalVersion = randomUUID();
+          }
+          this.localGoal = null;
           this.goal = goal;
           this.recordCompletedGoal(goal);
         }
@@ -1290,6 +1319,54 @@ class AcpSessionState {
     if (!ids) return false;
     this.promptNoticeIds.delete(entry);
     return this.dismissNotices(ids);
+  }
+
+  // Only explicit Host operations may claim a local Goal. Provider metadata
+  // cannot grant controls, and a replayed empty native slot is not a local clear.
+  setLocalGoal(owner: 'prompt' | 'command' | 'parked', goal: AgentGoal | null): void {
+    this.goal = goal;
+    this.localGoal = goal ? owner : null;
+    this.goalVersion = randomUUID();
+    this.revision++;
+    this.recordCompletedGoal(goal);
+  }
+
+  restoreGoalMetadata(checkpoint: unknown): void {
+    if (!checkpoint || typeof checkpoint !== 'object') return;
+    const saved = checkpoint as DataRecord;
+    if (saved.sessionId !== this.sessionId || saved.provider !== this.provider) return;
+    if (Array.isArray(saved.goalCompletions)) this.restoreGoalCompletions(saved.goalCompletions);
+    if (this.goal || (saved.localGoal !== 'prompt' && saved.localGoal !== 'command' && saved.localGoal !== 'parked')) return;
+    const goal = normalizeAgentGoal(saved.goal);
+    if (!goal) return;
+    this.setLocalGoal(saved.localGoal, { ...goal, status: goal.status === 'complete' ? 'complete' : 'paused' });
+  }
+
+  private restoreGoalCompletions(records: unknown[]) {
+    // Bind to a replayed user-input prefix, never to an arbitrary latest turn.
+    const ends = new Map<string, number>();
+    let prefix = '';
+    this.visitReplayDetails((entry, key, index) => {
+      if (entry.type !== 'message') return;
+      ends.set(prefix, index);
+      prefix = key;
+    });
+    ends.set(prefix, this.entries.length);
+    const existing = this.entries.filter(entry => entry.type === 'goal_completion').map(entry => normalizeAgentGoal(entry.goal));
+    // Insert from the end to preserve the replay indexes and completion order.
+    for (const record of records.slice().reverse()) {
+      if (!record || typeof record !== 'object') continue;
+      const { goal: value, userPrefixHash } = record as DataRecord;
+      const index = typeof userPrefixHash === 'string' ? ends.get(userPrefixHash) : undefined;
+      if (index === undefined) continue;
+      const goal = normalizeAgentGoal(value);
+      if (goal?.status !== 'complete' || existing.some(item => sameAgentGoal(item, goal))) continue;
+      const entry = { id: this.nextEntryId('goal'), type: 'goal_completion', goal };
+      this.entryIds.add(entry.id);
+      this.touchEntry(entry);
+      this.entries.splice(index, 0, entry);
+      existing.push(goal);
+    }
   }
 
   private recordCompletedGoal(goal: AgentGoal | null): void {
@@ -1874,6 +1951,7 @@ class AcpSessionState {
       title: this.title,
       updatedAt: this.updatedAt,
       goal: clone(this.goal),
+      ...(this.localGoal ? { localGoal: this.localGoal } : {}),
       codexSubagents: clone(this.codexSubagents),
       nativeSubagent: clone(this.nativeSubagent),
       truncated: this.truncated,
@@ -1882,18 +1960,18 @@ class AcpSessionState {
 
   // Hash the ordered inputs, not replay-generated entry IDs. A changed prefix
   // invalidates later matches, including repeated prompts with identical text.
-  private visitReplayDetails(visit: (entry: AcpEntry, key: string) => void) {
+  private visitReplayDetails(visit: (entry: AcpEntry, key: string, index: number) => void) {
     let prefix = '';
-    for (const entry of this.entries) {
+    for (const [index, entry] of this.entries.entries()) {
       if (entry.type === 'message' && entry.role === 'user') {
         const blocks = entry.content || [];
         const input = blocks.map(block => block.type === 'text' ? block.text : block);
         prefix = createHash('sha256').update(prefix).update(JSON.stringify(input)).digest('hex');
-        visit(entry, prefix);
+        visit(entry, prefix, index);
       } else if (prefix && entry.type === 'tool' && entry.id && entry.kind === 'edit'
         && entry.status === 'completed' && entry.rawInput) {
         visit(entry, createHash('sha256').update(prefix)
-          .update(JSON.stringify([entry.id, entry.rawInput])).digest('hex'));
+          .update(JSON.stringify([entry.id, entry.rawInput])).digest('hex'), index);
       }
     }
   }
@@ -1948,7 +2026,8 @@ class AcpSessionState {
   exportRecoveryCheckpoint(preserveMissingMedia = false) {
     // Native history owns ordinary conversation content. Keep only evidence
     // needed to reattach Farming provenance and media omitted by native replay.
-    const autonomousBoundaries = this.captureAutonomousBoundaries();
+    const goalCompletions: GoalCompletionAnchor[] = [];
+    const autonomousBoundaries = this.captureAutonomousBoundaries(goalCompletions);
     const hasEvidence = this.entries.some(entry => entry.type === 'message' && entry.role === 'user' && (
       entry._meta?.peerMessage || entry._meta?.farmingHandoff || composerDocumentFromContent(entry.content)
       || (preserveMissingMedia && entry.content?.some(block => block.type === 'image' || block.type === 'audio'))
@@ -1962,6 +2041,8 @@ class AcpSessionState {
       version: 1, provider: this.provider, sessionId: this.sessionId, cwd: this.cwd,
       sequence: this.sequence, revision: this.revision, resetBeforeRevision: this.resetBeforeRevision,
       entries: clone(inputs.slice(0, lastEvidence + 1)),
+      ...(this.localGoal && this.goal?.status !== 'complete' ? { localGoal: this.localGoal, goal: clone(this.goal) } : {}),
+      ...(goalCompletions.length ? { goalCompletions } : {}),
       ...(this.trustedInputPrefixes.length ? { trustedInputPrefixes: clone(this.trustedInputPrefixes) } : {}),
       ...(autonomousBoundaries.length ? { autonomousBoundaries } : {}),
       forkOrigin: clone(this.forkOrigin), modelChanges: clone(this.modelChanges),

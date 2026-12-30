@@ -1,4 +1,5 @@
 import type { AcpPeerMessage } from '../shared/acp-peer-message.js';
+import type { AgentGoalSnapshot } from '../shared/agent-goal.js';
 import type { ComposerSubmissionPhase } from '../shared/composer-submission.js';
 export type ProviderId = 'codex' | 'claude' | 'opencode' | 'qoder' | string;
 export type StructuredRuntimeKind = 'acp' | 'terminal';
@@ -582,6 +583,7 @@ export interface AcpRuntimeContract {
   inputTerminal(agentId: string, terminalId: string, input: string, operationId?: string): unknown;
   resizeTerminal(agentId: string, terminalId: string, cols: number, rows: number): unknown;
   cancelBackgroundTask(agentId: string, taskId: string, expectedEpoch: string): Promise<unknown>;
+  controlGoal(agentId: string, input: unknown): Promise<AgentGoalSnapshot>;
   cancelSubagent(agentId: string, sessionId: string): Promise<unknown>;
   dismissNotice(agentId: string, sessionId: string, noticeId: string): unknown;
   decidePatch(agentId: string, toolCallId: string, requestedPath: string, decision: 'keep' | 'revert'): Promise<unknown>;

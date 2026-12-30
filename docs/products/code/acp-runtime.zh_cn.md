@@ -257,9 +257,32 @@ Provider 发送原生子会话更新时，Farming 独立于根 Turn 跟踪子会
 观察子会话不授予控制权或历史读取能力。旧版 OpenCode ACP 可忽略客户端扩展，继续使用
 原有协议。OpenCode 在 Project 目录启动 ACP 进程，通过 ACP 接收每个 Session 的工作目录。
 
-Goal 是 Provider 拥有的只读元数据：省略保留、显式 null 清除、非法数据不覆盖有效状态。
-完成后保留一条带已报告用量的持久记录。Goal 状态与 Turn 活动不同，Composer 中的 Goal
-文本本身不创建跨 Turn 的持久 Goal。
+### Chat 目标
+
+每个在线会话由 Host 管理一个目标。点击摘要，在可滚动的窗口中查看全文和用量。完成记录和分享页面只读。
+操作必须匹配 Agent、会话、运行时世代和目标版本。用量更新不影响编辑。目标内容、身份、归属或状态
+发生变化时，旧的编辑和取消确认失效。每次只允许一个变更。拒绝后保留草稿。超时或断连后重新读取，
+不自动重发。
+
+ACP [命令列表](https://agentclientprotocol.com/protocol/slash-commands)可能早于或晚于会话创建结果到达。
+只采纳当前会话的命令。同名技能不能授予目标控制权。Host 通过 `goalControl` 提供当前可用操作。
+只上报目标、未提供控制能力时保持只读。省略目标时保留原值，显式 null 清除，非法数据不覆盖有效状态。
+
+| Agent | 会话能力与行为 |
+| --- | --- |
+| [Codex](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/goal-extension.md) | AIR v1 `_session/goal` 支持设置、暂停、恢复和清除。以匹配的会话更新确认操作，即使请求仍在等待本轮结束。编辑暂停中的目标会恢复执行。暂停和清除不打断当前轮次。 |
+| [Claude Code](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/docs/air-extensions.md) | AIR 只提供设置和清除时，暂停会清除原生目标并在 Farming 保留文本。恢复时重新设置，进度可能重置。 |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/goals/) | 按查询结果识别协议。V2 操作校验目标 ID 和版本，编辑时保留暂停状态。旧版使用已公布的命令和清除接口，暂停时保留文本，显式恢复后重新设置。 |
+| [Qoder](https://docs.qoder.com/cli/goal-reference) | 要求会话公布管理子命令。Host 只读核对本会话的目标记录。设置或恢复明确报告无法启动交互界面、且已保存活动目标时，Farming 发起一轮工作请求。Qoder 会合并空白字符，替换目标可能重置进度。 |
+| [Antigravity](https://antigravity.google/docs/commands/goal/) | 会话公布 `/goal` 后，目标入口与手动输入都可使用。暂停停止目标的前台轮次，恢复时重新发送，完成后由用户验收。 |
+| [Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) | 已开启 Autopilot 和 Allow All 且公布 `/autopilot` 时使用其目标命令，其他会话按现有权限发送普通请求。 |
+| OpenCode、Pi、DeepSeek Harness 和其他未协商出目标扩展的会话 | Farming 通过普通 ACP 请求管理目标。 |
+
+没有原生目标控制的 Chat Agent 通过一轮普通提示执行文本目标。Farming 跟踪目标，不自动循环或推断成功。
+暂停和取消只可中断该目标启动的轮次，暂停时编辑保持暂停，继续时仅发送一次当前目标。
+本轮结束后可手动标记完成。会话恢复时，Farming 保留的目标保持暂停，不自动开工。原生更新优先。
+完成后在会话中保留一条带已报告用量的记录。含附件或引用的目标也由 Farming 管理，首轮发送完整上下文，
+恢复时沿用本会话，不重复发送附件。终端保持各提供方原有的命令或文本输入方式。
 
 ## Transcript 协议
 

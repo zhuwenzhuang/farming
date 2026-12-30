@@ -941,7 +941,7 @@ export function CodeMainArea({
       .sort((left, right) => left.updatedAt - right.updatedAt)
     : []
   const visibleGoal = goalPreview && goalPreview.agentId === activeAgent?.id
-    && (goalPreview.goal.status !== 'complete' || goalPreview.completedUntil !== null) ? goalPreview.goal : null
+    && (goalPreview.goal.status !== 'complete' || goalPreview.completedUntil !== null || expandedAgentActivity === 'goal') ? goalPreview.goal : null
   const visibleActivePlan = activePlanPreview && activePlanPreview.agentId === activeAgent?.id
     ? activePlanPreview.plan
     : null
@@ -1079,7 +1079,6 @@ export function CodeMainArea({
   }, [activeAgent?.id])
 
   useEffect(() => {
-    if (expandedAgentActivity === 'goal' && !visibleGoal) setExpandedAgentActivity(null)
     if (expandedAgentActivity === 'plan' && !visibleActivePlan) {
       setExpandedAgentActivity(null)
       return
@@ -1088,12 +1087,11 @@ export function CodeMainArea({
       && (!expandedBrowserAvailable || !showBrowserMenu)) {
       setExpandedAgentActivity(null)
     }
-  }, [showBrowserMenu, expandedAgentActivity, expandedBrowserAvailable, expandedBrowserResourceId, visibleActivePlan, visibleGoal])
+  }, [showBrowserMenu, expandedAgentActivity, expandedBrowserAvailable, expandedBrowserResourceId, visibleActivePlan])
 
   const goalCompletionDeadline = goalPreview?.completedUntil
   useEffect(() => {
     if (!goalCompletionDeadline) return
-    setExpandedAgentActivity(current => current === 'goal' ? null : current)
     const timer = window.setTimeout(() => {
       setGoalPreview(current => current?.completedUntil === goalCompletionDeadline
         ? { ...current, completedUntil: null } : current)
@@ -1229,7 +1227,7 @@ export function CodeMainArea({
       </div>
     ) : null,
   } : undefined
-  const activityDock = agentSurfaceVisible && (visibleGoal || visibleActivePlan) ? (
+  const activityDock = agentSurfaceVisible && (visibleGoal || expandedAgentActivity === 'goal' || visibleActivePlan) ? (
     <section
       className="code-agent-activity-dock"
       data-testid="code-agent-activity-dock"
@@ -1240,9 +1238,10 @@ export function CodeMainArea({
         setExpandedAgentActivity(null)
       }}
     >
-      {visibleGoal ? <AgentGoalActivityPreview goal={visibleGoal}
+      {visibleGoal || expandedAgentActivity === 'goal' ? <AgentGoalActivityPreview key={activeAgent?.id} goal={visibleGoal} copy={copy}
+        agentId={readOnly ? undefined : activeAgent?.id} sessionId={activeAgent?.providerSessionId || undefined}
         expanded={expandedAgentActivity === 'goal'}
-        onToggle={() => setExpandedAgentActivity(current => current === 'goal' ? null : 'goal')} /> : null}
+        onExpandedChange={open => setExpandedAgentActivity(current => open ? 'goal' : current === 'goal' ? null : current)} /> : null}
       {visibleActivePlan ? (
         <AgentPlanActivityPreview
           plan={visibleActivePlan}

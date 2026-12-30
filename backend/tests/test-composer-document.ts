@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { composerDocumentPrompt, composerDocumentText, normalizeComposerDocument, literalComposerDocument, composerDocumentFromContent } from '../../shared/composer-document.js'
 import { submitAcpDraft } from '../../src/components/code/acp/acp-composer-behavior'
+import { codeCopyForLanguage } from '../../src/components/code/copy'
 import { createDefaultAgentComposerState, restorePendingFollowUpMessageForEdit, type AgentComposerState } from '../../src/components/code/composer-state'
 import { settleComposerSubmissionState } from '../../src/components/code/useComposerFollowUpController'
 import { addComposerHistoryEntry } from '../../src/components/code/composer-history'
@@ -17,7 +18,8 @@ assert.equal(normalizeComposerDocument(unsafe), undefined)
 assert.equal(composerDocumentFromContent([{ type: 'text', text: 'different', _meta: { farmingInputDocument: document } }]), undefined)
 let state: AgentComposerState = { ...createDefaultAgentComposerState(), draft: composerDocumentText(document), draftDocument: document }
 const agent = { id: 'test', status: 'running', runtimeBinding: { kind: 'acp' } } as Parameters<typeof submitAcpDraft>[0]['agent']
-const stage = (queued = false) => submitAcpDraft({ agent, composerKey: 'acp:test', draft: state.draft, draftDocument: state.draftDocument, attachments: [], composerMode: 'default', turnActive: queued, updateComposerState: (_, update) => { state = update(state) } })
+const feedback = { copy: codeCopyForLanguage('en'), onGoalError: (message: string) => assert.fail(message) }
+const stage = (queued = false) => submitAcpDraft({ ...feedback, agent, composerKey: 'acp:test', draft: state.draft, draftDocument: state.draftDocument, attachments: [], composerMode: 'default', turnActive: queued, updateComposerState: (_, update) => { state = update(state) } })
 assert.ok(stage());const sent = state.submissions![0]!
 assert.deepEqual(sent.document, document);assert.deepEqual(sent.draftDocument, document);assert.equal(state.draftDocument, undefined)
 state = settleComposerSubmissionState(state, sent.id, false, undefined, 'rejected')
@@ -98,7 +100,7 @@ const oldDocument = literalComposerDocument('Same words')
 const newerDocument = literalComposerDocument('Same words')
 newerDocument.doc.content![0]!.content![0]!.marks = [{ type: 'bold' }]
 let latest = { ...createDefaultAgentComposerState(), draft: 'Same words', draftDocument: newerDocument }
-submitAcpDraft({ agent, composerKey: 'acp:test', draft: 'Same words', draftDocument: oldDocument, attachments: [], composerMode: 'default', turnActive: false, updateComposerState: (_, update) => { latest = update(latest) as typeof latest } })
+submitAcpDraft({ ...feedback, agent, composerKey: 'acp:test', draft: 'Same words', draftDocument: oldDocument, attachments: [], composerMode: 'default', turnActive: false, updateComposerState: (_, update) => { latest = update(latest) as typeof latest } })
 assert.deepEqual(latest.draftDocument, newerDocument, 'staging an earlier snapshot must preserve a newer format-only edit')
 assert.equal(latest.draft, 'Same words')
 
@@ -116,7 +118,7 @@ try {
 
 const quote = { id: 'quote-1', kind: 'quote' as const, label: 'Quoted text', text: '# literal quote\n  keep indentation\n\nlast line' }
 state = { ...createDefaultAgentComposerState(), draft: 'Explain this', draftDocument: literalComposerDocument('Explain this'), contextReferences: [quote] }
-assert.ok(submitAcpDraft({ agent, composerKey: 'acp:test', draft: state.draft, draftDocument: state.draftDocument, attachments: [], contextReferences: [quote], composerMode: 'default', turnActive: false, updateComposerState: (_, change) => { state = change(state) } }))
+assert.ok(submitAcpDraft({ ...feedback, agent, composerKey: 'acp:test', draft: state.draft, draftDocument: state.draftDocument, attachments: [], contextReferences: [quote], composerMode: 'default', turnActive: false, updateComposerState: (_, change) => { state = change(state) } }))
 const quoted = state.submissions![0]!
 assert.equal(quoted.document!.doc.content![1]!.type, 'quotedContext')
 assert.equal(quoted.text, 'Explain this\nReferenced context:\n- Quoted text:\n' + quote.text)

@@ -15,6 +15,7 @@ import {
   stripCodexInternalContextBlocksFromFragments,
 } from './codex-transcript-sanitizer.cjs';
 import type { AcpEntry, AcpUpdate } from './acp-session-state.cjs';
+import { normalizeQwenGoalUpdate } from './acp-qwen-goal.cjs';
 
 type InternalUserScope = 'entry' | 'turn' | null;
 
@@ -26,6 +27,10 @@ export interface ScheduledToolDescriptor {
 }
 
 interface AcpSessionProviderPolicy {
+  goalReader?: 'qwen' | 'qoder';
+  goalCommand?: 'goal' | 'autopilot';
+  goalMaxLength?: number;
+  reservedGoalText?: string;
   toolReviewDetail?(metadata: unknown): string;
   commandOwnership: (entry: AcpEntry) => 'awaited' | 'detached' | null;
   scheduleTool?: (entry: AcpEntry) => ScheduledToolDescriptor | null;
@@ -471,7 +476,7 @@ const DEFAULT_ACP_SESSION_PROVIDER_POLICY: AcpSessionProviderPolicy = {
   isTransformedPromptEcho: () => false,
   isMirroredAssistantMessage: () => false,
   messagePhase: () => '',
-  normalizeUpdate: update => update,
+  normalizeUpdate: normalizeAirUpdate,
   sanitizeEntries: entries => entries,
   transcriptTurnStart: genericTranscriptTurnStart,
 };
@@ -553,9 +558,12 @@ function agyCommandOwnership(entry: AcpEntry): 'awaited' | 'detached' | null {
 }
 
 const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderPolicy>> = {
-  opencode: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, normalizeUpdate: normalizeOpenCodeUpdate },
+  opencode: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, normalizeUpdate: update => normalizeOpenCodeUpdate(normalizeAirUpdate(update)) },
+  qoder: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, goalReader: 'qoder' },
+  copilot: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, goalCommand: 'autopilot' },
   agy: {
     ...DEFAULT_ACP_SESSION_PROVIDER_POLICY,
+    goalCommand: 'goal',
     toolReviewDetail(metadata) {
       const review = dataRecord(dataRecord(dataRecord(metadata)?.antigravity)?.autoReview);
       return review ? JSON.stringify(review, null, 2).slice(0, 4096) : '';
@@ -572,6 +580,8 @@ const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderP
   },
   qwen: {
     ...DEFAULT_ACP_SESSION_PROVIDER_POLICY,
+    goalReader: 'qwen',
+    normalizeUpdate: update => normalizeQwenGoalUpdate(normalizeAirUpdate(update)),
     backgroundTurnRequest: '_qwencode/start_turn',
     backgroundNotificationId: update => {
       const meta = update._meta;
@@ -582,8 +592,10 @@ const ACP_SESSION_PROVIDER_POLICIES: Readonly<Record<string, AcpSessionProviderP
         && ['agent', 'monitor', 'shell'].includes(String(task.kind)) ? task.taskId : null;
     },
   },
-  claude: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, asyncTaskEvents: true, normalizeUpdate: normalizeAirUpdate, terminalOutputReplaces: true },
+  // This adapter translates set into "/goal <text>" internally.
+  claude: { ...DEFAULT_ACP_SESSION_PROVIDER_POLICY, asyncTaskEvents: true, reservedGoalText: 'clear', terminalOutputReplaces: true },
   codex: {
+    goalMaxLength: 4000,
     asyncTaskEvents: true,
     commandOwnership,
     terminalOutputReplaces: false,

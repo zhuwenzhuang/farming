@@ -787,6 +787,8 @@ class AcpRuntimeHostProcess {
         );
       case 'dismissNotice':
         return this.runtime.dismissNotice(String(params.agentId || ''), String(params.sessionId || ''), String(params.noticeId || ''));
+      case 'controlGoal':
+        return this.runtime.controlGoal(String(params.agentId || ''), params.input);
       case 'cancelBackgroundTask':
         return this.runtime.cancelBackgroundTask(String(params.agentId || ''), String(params.taskId || ''), String(params.expectedEpoch || ''));
       case 'cancelSubagent':
