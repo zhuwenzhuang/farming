@@ -15,7 +15,7 @@ const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 type IntegrityTool = 'sha512sum' | 'shasum' | 'openssl';
 const hasTool = (name: string) => spawnSync('/bin/sh', ['-c', `command -v ${name}`]).status === 0;
 
-type RuntimeDownloads = 'normal' | 'overlap' | 'fail-node' | 'fail-npm' | 'stall' | 'redirect';
+type RuntimeDownloads = 'normal' | 'overlap' | 'fail-node' | 'fail-npm' | 'empty-node' | 'stall' | 'redirect';
 type MirrorMode = 'none' | 'available' | 'missing' | 'slow' | 'corrupt' | 'unavailable' | 'metadata-failure';
 
 async function fixture(legacy = false, integrityTool: IntegrityTool = 'openssl', runtimeDownloads: RuntimeDownloads = 'normal', mirrorMode: MirrorMode = 'none', platformPackages = false, realNpm = false) {
@@ -148,6 +148,10 @@ fs.appendFileSync(process.env.FARMING_TEST_CALLS, JSON.stringify({command:proces
             const fails = runtimeDownloads === 'fail-node' && runtimeName === carrier
               || runtimeDownloads === 'fail-npm' && runtimeName === 'npm';
             if (fails) { runtimeResponse.writeHead(404).end(); continue; }
+            if (runtimeDownloads === 'empty-node' && runtimeName === carrier) {
+              runtimeResponse.writeHead(200).end();
+              continue;
+            }
             const archive = archives.get(runtimeName)!;
             if (runtimeName !== 'npm') runtimeResponse.setHeader('content-length', archive.length);
             const midpoint = Math.floor(archive.length / 2);
@@ -398,7 +402,7 @@ test('cancelling terminal downloads restores the cursor and cleans exact staging
   } finally { await f.close(); }
 });
 
-for (const failure of ['fail-node', 'fail-npm'] as const) {
+for (const failure of ['fail-node', 'fail-npm', 'empty-node'] as const) {
   test(`runtime download ${failure} stops the other transfer before cleanup`, async () => {
     const f = await fixture(false, 'openssl', failure);
     try {
@@ -406,7 +410,7 @@ for (const failure of ['fail-node', 'fail-npm'] as const) {
       assert.notEqual(result.code, 0, result.output);
       assert.match(result.output, /Download failed:/);
       assert.equal(f.runtimeResponses.size, 2);
-      assert.deepEqual(f.abortedDownloads, [failure === 'fail-node' ? 'npm' : 'node-bin-darwin-arm64']);
+      assert.deepEqual(f.abortedDownloads, [failure === 'fail-npm' ? 'node-bin-darwin-arm64' : 'npm']);
       assert(!fs.existsSync(f.root));
       assert(!fs.existsSync(`${f.root}.install-lock`));
       assert(!fs.readdirSync(f.directory).some(name => name.includes('.staging.')));

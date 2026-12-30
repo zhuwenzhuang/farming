@@ -518,7 +518,9 @@ fetch_packages() {
       if download_is_running "${pid}"; then
         pending=1
       else
-        if ! wait "${pid}"; then
+        # Some macOS curl builds report success on an HTTP error with --retry.
+        # An empty or missing archive must cancel the other transfers too.
+        if ! wait "${pid}" || [ ! -s "${destinations[i]}.tgz" ]; then
           download_pids[i]=''
           error="$(tr '\r' '\n' < "${destinations[i]}.progress" | sed -n 's/^curl: //p' | tail -n 1)"
           if [ -n "${fallback_urls[i]}" ]; then
