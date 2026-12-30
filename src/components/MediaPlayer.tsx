@@ -1,21 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { RefreshGlyph } from '@/components/IconGlyphs'
+import { AudioFileCard } from './AudioFileCard'
 import { useWorkspaceMediaUrl } from '@/hooks/useWorkspaceMedia'
 import type { CodeCopy } from '@/components/code/copy'
 
-export type VideoPlayerCopy = Pick<CodeCopy, 'retry' | 'videoPlaybackFailed' | 'videoUnavailable'>
-
-export interface VideoPlayerProps {
+interface MediaPlayerProps {
+  kind: 'audio' | 'video'
   src: string
   label: string
-  copy: VideoPlayerCopy
+  copy: CodeCopy
+  filePath?: string
+  mimeType?: string
   active?: boolean
   variant?: 'inline' | 'panel'
   className?: string
   testId?: string
 }
 
-export function appendVideoRetryParam(url: string, retryToken: number) {
+export function appendMediaRetryParam(url: string, retryToken: number) {
+  if (/^(?:data|blob):/i.test(url)) return url
   const hashIndex = url.indexOf('#')
   const base = hashIndex >= 0 ? url.slice(0, hashIndex) : url
   const hash = hashIndex >= 0 ? url.slice(hashIndex) : ''
@@ -23,17 +26,21 @@ export function appendVideoRetryParam(url: string, retryToken: number) {
   return `${base}${separator}retry=${retryToken}${hash}`
 }
 
-export function VideoPlayer({
+export function MediaPlayer({
+  kind,
   src: source,
+  filePath,
+  mimeType,
   label,
   copy,
   active = true,
   variant = 'inline',
   className = '',
   testId,
-}: VideoPlayerProps) {
+}: MediaPlayerProps) {
   const src = useWorkspaceMediaUrl(source)
-  const playerRef = useRef<HTMLVideoElement>(null)
+  const playerRef = useRef<HTMLMediaElement>(null)
+  const failure = kind === 'audio' ? copy.audioPlaybackFailed : copy.videoPlaybackFailed
   const activeRequestUrlRef = useRef('')
   const [playback, setPlayback] = useState<{ baseSrc: string; retryToken: number; failed: boolean }>(() => ({
     baseSrc: src,
@@ -47,25 +54,25 @@ export function VideoPlayer({
   const requestUrl = !src || failed
     ? ''
     : retryToken > 0
-      ? appendVideoRetryParam(src, retryToken)
+      ? appendMediaRetryParam(src, retryToken)
       : src
 
   useEffect(() => {
-    const video = playerRef.current
-    if (!video || !requestUrl) {
+    const player = playerRef.current
+    if (!player || !requestUrl) {
       activeRequestUrlRef.current = ''
       return
     }
     activeRequestUrlRef.current = requestUrl
-    video.src = requestUrl
+    player.src = requestUrl
     return () => {
       activeRequestUrlRef.current = ''
       // Stop audio and release any outstanding range request on tab change or unmount.
-      video.pause()
-      video.removeAttribute('src')
-      video.load()
+      player.pause()
+      player.removeAttribute('src')
+      player.load()
     }
-  }, [requestUrl])
+  }, [requestUrl, kind])
 
   useEffect(() => {
     if (!active) {
@@ -94,11 +101,27 @@ export function VideoPlayer({
     })
   }
 
-  if (variant === 'panel') {
+  const panel = variant === 'panel'
+  const playerProps = {
+    ref: (node: HTMLMediaElement | null) => { playerRef.current = node },
+    'aria-label': label,
+    controls: true,
+    preload: 'metadata' as const,
+    onError: handleError,
+    'data-testid': panel ? testId || `code-file-${kind}-preview` : undefined,
+    className: panel ? className || `code-file-${kind}-preview` : `code-markdown-${kind}-player`,
+  }
+  const player = kind === 'audio'
+    ? <AudioFileCard key={requestUrl} playerRef={playerRef} src={requestUrl} filePath={filePath}
+        mimeType={mimeType} label={label} copy={copy} active={active} onError={handleError}
+        testId={testId || (panel ? 'code-file-audio-preview' : undefined)} />
+    : <video {...playerProps} playsInline />
+
+  if (panel) {
     if (!requestUrl) {
       return (
         <div className="code-file-diff-state error" role="alert">
-          <span>{copy.videoPlaybackFailed}</span>
+          <span>{failure}</span>
           {src ? (
             <button
               type="button"
@@ -113,25 +136,14 @@ export function VideoPlayer({
         </div>
       )
     }
-    return (
-      <video
-        ref={playerRef}
-        className={className || 'code-file-video-preview'}
-        data-testid={testId || 'code-file-video-preview'}
-        aria-label={label}
-        controls
-        playsInline
-        preload="metadata"
-        onError={handleError}
-      />
-    )
+    return player
   }
 
   if (!src) {
     return (
       <figure className={`code-markdown-video unavailable ${className}`.trim()} data-testid={testId}>
         <div className="code-markdown-video-status" role="status">
-          <span>{copy.videoUnavailable(label)}</span>
+          <span>{kind === 'audio' ? copy.audioUnavailable(label) : copy.videoUnavailable(label)}</span>
         </div>
       </figure>
     )
@@ -143,7 +155,7 @@ export function VideoPlayer({
         <div className="code-markdown-video-status" role="alert">
           <div className="code-markdown-video-status-text">
             <span className="code-markdown-video-label" title={label}>{label}</span>
-            <span className="code-markdown-video-error">{copy.videoPlaybackFailed}</span>
+            <span className="code-markdown-video-error">{failure}</span>
           </div>
           <button
             type="button"
@@ -159,17 +171,10 @@ export function VideoPlayer({
     )
   }
 
+  if (kind === 'audio') return player
   return (
     <figure className={`code-markdown-video ${className}`.trim()} data-testid={testId}>
-      <video
-        ref={playerRef}
-        className="code-markdown-video-player"
-        aria-label={label}
-        controls
-        playsInline
-        preload="metadata"
-        onError={handleError}
-      />
+      {player}
     </figure>
   )
 }

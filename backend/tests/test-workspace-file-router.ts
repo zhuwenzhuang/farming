@@ -443,6 +443,25 @@ async function run() {
       fs.appendFileSync(path.join(workspace, moviePath), 'x');
       assert.strictEqual((await seek('bytes=0-')).response.status, 409);
 
+      for (const [name, mediaType] of [['旁白 01.WAV', 'audio/wav'], ['voice.mp3', 'audio/mpeg']] as const) {
+        fs.writeFileSync(path.join(workspace, name), movie);
+        const audio = await executeWorkspaceFileRequest(agentManager, service, {
+          operation: 'read-file', rootId: 'agent-main', path: name,
+        });
+        assert.deepStrictEqual(audio.preview, { kind: 'audio', mediaType });
+        assert.strictEqual(audio.content, '');
+        assert.strictEqual(audio.binary, true);
+        const url = '/api/files/raw?rootId=agent-main&path=' + encodeURIComponent(name);
+        const chunk = await fetchRaw(baseUrl, url, { headers: { Range: 'bytes=16-31' } });
+        assert.strictEqual(chunk.response.status, 206);
+        assert.strictEqual(chunk.response.headers.get('content-type'), mediaType);
+        assert.deepStrictEqual(chunk.buffer, movie.subarray(16, 32));
+        const versioned = url + '&sha1=' + audio.sha1;
+        assert.strictEqual((await fetchRaw(baseUrl, versioned)).response.status, 200);
+        fs.appendFileSync(path.join(workspace, name), 'x');
+        assert.strictEqual((await fetchRaw(baseUrl, versioned)).response.status, 409);
+      }
+
       // The reference photo is larger than this service's buffered limit.
       // Chat has no version, the image tab supplies one, and HTML uses a scoped URL.
       const photoPath = 'site/原图 01.JPEG';

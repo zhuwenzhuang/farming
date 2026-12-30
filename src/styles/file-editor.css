@@ -809,6 +809,7 @@ body.code-mode .code-file-editor-fallback-textarea {
   image-rendering: auto;
 }
 
+.code-file-preview-panel.audio,
 .code-file-preview-panel.video {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-width: 0;

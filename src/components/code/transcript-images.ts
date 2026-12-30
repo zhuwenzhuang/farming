@@ -12,19 +12,19 @@ declare module 'hast' {
   }
 }
 
-export function hastContainsEmbeddedVideo(
+export function hastContainsEmbeddedMedia(
   node: Element | undefined,
-  isVideo: (source: string) => boolean,
+  isPlayable: (source: string) => boolean,
 ): boolean {
   if (!node) return false
   for (const child of node.children) {
     if (child.type !== 'element') continue
     if (child.tagName === 'img') {
       const source = child.properties?.src
-      if (typeof source === 'string' && isVideo(source)) return true
+      if (typeof source === 'string' && isPlayable(source)) return true
       continue
     }
-    if (hastContainsEmbeddedVideo(child, isVideo)) return true
+    if (hastContainsEmbeddedMedia(child, isPlayable)) return true
   }
   return false
 }
@@ -39,7 +39,7 @@ function text(nodes: ElementContent[]): string {
 export function rehypeTranscriptImages(options: {
   resolve: (source: string, embedded: boolean) => string
   fallback: (source: string) => string
-  isVideo?: (source: string) => boolean
+  isPlayable?: (source: string) => boolean
 }) {
   return (tree: Root) => {
     const seen = new Map<string, TranscriptImageTarget>()
@@ -79,7 +79,7 @@ export function rehypeTranscriptImages(options: {
         if (node.tagName === 'ul' || node.tagName === 'ol') imageList(node)
         if (['blockquote', 'ul', 'ol', 'li'].includes(node.tagName)) blocks(node)
         if (node.tagName !== 'p' && node.tagName !== 'li') { group = undefined; continue }
-        if (node.tagName === 'p' && options.isVideo && hastContainsEmbeddedVideo(node, options.isVideo)) {
+        if (node.tagName === 'p' && options.isPlayable && hastContainsEmbeddedMedia(node, options.isPlayable)) {
           node.data ??= {}
           node.data.transcriptBlockMedia = true
         }

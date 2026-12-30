@@ -8,9 +8,8 @@ import {
   hasQualifiedTranscriptFileReference,
   isBareDomainTranscriptHref,
   isExternalTranscriptHref,
-  isRemoteVideoUrl,
   isTranscriptFileLineHref,
-  isTranscriptVideoSource,
+  transcriptMediaSource,
   normalizeTranscriptHref,
   stripCandidateLocationSuffix,
   transcriptFileTargetFromHref,
@@ -335,12 +334,9 @@ test('transcript video detection covers supported local and remote video sources
   assert.equal(transcriptVideoFilePath('clips/demo.png'), false)
   assert.equal(transcriptVideoFilePath('clips/demo.mp4.txt'), false)
 
-  assert.equal(isRemoteVideoUrl('https://cdn.example.com/path/bee.mp4?sig=1#t=2'), true)
-  assert.equal(isRemoteVideoUrl('http://media.example.test/demo.webm'), true)
-  assert.equal(isRemoteVideoUrl('https://cdn.example.com/path/bee.png'), false)
-  assert.equal(isRemoteVideoUrl('file:///repo/demo.mp4'), false)
-  assert.equal(isRemoteVideoUrl('javascript:alert(1).mp4'), false)
-  assert.equal(isRemoteVideoUrl('data:video/mp4;base64,AAAA'), false)
+  assert.deepEqual(transcriptMediaSource('https://cdn.example.com/path/bee.mp4?sig=1#t=2'), { kind: 'video', remote: true })
+  assert.deepEqual(transcriptMediaSource('http://media.example.test/demo.webm'), { kind: 'video', remote: true })
+  assert.deepEqual(transcriptMediaSource('file:///repo/demo.mp4'), { kind: 'video', remote: false })
 
   for (const source of [
     './output/preview.mp4',
@@ -350,7 +346,7 @@ test('transcript video detection covers supported local and remote video sources
     '../outside/clip.mp4',
     'https://cdn.example.com/preview.ogv?v=2',
   ]) {
-    assert.equal(isTranscriptVideoSource(source), true, source)
+    assert.equal(transcriptMediaSource(source)?.kind, 'video', source)
   }
 
   for (const source of [
@@ -363,6 +359,20 @@ test('transcript video detection covers supported local and remote video sources
     'data:video/mp4;base64,AAAA',
     'mailto:test@example.com/clip.mp4',
   ]) {
-    assert.equal(isTranscriptVideoSource(source), false, source)
+    assert.equal(transcriptMediaSource(source), undefined, source)
+  }
+})
+
+test('audio embeds accept local paths and HTTP media without treating them as video', () => {
+  for (const extension of ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus']) {
+    assert.equal(TRANSCRIPT_FILE_EXTENSIONS.has(extension), true)
+    const file = `./旁白 01.${extension.toUpperCase()}`
+    assert.deepEqual(transcriptMediaSource(file), { kind: 'audio', remote: false })
+    assert.equal(transcriptVideoFilePath(file), false)
+  }
+  assert.deepEqual(transcriptMediaSource('file:///repo/voice%201.mp3'), { kind: 'audio', remote: false })
+  assert.deepEqual(transcriptMediaSource('https://example.org/voice.mp3?v=2#t=4'), { kind: 'audio', remote: true })
+  for (const source of ['voice.wav.txt', 'voice.wav:8', 'javascript:alert(1).mp3', 'data:audio/wav;base64,AAAA']) {
+    assert.equal(transcriptMediaSource(source), undefined, source)
   }
 })

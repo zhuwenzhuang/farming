@@ -148,7 +148,7 @@ show an error instead of rendering a prefix. Switching files cancels the read.
 In the web app, an owner's explicit Chat link to a saved Project HTML page
 can run inline scripts in an opaque sandbox. This applies only to the selected
 path and version. The existing scoped preview supplies local styles, images and
-media. Local videos use byte ranges beyond the buffered asset size limit.
+media. Local audio and video use byte ranges beyond the buffered asset size limit.
 Same-origin access, external scripts, fetch, forms and top navigation
 remain disabled.
 An HTML link's fragment is kept separate from the path and source line anchors.
@@ -171,13 +171,12 @@ scoped HTML previews stream local raster images at the original resolution
 beyond the 8 MiB buffered preview limit. File tabs request the selected version.
 SVG keeps its separate text and sandbox rules.
 
-Video previews—both opened video
-files and embedded videos (`![alt](path)`) in Markdown preview—use native browser
-controls and byte-range requests (versioned when opened as a file). Opening or
-rendering a video does not start playback, and switching files stops playback.
+File tabs and Markdown embeds (`![alt](path)`) use the same audio card as Chat
+and native controls for video. Both use byte-range requests (versioned when opened as a file). Opening or
+rendering media does not start playback, and switching files stops playback.
 Codec support depends on the browser.
 
-Mounted Chat and Markdown images and videos share the existing Project file
+Mounted Chat and Markdown images, audio and videos share the existing Project file
 watch. Each unversioned Project path has one subscription entry regardless of
 how often it appears. Open files take priority at the subscription limit.
 The first acknowledgement records the disk version without fetching the media

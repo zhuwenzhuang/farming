@@ -1784,24 +1784,13 @@ button.code-agent-transcript-message-source {
 
 .code-agent-transcript-audios {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 7px 0 4px;
 }
 
 .code-agent-transcript-audios figure {
   margin: 0;
-}
-
-.code-agent-transcript-audios figcaption {
-  margin-bottom: 4px;
-  color: var(--code-text-subtle);
-  font-size: 11px;
-}
-
-.code-agent-transcript-audios audio {
-  display: block;
-  width: min(360px, 100%);
-  height: 34px;
 }
 
 .code-agent-transcript-terminals,

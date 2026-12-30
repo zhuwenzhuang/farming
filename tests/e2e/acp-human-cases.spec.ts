@@ -2114,7 +2114,7 @@ test.describe('ACP human-like browser matrix', () => {
     await test.step('20 render ACP image content inside the tool detail', async () => {
       await expect(readItem.getByTestId('code-agent-transcript-process-images').locator('img')).toHaveCount(1)
     })
-    await test.step('21 render ACP audio content with native controls', async () => {
+    await test.step('21 render ACP audio content in the audio card', async () => {
       await expect(readItem.getByTestId('code-agent-transcript-audios').locator('audio')).toHaveCount(1)
     })
     await test.step('21b load negotiated media through an immutable authenticated response', async () => {

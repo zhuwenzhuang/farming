@@ -42,6 +42,7 @@ export interface WorkspaceFile {
     | { kind: 'image'; mediaType: string }
     | { kind: 'blend'; mediaType: string }
     | { kind: 'video'; mediaType: string }
+    | { kind: 'audio'; mediaType: string }
     | { kind: 'pdf'; mediaType: string }
     | { kind: 'spreadsheet'; mediaType: string }
     | { kind: 'binary'; mediaType: string }

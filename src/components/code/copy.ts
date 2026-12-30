@@ -724,6 +724,13 @@ export interface CodeCopy {
   spreadsheetLoading: string
   blend: Record<'preview' | 'loading' | 'failed' | 'large' | 'unsupported' | 'webgl' | 'curves' | 'wire' | 'full' | 'reset', string>
   videoPlaybackFailed: string
+  audioPlaybackFailed: string
+  audioFormat: (format: string) => string
+  audioPlay: string
+  audioPause: string
+  audioSeek: string
+  saveAudioCopy: string
+  audioUnavailable: (label: string) => string
   videoUnavailable: (label: string) => string
   spreadsheetSheet: string
   spreadsheetFind: string
@@ -1707,6 +1714,13 @@ const EN_COPY: CodeCopy = {
   },
   videoPlaybackFailed: 'Could not play this video. The file may have changed or the browser may not support its encoding.',
   videoUnavailable: label => `Video unavailable: ${label}`,
+  audioPlaybackFailed: 'Could not play this audio. The file may have changed or the browser may not support its encoding.',
+  audioFormat: format => format ? `${format} audio` : 'Audio',
+  audioPlay: 'Play',
+  audioPause: 'Pause',
+  audioSeek: 'Playback position',
+  saveAudioCopy: 'Save a copy…',
+  audioUnavailable: label => `Audio unavailable: ${label}`,
   spreadsheetSheet: 'Sheet',
   spreadsheetFind: 'Find',
   spreadsheetFindPlaceholder: 'Find in sheet',
@@ -2723,6 +2737,13 @@ const ZH_COPY: CodeCopy = {
   },
   videoPlaybackFailed: '视频无法播放，文件可能已更改，或浏览器不支持该编码。',
   videoUnavailable: label => `视频不可用：${label}`,
+  audioPlaybackFailed: '音频无法播放，文件可能已更改，或浏览器不支持该编码。',
+  audioFormat: format => format ? `${format} 音频` : '音频',
+  audioPlay: '播放',
+  audioPause: '暂停',
+  audioSeek: '播放进度',
+  saveAudioCopy: '另存为…',
+  audioUnavailable: label => `音频不可用：${label}`,
   spreadsheetSheet: '工作表',
   spreadsheetFind: '查找',
   spreadsheetFindPlaceholder: '在工作表中查找',

@@ -309,6 +309,7 @@ export function workspaceEditorFileMode(file: WorkspaceEditorFileModeReference):
   const visualPreview = file.file.preview?.kind === 'image'
     || file.file.preview?.kind === 'blend'
     || file.file.preview?.kind === 'video'
+    || file.file.preview?.kind === 'audio'
     || file.file.preview?.kind === 'pdf'
     || file.file.preview?.kind === 'spreadsheet'
     || file.file.preview?.kind === 'binary'

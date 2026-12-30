@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { VideoPlayer } from '@/components/VideoPlayer'
+import { MediaPlayer } from '@/components/MediaPlayer'
+import { workspaceShareAbsolutePath } from '@/lib/workspace-share-target'
 import { CloudDownloadGlyph } from '@/components/IconGlyphs'
 import { iconForFilePath } from '@/lib/file-icons'
 import {
@@ -139,19 +140,21 @@ export function FileEditorPreviewPanel({
         </Suspense>
       </section>
     )
-  } else if (visible && filePreview?.kind === 'video') {
+  } else if (visible && (filePreview?.kind === 'video' || filePreview?.kind === 'audio')) {
     const src = rawWorkspaceFileUrl(openFile.agentId, openFile.file.path, openFile.file.sha1, {
       exactExternal: openFile.exactExternal,
     }) + '&previewRefresh=' + previewRefreshRevision
     activePreview = (
       <section
-        className="code-file-preview-panel video"
+        className={`code-file-preview-panel ${filePreview.kind}`}
         data-testid="code-file-preview-panel"
         role="tabpanel"
         aria-labelledby={activeTabDomId}
         tabIndex={-1}
       >
-        <VideoPlayer key={src} variant="panel" src={src} label={copy.previewFor(openFile.file.path)} copy={copy} />
+        <MediaPlayer key={src} kind={filePreview.kind} variant="panel" src={src}
+          filePath={workspaceShareAbsolutePath(openFile.exactExternal ? '/' : openFile.workspaceRoot || '', openFile.file.path)}
+          label={copy.previewFor(openFile.file.path)} copy={copy} />
       </section>
     )
   } else if (visible && spreadsheetPreview) {

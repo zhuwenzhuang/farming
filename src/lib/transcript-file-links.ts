@@ -1,4 +1,5 @@
 import { terminalTargetFilePath } from '@/components/code/workspace-file-view'
+import { playableExtensions, playableMedia } from '../../shared/playable-media'
 import { decodeFileUrlPath } from './file-url-path'
 import { normalizeGlobalWorkspaceFilePath } from './global-workspace-files'
 import { collectTerminalPathLinkMatches } from './terminal-links'
@@ -62,11 +63,7 @@ export const TRANSCRIPT_FILE_EXTENSIONS = new Set([
   'avif',
   'bmp',
   'ico',
-  'mp4',
-  'm4v',
-  'webm',
-  'mov',
-  'ogv',
+  ...playableExtensions,
 ])
 
 export const TRANSCRIPT_SPECIAL_FILENAMES = new Set([
@@ -212,32 +209,29 @@ export function transcriptImageFilePath(filePath: string) {
 }
 
 export function transcriptVideoFilePath(filePath: string) {
-  return /\.(?:m4v|mov|mp4|ogv|webm)$/i.test(filePath)
+  return playableMedia(filePath)?.kind === 'video'
 }
 
-export function isRemoteVideoUrl(source: string) {
+export function transcriptMediaSource(source: string) {
   const trimmed = source.trim()
-  if (!trimmed) return false
-  try {
-    const parsed = new URL(trimmed)
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:')
-      && transcriptVideoFilePath(parsed.pathname)
-  } catch {
-    return false
+  if (!trimmed || trimmed.startsWith('#')) return
+  if (isExternalTranscriptHref(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
+      const media = playableMedia(parsed.pathname)
+      if (media) return { kind: media.kind, remote: true }
+    } catch {
+      return
+    }
+    return
   }
-}
-
-export function isTranscriptVideoSource(source: string) {
-  const trimmed = source.trim()
-  if (!trimmed || trimmed.startsWith('#')) return false
-  if (isRemoteVideoUrl(trimmed)) return true
-  if (isExternalTranscriptHref(trimmed)) return false
   const target = transcriptFileTargetFromHref(trimmed)
-  if (target) return !target.target.lineNumber && transcriptVideoFilePath(target.filePath)
-  const [rawPath] = trimmed.split(/[?#]/, 1)
-  if (!rawPath) return false
-  const decoded = decodeFileUrlPath(rawPath)
-  return !/[\0\r\n]/.test(decoded) && transcriptVideoFilePath(decoded)
+  if (target?.target.lineNumber) return
+  const filePath = target?.filePath ?? decodeFileUrlPath(trimmed.split(/[?#]/, 1)[0] || '')
+  if (/[\0\r\n]/.test(filePath)) return
+  const media = playableMedia(filePath)
+  if (media) return { kind: media.kind, remote: false }
 }
 
 export function hasQualifiedTranscriptFileReference(text: string) {

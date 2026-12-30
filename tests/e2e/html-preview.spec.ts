@@ -124,6 +124,107 @@ async function openChatLinks(page: Page, workspace: string, text: string) {
   return { agent, links: page.locator('.code-agent-transcript-answer .code-agent-transcript-markdown-file-link') }
 }
 
+test('plays embedded audio in Chat and opens a large narration link on demand', async ({ page, workspaceRoot }, info) => {
+  const workspace = path.join(workspaceRoot, 'audio-review')
+  fs.mkdirSync(workspace, { recursive: true })
+  // 100 seconds of mono PCM silence, above the buffered preview limit.
+  const dataBytes = 100 * 48000 * 2
+  const wav = Buffer.alloc(44)
+  wav.write('RIFF')
+  wav.writeUInt32LE(dataBytes + 36, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(48000, 24)
+  wav.writeUInt32LE(96000, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(dataBytes, 40)
+  const file = path.join(workspace, '旁白 01.wav')
+  fs.writeFileSync(file, wav)
+  fs.truncateSync(file, dataBytes + 44)
+  const { links } = await openChatLinks(page, workspace, [
+    '![中文旁白](./旁白%2001.wav)',
+    '',
+    '[原版 WAV](./旁白%2001.wav) · [MP3](./voice.mp3)',
+  ].join('\n'))
+  const answer = page.locator('.code-agent-transcript-answer')
+  const audio = answer.locator('audio[aria-label="中文旁白"]')
+  await expect(audio).toHaveJSProperty('duration', 100)
+  await expect(audio).toHaveJSProperty('controls', false)
+  await expect(audio).toHaveJSProperty('paused', true)
+  await expect(answer.locator('img, video, p figure, [role="alert"]')).toHaveCount(0)
+  await expect(links).toHaveCount(2)
+  const card = answer.getByTestId('code-agent-transcript-audio')
+  await expect(card).toContainText('旁白 01.wav')
+  await expect(card).toContainText('WAV audio')
+  await expect(card).toContainText('0:00 / 1:40')
+  expect(await card.evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(500)
+  const more = card.getByRole('button', { name: /File actions/ })
+  const menu = page.getByRole('menu', { name: /File actions/ })
+  const play = card.getByRole('button', { name: 'Play', exact: true })
+  const slider = card.getByRole('slider')
+  const copied: string[] = []
+  await page.exposeFunction('captureAudioCopy', (text: string) => copied.push(text))
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: Reflect.get(window, 'captureAudioCopy') },
+    })
+  })
+  for (const theme of ['light', 'dark', 'paper'] as const) {
+    await page.evaluate(value => {
+      document.documentElement.dataset.appearance = value
+      document.body.dataset.appearance = value
+    }, theme)
+    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await card.screenshot({ path: info.outputPath(`narration-${theme}.png`), animations: 'disabled' })
+    await more.click()
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    await page.mouse.move(0, 0)
+    const bounds = await card.boundingBox()
+    if (!bounds) throw new Error('Audio card missing')
+    await page.screenshot({ path: info.outputPath(`narration-menu-${theme}.png`), animations: 'disabled',
+      clip: { ...bounds, height: bounds.height + 34 } })
+    await page.keyboard.press('Escape')
+    await expect(more).toBeFocused()
+  }
+  await page.setViewportSize({ width: 375, height: 812 })
+  await expect(card).toBeVisible()
+  expect(await answer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await card.screenshot({ path: info.outputPath('narration-mobile.png'), animations: 'disabled' })
+  await more.click()
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await menu.getByRole('menuitem', { name: 'Copy path' }).click()
+  await expect.poll(() => copied).toEqual([file])
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await more.click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    menu.getByRole('menuitem', { name: /Save a copy/ }).click(),
+  ])
+  expect(download.suggestedFilename()).toBe('旁白 01.wav')
+  expect(fs.readFileSync(await download.path()).equals(fs.readFileSync(file))).toBe(true)
+  const player = await audio.evaluateHandle((el: HTMLAudioElement) => el)
+  await player.evaluate(el => { el.muted = true })
+  await slider.click()
+  await expect.poll(() => player.evaluate(el => el.currentTime)).toBeCloseTo(50, 0)
+  await play.click()
+  await expect.poll(() => player.evaluate(el => el.currentTime)).toBeGreaterThan(50.5)
+  await card.getByRole('button', { name: 'Pause' }).click()
+  await expect(audio).toHaveJSProperty('paused', true)
+  await play.click()
+  await expect(audio).toHaveJSProperty('paused', false)
+  await links.first().click()
+  const tab = page.getByTestId('code-file-audio-preview').locator('audio')
+  await expect(tab).toHaveJSProperty('duration', 100)
+  await expect(tab).toHaveAttribute('src', /sha1=/)
+  await expect(tab).toHaveJSProperty('paused', true)
+  await expect.poll(() => player.evaluate(el => el.paused)).toBe(true)
+  await player.dispose()
+})
+
 test('retains unchanged media after reconnect and refreshes a replacement', async ({ page, workspaceRoot }) => {
   const workspace = path.join(workspaceRoot, 'media-reconnect')
   fs.mkdirSync(workspace, { recursive: true })

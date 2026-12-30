@@ -14,7 +14,8 @@ interface WorkspaceFileApiError extends Error {
   statusCode: number;
 }
 
-import { isBlendFile, metadataFileVersion, rasterPreviewMediaType, videoPreviewMediaType, WorkspaceFileError } from './workspace-file-service.cjs';
+import { isBlendFile, metadataFileVersion, rasterPreviewMediaType, WorkspaceFileError } from './workspace-file-service.cjs';
+import { playableMedia } from '../shared/playable-media.js';
 import { PreviewSessionManager } from './preview-session-manager.cjs';
 import { GLOBAL_WORKSPACE_FILES_AGENT_ID, GLOBAL_WORKSPACE_FILES_ROOT, GLOBAL_WORKSPACE_ROOT_ID, WorkspaceRootRegistry } from './workspace-root-registry.cjs';
 import type { WorkspaceRequest } from '../shared/browser-protocol.js';
@@ -900,7 +901,7 @@ function createWorkspaceFileRouter(
       }
       const rasterType = rasterPreviewMediaType(requestPath);
       const streamType = download ? 'application/zip' : htmlPreview ? 'text/plain' : isBlendFile(requestPath) ? 'application/octet-stream'
-        : rasterType ?? videoPreviewMediaType(requestPath);
+        : rasterType ?? playableMedia(requestPath)?.mediaType;
       if (streamType && (!transfer || rasterType)) {
         const { target, relativePath } = await fileService.resolvePath(root, requestPath, download ? { allowedExternalRoots: [] } : readOptions);
         const stat = await fs.promises.stat(target);
@@ -968,7 +969,7 @@ function createWorkspaceFileRouter(
         throw new WorkspaceFileError('preview path must stay inside the authorized root', 403);
       }
 
-      const mediaType = videoPreviewMediaType(resourcePath) ?? rasterPreviewMediaType(resourcePath);
+      const mediaType = playableMedia(resourcePath)?.mediaType ?? rasterPreviewMediaType(resourcePath);
       if (mediaType) {
         const { target } = await fileService.resolvePath(session.workspaceRoot, resourcePath, { allowedExternalRoots: [] });
         if (!isSameOrDescendantPath(session.authorizedRoot, target)) {

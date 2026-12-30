@@ -4,9 +4,9 @@ import type { Element, Root } from 'hast'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import remarkRehype from 'remark-rehype'
-import { hastContainsEmbeddedVideo, rehypeTranscriptImages } from '../src/components/code/transcript-images'
-import { appendVideoRetryParam } from '../src/components/VideoPlayer'
-import { isTranscriptVideoSource, transcriptImageFilePath } from '../src/lib/transcript-file-links'
+import { hastContainsEmbeddedMedia, rehypeTranscriptImages } from '../src/components/code/transcript-images'
+import { appendMediaRetryParam } from '../src/components/MediaPlayer'
+import { transcriptMediaSource, transcriptImageFilePath } from '../src/lib/transcript-file-links'
 
 function transformMarkdown(markdown: string): Root {
   const processor = unified()
@@ -14,11 +14,11 @@ function transformMarkdown(markdown: string): Root {
     .use(remarkRehype)
     .use(rehypeTranscriptImages, {
       resolve(source: string, embedded: boolean) {
-        if (embedded && isTranscriptVideoSource(source)) return ''
+        if (embedded && transcriptMediaSource(source)) return ''
         if (transcriptImageFilePath(source)) return `/raw/${source.replace(/^\.\//, '')}`
         return embedded ? source : ''
       },
-      isVideo: isTranscriptVideoSource,
+      isPlayable: source => Boolean(transcriptMediaSource(source)),
       fallback: (source: string) => source,
     })
   const parsed = processor.parse(markdown)
@@ -29,11 +29,21 @@ function elementsOf(tree: Root): Element[] {
   return tree.children.filter((node): node is Element => node.type === 'element')
 }
 
-test('appendVideoRetryParam preserves existing queries and media fragments', () => {
-  assert.equal(appendVideoRetryParam('/api/files/raw?rootId=a&path=clip.mp4', 123), '/api/files/raw?rootId=a&path=clip.mp4&retry=123')
-  assert.equal(appendVideoRetryParam('https://cdn.example.test/clip.mp4', 456), 'https://cdn.example.test/clip.mp4?retry=456')
-  assert.equal(appendVideoRetryParam('https://cdn.example.test/clip.mp4#t=2', 789), 'https://cdn.example.test/clip.mp4?retry=789#t=2')
-  assert.equal(appendVideoRetryParam('https://cdn.example.test/clip.mp4?sig=1#t=2', 999), 'https://cdn.example.test/clip.mp4?sig=1&retry=999#t=2')
+test('appendMediaRetryParam preserves existing queries and media fragments', () => {
+  assert.equal(appendMediaRetryParam('/api/files/raw?rootId=a&path=clip.mp4', 123), '/api/files/raw?rootId=a&path=clip.mp4&retry=123')
+  assert.equal(appendMediaRetryParam('https://cdn.example.test/clip.mp4', 456), 'https://cdn.example.test/clip.mp4?retry=456')
+  assert.equal(appendMediaRetryParam('https://cdn.example.test/clip.mp4#t=2', 789), 'https://cdn.example.test/clip.mp4?retry=789#t=2')
+  assert.equal(appendMediaRetryParam('https://cdn.example.test/clip.mp4?sig=1#t=2', 999), 'https://cdn.example.test/clip.mp4?sig=1&retry=999#t=2')
+})
+
+test('a narration stays out of the gallery and ordinary audio links stay links', () => {
+  const [player, links] = elementsOf(transformMarkdown(
+    '![中文旁白](./voice.mp3)\n\n[WAV](./voice.wav) · [MP3](./voice.mp3)',
+  ))
+  assert.equal(player?.data?.transcriptBlockMedia, true)
+  assert.equal(player?.data?.transcriptGallery, undefined)
+  assert.equal(links?.data?.transcriptBlockMedia, undefined)
+  assert.equal(links?.data?.transcriptGallery, undefined)
 })
 
 test('embedded videos mark block-media paragraphs without entering the image gallery', () => {
@@ -50,7 +60,7 @@ test('embedded videos mark block-media paragraphs without entering the image gal
   assert.equal(videoParagraph?.tagName, 'p')
   assert.equal(videoParagraph?.data?.transcriptBlockMedia, true)
   assert.equal(videoParagraph?.data?.transcriptGallery, undefined)
-  assert.equal(hastContainsEmbeddedVideo(videoParagraph, isTranscriptVideoSource), true)
+  assert.equal(hastContainsEmbeddedMedia(videoParagraph, source => Boolean(transcriptMediaSource(source))), true)
 })
 
 test('embedded videos split image groups in reading order and keep video-only lists intact', () => {

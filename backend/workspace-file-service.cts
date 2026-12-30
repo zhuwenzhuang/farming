@@ -16,6 +16,7 @@ const yauzl = require('yauzl') as {
 import { WorkspaceTreeIndex, WorkspaceTreeIndexError } from './workspace-tree-index.cjs';
 import { WorkspaceSearchIndex } from './workspace-search-index.cjs';
 import { packWorkspaceBlameLines } from '../shared/workspace-blame.js';
+import { playableMedia } from '../shared/playable-media.js';
 import { MAX_INLINE_WORKSPACE_MESSAGE_BYTES } from '../shared/browser-protocol.js';
 import { isSameOrDescendantPath as isInside } from './path-containment.cjs';
 import { discoverWorkspaceRepositories, exactChildRepository, repositoryForFile, resolveRepositoryRoot } from './workspace-repositories.cjs';
@@ -334,20 +335,9 @@ const IMAGE_PREVIEW_MEDIA_TYPES = new Map([
   ['.svg', 'image/svg+xml'],
 ]);
 const TEXT_IMAGE_PREVIEW_EXTENSIONS = new Set(['.svg']);
-const VIDEO_PREVIEW_MEDIA_TYPES = new Map([
-  ['.mp4', 'video/mp4'],
-  ['.m4v', 'video/mp4'],
-  ['.webm', 'video/webm'],
-  ['.mov', 'video/quicktime'],
-  ['.ogv', 'video/ogg'],
-]);
 
 function isBlendFile(filePath: unknown) {
   return typeof filePath === 'string' && path.extname(filePath).toLowerCase() === '.blend';
-}
-
-function videoPreviewMediaType(filePath: unknown) {
-  return typeof filePath === 'string' ? VIDEO_PREVIEW_MEDIA_TYPES.get(path.extname(filePath).toLowerCase()) : undefined;
 }
 
 const IGNORED_NAMES = new Set([
@@ -3278,12 +3268,11 @@ class WorkspaceFileService {
     }
     // Streamed media use the binary metadata version. Opening a tab never
     // buffers or hashes a full-resolution image, movie or Blender scene.
-    const videoType = videoPreviewMediaType(relativePath);
     const binaryPreview = preview ?? (/\.zip$/i.test(relativePath)
       ? { kind: 'binary', mediaType: 'application/zip' }
       : isBlendFile(relativePath)
       ? { kind: 'blend', mediaType: 'application/octet-stream' }
-      : videoType ? { kind: 'video', mediaType: videoType } : null);
+      : playableMedia(relativePath));
     if (binaryPreview || await isProbablyBinaryFile(target)) {
       return {
         path: relativePath,
@@ -4766,7 +4755,7 @@ class WorkspaceFileService {
           const resolved = await this.resolvePath(root, relativePath);
           const stat = await fsp.stat(resolved.target);
           if (!stat.isFile()) throw new WorkspaceFileError('watched path must be a file', 400, { path: relativePath });
-          if (videoPreviewMediaType(relativePath) || rasterPreviewMediaType(relativePath)) {
+          if (playableMedia(relativePath) || rasterPreviewMediaType(relativePath)) {
             mediaVersions?.set(relativePath, workspaceEntryVersion(stat));
           }
           return [relativePath, resolved.target] as const;
@@ -4961,7 +4950,7 @@ class WorkspaceFileService {
           watchedPaths.forEach(relativePath => {
             // Use the watcher's existing metadata. Never read the media to fingerprint it.
             let mediaVersion: string | undefined;
-            if (videoPreviewMediaType(relativePath) || rasterPreviewMediaType(relativePath)) {
+            if (playableMedia(relativePath) || rasterPreviewMediaType(relativePath)) {
               if (stat instanceof Stats && eventType !== 'unlink') {
                 mediaVersion = workspaceEntryVersion(stat);
                 mediaVersions.set(relativePath, mediaVersion);
@@ -5237,7 +5226,6 @@ export {
   WorkspaceFileError,
   isBlendFile,
   rasterPreviewMediaType,
-  videoPreviewMediaType,
   metadataFileVersion,
   DEFAULT_MAX_FILE_SIZE,
   DEFAULT_MAX_WRITE_SIZE,

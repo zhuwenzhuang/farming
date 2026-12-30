@@ -870,11 +870,14 @@ available.
 
 In Chat replies, image references in prose retain clickable labels. The previews
 appear together below their paragraph in reading order and share one full-size
-viewer. A single image on its own stays inline. Embedded videos (`![alt](path)`)
-and authorized video resources render inline players with native controls and
+viewer. A single image on its own stays inline. Embedded audio and video (`![alt](path)`)
+and authorized audio and video resources render inline players with
 byte-range streaming without autoplaying, pause when leaving the Chat, and
-release media requests on unmount; plain video links (`[label](path)`) and other
+release media requests on unmount. Plain audio and video links (`[label](path)`) and other
 file links open on demand without starting players in the transcript.
+Audio cards show the filename, format, playback position and duration. The
+menu offers a copy of the file and, for local files, its actual workspace path.
+Video retains the browser's native controls.
 
 Rich content uses safe Markdown and bounded media/render paths. Source is preserved;
 untrusted HTML does not execute. Streaming, settled and interrupted content have

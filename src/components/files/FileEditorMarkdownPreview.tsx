@@ -25,10 +25,12 @@ import { parse as parseYaml } from 'yaml'
 import { LocalErrorBoundary, LocalRenderFault } from '@/components/LocalErrorBoundary'
 import { RefreshGlyph, CopyGlyph, ScreenFullGlyph } from '@/components/IconGlyphs'
 import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
-import { VideoPlayer } from '@/components/VideoPlayer'
+import { MediaPlayer } from '@/components/MediaPlayer'
+import { workspaceShareAbsolutePath } from '@/lib/workspace-share-target'
+import { playableMedia } from '../../../shared/playable-media'
 import { useWorkspaceMediaUrl } from '@/hooks/useWorkspaceMedia'
 import { ContentViewerDialog } from '@/components/ContentViewerDialog'
-import { hastContainsEmbeddedVideo } from '../code/transcript-images'
+import { hastContainsEmbeddedMedia } from '../code/transcript-images'
 import { useMermaidRender } from '@/hooks/useMermaidRender'
 import { createMermaidRenderer } from '@/lib/mermaid-renderer'
 import type { PendingRichContent } from '@/lib/streaming-markdown'
@@ -37,10 +39,8 @@ import { decodeFileUrlPath } from '@/lib/file-url-path'
 import {
   fileReferenceDisplayText,
   isExternalTranscriptHref,
-  isRemoteVideoUrl,
-  isTranscriptVideoSource,
+  transcriptMediaSource,
   transcriptFileTargetFromHref,
-  transcriptVideoFilePath,
 } from '@/lib/transcript-file-links'
 import {
   markdownHeadingSlug,
@@ -153,20 +153,17 @@ function markdownImageUrl(openFile: OpenWorkspaceFile, src: string, previewRefre
     : src
 }
 
-function markdownVideoUrl(openFile: OpenWorkspaceFile, src: string, previewRefreshRevision: number) {
+function markdownLocalMediaPath(openFile: OpenWorkspaceFile, src: string) {
   if (!src || src.startsWith('#')) return ''
-  if (isRemoteVideoUrl(src)) return src
   if (src.startsWith('/') || /^file:\/\/\//i.test(src)) {
     const target = transcriptFileTargetFromHref(src, openFile.workspaceRoot)
-    if (!target || target.target.lineNumber || target.target.globalRoot || !transcriptVideoFilePath(target.filePath)) {
+    if (!target || target.target.lineNumber || target.target.globalRoot || !playableMedia(target.filePath)) {
       return ''
     }
-    return `${rawWorkspaceFileUrl(openFile.agentId, target.filePath, undefined, { exactExternal: openFile.exactExternal })}&previewRefresh=${previewRefreshRevision}`
+    return target.filePath
   }
   const workspacePath = normalizeWorkspaceResourcePath(openFile.file.path, src)
-  return workspacePath && transcriptVideoFilePath(workspacePath)
-    ? `${rawWorkspaceFileUrl(openFile.agentId, workspacePath, undefined, { exactExternal: openFile.exactExternal })}&previewRefresh=${previewRefreshRevision}`
-    : ''
+  return workspacePath && playableMedia(workspacePath) ? workspacePath : ''
 }
 
 function markdownWorkspaceLinkTarget(openFile: OpenWorkspaceFile, href: string) {
@@ -179,10 +176,10 @@ function markdownWorkspaceLinkTarget(openFile: OpenWorkspaceFile, href: string) 
 }
 
 function markdownPreviewUrlTransform(value: string, key: string) {
-  // Only preserve file URLs when the click handler or video player can route them through Farming.
+  // Only preserve file URLs when the click handler or media player can route them through Farming.
   if (key === 'href' && transcriptFileTargetFromHref(value)) return value
-  const localVideo = key === 'src' ? transcriptFileTargetFromHref(value) : null
-  if (localVideo && transcriptVideoFilePath(localVideo.filePath)) return value
+  const localMedia = key === 'src' ? transcriptFileTargetFromHref(value) : null
+  if (localMedia && playableMedia(localMedia.filePath)) return value
   return defaultUrlTransform(value)
 }
 
@@ -489,7 +486,7 @@ const MarkdownLink: Components['a'] = ({ href, children, onClick, ...props }) =>
 }
 
 const MarkdownParagraph: Components['p'] = ({ node, children, ...props }) => {
-  if (hastContainsEmbeddedVideo(node, isTranscriptVideoSource)) {
+  if (hastContainsEmbeddedMedia(node, source => Boolean(transcriptMediaSource(source)))) {
     return <div className="code-markdown-video-paragraph">{children}</div>
   }
   return <p {...props}>{children}</p>
@@ -497,12 +494,16 @@ const MarkdownParagraph: Components['p'] = ({ node, children, ...props }) => {
 
 const MarkdownImage: Components['img'] = ({ src, alt, ...props }) => {
   const { copy, openFile, previewRefreshRevision } = useMarkdownPreviewContext()
-  const video = src && isTranscriptVideoSource(src)
-  const nextSrc = useWorkspaceMediaUrl(src && !video ? markdownImageUrl(openFile, src, previewRefreshRevision) : '')
-  if (src && video) {
-    const videoUrl = markdownVideoUrl(openFile, src, previewRefreshRevision)
+  const media = src && transcriptMediaSource(src)
+  const nextSrc = useWorkspaceMediaUrl(src && !media ? markdownImageUrl(openFile, src, previewRefreshRevision) : '')
+  if (src && media) {
+    const path = media.remote ? '' : markdownLocalMediaPath(openFile, src)
+    const mediaUrl = media.remote ? src : path
+      ? `${rawWorkspaceFileUrl(openFile.agentId, path, undefined, { exactExternal: openFile.exactExternal })}&previewRefresh=${previewRefreshRevision}`
+      : ''
     const label = (alt || '').trim() || fileReferenceDisplayText(src) || workspaceEditorBasename(openFile.file.path)
-    return <VideoPlayer src={videoUrl} label={label} copy={copy} testId="code-markdown-video" />
+    return <MediaPlayer kind={media.kind} src={mediaUrl} label={label} copy={copy} testId={`code-markdown-${media.kind}`}
+      filePath={path ? workspaceShareAbsolutePath(openFile.exactExternal ? '/' : openFile.workspaceRoot || '', path) : undefined} />
   }
   return (
     <img
