@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { VideoPlayer } from '@/components/VideoPlayer'
+import { CloudDownloadGlyph } from '@/components/IconGlyphs'
 import { iconForFilePath } from '@/lib/file-icons'
 import {
   isWorkspaceHtmlFile,
@@ -8,13 +9,15 @@ import {
   workspaceEditorModelContentVersion,
   workspaceEditorModelKey,
 } from '@/lib/workspace-editor-model'
-import type { OpenWorkspaceFile } from '@/lib/workspace-open-files'
+import type { OpenWorkspaceFile, WorkspaceFileOpenTarget } from '@/lib/workspace-open-files'
 import { rawWorkspaceFileUrl } from '@/lib/workspace-files'
 import type { CodeCopy } from '../code/copy'
 import { FileEditorHtmlPreview } from './FileEditorHtmlPreview'
 
 interface FileEditorPreviewPanelProps {
   allowHtmlInteraction: boolean
+  allowArchiveDownload: boolean
+  onOpenFilePath: (agentId: string, path: string, target?: WorkspaceFileOpenTarget) => void
   openFile: OpenWorkspaceFile
   activeTabDomId: string
   copy: CodeCopy
@@ -22,6 +25,12 @@ interface FileEditorPreviewPanelProps {
   previewRefreshRevision?: number
   visible: boolean
   onQuoteSelection?: (text: string) => void
+}
+
+function archiveSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3
+  return `${(bytes / 1024 ** unit).toFixed(1)} ${['B', 'KiB', 'MiB', 'GiB'][unit]}`
 }
 
 interface RetainedPdfPreview {
@@ -40,6 +49,8 @@ const FileEditorSpreadsheetPreview = lazy(async () => {
 
 export function FileEditorPreviewPanel({
   allowHtmlInteraction,
+  allowArchiveDownload,
+  onOpenFilePath,
   openFile,
   activeTabDomId,
   copy,
@@ -90,6 +101,7 @@ export function FileEditorPreviewPanel({
       <FileEditorHtmlPreview
         key={JSON.stringify([openFile.agentId, openFile.exactExternal, workspaceEditorModelContentVersion(openFile), previewRefreshRevision, allowHtmlInteraction])}
         allowInteraction={allowHtmlInteraction}
+        onOpenFilePath={onOpenFilePath}
         activeTabDomId={activeTabDomId}
         copy={copy}
         openFile={openFile}
@@ -182,6 +194,16 @@ export function FileEditorPreviewPanel({
           aria-hidden="true"
           draggable={false}
         />
+        {allowArchiveDownload && binaryPreview.mediaType === 'application/zip' && (
+          <>
+            <span className="code-file-archive-name">{basename(openFile.file.path)}</span>
+            <span className="code-file-archive-size">{archiveSize(openFile.file.size)}</span>
+            <a className="code-file-archive-download" download={basename(openFile.file.path)}
+              href={rawWorkspaceFileUrl(openFile.agentId, openFile.file.path, openFile.file.sha1, { download: true })}>
+              <CloudDownloadGlyph aria-hidden="true" />{copy.downloadOriginal}
+            </a>
+          </>
+        )}
       </section>
     )
   }

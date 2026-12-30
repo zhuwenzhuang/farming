@@ -21,6 +21,21 @@ import {
 
 const WORKSPACE_ROOT = '/repo'
 
+test('HTML fragments select a view without changing file identity or line navigation', () => {
+  for (const href of ['index.html#wide', '/repo/index.html#wide', 'file:///repo/index.html#wide']) {
+    assert.deepEqual(transcriptFileTargetFromHref(href, WORKSPACE_ROOT), {
+      filePath: 'index.html', target: { htmlFragment: 'wide' },
+    })
+    assert.equal(normalizeTranscriptHref(href), href)
+  }
+  assert.deepEqual(transcriptFileTargetFromHref('site/clip%23v2.HTM#section-2', WORKSPACE_ROOT), {
+    filePath: 'site/clip#v2.HTM', target: { htmlFragment: 'section-2' },
+  })
+  assert.equal(transcriptFileTargetFromHref('index.html#L9C3', WORKSPACE_ROOT)?.target.lineNumber, 9)
+  assert.equal(transcriptFileTargetFromHref('example.org/index.html#wide', WORKSPACE_ROOT), null)
+  assert.equal(transcriptFileTargetFromHref('https://example.org/index.html#wide', WORKSPACE_ROOT), null)
+})
+
 test('explicit directory hrefs preserve bare names, roots and encoded spaces without inferring prose', () => {
   for (const [href, filePath] of [['gluten', 'gluten'], ['目录', '目录'], ['my%20folder', 'my folder'], ['.', '.'], ['./', '.'], ['/repo', '.'], ['file:///repo', '.']]) {
     assert.deepEqual(transcriptFileTargetFromHref(href!, WORKSPACE_ROOT), { filePath, target: {} })

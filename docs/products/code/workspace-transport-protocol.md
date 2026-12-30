@@ -433,6 +433,11 @@ same WebSocket. It is not converted into polling.
   by the authenticated read-only credential. A viewer may recycle only its own
   oldest previews and cannot delete or evict another viewer's or the Owner's
   sessions. Preview asset reads fail closed across Owner/read-only authority.
+- Opaque HTML frames may lack the normal Lax cookie. An authenticated Code
+  entry also sets a Secure, HttpOnly proof scoped to the preview asset path.
+  It applies only to passive subresource GET/HEAD requests in a live session
+  with the same credential and role. Expiration, closing the preview or rotating
+  the credential ends access. No account token enters the frame or asset URL.
 - Exact external-file access remains unavailable to read-only shares and keeps
   its explicit local authorization boundary.
 - Symlink escape checks, path normalization, Git-safe arguments, preview CSP,

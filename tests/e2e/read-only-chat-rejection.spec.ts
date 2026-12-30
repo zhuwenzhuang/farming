@@ -220,6 +220,12 @@ test('read-only share plays workspace inline videos while blocking external vide
   const externalVideo = path.join(workspaceRoot, 'readonly-external.webm')
   fs.writeFileSync(workspaceVideo, sampleVideo)
   fs.writeFileSync(externalVideo, sampleVideo)
+  fs.writeFileSync(path.join(workspace, 'playlist.html'), [
+    '<video controls preload="metadata" muted playsinline></video>',
+    '<script>const films=[{"title":"Review","src":"clip.webm"}];document.body.dataset.ran="yes";',
+    'const video=document.querySelector("video");let loads=0;',
+    'video.onloadedmetadata=()=>video.dataset.loads=String(++loads);video.src=films[0].src;</script>',
+  ].join(''))
 
   await page.goto('/farming/?token=mobile-auth-owner-fixture-token')
   await expect(page.getByTestId('app-shell')).toBeVisible()
@@ -243,6 +249,8 @@ test('read-only share plays workspace inline videos while blocking external vide
       '![Workspace clip](./clip.webm)',
       '',
       `![External clip](<${externalVideo}>)`,
+      '',
+      '[Playlist](./playlist.html)',
     ].join('\n'))
     await page.getByTestId('code-acp-composer-send').click()
     await expect(page.locator('video[aria-label="Workspace clip"]')).toBeVisible({ timeout: 20_000 })
@@ -264,7 +272,37 @@ test('read-only share plays workspace inline videos while blocking external vide
     await expect.poll(() => guestVideo.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1)
     await expect(guestAnswer.locator('video[aria-label="External clip"]')).toHaveCount(0)
     await expect(guestAnswer.locator('[data-testid="code-agent-transcript-video"].unavailable', { hasText: 'External clip' })).toBeVisible()
+    const previews: string[] = []
+    guest.on('request', req => {
+      if (req.url().includes('/api/files/previews/') && req.url().endsWith('.webm')) previews.push(req.url())
+    })
+    await guestAnswer.locator('.code-agent-transcript-markdown-file-link').first().click()
+    const htmlPreview = guest.getByTestId('code-file-html-preview')
+    await expect(htmlPreview).toHaveAttribute('sandbox', '')
+    const playlist = htmlPreview.contentFrame()
+    await expect(playlist.locator('figcaption')).toHaveText('Review')
+    await expect(playlist.locator('body')).not.toHaveAttribute('data-ran', 'yes')
+    const clip = playlist.locator('video')
+    await expect(clip).toHaveAttribute('preload', 'none')
+    expect(previews).toEqual([])
+    await clip.evaluate(async (video: HTMLVideoElement) => { video.muted = true; await video.play() })
+    await expect.poll(() => clip.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0)
+    expect(new Set(previews).size).toBe(1)
     expect(guestExternalRequests).toEqual([])
+
+    // An owner can review a replacement in the same interactive page. The
+    // guest above never needed a script or a speculative video request.
+    await page.locator('.code-agent-transcript-answer .code-agent-transcript-markdown-file-link').first().click()
+    const ownerClip = page.getByTestId('code-file-html-preview').contentFrame().locator('video')
+    await expect(ownerClip).toHaveAttribute('data-loads', '1')
+    await ownerClip.evaluate((el: HTMLVideoElement) => { el.currentTime = 1 })
+    await expect.poll(() => ownerClip.evaluate((el: HTMLVideoElement) => el.seeking)).toBe(false)
+    const replacement = path.join(workspace, 'replacement.webm')
+    fs.writeFileSync(replacement, sampleVideo)
+    fs.renameSync(replacement, workspaceVideo)
+    await expect(ownerClip).toHaveAttribute('data-loads', '2')
+    await expect.poll(() => ownerClip.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(1, 1)
+    await expect(ownerClip).toHaveJSProperty('paused', true)
   } catch (error) {
     primaryFailure = error
     throw error

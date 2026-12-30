@@ -6,6 +6,7 @@ interface WorkspaceFileWatchClient {
 type WorkspaceFileWatchEvent = Record<string, unknown>;
 interface WorkspaceFileWatchSubscription {
   readonly paths: readonly string[];
+  readonly mediaVersions?: Record<string, string>;
   update(paths: readonly string[]): Promise<void>;
   close(): void | Promise<void>;
 }
@@ -83,11 +84,12 @@ function createWorkspaceFileWatchController<Client extends WorkspaceFileWatchCli
     }
   }
 
-  function sendWatching(client: Client, rootId: string, paths: readonly string[]): void {
+  function sendWatching(client: Client, rootId: string, subscription: WorkspaceFileWatchSubscription): void {
     client.send(JSON.stringify({
       type: 'workspace-file-watch',
       rootId,
-      paths,
+      paths: subscription.paths,
+      mediaVersions: subscription.mediaVersions,
       watching: true,
     }));
   }
@@ -149,7 +151,7 @@ function createWorkspaceFileWatchController<Client extends WorkspaceFileWatchCli
             existing.appliedPaths = requestedPaths;
           }
           if (existing.desiredPaths === requestedPaths && isCurrentLease(client, rootId, existing) && isOpen(client)) {
-            sendWatching(client, rootId, subscription.paths);
+            sendWatching(client, rootId, subscription);
           }
         });
         existing.updateQueue = update.catch(() => {});
@@ -208,7 +210,7 @@ function createWorkspaceFileWatchController<Client extends WorkspaceFileWatchCli
           && isCurrentLease(client, rootId, lease)
           && isOpen(client)
         ) {
-          sendWatching(client, rootId, subscription.paths);
+          sendWatching(client, rootId, subscription);
         }
       } catch (error: unknown) {
         const current = isCurrentLease(client, rootId, lease);

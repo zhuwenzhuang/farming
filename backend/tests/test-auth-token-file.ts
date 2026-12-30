@@ -102,6 +102,50 @@ function run() {
       /exact authenticated credential/,
       'a read-only connection must never fall back to a shared anonymous preview scope',
     );
+    // A sandbox may send only the dedicated preview cookie. It must retain
+    // the initiating credential's exact scope without granting app access.
+    const previewScopes = new Map([
+      ['owner', authenticatedAccessScopeId(token, 'owner')],
+      ['reader', authenticatedAccessScopeId(readOnlyToken, 'read-only')],
+    ]);
+    const previews = new TokenAuth({
+      basePath: '/farming',
+      previewScope: (id: string) => previewScopes.get(id),
+    });
+    const asset = '/farming/api/files/previews/reader/root/screen.mp4';
+    const proof = previews.previewCookie(readOnlyToken);
+    assert.deepStrictEqual(proof.options, {
+      path: '/farming/api/files/previews/', httpOnly: true, secure: true, sameSite: 'none',
+    });
+    const authorized = (credential: string, url: string, dest = 'video', method = 'GET') => {
+      const request = {
+        headers: { host: 'localhost', cookie: `${proof.name}=${credential}`, 'sec-fetch-dest': dest },
+        method, url, authAccessMode: undefined,
+      };
+      let result = '';
+      previews.middleware()(request, {
+        setHeader() {}, end() {}, writeHead(status: number) { result = String(status); },
+      }, () => { result = String(request.authAccessMode); });
+      return result;
+    };
+    assert.strictEqual(authorized(proof.value, asset), 'read-only');
+    assert.strictEqual(authorized(proof.value, asset, 'video', 'HEAD'), 'read-only');
+    assert.strictEqual(authorized(previews.previewCookie(token).value, asset.replace('reader', 'owner')), 'owner');
+    assert.strictEqual(authorized(previews.previewCookie(otherReadOnlyToken).value, asset), '401');
+    assert.strictEqual(authorized(proof.value, asset.replace('reader', 'owner')), '401');
+    assert.strictEqual(authorized(proof.value, asset, 'document'), '401');
+    assert.strictEqual(authorized(proof.value, asset, 'video', 'POST'), '401');
+    assert.strictEqual(authorized(proof.value, '/farming/api/files/raw'), '401');
+    assert.strictEqual(authorized(proof.value, asset + '?token=invalid'), '401');
+    const realNow = Date.now;
+    try {
+      Date.now = () => readOnlyExpiresAt;
+      assert.strictEqual(authorized(proof.value, asset), '401');
+    } finally {
+      Date.now = realNow;
+    }
+    previewScopes.delete('reader');
+    assert.strictEqual(authorized(proof.value, asset), '401');
     assert.strictEqual(
       auth.webSocketAccess({
         url: `/farming/ws?token=${encodeURIComponent(readOnlyToken)}`,

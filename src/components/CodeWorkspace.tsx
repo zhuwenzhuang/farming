@@ -40,8 +40,7 @@ import type {
   TaskHistoryEntry,
   UsageSummary,
 } from '@/types/agent'
-import type { WorkspaceFileEventMessage } from '@/types/messages'
-import type { WorkspaceFileWatchReadyReason } from '@/hooks/useWebSocket'
+import { createWorkspaceMediaStore, WorkspaceMediaContext, type WatchWorkspaceFiles } from '@/hooks/useWorkspaceMedia'
 import { MenuGlyph, MoreHorizontalGlyph } from '@/components/IconGlyphs'
 import { appPath } from '@/lib/base-path'
 import { detectCodeTelemetrySurface, reportClientTelemetry } from '@/lib/telemetry-client'
@@ -449,12 +448,7 @@ interface CodeWorkspaceProps {
     options?: ComposerDeliveryOptions & { awaitResult?: boolean; requestId?: string; delivery?: 'prompt' | 'steer' },
   ) => boolean | Promise<boolean>
   onSessionOutput: (agentId: string, handler: (data: string, replace?: boolean, outputSeq?: number | null, runtimeEpoch?: string, stateRevision?: number | null, cols?: number, rows?: number, kind?: 'output' | 'resize' | 'clear') => void) => () => void
-  onWatchWorkspaceFiles: (
-    agentId: string,
-    paths: readonly string[],
-    handler: (event: WorkspaceFileEventMessage['event']) => void,
-    onReady?: (paths: readonly string[], reason: WorkspaceFileWatchReadyReason) => void,
-  ) => { update(paths: readonly string[]): void; close(): void }
+  onWatchWorkspaceFiles: WatchWorkspaceFiles
   onBrowserResource: (resource: BrowserResource) => void
   onBrowserResourceDeletion: (deletion: BrowserResourceDeletion) => void
   onComputerResource: (resource: ComputerResource) => void
@@ -718,6 +712,7 @@ export function CodeWorkspace({
   const refreshBrowserCapability = browserResources.refreshCapability
   const refreshComputerCapability = computerResources.refreshCapability
   const workspaceOpenFiles = useWorkspaceOpenFiles()
+  const workspaceMedia = useMemo(() => createWorkspaceMediaStore(onWatchWorkspaceFiles), [onWatchWorkspaceFiles])
   const restoreOpenFilesFromReads = workspaceOpenFiles.restoreFromReads
   const [openFilesViewRestored, setOpenFilesViewRestored] = useState(false)
   const openFilesViewRestoreStartedRef = useRef(false)
@@ -6123,7 +6118,7 @@ export function CodeWorkspace({
     '--code-sidebar-width': `${sidebarCollapsed ? COLLAPSED_SIDEBAR_WIDTH : sidebarWidth}px`,
   } as CSSProperties
 
-  return (
+  const workspaceBody = (
     <div
       className={`code-workspace ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${pinnedSidebarRail ? 'pinned-sidebar-rail' : ''}`}
       data-testid="code-workspace"
@@ -6908,4 +6903,5 @@ export function CodeWorkspace({
       />
     </div>
   )
+  return <WorkspaceMediaContext.Provider value={workspaceMedia}>{workspaceBody}</WorkspaceMediaContext.Provider>
 }

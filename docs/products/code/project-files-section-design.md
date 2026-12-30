@@ -139,8 +139,10 @@ Markdown supports safe GFM/math and bounded compatibility without rewriting sour
 or executing arbitrary HTML.
 
 HTML files open in preview mode. The source limits above still apply when
-switching to code. For truncated HTML up to 64 MiB the viewer separately reads
-the full, authorized version as inert text. Failed, stale or oversized reads
+switching to code. For truncated HTML up to 128 MiB the viewer separately reads
+the authorized version as inert text, counting decoded bytes as they arrive.
+Opening an asset session checks the file metadata without rereading the source.
+Failed, stale or oversized reads
 show an error instead of rendering a prefix. Switching files cancels the read.
 
 In the web app, an owner's explicit Chat link to a saved Project HTML page
@@ -149,9 +151,20 @@ path and version. The existing scoped preview supplies local styles, images and
 media. Local videos use byte ranges beyond the buffered asset size limit.
 Same-origin access, external scripts, fetch, forms and top navigation
 remain disabled.
+An HTML link's fragment is kept separate from the path and source line anchors.
+Fragment changes stay inside the frame. A user click on a Project HTML link
+in the frame goes through the existing file opener with a new path and version.
+Only links in that preview's scoped asset tree are eligible. Closing the frame
+also closes its navigation channel. Native video fullscreen follows a user gesture.
 File tree opens, inferred references, line links, external files, unsaved drafts,
 restored views and read-only shares retain static preview with scoped assets.
 Desktop retains its static HTML policy.
+For a script-dependent video menu with a local JSON playlist, static preview
+provides native controls without preloading any clip or executing the page.
+
+Project owners can download an opened ZIP from its metadata panel. The click
+starts a version-checked attachment stream. Opening the tab alone reads no
+archive contents. Stale versions require reopening or refreshing the file.
 
 Images, PDFs and binary content remain read-only. Chat, Markdown, file tabs and
 scoped HTML previews stream local raster images at the original resolution
@@ -163,6 +176,20 @@ files and embedded videos (`![alt](path)`) in Markdown preview—use native brow
 controls and byte-range requests (versioned when opened as a file). Opening or
 rendering a video does not start playback, and switching files stops playback.
 Codec support depends on the browser.
+
+Mounted Chat and Markdown images and videos share the existing Project file
+watch. Each unversioned Project path has one subscription entry regardless of
+how often it appears. Open files take priority at the subscription limit.
+The first acknowledgement records the disk version without fetching the media
+again. A changed version after reconnection or a burst of writes invalidates
+only that path and stops the old player. Unchanged paths keep their current player.
+Interactive Project HTML joins this watch after a local video loads metadata.
+Changing clips replaces the watched source. A replacement reloads only the
+affected video, retaining the page, playback state and position when possible.
+Static viewers do not run a monitoring script or preload playlist entries.
+Unmounting the last consumer cancels pending refreshes and drops the entry.
+Watch errors do not trigger retries or polling. File tabs retain their own
+version checks. External URLs and global files never enter this watch.
 
 The read-only `.blend` preview decodes supported Blender 5 meshes and curves in a worker.
 It never runs Blender scripts. It limits the input to 128 MiB and decoded data

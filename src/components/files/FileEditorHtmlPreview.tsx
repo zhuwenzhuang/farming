@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { WorkspaceMediaContext } from '@/hooks/useWorkspaceMedia'
+import { transcriptVideoFilePath } from '@/lib/transcript-file-links'
 import {
   buildWorkspaceHtmlPreviewDocument,
+  projectHtmlLink,
+  projectPreviewTarget,
   workspaceHtmlPreviewRefreshDelay,
 } from '@/lib/workspace-html-preview'
-import type { OpenWorkspaceFile } from '@/lib/workspace-open-files'
+import type { OpenWorkspaceFile, WorkspaceFileOpenTarget } from '@/lib/workspace-open-files'
+import { isGlobalWorkspaceFilesAgentId } from '@/lib/global-workspace-files'
 import {
   createWorkspaceHtmlPreview,
   deleteWorkspaceHtmlPreview,
@@ -17,9 +22,32 @@ interface FileEditorHtmlPreviewProps {
   copy: CodeCopy
   openFile: OpenWorkspaceFile
   allowInteraction: boolean
+  onOpenFilePath: (agentId: string, path: string, target?: WorkspaceFileOpenTarget) => void
 }
 
-export function FileEditorHtmlPreview({ activeTabDomId, copy, openFile, allowInteraction }: FileEditorHtmlPreviewProps) {
+async function readHtmlSource(response: Response, expectedSize: number) {
+  // Count decompressed bytes and decode incrementally instead of holding a second
+  // file-sized ArrayBuffer. A partial document must never reach the sandbox.
+  if (!response.body) throw new Error('Missing preview body')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let size = 0
+  let source = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > expectedSize) {
+      await reader.cancel()
+      throw new Error('Unexpected preview size')
+    }
+    source += decoder.decode(value, { stream: true })
+  }
+  if (size !== expectedSize) throw new Error('Incomplete preview')
+  return source + decoder.decode()
+}
+
+export function FileEditorHtmlPreview({ activeTabDomId, copy, openFile, allowInteraction, onOpenFilePath }: FileEditorHtmlPreviewProps) {
   const { agentId, exactExternal, file } = openFile
   const truncated = file.preview?.kind === 'large-text' && file.preview.truncated
   const [fullSource, setFullSource] = useState<string | null>(null)
@@ -36,11 +64,8 @@ export function FileEditorHtmlPreview({ activeTabDomId, copy, openFile, allowInt
         if (!cancelled) setLoadError(response.status === 413 ? 'htmlPreviewTooLarge' : 'htmlPreviewFailed')
         return
       }
-      // HTTP compression changes or omits Content-Length. Verify decoded bytes.
-      const bytes = await response.arrayBuffer()
-      if (cancelled) return
-      if (bytes.byteLength !== file.size) setLoadError('htmlPreviewFailed')
-      else setFullSource(new TextDecoder().decode(bytes))
+      const html = await readHtmlSource(response, file.size)
+      if (!cancelled) setFullSource(html)
     }).catch(() => {
       if (!cancelled) setLoadError('htmlPreviewFailed')
     }).finally(() => window.clearTimeout(timer))
@@ -69,13 +94,17 @@ export function FileEditorHtmlPreview({ activeTabDomId, copy, openFile, allowInt
         <div className="code-file-diff-state" role="status">{copy.loading}</div>
       ) : (
         <HtmlPreviewFrame copy={copy} openFile={openFile} source={source}
+          onOpenFilePath={onOpenFilePath}
           allowInteraction={allowInteraction && !window.farmingDesktop} />
       )}
     </section>
   )
 }
 
-function HtmlPreviewFrame({ copy, openFile, source, allowInteraction }: Omit<FileEditorHtmlPreviewProps, 'activeTabDomId'> & { source: string }) {
+function HtmlPreviewFrame({ copy, openFile, source, allowInteraction, onOpenFilePath }: Omit<FileEditorHtmlPreviewProps, 'activeTabDomId'> & { source: string }) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const media = useContext(WorkspaceMediaContext)
+  const fragment = openFile.htmlPreviewRequest?.fragment ?? ''
   const [previewId, setPreviewId] = useState('')
   const [sessionGeneration, setSessionGeneration] = useState(0)
   const [error, setError] = useState('')
@@ -118,23 +147,84 @@ function HtmlPreviewFrame({ copy, openFile, source, allowInteraction }: Omit<Fil
     }
   }, [openFile.agentId, openFile.exactExternal, openFile.file.path, sessionGeneration])
 
-  const previewDocument = useMemo(() => {
-    if (!previewId) return ''
-    const baseUrl = new URL(workspaceHtmlPreviewUrl(previewId, 'base'), window.location.href).toString()
-    const rootUrl = new URL(workspaceHtmlPreviewUrl(previewId, 'root'), window.location.href).toString()
-    return buildWorkspaceHtmlPreviewDocument(
-      previewSource,
-      baseUrl,
-      rootUrl,
-      allowInteraction,
-    )
-  }, [previewId, previewSource, allowInteraction])
+  const rootUrl = new URL(workspaceHtmlPreviewUrl(previewId, 'root'), window.location.href).href
+  const sessionBase = new URL(workspaceHtmlPreviewUrl(previewId, 'base'), window.location.href).href
+  // A real directory hierarchy lets ../ links resolve without leaving the scoped root.
+  const parent = openFile.file.path.split('/').slice(0, -1)
+  const baseUrl = parent.length && !isGlobalWorkspaceFilesAgentId(openFile.agentId) && !openFile.exactExternal
+    ? rootUrl + parent.map(encodeURIComponent).join('/') + '/'
+    : sessionBase
+  const previewDocument = useMemo(() => previewId
+    ? buildWorkspaceHtmlPreviewDocument(previewSource, baseUrl, rootUrl, allowInteraction, fragment)
+    : '', [previewId, previewSource, baseUrl, rootUrl, allowInteraction, fragment])
+
+  // Keep large inline assets out of the outer DOM. The frame keeps the same
+  // opaque sandbox and CSP. Release the temporary URL on load or cancellation.
+  const useBlob = !window.farmingDesktop && openFile.file.preview?.kind === 'large-text'
+  useLayoutEffect(() => {
+    const iframe = frame.current
+    if (!iframe || !useBlob || !previewDocument) return
+    const url = URL.createObjectURL(new Blob([previewDocument], { type: 'text/html;charset=utf-8' }))
+    const release = () => URL.revokeObjectURL(url)
+    iframe.addEventListener('load', release, { once: true })
+    iframe.src = url
+    return () => {
+      iframe.removeEventListener('load', release)
+      release()
+    }
+  }, [previewDocument, useBlob])
+
+  const navigate = useEffectEvent((href: unknown) => {
+    const target = projectHtmlLink(href, sessionBase, rootUrl)
+    if (!allowInteraction || !target) return
+    onOpenFilePath(openFile.agentId, target.path, {
+      sourceAgentId: openFile.sourceAgentId,
+      interactiveHtml: true,
+      htmlFragment: target.fragment,
+      suppressSearchOnMiss: true,
+    })
+  })
+  useLayoutEffect(() => {
+    if (!allowInteraction || !previewDocument) return
+    let port: MessagePort | undefined
+    const clips = new Map<string, () => void>()
+    function followClips(sources: unknown[]) {
+      if (!media) return
+      const next = new Set(sources.slice(0, 256))
+      clips.forEach((release, src) => {
+        if (next.has(src)) return
+        release()
+        clips.delete(src)
+      })
+      for (const src of next) {
+        if (typeof src !== 'string' || clips.has(src)) continue
+        const target = projectPreviewTarget(src, sessionBase, rootUrl)
+        if (!target || !transcriptVideoFilePath(target.path)) continue
+        const binding = media(openFile.agentId, target.path)
+        clips.set(src, binding.subscribe(() => port?.postMessage(src)))
+      }
+    }
+    function connect(event: MessageEvent) {
+      if (event.source !== frame.current?.contentWindow || event.origin !== 'null'
+        || event.data !== 'workspace-html-navigation' || !event.ports[0]) return
+      window.removeEventListener('message', connect)
+      port = event.ports[0]
+      port.onmessage = ({ data }) => Array.isArray(data) ? followClips(data) : navigate(data)
+    }
+    window.addEventListener('message', connect)
+    return () => {
+      window.removeEventListener('message', connect)
+      port?.close()
+      clips.forEach(release => release())
+    }
+  }, [allowInteraction, previewDocument, media, openFile.agentId, sessionBase, rootUrl])
 
   if (error) return <div className="code-file-diff-state error">{error}</div>
   if (!previewId) return <div className="code-file-diff-state">{copy.loading}</div>
   return (
-    <iframe className="code-file-html-preview" data-testid="code-file-html-preview"
+    <iframe ref={frame} className="code-file-html-preview" data-testid="code-file-html-preview"
+      allowFullScreen
       sandbox={allowInteraction ? 'allow-scripts' : ''} referrerPolicy="no-referrer"
-      srcDoc={previewDocument} title={copy.previewFor(openFile.file.path)} />
+      srcDoc={useBlob ? undefined : previewDocument} title={copy.previewFor(openFile.file.path)} />
   )
 }

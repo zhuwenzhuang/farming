@@ -11,6 +11,7 @@ import { isWorkspaceWorkingCopyClean, workspaceFileCacheKey } from './workspace-
 
 export interface WorkspaceFileOpenTarget {
   interactiveHtml?: boolean
+  htmlFragment?: string
   lineNumber?: number
   column?: number
   endLineNumber?: number
@@ -39,6 +40,7 @@ export interface WorkspaceFileCursor {
 
 export interface WorkspaceOpenFileRequest {
   interactiveHtml?: boolean
+  htmlFragment?: string
   cursor?: WorkspaceFileCursor
   diffRequestId?: number
   diffOnly?: boolean
@@ -61,7 +63,7 @@ function normalizeWorkspaceOpenFileRequest(options: WorkspaceOpenFileRequestInpu
 }
 
 export interface OpenWorkspaceFile {
-  htmlPreviewRequest?: { path: string; version: string }
+  htmlPreviewRequest?: { path: string; version: string; fragment?: string }
   agentId: string
   sourceAgentId?: string
   workspaceRoot?: string
@@ -166,6 +168,7 @@ export function workspaceOpenFileRequestForTarget(
   return {
     cursor: workspaceFileCursorForTarget(target, requestIds.cursorRequestId),
     ...(target?.interactiveHtml ? { interactiveHtml: true } : {}),
+    ...(target?.htmlFragment ? { htmlFragment: target.htmlFragment } : {}),
     diffRequestId: workspaceFileDiffRequestForTarget(target, requestIds.diffRequestId),
     diffOnly: workspaceFileDiffOnlyForTarget(target),
     revealInTree: target?.revealInTree,
@@ -460,7 +463,7 @@ export function openWorkspaceFileFromRead(
     && isWorkspaceWorkingCopyClean(baseFile)
   const nextFile = {
     ...baseFile,
-    htmlPreviewRequest: request.interactiveHtml ? { path: file.path, version: file.sha1 } : undefined,
+    htmlPreviewRequest: request.interactiveHtml ? { path: file.path, version: file.sha1, fragment: request.htmlFragment } : undefined,
     agentId,
     sourceAgentId: request.sourceAgentId ?? baseFile.sourceAgentId,
     workspaceRoot: request.workspaceRoot ?? baseFile.workspaceRoot,
@@ -527,7 +530,7 @@ export function selectWorkspaceOpenFile(
     ? {
         ...nextFile,
         agentId,
-        htmlPreviewRequest: request.interactiveHtml ? { path: nextFile.file.path, version: nextFile.file.sha1 } : undefined,
+        htmlPreviewRequest: request.interactiveHtml ? { path: nextFile.file.path, version: nextFile.file.sha1, fragment: request.htmlFragment } : undefined,
         sourceAgentId: request.sourceAgentId ?? nextFile.sourceAgentId,
         workspaceRoot: request.workspaceRoot ?? nextFile.workspaceRoot,
         cursor: request.cursor ?? nextFile.cursor,

@@ -124,7 +124,106 @@ async function openChatLinks(page: Page, workspace: string, text: string) {
   return { agent, links: page.locator('.code-agent-transcript-answer .code-agent-transcript-markdown-file-link') }
 }
 
+test('retains unchanged media after reconnect and refreshes a replacement', async ({ page, workspaceRoot }) => {
+  const workspace = path.join(workspaceRoot, 'media-reconnect')
+  fs.mkdirSync(workspace, { recursive: true })
+  const cut = path.join(workspace, 'cut.png')
+  fs.copyFileSync('public/farming-2/logo-16.png', cut)
+  fs.copyFileSync('public/farming-2/logo-32.png', path.join(workspace, 'frame.png'))
+  const requests: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname.endsWith('/api/files/raw')) requests.push(url.searchParams.get('path') ?? '')
+  })
+  let disconnect: (() => Promise<void>) | undefined
+  await page.routeWebSocket(/\/farming\/ws(?:\?|$)/, socket => {
+    const server = socket.connectToServer()
+    server.onMessage(data => {
+      if (typeof data === 'string' && data.includes('workspace-file-watch')) {
+        const { type, mediaVersions } = JSON.parse(data)
+        if (type === 'workspace-file-watch' && mediaVersions?.['cut.png'] && mediaVersions?.['frame.png']) {
+          disconnect = async () => { await Promise.all([server.close(), socket.close()]) }
+        }
+      }
+      socket.send(data)
+    })
+  })
+  await openChatLinks(page, workspace, '![Cut](./cut.png)\n\n![Ref](./frame.png)')
+  const changed = page.locator('.code-agent-transcript-answer img[alt=Cut]')
+  const kept = page.locator('.code-agent-transcript-answer img[alt=Ref]')
+  await expect(changed).toHaveJSProperty('naturalWidth', 16)
+  await expect(kept).toHaveJSProperty('naturalWidth', 32)
+  await expect.poll(() => Boolean(disconnect)).toBe(true)
+  await kept.evaluate(el => el.setAttribute('data-retained', 'yes'))
+  requests.length = 0
+  await disconnect!()
+  fs.copyFileSync('public/farming-2/logo-64.png', cut)
+  await expect(changed).toHaveJSProperty('naturalWidth', 64, { timeout: 15_000 })
+  await expect(kept).toHaveAttribute('data-retained', 'yes')
+  expect(requests).toContain('cut.png')
+  expect(requests).not.toContain('frame.png')
+})
+
 test.describe('HTML Preview', () => {
+  test('keeps fragments in the sandbox and opens nested Project pages on user clicks', async ({ page, workspaceRoot, isMobile }) => {
+    const workspace = path.join(workspaceRoot, 'review-navigations')
+    fs.mkdirSync(path.join(workspace, 'show', 'details'), { recursive: true })
+    fs.writeFileSync(path.join(workspace, 'index.html'), [
+      '<a href="show/details/view.html#review">Details</a>',
+      '<script>document.body.dataset.start = location.hash;',
+      'history.replaceState(null, "", "#ready"); document.body.dataset.current = location.hash;</script>',
+    ].join(''))
+    fs.writeFileSync(path.join(workspace, 'show', 'details', 'view.html'), [
+      '<img src="../poster.svg"><a href="#second">Second</a><video controls></video>',
+      '<button onclick="document.querySelector(\'video\').requestFullscreen()">Full screen</button>',
+      '<script>document.body.dataset.start = location.hash;',
+      'window.onhashchange = () => document.body.dataset.current = location.hash;</script>',
+    ].join(''))
+    fs.writeFileSync(path.join(workspace, 'show', 'poster.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"/>')
+    const { links } = await openChatLinks(page, workspace, '[Watch](index.html#wide)')
+    await links.first().click()
+    const iframe = page.getByTestId('code-file-html-preview')
+    const frame = iframe.contentFrame()
+    await expect(frame.locator('body')).toHaveAttribute('data-start', '#wide')
+    await expect(frame.locator('body')).toHaveAttribute('data-current', '#ready')
+    await frame.getByRole('link', { name: 'Details' }).click()
+    await expect(frame.locator('body')).toHaveAttribute('data-start', '#review')
+    await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
+    await expect(frame.locator('img')).toHaveJSProperty('naturalWidth', 8)
+    expect(await frame.locator('body').evaluate(() => window.origin)).toBe('null')
+    expect(await frame.locator('video').evaluate(() => document.fullscreenEnabled)).toBe(true)
+    await frame.getByRole('link', { name: 'Second' }).click()
+    await expect(frame.locator('body')).toHaveAttribute('data-current', '#second')
+    if (!isMobile) {
+      await frame.getByRole('button', { name: 'Full screen' }).click()
+      await expect.poll(() => frame.locator('video').evaluate(video => document.fullscreenElement === video)).toBe(true)
+      await frame.locator('video').evaluate(() => document.exitFullscreen())
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true)
+    }
+  })
+
+  test('downloads a versioned Project ZIP only on demand', async ({ page, workspaceRoot }) => {
+    const workspace = path.join(workspaceRoot, 'review-archive')
+    fs.mkdirSync(workspace, { recursive: true })
+    const file = '放映 02.zip'
+    const zip = Buffer.concat([Buffer.from('PK\x05\x06'), Buffer.alloc(18)])
+    fs.writeFileSync(path.join(workspace, file), zip)
+    const downloads: string[] = []
+    page.on('request', request => {
+      if (new URL(request.url()).searchParams.get('download') === '1') downloads.push(request.url())
+    })
+    const { links } = await openChatLinks(page, workspace, '[Archive](./放映%2002.zip)')
+    await links.first().click()
+    const link = page.getByRole('link', { name: 'Download original' })
+    await expect(link).toBeVisible()
+    await expect(page.getByTestId('code-file-preview-panel')).toContainText(file)
+    await expect(page.getByTestId('code-file-preview-panel')).toContainText('22 B')
+    expect(downloads).toHaveLength(0)
+    const [download] = await Promise.all([page.waitForEvent('download'), link.click()])
+    expect(download.suggestedFilename()).toBe(file)
+    expect(fs.readFileSync(await download.path())).toEqual(zip)
+  })
+
   test('opens an oversized reference image from Chat, an HTML review and the file tree', async ({ page, workspaceRoot }) => {
     await page.setViewportSize({ width: 1180, height: 580 })
     const workspace = path.join(workspaceRoot, 'photo-review')

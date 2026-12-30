@@ -120,9 +120,11 @@ function sameJsonValue(left: unknown, right: unknown) {
 
 type WorkspaceFileListener = (event: WorkspaceFileEventMessage['event']) => void
 export type WorkspaceFileWatchReadyReason = 'reconnected' | 'watch-added'
+type FileWatchReady = (paths: readonly string[], reason: WorkspaceFileWatchReadyReason, mediaVersions?: Record<string, string>) => void
 interface WorkspaceFileListenerRegistration {
   onEvent: WorkspaceFileListener
-  onReady?: (paths: readonly string[], reason: WorkspaceFileWatchReadyReason) => void
+  onReady?: FileWatchReady
+  media: boolean
   pendingReadyReasons: Map<string, WorkspaceFileWatchReadyReason>
   paths: readonly string[]
 }
@@ -133,7 +135,19 @@ interface WorkspaceFileWatchRegistration {
 }
 
 function workspaceFileListenerPaths(listeners: Map<WorkspaceFileListener, WorkspaceFileListenerRegistration>) {
-  return Array.from(new Set(Array.from(listeners.values()).flatMap(listener => listener.paths))).sort()
+  // The server accepts 256 exact paths per root. Never displace an editor watch.
+  const paths = new Set<string>()
+  for (const listener of listeners.values()) {
+    if (!listener.media) listener.paths.forEach(path => paths.add(path))
+  }
+  for (const listener of listeners.values()) {
+    if (!listener.media) continue
+    for (const path of listener.paths) {
+      if (paths.size >= 256) break
+      paths.add(path)
+    }
+  }
+  return Array.from(paths).sort()
 }
 
 function normalizeStateAgent(agent: Agent, mainAgentId: string | null, previous?: Agent): Agent {
@@ -512,7 +526,8 @@ export function useWebSocket() {
     agentId: string,
     paths: readonly string[],
     handler: WorkspaceFileListener,
-    onReady?: (paths: readonly string[], reason: WorkspaceFileWatchReadyReason) => void,
+    onReady?: FileWatchReady,
+    media = false,
   ): WorkspaceFileWatchRegistration => {
     const normalizedPaths = Array.from(new Set(paths)).sort()
     if (normalizedPaths.length === 0) return { update: () => {}, close: () => {} }
@@ -524,6 +539,7 @@ export function useWebSocket() {
     const registration: WorkspaceFileListenerRegistration = {
       onEvent: handler,
       onReady,
+      media,
       paths: normalizedPaths,
       pendingReadyReasons: new Map(normalizedPaths.map(filePath => [filePath, 'watch-added'])),
     }
@@ -1379,7 +1395,7 @@ export function useWebSocket() {
                   readyByReason.set(reason, paths)
                   listener.pendingReadyReasons.delete(filePath)
                 })
-                readyByReason.forEach((paths, reason) => listener.onReady?.(paths, reason))
+                readyByReason.forEach((paths, reason) => listener.onReady?.(paths, reason, msg.mediaVersions))
               })
               break
             case 'workspace-file-event':

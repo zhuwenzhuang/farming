@@ -508,12 +508,13 @@ export async function fetchWorkspaceFile(rootId: string, filePath: string, optio
   return { ...file, content: await response.text(), transfer: undefined }
 }
 
-export function rawWorkspaceFileUrl(rootId: string, filePath: string, sha1?: string, options: { exactExternal?: boolean; transfer?: boolean; htmlPreview?: boolean } = {}) {
+export function rawWorkspaceFileUrl(rootId: string, filePath: string, sha1?: string, options: { exactExternal?: boolean; transfer?: boolean; htmlPreview?: boolean; download?: boolean } = {}) {
   const params = new URLSearchParams({ rootId, path: filePath })
   if (sha1) params.set('sha1', sha1)
   if (options.exactExternal) params.set('exact', '1')
   if (options.transfer) params.set('transfer', '1')
   if (options.htmlPreview) params.set('htmlPreview', '1')
+  if (options.download) params.set('download', '1')
   return appPath(`/api/files/raw?${params.toString()}`)
 }
 

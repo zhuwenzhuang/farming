@@ -363,7 +363,32 @@ async function run() {
       fs.appendFileSync(replayPath, 'changed');
       assert.strictEqual((await fetchRaw(baseUrl, versionedReplay)).response.status, 409);
       fs.truncateSync(replayPath, 64 * 1024 * 1024 + 1);
+      const bigFile = await service.readFile(workspace, 'replay.HTM');
+      const bigRange = await fetchRaw(baseUrl, replayUrl + '&sha1=' + bigFile.sha1, { headers: { Range: 'bytes=0-7' } });
+      assert.strictEqual(bigRange.response.status, 206);
+      assert.strictEqual(bigRange.buffer.length, 8);
+      fs.truncateSync(replayPath, 128 * 1024 * 1024 + 1);
       assert.strictEqual((await fetchRaw(baseUrl, versionedReplay)).response.status, 413);
+
+      const archiveName = '审片 01.ZIP';
+      const archivePath = path.join(workspace, archiveName);
+      fs.writeFileSync(archivePath, Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(512)]));
+      const archive = await service.readFile(workspace, archiveName);
+      assert.deepStrictEqual(archive.preview, { kind: 'binary', mediaType: 'application/zip' });
+      assert.strictEqual(archive.content, '');
+      const archiveUrl = '/api/files/raw?rootId=agent-main&path=' + encodeURIComponent(archiveName) + '&download=1';
+      const download = archiveUrl + '&sha1=' + archive.sha1;
+      const zip = await fetchRaw(baseUrl, download, { headers: { Range: 'bytes=0-3' } });
+      assert.strictEqual(zip.response.status, 206);
+      assert.strictEqual(zip.response.headers.get('content-type'), 'application/zip');
+      assert.match(zip.response.headers.get('content-disposition') || '', /^attachment;.*filename\*=UTF-8''/i);
+      assert.deepStrictEqual(zip.buffer, Buffer.from('PK\x03\x04'));
+      assert.strictEqual((await fetchRaw(baseUrl, archiveUrl)).response.status, 400);
+      assert.strictEqual((await fetchRaw(baseUrl, download + '&transfer=1')).response.status, 400);
+      assert.strictEqual((await fetchRaw(baseUrl, download.replace(encodeURIComponent(archiveName), 'README.md'))).response.status, 400);
+      assert.strictEqual((await fetchRaw(baseUrl, download, { headers: { 'X-Test-Access': 'read-only' } })).response.status, 403);
+      fs.appendFileSync(archivePath, 'changed');
+      assert.strictEqual((await fetchRaw(baseUrl, download)).response.status, 409);
 
       // Larger than the buffered preview budget. A seek must read just its requested slice.
       const movie = Buffer.from(Array.from({ length: 256 }, (_, i) => i));

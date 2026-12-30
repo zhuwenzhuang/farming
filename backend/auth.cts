@@ -26,6 +26,7 @@ import * as storageLayout from './storage-layout.cjs';
 
 interface TokenAuthOptions {
   appearance?: unknown | (() => unknown);
+  previewScope?: (sessionId: string, access: 'owner' | 'read-only') => string | undefined;
   basePath?: string;
   cookieName?: unknown;
   cookiePath?: unknown;
@@ -47,6 +48,7 @@ interface AuthRequest {
     cookie?: string;
     host?: string;
     'x-farming-auth-probe'?: string | string[];
+    'sec-fetch-dest'?: string | string[];
   };
   method?: string;
   url?: string;
@@ -975,6 +977,7 @@ class TokenAuth {
   disabled: boolean;
   basePath: string;
   authStatusPath: string;
+  private readonly previewScope?: TokenAuthOptions['previewScope'];
   cookieName: string;
   cookiePath: string;
   legacyCookieReadCompatible: boolean;
@@ -993,6 +996,7 @@ class TokenAuth {
     this.disabled = options.disabled === true || isTruthyEnv(authEnv.FARMING_DISABLE_AUTH);
     this.basePath = normalizeBasePath(options.basePath || '/');
     this.authStatusPath = this.basePath ? `${this.basePath}/api/auth/status` : '/api/auth/status';
+    this.previewScope = options.previewScope;
     const farmingDir = options.farmingDir || storageLayout.farmingConfigDir(authEnv);
     if (!this.disabled && !fs.existsSync(farmingDir)) {
       fs.mkdirSync(farmingDir, { recursive: true });
@@ -1351,6 +1355,46 @@ class TokenAuth {
     this.setAccessCookie(res, this.token);
   }
 
+  private previewProof(scope: string, mode: string, expiry: string): Buffer {
+    return crypto.createHmac('sha256', this.token)
+      .update(`farming-preview-v1:${scope}:${mode}:${expiry}`).digest();
+  }
+
+  // Opaque frames cannot rely on the app's Lax login cookie. Give the browser
+  // a separate path-scoped proof that cannot authenticate an account or API.
+  previewCookie(token: unknown) {
+    if (this.disabled || !this.previewScope) return null;
+    const mode = this.accessForToken(token);
+    if (mode === 'none') return null;
+    const expiry = String(this.readOnlyTokenExpiresAt(token) ?? 0);
+    const proof = this.previewProof(authenticatedAccessScopeId(token, mode), mode, expiry);
+    return {
+      name: `${this.cookieName}_preview`,
+      value: `${mode}.${expiry}.${proof.toString('base64url')}`,
+      options: { path: `${this.basePath}/api/files/previews/`, secure: true, httpOnly: true, sameSite: 'none' },
+    };
+  }
+
+  private previewAccess(req: AuthRequest, url: URL): AuthAccessMode {
+    const prefix = `${this.basePath}/api/files/previews/`;
+    if (!this.previewScope || !url.pathname.startsWith(prefix)
+        || !['image', 'video', 'audio', 'style', 'font'].includes(String(req.headers['sec-fetch-dest']))) return 'none';
+    const sessionId = /^([^/]+)\/(?:root|base)\/.+/.exec(url.pathname.slice(prefix.length))?.[1];
+    if (!sessionId) return 'none';
+    const cookie = (req.headers.cookie || '').match(new RegExp(
+      `(?:^|;\\s*)${escapeRegExp(this.cookieName)}_preview=(owner|read-only)\\.(\\d+)\\.([\\w-]{43})(?:;|$)`,
+    ));
+    if (!cookie) return 'none';
+    const [, mode, expiry, value] = cookie;
+    if (mode !== 'owner' && mode !== 'read-only') return 'none';
+    if (mode === 'read-only' && Number(expiry) <= Date.now()) return 'none';
+    const scope = this.previewScope(sessionId, mode);
+    if (!scope) return 'none';
+    const expected = this.previewProof(scope, mode, expiry);
+    const actual = Buffer.from(value, 'base64url');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected) ? mode : 'none';
+  }
+
   redirectWithoutQueryParameter(res: AuthResponse, url: URL, parameter: string): void {
     url.searchParams.delete(parameter);
     const search = url.searchParams.toString();
@@ -1508,6 +1552,12 @@ class TokenAuth {
       const accessMode = this.accessForToken(token);
       if (accessMode !== 'none') {
         return authorize(accessMode);
+      }
+
+      if (!token && !url.searchParams.has('token') && req.headers.authorization === undefined
+          && (method === 'GET' || method === 'HEAD')) {
+        const previewMode = this.previewAccess(req, url);
+        if (previewMode !== 'none') return authorize(previewMode);
       }
 
       if (this.isHtmlNavigationRequest(req, url)) {

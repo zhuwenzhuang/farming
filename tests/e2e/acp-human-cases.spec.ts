@@ -785,6 +785,14 @@ test.describe('ACP human-like browser matrix', () => {
 
     // Play and seek directly inside the chat window.
     const primaryVideo = answer.locator('video[aria-label="修正后的低清样片"]')
+    const unchanged = answer.locator('video[aria-label="相对路径"]')
+    const unchangedSrc = await unchanged.getAttribute('src')
+    const replacement = path.join(workspace, 'new.webm')
+    fs.writeFileSync(replacement, sampleVideo)
+    fs.renameSync(replacement, primaryPath)
+    await expect(primaryVideo).toHaveAttribute('src', /mediaRevision=/)
+    await expect.poll(() => primaryVideo.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1)
+    expect(await unchanged.getAttribute('src')).toBe(unchangedSrc)
     await primaryVideo.scrollIntoViewIfNeeded()
     const primaryMedia = await primaryVideo.evaluateHandle((v: HTMLVideoElement) => v)
     await primaryMedia.evaluate(async video => {

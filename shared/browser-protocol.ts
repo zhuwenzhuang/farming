@@ -474,6 +474,7 @@ export interface WorkspaceFileWatchMessage extends ExtensibleMessage {
   type: 'workspace-file-watch'
   rootId: string
   paths: string[]
+  mediaVersions?: Record<string, string>
   watching: boolean
 }
 

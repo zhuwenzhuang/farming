@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RefreshGlyph } from '@/components/IconGlyphs'
+import { useWorkspaceMediaUrl } from '@/hooks/useWorkspaceMedia'
 import type { CodeCopy } from '@/components/code/copy'
 
 export type VideoPlayerCopy = Pick<CodeCopy, 'retry' | 'videoPlaybackFailed' | 'videoUnavailable'>
@@ -23,7 +24,7 @@ export function appendVideoRetryParam(url: string, retryToken: number) {
 }
 
 export function VideoPlayer({
-  src,
+  src: source,
   label,
   copy,
   active = true,
@@ -31,6 +32,7 @@ export function VideoPlayer({
   className = '',
   testId,
 }: VideoPlayerProps) {
+  const src = useWorkspaceMediaUrl(source)
   const playerRef = useRef<HTMLVideoElement>(null)
   const activeRequestUrlRef = useRef('')
   const [playback, setPlayback] = useState<{ baseSrc: string; retryToken: number; failed: boolean }>(() => ({

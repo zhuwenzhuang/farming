@@ -346,6 +346,10 @@ Backend 返回终态 `language-server-result`（`CANCELLED`）或连接关闭前
 - Static Preview Session 按 Owner/Read-only Authority 以及已认证的 Read-only Credential
   隔离配额。Viewer 只能回收自己最旧的 Preview，不能删除或驱逐其他 Viewer 或 Owner 的 Session；
   Preview Asset Read 在 Owner/Read-only Authority 不匹配时 Fail Closed。
+- 独立来源的 HTML 预览框可能收不到常规 Lax Cookie。通过认证的 Code 入口同时设置仅限
+  预览资源路径的 Secure、HttpOnly 凭证。仅当有效会话的身份与角色都匹配时，才允许
+  被动资源的 GET/HEAD 请求。凭证过期、预览关闭或令牌轮换时失效。预览框和资源地址
+  不接触账户令牌。
 - Exact External-file Access 继续对 Read-only Share 禁用，并保留明确的 Local Authorization Boundary。
 - Symlink Escape Check、Path Normalization、Git-safe Argument、Preview CSP 与 Language Server
   Result Filtering 继续留在各自 Service Owner 中。

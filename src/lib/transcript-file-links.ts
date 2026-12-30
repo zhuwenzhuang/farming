@@ -94,6 +94,7 @@ export function isTranscriptFileLineHref(href: string) {
 }
 
 export function isBareDomainTranscriptHref(href: string) {
+  if (/^[^/?#]+\.html?#/i.test(href.trim())) return false
   return /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?[/?#].*$/i.test(href.trim())
 }
 
@@ -119,6 +120,8 @@ function transcriptFileBasenameLooksValid(pathText: string) {
   return TRANSCRIPT_FILE_EXTENSIONS.has((extensionMatch[1] || '').toLowerCase())
 }
 
+const lineFragment = /#L([1-9]\d*)(?:C([1-9]\d*))?(?:-L?[1-9]\d*(?:C[1-9]\d*)?)?$/i
+
 function exactTranscriptPathTarget(text: string, requireKnownFileType = true) {
   // Markdown hrefs encode spaces, while inline-code literals may keep them.
   // Preserve the whole structured value through lexical path parsing, then
@@ -126,7 +129,7 @@ function exactTranscriptPathTarget(text: string, requireKnownFileType = true) {
   // Markdown source anchors navigate to the start of the cited range. Extract
   // them before file-URL normalization, which otherwise discards the fragment.
   const encoded = text.trim().replace(/ /g, '%20').replace(
-    /#L([1-9]\d*)(?:C([1-9]\d*))?(?:-L?[1-9]\d*(?:C[1-9]\d*)?)?$/i,
+    lineFragment,
     (_match, line: string, column: string | undefined) => `:${line}${column ? `:${column}` : ''}`,
   )
   const matches = collectTerminalPathLinkMatches(encoded)
@@ -153,7 +156,11 @@ function resolveTranscriptFileTarget(text: string, workspaceRoot: string | undef
   const trimmed = text.trim()
   if (!trimmed || trimmed.startsWith('#') || isBareDomainTranscriptHref(trimmed)) return null
   if (!requireKnownFileType && (trimmed === '.' || trimmed === './')) return { filePath: '.', target: {} }
-  const pathTarget = exactTranscriptPathTarget(trimmed, requireKnownFileType)
+  // Separate a URL fragment before decoding so an encoded '#' remains a filename character.
+  const hash = trimmed.indexOf('#')
+  const htmlLink = !requireKnownFileType && hash > 0 && /\.html?$/i.test(trimmed.slice(0, hash))
+    && !lineFragment.test(trimmed.slice(hash))
+  const pathTarget = exactTranscriptPathTarget(htmlLink ? trimmed.slice(0, hash) : trimmed, requireKnownFileType)
   if (!pathTarget) return null
   const relativePath = terminalTargetFilePath(pathTarget.path, workspaceRoot || '')
   const filePath = relativePath === '' && !requireKnownFileType && workspaceRoot ? '.' : relativePath
@@ -166,6 +173,7 @@ function resolveTranscriptFileTarget(text: string, workspaceRoot: string | undef
   return {
     filePath: filePath || globalFilePath,
     target: {
+      ...(htmlLink && hash + 1 < trimmed.length ? { htmlFragment: trimmed.slice(hash + 1) } : {}),
       ...(pathTarget.lineNumber
         ? {
             lineNumber: pathTarget.lineNumber,

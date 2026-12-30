@@ -138,6 +138,7 @@ interface HttpRequest {
 
 interface HttpResponse {
   headersSent: boolean;
+  attachment(filename: string): HttpResponse;
   sendFile(filePath: string, options: { dotfiles: 'allow' }, callback: (error?: Error & { statusCode?: number }) => void): void;
   json(value: unknown): HttpResponse;
   send(value: unknown): HttpResponse;
@@ -638,7 +639,9 @@ async function executeWorkspaceFileRequest(
         catch { throw new WorkspaceFileError('Visualization is not valid UTF-8', 415); }
         basePath = path.relative(authorizedRoot, path.dirname(entry)).split(path.sep).map(encodeURIComponent).join('/');
       } else {
-        await fileService.readFile(root, entryPath, { allowedExternalRoots: [] });
+        // The editor already owns the source. A preview lease only needs an authorized file.
+        const { target } = await fileService.resolvePath(root, entryPath, { allowedExternalRoots: [] });
+        if (!(await fs.promises.stat(target)).isFile()) throw new WorkspaceFileError('path must be a file', 400);
       }
       const session = previewSessions.createStatic({
         visualization: request.visualization,
@@ -883,18 +886,27 @@ function createWorkspaceFileRouter(
       const expectedSha1 = String(req.query.sha1 || '');
       const readOptions = readOptionsForAgent(agentManager, rootRef);
       const htmlPreview = req.query.htmlPreview === '1';
+      const download = req.query.download === '1';
+      if (download) {
+        if (req.authAccessMode === 'read-only' || isGlobalWorkspaceFilesAgentId(rootRef)) {
+          throw new WorkspaceFileError('archive downloads require a Project owner', 403);
+        }
+        if (transfer || htmlPreview || !expectedSha1 || typeof requestPath !== 'string' || !/\.zip$/i.test(requestPath)) {
+          throw new WorkspaceFileError('archive download requires a versioned ZIP file', 400);
+        }
+      }
       if (htmlPreview && (transfer || !expectedSha1 || typeof requestPath !== 'string' || !/\.html?$/i.test(requestPath))) {
         throw new WorkspaceFileError('HTML preview requires a versioned HTML file', 400);
       }
       const rasterType = rasterPreviewMediaType(requestPath);
-      const streamType = htmlPreview ? 'text/plain' : isBlendFile(requestPath) ? 'application/octet-stream'
+      const streamType = download ? 'application/zip' : htmlPreview ? 'text/plain' : isBlendFile(requestPath) ? 'application/octet-stream'
         : rasterType ?? videoPreviewMediaType(requestPath);
       if (streamType && (!transfer || rasterType)) {
-        const { target, relativePath } = await fileService.resolvePath(root, requestPath, readOptions);
+        const { target, relativePath } = await fileService.resolvePath(root, requestPath, download ? { allowedExternalRoots: [] } : readOptions);
         const stat = await fs.promises.stat(target);
         if (!stat.isFile()) throw new WorkspaceFileError('path must be a file', 400);
         if (htmlPreview) {
-          if (stat.size > 64 * 1024 * 1024) throw new WorkspaceFileError('HTML preview exceeds 64 MiB', 413);
+          if (stat.size > 128 * 1024 * 1024) throw new WorkspaceFileError('HTML preview exceeds 128 MiB', 413);
           // Only the sandboxed viewer renders HTML. Direct navigation must stay inert.
           res.set('Content-Security-Policy', "default-src 'none'; sandbox");
         }
@@ -903,6 +915,7 @@ function createWorkspaceFileRouter(
           throw new WorkspaceFileError('file changed before preview', 409);
         }
         res.set('X-Workspace-File-Sha1', version);
+        if (download) res.attachment(path.basename(relativePath));
         sendPreviewStream(res, target, streamType);
         return;
       }

@@ -397,6 +397,7 @@ export interface WorkspaceFileWatchMessage {
   type: 'workspace-file-watch'
   rootId: string
   paths: string[]
+  mediaVersions?: Record<string, string>
   watching: boolean
 }
 
@@ -406,6 +407,7 @@ export interface WorkspaceFileEventMessage {
     rootId: string
     type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir' | 'error'
     path?: string
+    mediaVersion?: string
     message?: string
   }
 }

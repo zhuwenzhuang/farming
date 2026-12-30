@@ -1033,8 +1033,49 @@ body.code-mode .code-file-editor-fallback-textarea {
 }
 
 .code-file-preview-panel.metadata {
+  align-content: center;
+  gap: 12px;
   background:
     var(--code-file-metadata-bg);
+}
+
+.code-file-archive-name {
+  max-width: 40ch;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.code-file-archive-size {
+  margin-top: -8px;
+  color: var(--code-text-muted);
+  font-size: 13px;
+}
+
+.code-file-archive-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border: 1px solid var(--code-border);
+  border-radius: 8px;
+  background: var(--code-bg-raised);
+  color: var(--code-text);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .code-file-archive-download:hover {
+    border-color: var(--code-accent);
+    background: var(--code-accent-soft);
+  }
+}
+
+.code-file-archive-download:focus-visible {
+  border-color: var(--code-accent);
+  background: var(--code-accent-soft);
 }
 
 .code-file-preview-panel.markdown {

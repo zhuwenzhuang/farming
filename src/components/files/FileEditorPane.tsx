@@ -748,6 +748,7 @@ export function FileEditorPane({
             )}
             <FileEditorSurface
               allowHtmlInteraction={interactiveHtml}
+              allowArchiveDownload={!globalReadOnly && !openFile.exactExternal && !openFile.file.external && !isGlobalWorkspaceFilesAgentId(openFile.agentId)}
               onQuoteSelection={globalReadOnly ? undefined : onQuoteSelection}
               activeTabDomId={activeTabDomId}
               blame={blame}

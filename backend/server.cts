@@ -436,6 +436,7 @@ const PORT = process.env.PORT || 3000;
 const tokenAuth = new TokenAuth({
   appearance: () => configManager.getSettings().appearance,
   basePath: BASE_PATH || '/',
+  previewScope: (id, accessMode) => workspacePreviewSessionManager.get(id, { accessMode })?.scopeId,
 });
 const authEnabled = tokenAuth.isEnabled();
 const WS_PATH = routePath(BASE_PATH, '/ws');
@@ -1538,6 +1539,8 @@ app.get([
     const htmlWithAssetToken = authEnabled && requestToken && tokenAuth.accessForToken(requestToken) !== 'none'
       ? appendIndexHtmlAssetToken(rewrittenHtml, requestToken)
       : rewrittenHtml;
+    const preview = authEnabled && tokenAuth.previewCookie(requestToken);
+    if (preview) res.cookie(preview.name, preview.value, preview.options);
     res.send(htmlWithAssetToken);
   });
 });

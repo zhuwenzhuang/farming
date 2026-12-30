@@ -1,4 +1,5 @@
 import { SharedWorkspaceRead } from './shared-workspace-read.cjs';
+import { Stats } from 'node:fs';
 const crypto = require('crypto');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -172,6 +173,7 @@ interface WorkspaceFileEvent {
   message?: string;
   path?: string;
   type: string;
+  mediaVersion?: string;
 }
 
 type WorkspaceFileSubscriber = (event: WorkspaceFileEvent) => void;
@@ -202,12 +204,14 @@ interface WorkspaceWatcherRecord {
 
 interface ExactWorkspaceFileSubscription {
   readonly paths: readonly string[];
+  readonly mediaVersions?: Record<string, string>;
   update(paths: readonly string[]): Promise<void>;
   close(): Promise<void>;
 }
 
 interface ExactWorkspaceWatcherRecord {
   closePromise: Promise<void> | null;
+  mediaVersions: Map<string, string>;
   pathSubscribers: Map<string, Set<WorkspaceFileSubscriber>>;
   pathTargets: Map<string, string>;
   ready: Promise<boolean>;
@@ -3275,7 +3279,9 @@ class WorkspaceFileService {
     // Streamed media use the binary metadata version. Opening a tab never
     // buffers or hashes a full-resolution image, movie or Blender scene.
     const videoType = videoPreviewMediaType(relativePath);
-    const binaryPreview = preview ?? (isBlendFile(relativePath)
+    const binaryPreview = preview ?? (/\.zip$/i.test(relativePath)
+      ? { kind: 'binary', mediaType: 'application/zip' }
+      : isBlendFile(relativePath)
       ? { kind: 'blend', mediaType: 'application/octet-stream' }
       : videoType ? { kind: 'video', mediaType: videoType } : null);
     if (binaryPreview || await isProbablyBinaryFile(target)) {
@@ -4749,6 +4755,7 @@ class WorkspaceFileService {
     root: string,
     filePaths: readonly string[],
     onPathError?: WorkspaceFileSubscriber,
+    mediaVersions?: Map<string, string>,
   ): Promise<Map<string, string>> {
     const normalizedPaths = this.normalizeExactWatchPaths(filePaths);
     const entries = await mapWithConcurrency(
@@ -4759,6 +4766,9 @@ class WorkspaceFileService {
           const resolved = await this.resolvePath(root, relativePath);
           const stat = await fsp.stat(resolved.target);
           if (!stat.isFile()) throw new WorkspaceFileError('watched path must be a file', 400, { path: relativePath });
+          if (videoPreviewMediaType(relativePath) || rasterPreviewMediaType(relativePath)) {
+            mediaVersions?.set(relativePath, workspaceEntryVersion(stat));
+          }
           return [relativePath, resolved.target] as const;
         } catch (error) {
           if (!onPathError) throw error;
@@ -4812,6 +4822,7 @@ class WorkspaceFileService {
       pathSubscribers.delete(subscriber);
       if (pathSubscribers.size > 0) continue;
       record.pathSubscribers.delete(relativePath);
+      record.mediaVersions.delete(relativePath);
       const target = record.pathTargets.get(relativePath);
       record.pathTargets.delete(relativePath);
       if (!target) continue;
@@ -4902,10 +4913,11 @@ class WorkspaceFileService {
       });
     }
     const unresolvedPaths = normalizedPaths.filter(relativePath => !retainedTargets.has(relativePath));
+    const mediaVersions = record?.mediaVersions ?? new Map<string, string>();
     const targets = new Map([
       ...retainedTargets,
       ...(unresolvedPaths.length > 0
-        ? await this.resolveExactWatchTargets(root, unresolvedPaths, callback)
+        ? await this.resolveExactWatchTargets(root, unresolvedPaths, callback, mediaVersions)
         : new Map<string, string>()),
     ]);
     if (this.disposed || this.watcherLifecycleGeneration !== lifecycleGeneration) {
@@ -4919,6 +4931,7 @@ class WorkspaceFileService {
       initialSubscriber = true;
       record = {
         closePromise: null,
+        mediaVersions,
         pathSubscribers: new Map(),
         pathTargets: new Map(),
         ready: Promise.resolve(false),
@@ -4941,19 +4954,30 @@ class WorkspaceFileService {
           followSymlinks: false,
         });
         initializingRecord.watcher = watcher;
-        const emit = (eventType: string, absolutePath: unknown) => {
+        const emit = (eventType: string, absolutePath: unknown, stat: unknown) => {
           const watchedPaths = initializingRecord.targetPaths.get(path.resolve(String(absolutePath)));
           if (!watchedPaths) return;
           this.invalidateGitStatus(root);
           watchedPaths.forEach(relativePath => {
+            // Use the watcher's existing metadata. Never read the media to fingerprint it.
+            let mediaVersion: string | undefined;
+            if (videoPreviewMediaType(relativePath) || rasterPreviewMediaType(relativePath)) {
+              if (stat instanceof Stats && eventType !== 'unlink') {
+                mediaVersion = workspaceEntryVersion(stat);
+                mediaVersions.set(relativePath, mediaVersion);
+              } else {
+                mediaVersions.delete(relativePath);
+              }
+            }
             initializingRecord.pathSubscribers.get(relativePath)?.forEach(subscriber => subscriber({
               type: eventType,
               path: relativePath,
+              ...(mediaVersion ? { mediaVersion } : {}),
             }));
           });
         };
         ['add', 'change', 'unlink'].forEach(eventType => {
-          watcher.on(eventType, (filePath: unknown) => emit(eventType, filePath));
+          watcher.on(eventType, (filePath: unknown, stat: unknown) => emit(eventType, filePath, stat));
         });
         watcher.on('error', (caught: unknown) => {
           const error = processError(caught);
@@ -4987,6 +5011,11 @@ class WorkspaceFileService {
     let closed = false;
     return {
       get paths() { return [...(subscriptionRecord.subscribers.get(callback) ?? [])].sort(); },
+      get mediaVersions() {
+        if (!mediaVersions.size) return undefined;
+        const versions = Array.from(subscriptionRecord.subscribers.get(callback) ?? []).filter(file => mediaVersions.has(file));
+        return versions.length ? Object.fromEntries(versions.map(file => [file, mediaVersions.get(file)!])) : undefined;
+      },
       update: async paths => {
         if (closed) return;
         const normalizedPaths = this.normalizeExactWatchPaths(paths);
@@ -4998,7 +5027,7 @@ class WorkspaceFileService {
           .filter((entry): entry is [string, string] => Boolean(entry[1])));
         const addedPaths = normalizedPaths.filter(relativePath => !retainedTargets.has(relativePath));
         const addedTargets = addedPaths.length > 0
-          ? await this.resolveExactWatchTargets(root, addedPaths, callback)
+          ? await this.resolveExactWatchTargets(root, addedPaths, callback, mediaVersions)
           : new Map<string, string>();
         const nextTargets = new Map([
           ...retainedTargets,

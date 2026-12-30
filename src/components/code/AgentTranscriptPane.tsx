@@ -90,6 +90,7 @@ import {
   rawWorkspaceFileUrl,
 } from '@/lib/workspace-files'
 import { appNavigationPath, appPath } from '@/lib/base-path'
+import { useWorkspaceMediaUrl } from '@/hooks/useWorkspaceMedia'
 import { showUrlOpenMenu } from '@/lib/url-open-menu'
 import { writeClipboardRichText, writeClipboardText } from '@/lib/clipboard'
 import { transcriptClipboardHtml } from './transcript-clipboard'
@@ -953,7 +954,8 @@ function AgentTranscriptMarkdownImage({ url, label }: { url: string; label: stri
   )
 }
 
-function AgentTranscriptPreviewImage({ url, label }: { url: string; label: string }) {
+function AgentTranscriptPreviewImage({ url: source, label }: { url: string; label: string }) {
+  const url = useWorkspaceMediaUrl(source)
   const [failedUrl, setFailedUrl] = useState('')
   if (failedUrl === url) {
     return <span className="code-agent-transcript-user-file-error" role="status">Image unavailable: {label}</span>
@@ -2913,8 +2915,6 @@ function AgentTranscriptTurnView({
   recordPerformanceTestRender(turn.status === 'inProgress'
     ? 'liveTranscriptTurn'
     : 'completedTranscriptTurn')
-  const { agentId, workspaceRootId, workspaceRootSubpath, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
-  const fileOwnerId = workspaceRootId || agentId
   const turnRef = useRef<HTMLElement | null>(null)
   const liveActivityTextRef = useRef<HTMLSpanElement | null>(null)
   const [loadedProcessDetails, setLoadedProcessDetails] = useState<Record<string, AgentTranscriptProcessPresentation>>({})
@@ -3282,13 +3282,18 @@ function AgentTranscriptTurnView({
   // Keep the process compact while the agent works. The short activity label
   // carries the live state; full reasoning and tool details remain opt-in.
   const effectiveProcessOpen = processOpen
+  // Reconnecting temporarily changes access. Read it inside the Markdown
+  // renderers so a permission change does not replace every player and image.
+  const fileLinksEnabled = Boolean(onOpenFile)
   const markdownComponents = useMemo<Components>(() => ({
     table: TranscriptMarkdownTable,
     p: ({ node, children }) => <TranscriptParagraphImages as="p" node={node}>{children}</TranscriptParagraphImages>,
     li: ({ node, children, ...props }) => node?.data?.transcriptGallery
       ? <TranscriptParagraphImages as="li" node={node}>{children}</TranscriptParagraphImages>
       : <li {...props}>{children}</li>,
-    img: ({ src, alt, node }) => {
+    img: function TranscriptEmbeddedMedia({ src, alt, node }) {
+      const { agentId, workspaceRootId, workspaceRootSubpath, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
+      const fileOwnerId = workspaceRootId || agentId
       const source = typeof src === 'string' ? src : ''
       if (isTranscriptVideoSource(source)) {
         const url = transcriptEmbeddedVideoUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath)
@@ -3299,7 +3304,9 @@ function AgentTranscriptTurnView({
       const url = transcriptLocalImageUrl(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath) || source
       return <AgentTranscriptMarkdownImage url={url} label={alt || 'Image'} />
     },
-    a: ({ href, children, onClick, node, ...props }) => {
+    a: function TranscriptEmbeddedLink({ href, children, onClick, node, ...props }) {
+      const { agentId, workspaceRootId, workspaceRootSubpath, allowGlobalExternal } = useContext(TranscriptFileOpenContext)
+      const fileOwnerId = workspaceRootId || agentId
       if (node?.data?.transcriptImage) return <TranscriptImageReference reference={node.data.transcriptImage} />
       const id = node?.properties['data-agent-reference']
       if (typeof id === 'string') return <TranscriptAgentLink sessionId={id}>{children}</TranscriptAgentLink>
@@ -3349,7 +3356,7 @@ function AgentTranscriptTurnView({
       const target = !looksLikeBlock && hasQualifiedTranscriptFileReference(source)
         ? inferredTranscriptFileTarget(source, workspaceRoot)
         : null
-      if (!target || !onOpenFile) {
+      if (!target || !fileLinksEnabled) {
         return <code className={className} {...props}>{children}</code>
       }
       return (
@@ -3389,7 +3396,7 @@ function AgentTranscriptTurnView({
       }
       return <MarkdownCodeBlock {...props} copy={copy} streaming={codeBlockPending(children) === 'streaming'}>{children}</MarkdownCodeBlock>
     },
-  }), [allowGlobalExternal, copy, fileOwnerId, onOpenFile, turn.id, workspaceRoot, workspaceRootSubpath])
+  }), [copy, fileLinksEnabled, turn.id, workspaceRoot])
 
   const renderProcessItem = (item: AgentTranscriptProcessItem) => (
     <SafeAgentTranscriptProcessItemView key={item.id} item={item} copy={copy}
@@ -5711,7 +5718,7 @@ export function AgentTranscriptPane({
         </div>
       ) : showFreshAcpEmpty && !transcript?.forkOrigin && !hasModelChanges && !hasOutbox ? (
         <div className="code-agent-transcript-blank" role="status">{copy.agentTranscriptEmpty}</div>
-      ) : (loading || awaitingAcpHistory || awaitingInitialReveal) && !hasOutbox ? (
+      ) : ((loading && !turns.length) || awaitingAcpHistory || awaitingInitialReveal) && !hasOutbox ? (
         <div className="code-agent-transcript-state subtle">
           {runtimeState === 'connecting' && !expectHistory
             ? copy.agentChatStarting

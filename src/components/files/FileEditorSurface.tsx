@@ -34,6 +34,7 @@ type FileEditorBlameLine = WorkspaceFileBlame['lines'][number]
 
 interface FileEditorSurfaceProps {
   allowHtmlInteraction: boolean
+  allowArchiveDownload: boolean
   activeTabDomId: string
   blame: WorkspaceFileBlame | null
   blameAuthorProfileUrl: string
@@ -115,6 +116,7 @@ function FilePreviewRenderError({
 
 export function FileEditorSurface({
   allowHtmlInteraction,
+  allowArchiveDownload,
   activeTabDomId,
   blame,
   blameAuthorProfileUrl,
@@ -291,6 +293,8 @@ export function FileEditorSurface({
         >
           <FileEditorPreviewPanel
             allowHtmlInteraction={allowHtmlInteraction}
+            allowArchiveDownload={allowArchiveDownload}
+            onOpenFilePath={onOpenFilePath}
             onQuoteSelection={onQuoteSelection}
             openFile={openFile}
             activeTabDomId={activeTabDomId}

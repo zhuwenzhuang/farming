@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { createPortal } from 'react-dom'
 import { CloseGlyph } from '@/components/IconGlyphs'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
+import { useWorkspaceMediaUrl } from '@/hooks/useWorkspaceMedia'
 
 // Full-viewport content inspection shares one shell, focus scope and toolbar
 // geometry. The content renderer retains zoom, pan and source ownership.
@@ -35,7 +36,8 @@ export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef
   )
 }
 
-export function ImageViewerDialog({ src, actions, ...props }: Omit<ContentViewerProps, 'children' | 'dismissOnClick'> & { src?: string }) {
+export function ImageViewerDialog({ src: source, actions, ...props }: Omit<ContentViewerProps, 'children' | 'dismissOnClick'> & { src?: string }) {
+  const src = useWorkspaceMediaUrl(source ?? '')
   const frame = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const [scaled, setScaled] = useState(false)

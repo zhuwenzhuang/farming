@@ -26,6 +26,7 @@ import { LocalErrorBoundary, LocalRenderFault } from '@/components/LocalErrorBou
 import { RefreshGlyph, CopyGlyph, ScreenFullGlyph } from '@/components/IconGlyphs'
 import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
 import { VideoPlayer } from '@/components/VideoPlayer'
+import { useWorkspaceMediaUrl } from '@/hooks/useWorkspaceMedia'
 import { ContentViewerDialog } from '@/components/ContentViewerDialog'
 import { hastContainsEmbeddedVideo } from '../code/transcript-images'
 import { useMermaidRender } from '@/hooks/useMermaidRender'
@@ -496,16 +497,17 @@ const MarkdownParagraph: Components['p'] = ({ node, children, ...props }) => {
 
 const MarkdownImage: Components['img'] = ({ src, alt, ...props }) => {
   const { copy, openFile, previewRefreshRevision } = useMarkdownPreviewContext()
-  if (src && isTranscriptVideoSource(src)) {
+  const video = src && isTranscriptVideoSource(src)
+  const nextSrc = useWorkspaceMediaUrl(src && !video ? markdownImageUrl(openFile, src, previewRefreshRevision) : '')
+  if (src && video) {
     const videoUrl = markdownVideoUrl(openFile, src, previewRefreshRevision)
     const label = (alt || '').trim() || fileReferenceDisplayText(src) || workspaceEditorBasename(openFile.file.path)
     return <VideoPlayer src={videoUrl} label={label} copy={copy} testId="code-markdown-video" />
   }
-  const nextSrc = src ? markdownImageUrl(openFile, src, previewRefreshRevision) : undefined
   return (
     <img
       {...props}
-      src={nextSrc}
+      src={nextSrc || undefined}
       alt={alt || workspaceEditorBasename(openFile.file.path)}
       draggable={false}
     />
