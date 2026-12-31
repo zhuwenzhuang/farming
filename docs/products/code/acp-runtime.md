@@ -873,7 +873,10 @@ available.
 
 In Chat replies, image references in prose retain clickable labels. The previews
 appear together below their paragraph in reading order and share one full-size
-viewer. A single image on its own stays inline. Embedded audio and video (`![alt](path)`)
+viewer. A single image on its own stays inline. A failed thumbnail offers Retry
+in place. Each activation reloads that image at its original URL without opening
+the viewer, polling, or resending the message. Workspace version changes still
+refresh affected images automatically. Embedded audio and video (`![alt](path)`)
 and authorized audio and video resources render inline players with
 byte-range streaming without autoplaying, pause when leaving the Chat, and
 release media requests on unmount. Plain audio and video links (`[label](path)`) and other

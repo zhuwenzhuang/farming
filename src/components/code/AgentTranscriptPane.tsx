@@ -90,7 +90,6 @@ import {
   rawWorkspaceFileUrl,
 } from '@/lib/workspace-files'
 import { appNavigationPath, appPath } from '@/lib/base-path'
-import { useWorkspaceMediaUrl } from '@/hooks/useWorkspaceMedia'
 import { showUrlOpenMenu } from '@/lib/url-open-menu'
 import { writeClipboardRichText, writeClipboardText } from '@/lib/clipboard'
 import { transcriptClipboardHtml } from './transcript-clipboard'
@@ -113,7 +112,7 @@ import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
 import { MediaPlayer } from '@/components/MediaPlayer'
 import { workspaceShareAbsolutePath } from '@/lib/workspace-share-target'
 import { playableMedia } from '../../../shared/playable-media'
-import { ImageViewerDialog } from '@/components/ContentViewerDialog'
+import { ImageCopyContext, ImageRetryLabel, ImageViewerDialog, usePreviewImage } from '@/components/ContentViewerDialog'
 import { remarkStreamingContent, richContentPhase } from '@/lib/streaming-markdown'
 import { rehypeGuardInvalidKatex } from '@/lib/markdown-preview-compatibility'
 import type { PluggableList } from 'unified'
@@ -678,16 +677,14 @@ function AgentTranscriptImages({
       {images.map((image, index) => {
         const label = image.alt || fallbackAlt
         return (
-          <AgentTranscriptImageTrigger
+          <AgentTranscriptPreviewImage
             key={image.id}
             className="code-agent-transcript-image-trigger"
             label={label}
             url={image.url}
             onActivate={openGalleryAtIndex}
             index={index}
-          >
-            <AgentTranscriptPreviewImage url={image.url} label={label} />
-          </AgentTranscriptImageTrigger>
+          />
         )
       })}
     </div>
@@ -706,6 +703,14 @@ function AgentTranscriptImages({
   )
 }
 
+interface ImageTriggerProps {
+  className: string
+  label: string
+  url: string
+  onActivate?: (index: number, trigger: HTMLButtonElement) => void
+  index?: number
+}
+
 function AgentTranscriptImageTrigger({
   children,
   className,
@@ -713,21 +718,17 @@ function AgentTranscriptImageTrigger({
   url,
   onActivate,
   index = 0,
-}: {
-  children: ReactNode
-  className: string
-  label: string
-  url: string
-  onActivate?: (index: number, trigger: HTMLButtonElement) => void
-  index?: number
-}) {
+  failed,
+}: ImageTriggerProps & { children: ReactNode; failed?: boolean }) {
   const openPreview = useContext(TranscriptImagePreviewContext)
+  const copy = useContext(ImageCopyContext)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const onActivateRef = useRef(onActivate)
   onActivateRef.current = onActivate
+  const interactive = Boolean(openPreview || onActivate)
   useLayoutEffect(() => {
     const trigger = triggerRef.current
-    if (!trigger || (!openPreview && !onActivateRef.current)) return undefined
+    if (!trigger || !interactive) return undefined
     let touchStart: {
       id: number
       x: number
@@ -801,29 +802,36 @@ function AgentTranscriptImageTrigger({
     const handleTouchCancel = () => {
       touchStart = null
     }
-    const handleClick = () => {
-      if (Date.now() - lastTouchActivationAt < 700) return
+    // Suppress the compatibility click from this tap, never a new mouse,
+    // pen or keyboard action on the image that just replaced Retry.
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') lastTouchActivationAt = 0
+    }
+    const handleClick = (event: MouseEvent) => {
+      if (event.detail !== 0 && Date.now() - lastTouchActivationAt < 700) return
       activate()
     }
+    trigger.addEventListener('pointerdown', handlePointerDown)
     trigger.addEventListener('touchstart', handleTouchStart, { passive: true })
     trigger.addEventListener('touchmove', handleTouchMove, { passive: true })
     trigger.addEventListener('touchend', handleTouchEnd, { passive: false })
     trigger.addEventListener('touchcancel', handleTouchCancel)
     trigger.addEventListener('click', handleClick)
     return () => {
+      trigger.removeEventListener('pointerdown', handlePointerDown)
       trigger.removeEventListener('touchstart', handleTouchStart)
       trigger.removeEventListener('touchmove', handleTouchMove)
       trigger.removeEventListener('touchend', handleTouchEnd)
       trigger.removeEventListener('touchcancel', handleTouchCancel)
       trigger.removeEventListener('click', handleClick)
     }
-  }, [index, label, openPreview, url])
+  }, [index, label, openPreview, url, interactive])
   return (
     <button
       ref={triggerRef}
       type="button"
       className={className}
-      aria-label={`Open ${label}`}
+      aria-label={failed ? `${copy.retry} ${label}` : `Open ${label}`}
     >
       {children}
     </button>
@@ -906,11 +914,10 @@ function TranscriptImageStrip({ items }: { items: TranscriptImageTarget['items']
     <span className="code-agent-transcript-markdown-image-strip" ref={stripRef}
       data-count={items.length} data-scroll-fade={scrollFade}>
       {items.map(({ url, label }, index) => (
-        <AgentTranscriptImageTrigger key={index} className="code-agent-transcript-markdown-image-link"
+        <AgentTranscriptPreviewImage key={index} className="code-agent-transcript-markdown-image-link"
           label={label} url={url} index={index} onActivate={(_, trigger) => open?.({ items, index }, trigger)}>
-          <AgentTranscriptPreviewImage url={url} label={label} />
           {items.length > 1 && <span className="code-agent-transcript-image-caption" title={label}>{label}</span>}
-        </AgentTranscriptImageTrigger>
+        </AgentTranscriptPreviewImage>
       ))}
     </span>
   )
@@ -918,23 +925,22 @@ function TranscriptImageStrip({ items }: { items: TranscriptImageTarget['items']
 
 function AgentTranscriptMarkdownImage({ url, label }: { url: string; label: string }) {
   return (
-    <AgentTranscriptImageTrigger
+    <AgentTranscriptPreviewImage
       className="code-agent-transcript-markdown-image-link"
       label={label}
       url={url}
-    >
-      <AgentTranscriptPreviewImage url={url} label={label} />
-    </AgentTranscriptImageTrigger>
+    />
   )
 }
 
-function AgentTranscriptPreviewImage({ url: source, label }: { url: string; label: string }) {
-  const url = useWorkspaceMediaUrl(source)
-  const [failedUrl, setFailedUrl] = useState('')
-  if (failedUrl === url) {
-    return <span className="code-agent-transcript-user-file-error" role="status">Image unavailable: {label}</span>
-  }
-  return <img src={url} alt={label} loading="lazy" decoding="async" onError={() => setFailedUrl(url)} />
+function AgentTranscriptPreviewImage({ children, ...props }: ImageTriggerProps & { children?: ReactNode }) {
+  const { src, failed, retry, onError } = usePreviewImage(props.url)
+  return <AgentTranscriptImageTrigger {...props} failed={failed} onActivate={failed ? retry : props.onActivate}>
+    {failed ? <ImageRetryLabel label={props.label} /> : <>
+      <img key={src} src={src} alt={props.label} loading="lazy" decoding="async" onError={onError} />
+      {children}
+    </>}
+  </AgentTranscriptImageTrigger>
 }
 
 function userFileMeta(file: AgentTranscriptUserFile) {
@@ -3781,7 +3787,7 @@ const StableAgentTranscriptTurnView = memo(AgentTranscriptTurnView)
 export function AgentTranscriptReadOnly({ transcript, copy, onQuoteInParent }: { transcript: AgentTranscript; copy: CodeCopy; onQuoteInParent?: (text: string) => void }) {
   const [openTurns, setOpenTurns] = useState<Set<string>>(() => new Set())
   const [openActivities, setOpenActivities] = useState<Set<string>>(() => new Set())
-  return <div className="code-agent-transcript-scroll" data-testid="code-related-transcript">
+  return <ImageCopyContext.Provider value={copy}><div className="code-agent-transcript-scroll" data-testid="code-related-transcript">
     {transcript.turns.length === 0 ? <div className="code-agent-transcript-blank" role="status">{copy.agentTranscriptEmpty}</div> : null}
     {transcript.turns.map((turn, index) => <div key={turn.id}><StableAgentTranscriptTurnView turn={turn} copy={copy} source="acp"
       peerContinued={continuesPeerMessageGroup(transcript.turns[index - 1], turn)} peerHasNext={continuesPeerMessageGroup(turn, transcript.turns[index + 1])}
@@ -3797,7 +3803,7 @@ export function AgentTranscriptReadOnly({ transcript, copy, onQuoteInParent }: {
       openCollaborationActivityIds={openActivities} setOpenCollaborationActivityIds={setOpenActivities}
       showLiveActivity={turn.status === 'inProgress' && transcript.state === 'working'}
     />{onQuoteInParent && turn.finalMessage ? <button type="button" className="code-agent-transcript-subagent-control text" onClick={() => onQuoteInParent(turn.finalMessage)}>{copy.quoteInParent}</button> : null}</div>)}
-  </div>
+  </div></ImageCopyContext.Provider>
 }
 
 function transcriptTurnResetKey(turn: AgentTranscriptTurn) {
@@ -5674,6 +5680,7 @@ export function AgentTranscriptPane({
   )
 
   return (
+    <ImageCopyContext.Provider value={copy}>
     <TranscriptImagePreviewContext.Provider value={openImagePreview}>
       <TranscriptFileOpenContext.Provider value={transcriptFileOpenContext}>
       <TranscriptAgentLinks references={transcript?.nativeAgentReferences} epoch={transcript?.parentRuntimeEpoch} agentId={agentId} copy={copy}
@@ -5964,6 +5971,7 @@ export function AgentTranscriptPane({
       </TranscriptAgentLinks>
       </TranscriptFileOpenContext.Provider>
     </TranscriptImagePreviewContext.Provider>
+    </ImageCopyContext.Provider>
   )
 }
 

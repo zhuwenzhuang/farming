@@ -484,6 +484,61 @@ test.describe('ACP human-like browser matrix', () => {
     expect(incorrectRequests).toEqual([])
   })
 
+  test('retries failed Chat images in place and keeps the active gallery position', { tag: '@iphone-human' }, async ({ page, workspaceRoot }, info) => {
+    const workspace = path.join(workspaceRoot, 'retry-images')
+    fs.mkdirSync(workspace)
+    const image = fs.readFileSync(path.resolve('public/farming-2/github-social-preview.png'))
+    fs.writeFileSync(path.join(workspace, 'cover.png'), image)
+    const url = 'https://images.example.test/study.png?version=1'
+    let requests = 0
+    let available = false
+    await page.route(url, route => {
+      requests++
+      return available ? route.fulfill({ contentType: 'image/png', body: image }) : route.abort()
+    })
+    await openHumanCaseChat(page, workspace)
+    await sendAcpMessage(page, `markdown image response\n![Cover](./cover.png)\n\n![Study](${url})`)
+    const strip = page.locator('.code-agent-transcript-answer').last().locator('.code-agent-transcript-markdown-image-strip')
+    const retry = strip.getByRole('button', { name: 'Retry Study' })
+    await retry.scrollIntoViewIfNeeded()
+    await expect(retry.getByRole('status')).toHaveText('Image unavailable: Study')
+    const initial = requests
+    for (const theme of ['light', 'dark', 'paper']) {
+      await page.evaluate(value => {
+        document.documentElement.dataset.appearance = value
+        document.body.dataset.appearance = value
+      }, theme)
+      await retry.screenshot({ path: info.outputPath(`retry-${theme}.png`), animations: 'disabled' })
+    }
+    expect(requests).toBe(initial)
+    await retry.press('Enter')
+    await expect.poll(() => requests).toBe(initial + 1)
+    await expect(retry).toBeVisible()
+    const viewer = page.getByTestId('code-agent-transcript-image-overlay')
+    await expect(viewer).toHaveCount(0)
+    await strip.getByRole('button', { name: 'Open Cover' }).click()
+    await page.keyboard.press('ArrowRight')
+    const counter = viewer.getByTestId('code-agent-transcript-image-counter')
+    await expect(counter).toHaveText('2 / 2')
+    const viewerRetry = viewer.getByRole('button', { name: 'Retry Study' })
+    await expect(viewerRetry).toBeVisible()
+    available = true
+    await viewerRetry.click()
+    await expect.poll(() => viewer.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+    await expect(counter).toHaveText('2 / 2')
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+    if (info.project.use.hasTouch) await retry.tap()
+    else await retry.click()
+    const restored = strip.getByRole('img', { name: 'Study' })
+    await expect(restored).toHaveAttribute('src', url)
+    await expect.poll(() => restored.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+    await expect(viewer).toHaveCount(0)
+    await strip.getByRole('button', { name: 'Open Study' }).click()
+    await expect(counter).toHaveText('2 / 2')
+    await page.keyboard.press('Escape')
+  })
+
   test('one review strip spans paragraphs and deduplicates a cover link and embedded file', { tag: '@iphone-human' }, async ({ page, workspaceRoot }, info) => {
     const workspace = path.join(workspaceRoot, 'delivery-gallery')
     fs.mkdirSync(workspace)

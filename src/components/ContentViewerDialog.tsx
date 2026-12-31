@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { CloseGlyph } from '@/components/IconGlyphs'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
@@ -36,8 +36,35 @@ export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef
   )
 }
 
+export const ImageCopyContext = createContext({
+  imageUnavailable: (label: string) => `Image unavailable: ${label}`,
+  retry: 'Retry',
+})
+
+export function usePreviewImage(source: string) {
+  const src = useWorkspaceMediaUrl(source)
+  const [failedSrc, setFailedSrc] = useState<string>()
+  // A gallery step or workspace revision starts a new load, even on A → B → A.
+  if (failedSrc !== undefined && failedSrc !== src) setFailedSrc(undefined)
+  return {
+    src,
+    failed: failedSrc === src,
+    onError: () => setFailedSrc(src),
+    retry: () => setFailedSrc(undefined),
+  }
+}
+
+export function ImageRetryLabel({ label }: { label: string }) {
+  const copy = useContext(ImageCopyContext)
+  return <span className="code-image-retry">
+    <span role="status">{copy.imageUnavailable(label)}</span>
+    <span className="code-rich-content-retry">{copy.retry}</span>
+  </span>
+}
+
 export function ImageViewerDialog({ src: source, actions, ...props }: Omit<ContentViewerProps, 'children' | 'dismissOnClick'> & { src?: string }) {
-  const src = useWorkspaceMediaUrl(source ?? '')
+  const { src, failed, retry, onError } = usePreviewImage(source ?? '')
+  const copy = useContext(ImageCopyContext)
   const frame = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const [scaled, setScaled] = useState(false)
@@ -64,11 +91,11 @@ export function ImageViewerDialog({ src: source, actions, ...props }: Omit<Conte
       observer.disconnect()
       photo.removeEventListener('load', measure)
     }
-  }, [src, actual])
+  }, [src, actual, failed])
 
   return (
     <ContentViewerDialog {...props} dismissOnClick actions={<>
-      {(scaled || actual) && (
+      {!failed && (scaled || actual) && (
         <div className="code-content-toolbar">
           <button type="button" className="code-content-toolbar-text" aria-pressed={actual}
             onClick={event => {
@@ -80,7 +107,12 @@ export function ImageViewerDialog({ src: source, actions, ...props }: Omit<Conte
       {actions}
     </>}>
       <div ref={frame} className="code-content-viewer-image" data-actual={actual}>
-        <img key={src} ref={image} src={src} alt={props.title} draggable={false} />
+        {failed ? (
+          <button className="code-viewer-image-retry" type="button" aria-label={`${copy.retry} ${props.title}`} onClick={event => {
+            event.stopPropagation()
+            retry()
+          }}><ImageRetryLabel label={props.title} /></button>
+        ) : <img key={src} ref={image} src={src} alt={props.title} draggable={false} onError={onError} />}
       </div>
     </ContentViewerDialog>
   )

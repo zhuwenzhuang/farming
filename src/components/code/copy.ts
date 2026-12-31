@@ -110,6 +110,7 @@ export interface CodeCopy {
   agentTranscriptUnavailable: string
   agentTranscriptEmpty: string
   agentTranscriptImageGroup: (count: number) => string
+  imageUnavailable: (label: string) => string
   agentTranscriptWaiting: string
   agentTranscriptMissingFinalReply: string
   agentTranscriptInterrupted: string
@@ -1050,6 +1051,7 @@ const EN_COPY: CodeCopy = {
   agentTranscriptUnavailable: 'This session’s Chat history could not be loaded.',
   agentTranscriptEmpty: 'No conversation yet.',
   agentTranscriptImageGroup: count => `${count} images`,
+  imageUnavailable: label => `Image unavailable: ${label}`,
   agentTranscriptWaiting: 'Agent is still working...',
   agentTranscriptMissingFinalReply: 'This turn did not produce a final reply',
   agentTranscriptInterrupted: 'Interrupted',
@@ -2039,6 +2041,7 @@ const ZH_COPY: CodeCopy = {
   agentTranscriptUnavailable: '无法加载此会话的 Chat 历史。',
   agentTranscriptEmpty: '还没有对话。',
   agentTranscriptImageGroup: count => `${count} 张图片`,
+  imageUnavailable: label => `图片无法加载：${label}`,
   agentTranscriptWaiting: 'Agent 仍在工作...',
   agentTranscriptMissingFinalReply: '本轮执行未产生最终回复',
   agentTranscriptInterrupted: '已中止',

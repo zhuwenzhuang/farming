@@ -83,7 +83,9 @@ space. For larger images the **100%** button switches between fit and a
 scrollable, original-size view centered on the image. Each gallery image starts
 fitted. The invoking component owns the closed/open state. A completed click
 or tap on the image, padding or title closes the viewer synchronously.
-Toolbar actions keep it open. The opening tap must not immediately close the viewer,
+Toolbar actions keep it open. If an image fails to load, Retry reloads the
+current image without closing the viewer or changing the gallery position.
+The opening tap must not immediately close the viewer,
 and dismissal must not activate content underneath or alter the draft. The
 shared modal scope releases isolation and restores the invoking control without
 scrolling; Close and Escape retain the same behavior. This opt-in image behavior

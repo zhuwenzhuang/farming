@@ -454,6 +454,41 @@ textarea.code-field {
   max-height: none;
 }
 
+.code-viewer-image-retry {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--code-dialog-action-radius);
+  background: transparent;
+}
+
+.code-image-retry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: inherit;
+  background: var(--code-bg-muted);
+  color: var(--code-warning);
+  font: 12px/17px var(--code-ui-font-family);
+  cursor: pointer;
+}
+
+.code-image-retry > [role='status'] {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
 @media (max-width: 767px), (max-width: 980px) and (pointer: coarse) {
   .code-content-toolbar button,
   .code-content-viewer-actions > button {
