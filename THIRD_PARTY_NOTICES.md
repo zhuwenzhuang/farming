@@ -82,12 +82,12 @@ are preserved in `dist/frontend-licenses.txt` during the frontend build.
 | `remark-math` | 6.0.0 | MIT | Markdown math syntax support |
 | `remark-parse` | 11.0.0 | MIT | Markdown syntax tree parsing for virtual preview sections |
 | `saxes` | 6.0.0 | ISC | Bounded Office document XML text parsing |
-| `tar` | 8.0.4 | BlueOak-1.0.0 | Safe extraction of version-locked startup dependency archives |
+| `tar` | 8.2.3 | BlueOak-1.0.0 | Safe extraction of version-locked startup dependency archives |
 | `unpdf` | 1.8.1 | MIT (includes Apache-2.0 PDF.js) | PDF document text extraction |
 | `unified` | 11.0.5 | MIT | Markdown parser pipeline for virtual preview sections |
 | `vscode-jsonrpc` | 9.0.1 | MIT | Language Server JSON-RPC stream transport |
 | `vscode-languageserver-protocol` | 3.18.2 | MIT | Language Server Protocol types and contracts |
-| `ws` | 8.23.1 | MIT | WebSocket server/client support |
+| `ws` | 8.23.4 | MIT | WebSocket server/client support |
 | `xlsx` | 0.20.3 | Apache-2.0 | XLSX and delimited-text workbook parsing |
 | `yaml` | 2.9.0 | ISC | YAML parsing |
 | `yauzl` | 3.4.0 | MIT | Validated managed ZIP archive parsing |
