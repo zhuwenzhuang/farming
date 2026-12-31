@@ -430,9 +430,12 @@ const tasks: FastScreenTask[] = [
 
 async function runTask(task: FastScreenTask): Promise<{ name: string; code: number }> {
   return new Promise((resolve, reject) => {
+    const taskEnv = task.args.includes('tests/desktop-backend.test.ts')
+      ? { ...process.env, ELECTRON_OVERRIDE_DIST_PATH: path.join(projectRoot, 'node_modules', 'electron', 'dist') }
+      : process.env;
     const child = spawn(task.command ?? process.execPath, task.args, {
       cwd: projectRoot,
-      env: process.env,
+      env: taskEnv,
       stdio: 'inherit',
     });
     child.once('error', reject);

@@ -984,7 +984,7 @@
   .code-audio-header button:hover { background: var(--code-bg-hover-strong); }
 }
 
-.code-audio-card :is(button, input):focus-visible {
+.code-audio-card :is(button, .code-audio-scrubber):focus-visible {
   outline: 2px solid var(--code-focus-ring);
   outline-offset: 1px;
 }

@@ -132,7 +132,7 @@ export function AudioFileCard({ playerRef, src, filePath, mimeType, label, copy,
         onDurationChange={({ currentTarget }) => setDuration(Number.isFinite(currentTarget.duration) ? currentTarget.duration : 0)}
         onTimeUpdate={({ currentTarget }) => setTime(currentTarget.currentTime)} />
       <div className="code-audio-timeline">
-        <input type="range" aria-label={copy.audioSeek} aria-valuetext={clock}
+        <input className="code-audio-scrubber" type="range" aria-label={copy.audioSeek} aria-valuetext={clock}
           min={0} max={duration} step="any" value={time} disabled={!duration}
           onChange={event => {
             const audio = playerRef.current

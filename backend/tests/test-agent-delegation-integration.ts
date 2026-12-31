@@ -86,6 +86,10 @@ test('one Chat delegates via its own CLI, reviews grouped receipts and archives 
 });
 
 test('delegated children honor default skip-permissions and inherit live parent full access across providers', { timeout: 60000 }, async () => {
+  const previousFakeExecutables = process.env.FARMING_E2E_FAKE_EXECUTABLES;
+  const previousFakeAcpAgent = process.env.FARMING_E2E_FAKE_ACP_AGENT;
+  process.env.FARMING_E2E_FAKE_EXECUTABLES = '1';
+  process.env.FARMING_E2E_FAKE_ACP_AGENT = '1';
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farm-dp-'));
   const config = new ConfigManager({ configDir: root });
   config.init();
@@ -262,6 +266,10 @@ test('delegated children honor default skip-permissions and inherit live parent 
     await delegate(parentGrant, { action: 'stop', parentAgentId: parentId, agentId: afterDowngrade.agentId, revision: 1 });
     await manager.archiveAgent(afterDowngrade.agentId, { reason: 'test-cleanup', recordHistory: false });
   } finally {
+    if (previousFakeExecutables === undefined) delete process.env.FARMING_E2E_FAKE_EXECUTABLES;
+    else process.env.FARMING_E2E_FAKE_EXECUTABLES = previousFakeExecutables;
+    if (previousFakeAcpAgent === undefined) delete process.env.FARMING_E2E_FAKE_ACP_AGENT;
+    else process.env.FARMING_E2E_FAKE_ACP_AGENT = previousFakeAcpAgent;
     try { await manager.dispose(); }
     finally {
       facade.disconnect();
