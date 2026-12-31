@@ -22,6 +22,30 @@ const tasks: FastScreenTask[] = [
     args: ['--import', 'tsx', 'backend/tests/test-codex-acp-goal-lifecycle.ts'],
   },
   {
+    name: 'negotiated ACP Chat goal control, concurrency and recovery',
+    args: ['--import', 'tsx', '--test', 'backend/tests/test-acp-goal-control.ts'],
+  },
+  {
+    name: 'streaming large Codex rollouts for live peer receipts',
+    args: ['--import', 'tsx', 'backend/tests/test-codex-live-peer-receipts.ts'],
+  },
+  {
+    name: 'terminal resize read-only access guard',
+    args: ['--import', 'tsx', '--test', 'tests/terminal-session-replication.test.ts'],
+  },
+  {
+    name: 'idle background task indicator and sidebar row display state',
+    args: ['--import', 'tsx', 'backend/tests/test-code-agent-row-state.ts'],
+  },
+  {
+    name: 'inline media playback and workspace media refresh contracts',
+    args: ['--import', 'tsx', '--test', 'tests/transcript-video-media.test.ts', 'tests/workspace-media.test.ts'],
+  },
+  {
+    name: 'HTML replay preview and passive asset scoping contracts',
+    args: ['--import', 'tsx', 'backend/tests/test-workspace-html-preview.ts'],
+  },
+  {
     name: 'ACP Host fixture selected Node and configured loader ownership',
     args: ['--import', 'tsx', 'backend/tests/test-acp-runtime-host-process.ts'],
   },

@@ -58,6 +58,9 @@ const definitions = [
   ['review-responsive', 'release:fast-screen:review-responsive'],
   ['background-work', 'release:fast-screen:background-work'],
   ['outbox', 'release:fast-screen:outbox'],
+  ['media-html-preview', 'release:fast-screen:media-html-preview'],
+  ['agent-ordering', 'release:fast-screen:agent-ordering'],
+  ['desktop-app-mode', 'release:fast-screen:desktop-app-mode'],
 ];
 export function selectBrowserScreen(files) {
   const selected = new Set();
@@ -81,7 +84,8 @@ export function selectBrowserScreen(files) {
     if (['tests/e2e/onboarding-report-fixes.spec.ts', 'src/components/code/acp/AcpAuthenticationCard.tsx',
       'shared/agent-state-wire.ts', 'tests/e2e/fixtures.ts'].includes(filename)) select(['onboarding']);
     if (/^extensions\/browser\/(?:backend\/|bin\/farming-browser$)/.test(filename)
-      || ['tests/e2e/browser-resources.spec.ts', 'tests/e2e/resource-agent-activity-side-panel.spec.ts',
+      || ['extensions/browser/frontend/BrowserViewer.tsx', 'tests/e2e/browser-resources.spec.ts',
+        'tests/e2e/resource-agent-activity-side-panel.spec.ts',
         'tests/e2e/internal/real-browser-agent-use.spec.ts'].includes(filename)) select(['browser-activity']);
     if (['src/components/code/AgentTranscriptPane.tsx', 'src/lib/remark-chinese-strong.ts', 'src/styles/markdown.css',
       'src/styles/transcript.css', 'src/components/code/transcript-images.ts', 'tests/e2e/acp-human-cases.spec.ts',
@@ -133,7 +137,7 @@ export function selectBrowserScreen(files) {
     if (/^extensions\/(browser\/frontend\/(BrowserSidebarPortals\.tsx|browser\.css)|computer\/frontend\/(ComputerSection\.tsx|computer\.css))$|^tests\/e2e\/(browser-resources|computer-extension-visibility|resource-agent-activity-side-panel|resource-surface-hierarchy)\.spec\.ts$/.test(filename)) select(['computer-resource', 'sidebar']);
     if (['src/components/code/BrowserTabStatus.tsx', 'src/components/code/browser-tab-status.ts',
       'tests/e2e/browser-tab-status.spec.ts', 'index.html'].includes(filename)) select(['ui-boundaries']);
-    if (/^shared\/composer-document\.|^src\/components\/code\/(ComposerRichInput|ComposerDocumentContent|composer-document-editor|composer-input-element)\.|^tests\/e2e\/(composer-rich-document|acp-goal)\.spec\.ts$/.test(filename)) select(['structured-composer']);
+    if (/^shared\/(?:composer-document|agent-goal)\.|^src\/components\/code\/(ComposerRichInput|ComposerDocumentContent|composer-document-editor|composer-input-element|AgentActivityDock|AgentGoalDialog)\.|^tests\/e2e\/(composer-rich-document|acp-goal(?:-controls)?)\.spec\.ts$/.test(filename)) select(['structured-composer']);
     if (/^src\/components\/code\/(QuotedContextCard|SubagentBody|SubagentPreparation|useSubagentOpening)\.|^tests\/e2e\/quoted-side-flow\.spec\.ts$/.test(filename)) select(['quoted-side']);
     if (['src/hooks/useWebSocket.ts', 'src/types/messages.ts'].includes(filename)) select(['interaction', 'wire-state', 'quoted-side']);
     if (['src/lib/dynamic-pinning.ts', 'tests/e2e/dynamic-pinning.spec.ts', 'src/lib/agent-live-state.ts',
@@ -198,6 +202,16 @@ export function selectBrowserScreen(files) {
     if (filename === 'src/types/agent.ts') select(['background-work', 'wire-state']);
     if (['src/components/code/acp/TranscriptOutbox.tsx', 'src/components/code/useComposerFollowUpController.ts',
       'tests/e2e/composer-outbox.spec.ts', 'tests/e2e/visual-regression.spec.ts'].includes(filename)) select(['outbox']);
+    if (/^shared\/playable-media\.(ts|js)$/.test(filename)
+      || ['src/components/AudioFileCard.tsx', 'src/components/MediaPlayer.tsx', 'src/hooks/useWorkspaceMedia.ts',
+        'tests/e2e/html-preview.spec.ts'].includes(filename)) select(['media-html-preview']);
+    if (['src/components/code/useAgentReorder.ts', 'tests/e2e/agent-ordering.spec.ts'].includes(filename)) select(['agent-ordering']);
+    if (['src/components/code/AgentStatusIndicator.tsx'].includes(filename)) select(['sidebar', 'background-work', 'agy-children']);
+    if (['src/hooks/useAgentCompletionNotifications.ts'].includes(filename)) select(['background-work']);
+    if (['src/components/AgentTerminalPane.tsx', 'src/lib/terminal-session-client.ts',
+      'src/lib/terminal-session-replication.ts'].includes(filename)) select(['interaction', 'mobile-auth']);
+    if (['shared/desktop-contract.ts', 'src/components/DesktopConnectionsPanel.tsx',
+      'tests/e2e/app-mode.spec.ts'].includes(filename)) select(['desktop-app-mode']);
     if (!mapped && /^(src|frontend|extensions|shared)\/|^tests\/e2e\//.test(filename)) unmapped.push(filename);
   }
   return {

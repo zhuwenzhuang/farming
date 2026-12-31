@@ -404,4 +404,31 @@ test('Kanban, Review, background commands and timeline outbox select their ownin
   assert.deepEqual(historyUsagePlan.unmapped, []);
   assert.deepEqual(historyUsagePlan.lanes.map(lane => lane.name),
     ['sidebar', 'history-projects', 'usage', 'background-work']);
+
+  const v22118Plan = selectBrowserScreen([
+    'extensions/browser/frontend/BrowserViewer.tsx',
+    'shared/agent-goal.ts',
+    'shared/agent-goal.js',
+    'shared/desktop-contract.ts',
+    'shared/playable-media.ts',
+    'shared/playable-media.js',
+    'src/components/AgentTerminalPane.tsx',
+    'src/components/AudioFileCard.tsx',
+    'src/components/DesktopConnectionsPanel.tsx',
+    'src/components/MediaPlayer.tsx',
+    'src/components/code/AgentActivityDock.tsx',
+    'src/components/code/AgentGoalDialog.tsx',
+    'src/components/code/AgentStatusIndicator.tsx',
+    'src/components/code/useAgentReorder.ts',
+    'src/hooks/useAgentCompletionNotifications.ts',
+    'src/hooks/useWorkspaceMedia.ts',
+    'src/lib/terminal-session-client.ts',
+    'src/lib/terminal-session-replication.ts',
+    'tests/e2e/agent-ordering.spec.ts',
+    'tests/e2e/html-preview.spec.ts',
+  ]);
+  assert.deepEqual(v22118Plan.unmapped, []);
+  for (const lane of ['browser-activity', 'structured-composer', 'media-html-preview', 'agent-ordering', 'desktop-app-mode', 'background-work', 'mobile-auth', 'interaction']) {
+    assert(v22118Plan.lanes.some(candidate => candidate.name === lane), `missing lane ${lane}`);
+  }
 });
