@@ -233,15 +233,15 @@ removes the Agent from the open workspace. Such stopped Agents are not automatic
 another Agent is removed. Ordinary Shell exit and materialized Provider Session
 history replacement keep their existing behavior.
 
-In an expanded Project, the Agent list reserves space for the current selection,
-active turns (including those waiting for input), and unread results. Finishing
-a turn does not hide an unread result. Once read, it remains visible while
-selected. Active or unread children keep their parent row visible without
-overriding an explicit collapse. Read, idle rows fill
-the remaining slots in Project order. If the required rows exceed the page size,
-the list temporarily grows in the same order, even after Show less. Live updates
-and reconnects recompute visibility without changing the saved page size.
-Show more counts only hidden rows and adds them to the visible list.
+In an expanded Project, Agent pagination hides only the end of the ordered
+list. The first five rows stay visible. The list temporarily extends through
+the last selected, working, waiting or unread Agent, keeping every intervening
+row in place. Active or unread children keep their parent visible without
+overriding an explicit collapse. A completed result remains visible while
+unread or selected. Live updates and reconnects recompute this minimum without
+changing the saved page size. Show more adds the next batch after the last
+visible row. Show less restores the initial five, extended as needed, and
+appears only when it can hide rows.
 
 Collapsed Project session pagination is cut before claimed Provider Sessions
 are replaced by their live Agent rows. A user resume therefore replaces the

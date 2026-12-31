@@ -2177,7 +2177,6 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
   const [projectAgentsCollapsed, setProjectAgentsCollapsed] = useState(
     initialProjectViewState.agentsCollapsed ?? false,
   )
-  const [paginationExcludedAgentIds, setPaginationExcludedAgentIds] = useState<Set<string>>(() => new Set())
   const [projectSourceAgentId, setProjectSourceAgentId] = useState<string | null>(() => (
     stableProjectSourceAgentId(null, project.agents)
   ))
@@ -2221,22 +2220,20 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
   ))
   const selectedParent = activeTerminalId ? related.byId.get(activeTerminalId)?.delegation?.parentId : undefined
   const selectedRoot = selectedParent ? related.byId.get(selectedParent)?.delegation?.parentId : undefined
-  const lastProjectAgentId = sortedAgents[sortedAgents.length - 1]?.id ?? ''
   const visibleAgentSessions = project.agentSessions.filter(session => !session.pinned)
   const pinnedSectionAgentIds = project.agents
     .filter(agent => !agent.subagentParentSessionKey && (agent.pinned || dynamicallyPinnedAgentIds.has(agent.id)))
     .map(agent => agent.id)
   const showAgentsSection = sortedAgents.length > 0 || visibleAgentSessions.length > 0 || (project.hiddenAgentSessionCount ?? 0) > 0
   const compactProjectAgents = compactAgents && sortedAgents.length > 0
-  const visibleProjectAgents = compactProjectAgents
+  const minimumVisibleCount = projectAgentPrefixLength(
+    sortedAgents,
+    related.attentionRowIds,
+    [activeTerminalId, selectedParent, selectedRoot],
+  )
+  const visibleProjectAgents = compactProjectAgents || forceAgentsExpanded
     ? sortedAgents
-    : visibleAgentsWithForcedRows(
-      sortedAgents,
-      projectAgentVisibleLimit,
-      related.attentionRowIds,
-      [activeTerminalId, selectedParent, selectedRoot].filter((key): key is string => Boolean(key)),
-      paginationExcludedAgentIds,
-    )
+    : sortedAgents.slice(0, Math.max(projectAgentVisibleLimit, minimumVisibleCount))
   const hiddenProjectAgentCount = Math.max(0, sortedAgents.length - visibleProjectAgents.length)
   const projectAgentRevealCount = Math.min(
     hiddenProjectAgentCount,
@@ -2249,7 +2246,7 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
   const canRevealProjectAgents = !forceAgentsExpanded && !compactProjectAgents && hiddenProjectAgentCount > 0
   const canRevealProjectSessions = !canRevealProjectAgents && (project.hiddenAgentSessionCount ?? 0) > 0
   const canCollapseProjectRows = (
-    (!forceAgentsExpanded && !compactProjectAgents && projectAgentsExpanded)
+    (!forceAgentsExpanded && !compactProjectAgents && visibleProjectAgents.length > minimumVisibleCount)
     || project.agentSessionsExpanded === true
   )
   const requestedAgentBelongsToProject = Boolean(
@@ -2340,11 +2337,6 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
     updateAgentDropTarget,
     updateAgentEndDropTarget: updateProjectEndDropTarget,
   } = useAgentReorder(sortedAgents, onReorderAgent, onHideAgentPreview)
-  const dropAgentAtProjectEnd = useCallback((event: ReactDragEvent<HTMLElement>) => {
-    const droppedAgentId = dropAgentAtEnd(event)
-    if (!droppedAgentId) return
-    setPaginationExcludedAgentIds(current => new Set([...current, droppedAgentId]))
-  }, [dropAgentAtEnd])
 
   useEffect(() => {
     setProjectAgentVisibleLimit(current => {
@@ -2352,16 +2344,6 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
       return next === current ? current : next
     })
   }, [sortedAgents.length])
-
-  useEffect(() => {
-    if (!lastProjectAgentId) return
-    setPaginationExcludedAgentIds(current => {
-      if (!current.has(lastProjectAgentId)) return current
-      const next = new Set(current)
-      next.delete(lastProjectAgentId)
-      return next
-    })
-  }, [lastProjectAgentId])
 
   useLayoutEffect(() => {
     const projectGroup = projectRowRef.current?.closest<HTMLElement>('.code-project-group')
@@ -2766,7 +2748,7 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
                         }}
                         onDragLeave={leaveAgentDropTarget}
                         onDragOver={canRevealProjectAgents ? updateProjectEndDropTarget : undefined}
-                        onDrop={canRevealProjectAgents ? dropAgentAtProjectEnd : undefined}
+                        onDrop={canRevealProjectAgents ? dropAgentAtEnd : undefined}
                       >
                         <span className="code-agent-row-copy">
                           <span className="code-agent-name">{copy.showMore}</span>
@@ -2857,23 +2839,18 @@ function ProjectNewAgentIcon() {
   )
 }
 
-function visibleAgentsWithForcedRows(
+// Show more can only hide a suffix. Attention temporarily extends the page
+// through the last required row without displacing anything above it.
+function projectAgentPrefixLength(
   agents: Agent[],
-  limit: number,
   attentionRowIds: ReadonlySet<string>,
-  selectedIds: string[],
-  excludedIds: ReadonlySet<string>,
+  selectedIds: (string | null | undefined)[],
 ) {
-  if (agents.length <= limit) return agents
-  const required = (agent: Agent) => attentionRowIds.has(agent.id)
-    || (selectedIds.includes(agent.id) && !excludedIds.has(agent.id))
-  let remaining = limit - agents.filter(required).length
-  return agents.filter(agent => {
-    if (required(agent)) return true
-    if (remaining <= 0) return false
-    remaining -= 1
-    return true
-  })
+  for (let index = agents.length - 1; index >= PROJECT_AGENT_INITIAL_VISIBLE_LIMIT; index--) {
+    const { id } = agents[index]!
+    if (attentionRowIds.has(id) || selectedIds.includes(id)) return index + 1
+  }
+  return PROJECT_AGENT_INITIAL_VISIBLE_LIMIT
 }
 
 function previewTargetForAgent(agent: Agent, rowState: ReturnType<typeof buildAgentRowDisplayState>, project?: string): AgentPreviewTarget {

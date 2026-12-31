@@ -48,8 +48,8 @@
     {
       "id": "CODE-SIDEBAR-AGENT-PAGINATION",
       "surface": "ui",
-      "promise": "Project Agents reveal in progressive batches and Show less restores the compact list.",
-      "owner": "docs/products/code/project-files-section-design.md",
+      "promise": "Project Agents reveal in progressive batches. Selection, active turns and unread results extend the visible list without hiding earlier rows.",
+      "owner": "docs/products/code/agent-list-state-protocol.md",
       "evidence": {
         "node": [
           "backend/tests/test-code-agent-list-state.ts"
@@ -58,6 +58,10 @@
           {
             "file": "tests/e2e/agent-ordering.spec.ts",
             "title": "reveals Project Agents in progressive batches"
+          },
+          {
+            "file": "tests/e2e/agent-ordering.spec.ts",
+            "title": "keeps background turns visible across pagination, selection and completion"
           }
         ]
       }
@@ -65,8 +69,8 @@
     {
       "id": "CODE-SIDEBAR-SELECTION-STABILITY",
       "surface": "ui",
-      "promise": "Selecting Agent rows never reveals additional rows; only explicit Show more and Show less actions change pagination capacity.",
-      "owner": "docs/products/code/project-files-section-design.md",
+      "promise": "Selecting a visible Agent does not expand pagination or change the saved page size.",
+      "owner": "docs/products/code/agent-list-state-protocol.md",
       "evidence": {
         "playwright": [
           {

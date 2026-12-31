@@ -68,10 +68,10 @@ test('keeps Agent pagination controls out of arrow-key Agent navigation', async 
   const projectDir = path.join(workspaceRoot, 'agent-pagination-keyboard')
   fs.mkdirSync(projectDir, { recursive: true })
 
-  await openFarming(page)
   for (let index = 0; index < 6; index += 1) {
     await createControlAgent(page, projectDir)
   }
+  await openFarming(page)
 
   const project = page.getByTestId('code-project-group').filter({ hasText: path.basename(projectDir) })
   const showMoreAgents = project.getByTestId('code-agent-show-more')
@@ -93,10 +93,10 @@ test('shows one progressive pagination action across Agents and sessions', async
   fs.mkdirSync(projectDir, { recursive: true })
   await mockPaginatedProjectSessions(page, projectDir)
 
-  await openFarming(page)
   for (let index = 0; index < 6; index += 1) {
     await createControlAgent(page, projectDir)
   }
+  await openFarming(page)
 
   const project = page.getByTestId('code-project-group').filter({ hasText: path.basename(projectDir) })
   const showMoreAgents = project.getByTestId('code-agent-show-more')
@@ -155,12 +155,12 @@ test('reveals Project Agents in progressive batches', {
   const projectDir = path.join(workspaceRoot, 'agent-progressive-pagination')
   fs.mkdirSync(projectDir, { recursive: true })
 
-  await openFarming(page)
   for (let offset = 0; offset < 21; offset += 5) {
     await Promise.all(Array.from({ length: Math.min(5, 21 - offset) }, () => (
       createControlAgent(page, projectDir)
     )))
   }
+  await openFarming(page)
 
   const project = page.getByTestId('code-project-group').filter({ hasText: path.basename(projectDir) })
   const showMore = project.getByTestId('code-agent-show-more')
@@ -190,12 +190,14 @@ test('reveals Project Agents in progressive batches', {
   await expect(showMore).toHaveAttribute('aria-label', 'Show 5 more Agents')
 })
 
-test('keeps background turns visible across pagination, selection and completion', async ({ page, workspaceRoot }, testInfo) => {
+test('keeps background turns visible across pagination, selection and completion', {
+  tag: ['@critical-behavior', '@behavior-CODE-SIDEBAR-AGENT-PAGINATION'],
+}, async ({ page, workspaceRoot }, testInfo) => {
   const workspace = path.join(workspaceRoot, 'garden-demo')
   fs.mkdirSync(workspace)
   const settings = await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
   expect(settings.ok()).toBeTruthy()
-  for (let index = 0; index < 13; index += 1) {
+  for (let index = 0; index < 18; index += 1) {
     await createControlAgent(page, workspace, `花园模拟实验 ${index + 1}`)
   }
   await openFarming(page)
@@ -205,7 +207,7 @@ test('keeps background turns visible across pagination, selection and completion
   const less = project.getByTestId('code-agent-show-less')
   await more.click()
   await more.click()
-  await expect(rows).toHaveCount(13)
+  await expect(rows).toHaveCount(18)
   const order = await projectAgentIds(project)
   await rows.first().click()
   await less.click()
@@ -216,9 +218,11 @@ test('keeps background turns visible across pagination, selection and completion
     expect(response.ok()).toBeTruthy()
   }
   // Start work behind Show more, then finish through stdin without a timer race.
-  const working = order.slice(-6)
+  // Keep an idle gap before the workers and another six idle rows after
+  // them. Only the trailing rows belong behind Show more.
+  const working = order.slice(6, 12)
   await Promise.all(working.map(id => send(id, "read -r result && printf '\\033]9;Simulation complete\\007'\r")))
-  await expect.poll(() => projectAgentIds(project)).toEqual([order[0], ...working])
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 12))
   await expect(project.locator('.code-agent-dot.turn-active:visible')).toHaveCount(6)
   await expect(more).toHaveAttribute('aria-label', '再显示 5 个 Agent')
   const captureProject = async (state: string) => {
@@ -232,27 +236,27 @@ test('keeps background turns visible across pagination, selection and completion
   }
   await captureProject('active-turns')
   await more.click()
-  await expect(rows).toHaveCount(12)
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 17))
   await expect(more).toHaveAttribute('aria-label', '再显示 1 个 Agent')
   await rows.nth(2).click()
   await less.click()
-  await expect.poll(() => projectAgentIds(project)).toEqual([order[2], ...working])
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 12))
   await Promise.all(working.map(id => send(id, 'done\r')))
   await expect(project.locator('.code-agent-dot.turn-active')).toHaveCount(0)
   await expect(project.locator('.code-agent-unread')).toHaveCount(6)
-  await expect.poll(() => projectAgentIds(project)).toEqual([order[2], ...working])
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 12))
   await more.click()
   await less.click()
-  await expect.poll(() => projectAgentIds(project)).toEqual([order[2], ...working])
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 12))
   await captureProject('unread-results')
 
   // Reading keeps the selected result visible until the user switches away.
   await rows.last().click()
   await expect(project.locator('.code-agent-unread')).toHaveCount(5)
-  await expect.poll(() => projectAgentIds(project)).toEqual(working)
-  await rows.first().click()
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 12))
+  await rows.nth(6).click()
   await expect(project.locator('.code-agent-unread')).toHaveCount(4)
-  await expect.poll(() => projectAgentIds(project)).toEqual(working.slice(0, -1))
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 11))
   await expect(less).toHaveCount(0)
 })
 
@@ -286,10 +290,13 @@ test('reveals a waiting turn even when its unread flag stays set', async ({ page
   const row = project.locator(`[data-testid="code-agent-row"][data-agent-id="${hidden}"]`)
   await observe('waiting', true)
   await expect(row.locator('.code-agent-dot.turn-active')).toBeVisible()
-  await expect(project.getByTestId('code-agent-row')).toHaveCount(5)
+  await expect.poll(() => projectAgentIds(project)).toEqual([...initial, hidden])
+  await expect(project.getByTestId('code-agent-show-more')).toHaveCount(0)
+  await expect(project.getByTestId('code-agent-show-less')).toHaveCount(0)
   await observe('idle', true)
   await expect(row.locator('.code-agent-dot.turn-active')).toHaveCount(0)
   await expect(row.locator('.code-agent-unread')).toBeVisible()
+  await expect.poll(() => projectAgentIds(project)).toEqual([...initial, hidden])
   await observe('idle', false)
   await expect.poll(() => projectAgentIds(project)).toEqual(initial)
 })
@@ -300,20 +307,26 @@ test('keeps Agent pagination size stable while selecting rows', {
   const projectDir = path.join(workspaceRoot, 'agent-selection-stability')
   fs.mkdirSync(projectDir, { recursive: true })
 
+  const current = await createControlAgent(page, projectDir)
   await openFarming(page)
-  for (let index = 0; index < 6; index += 1) {
-    await createControlAgent(page, projectDir)
-  }
-
   const project = page.getByTestId('code-project-group').filter({ hasText: path.basename(projectDir) })
   const rows = project.getByTestId('code-agent-row')
   const showMore = project.getByTestId('code-agent-show-more')
-  await expect(rows).toHaveCount(5)
+  await expect(rows.first()).toHaveClass(/active/)
+  const order = [current]
+  for (let index = 0; index < 5; index += 1) {
+    order.unshift(await createControlAgent(page, projectDir))
+  }
+  await expect.poll(() => projectAgentIds(project)).toEqual(order)
+  await expect(rows.last()).toHaveClass(/active/)
+  await expect(showMore).toHaveCount(0)
+  await rows.first().click()
+  await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 5))
   await expect(showMore).toHaveAttribute('aria-label', 'Show 1 more Agent')
 
   for (const index of [4, 2, 0, 4]) {
     await rows.nth(index).click()
-    await expect(rows).toHaveCount(5)
+    await expect.poll(() => projectAgentIds(project)).toEqual(order.slice(0, 5))
     await expect(showMore).toHaveAttribute('aria-label', 'Show 1 more Agent')
   }
 })
@@ -409,10 +422,10 @@ test('restores Project disclosure without letting late sidebar content hide the 
   })
   const activeRow = page.locator(`[data-testid="code-agent-row"][data-agent-id="${activeAgentId}"]`)
 
-  await rememberedProject.getByTestId('code-agent-show-more').click()
-  await expect(rememberedProject.getByTestId('code-agent-row')).toHaveCount(6)
   await activeRow.click()
   await expect(activeRow).toHaveClass(/active/)
+  await rememberedProject.getByTestId('code-agent-show-more').click()
+  await expect(rememberedProject.getByTestId('code-agent-row')).toHaveCount(6)
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   await expect(rememberedProject.getByTestId('code-agent-row')).toHaveCount(6)

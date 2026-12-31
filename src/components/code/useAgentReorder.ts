@@ -85,7 +85,6 @@ export function useAgentReorder<T extends { id: string }>(
       insertIndex > 0 ? candidates[insertIndex - 1]?.id ?? '' : '',
       insertIndex < candidates.length ? candidates[insertIndex]?.id ?? '' : '',
     )
-    return agentDrag.agentId
   }
   const dropAgent = (event: DragEvent<HTMLElement>, targetAgentId: string) => {
     event.preventDefault()
@@ -102,9 +101,8 @@ export function useAgentReorder<T extends { id: string }>(
   }
   const dropAgentAtEnd = (event: DragEvent<HTMLElement>) => {
     event.preventDefault()
-    const droppedAgentId = dragRef.current?.targetAgentId === DROP_AT_END ? reorderAgent() : undefined
+    if (dragRef.current?.targetAgentId === DROP_AT_END) reorderAgent()
     finishAgentDrag()
-    return droppedAgentId
   }
 
   return {
