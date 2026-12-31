@@ -272,9 +272,12 @@ test('read-only share plays workspace inline videos while blocking external vide
     await expect.poll(() => guestVideo.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1)
     await expect(guestAnswer.locator('video[aria-label="External clip"]')).toHaveCount(0)
     await expect(guestAnswer.locator('[data-testid="code-agent-transcript-video"].unavailable', { hasText: 'External clip' })).toBeVisible()
+    // Observe actual HTTP responses (status > 0); Playwright WebKit emits a
+    // synthetic status=0 request/response pair without sending an HTTP request
+    // for `<video preload="none">`.
     const previews: string[] = []
-    guest.on('request', req => {
-      if (req.url().includes('/api/files/previews/') && req.url().endsWith('.webm')) previews.push(req.url())
+    guest.on('response', res => {
+      if (res.status() > 0 && res.url().includes('/api/files/previews/') && res.url().endsWith('.webm')) previews.push(res.url())
     })
     await guestAnswer.locator('.code-agent-transcript-markdown-file-link').first().click()
     const htmlPreview = guest.getByTestId('code-file-html-preview')
@@ -284,6 +287,7 @@ test('read-only share plays workspace inline videos while blocking external vide
     await expect(playlist.locator('body')).not.toHaveAttribute('data-ran', 'yes')
     const clip = playlist.locator('video')
     await expect(clip).toHaveAttribute('preload', 'none')
+    await expect(clip).toHaveJSProperty('readyState', 0)
     expect(previews).toEqual([])
     await clip.evaluate(async (video: HTMLVideoElement) => { video.muted = true; await video.play() })
     await expect.poll(() => clip.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0)
