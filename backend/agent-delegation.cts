@@ -34,6 +34,7 @@ export interface DelegationPorts {
   accept(job: DelegationJob): Promise<void>;
   release?(job: DelegationJob): Promise<void>;
   archived(job: DelegationJob): boolean;
+  liveChild?(job: DelegationJob): boolean;
   changed(ids: string[]): void;
   error(error: unknown): void;
 }
@@ -62,6 +63,12 @@ function update(job: DelegationJob, phase: DelegationJob['phase'], error?: strin
 }
 function hasChildren(state: DelegationState, id: string) {
   return state.jobs.some(job => job.parent.id === id && open(job));
+}
+function unblockStrandedLead(state: DelegationState, job: DelegationJob | undefined) {
+  const lead = state.jobs.find(other => other.id === job?.parent.id);
+  if (lead?.phase === 'waiting' && !hasChildren(state, lead.id)) {
+    update(lead, 'blocked', 'The last child stopped before review. Continue this task or stop it.');
+  }
 }
 function reserveSlot(state: DelegationState, job: DelegationJob) {
   if (job.slot !== undefined) return;
@@ -93,10 +100,12 @@ export class AgentDelegationCoordinator {
   private readonly ports: DelegationPorts;
   private readonly ready: Promise<void>;
   private readonly projections = new Map<string, AgentDelegationWire>();
+  private readonly takenOverIds = new Set<string>();
   private readonly inFlight = new Set<string>();
   // Once execution may have begun, only a receipt can settle the operation.
   private readonly reconcileOnly = new Set<string>();
   private readonly fences = new Map<string, number>();
+  private readonly accepting = new Map<string, Promise<unknown>>();
   private timer?: NodeJS.Timeout;
   private due = 0;
   private disposed = false;
@@ -107,6 +116,9 @@ export class AgentDelegationCoordinator {
     this.store = new DelegationStore(configDir, () => this.publish());
     this.ready = recovered.then(async () => {
       await this.store.load();
+      for (const job of this.store.current.jobs) {
+        if (job.takenOver) this.takenOverIds.add(job.id);
+      }
       for (const run of this.store.current.runs) this.reconcileOnly.add(run.requestId);
       if (!this.store.current.jobs.length && !this.store.current.runs.length) return;
       await this.store.write(state => {
@@ -114,7 +126,10 @@ export class AgentDelegationCoordinator {
           if (open(job) && job.child) reserveSlot(state, job);
           if (job.phase === 'accepting') {
             if (ports.archived(job)) this.accepted(job);
-            else update(job, 'blocked', 'Archive was interrupted. Check the saved session before continuing.');
+            else if (job.takenOver) {
+              update(job, 'stopped');
+              unblockStrandedLead(state, job);
+            } else update(job, 'blocked', 'Archive was interrupted. Check the saved session before continuing.');
           } else if (job.phase === 'starting') {
             const existing = ports.agent(job.id);
             if (existing) job.child = identity(existing);
@@ -135,12 +150,57 @@ export class AgentDelegationCoordinator {
   dispose() { this.disposed = true; clearTimeout(this.timer); }
   projection(id: string) { return this.projections.get(id); }
   isManaged(id: string) { return this.store.current.jobs.some(job => open(job) && job.id === id); }
+  isStoppedChild(id: string) {
+    return this.store.current.jobs.some(job => job.id === id && this.isLiveStoppedChild(job));
+  }
+  hasStoppedChildren(id: string) {
+    return this.store.current.jobs.some(job => job.parent.id === id && this.isLiveStoppedChild(job));
+  }
+  isTakenOver(id: string) {
+    return this.takenOverIds.has(id)
+      || this.store.current.jobs.some(job => job.id === id && job.takenOver === true);
+  }
+  async markTakenOver(id: string) {
+    await this.ready;
+    if (this.isManaged(id)) {
+      await this.stop(id, true, undefined, { takenOver: true });
+      return;
+    }
+    if (!this.isStoppedChild(id)) return;
+    const alreadyMarked = this.takenOverIds.has(id);
+    this.takenOverIds.add(id);
+    if (!alreadyMarked) this.publish();
+    try {
+      await this.store.write(state => {
+        const job = state.jobs.find(item => item.id === id);
+        if (job) job.takenOver = true;
+      });
+    } catch (error) {
+      if (!alreadyMarked) {
+        this.takenOverIds.delete(id);
+        this.publish();
+      }
+      throw error;
+    }
+  }
+  forgetChild(id: string) {
+    this.takenOverIds.delete(id);
+    if (this.projections.get(id)?.stoppedParentId) {
+      this.projections.delete(id);
+    }
+  }
   hasWork(id: string) {
     return this.isManaged(id) || hasChildren(this.store.current, id)
       || this.store.current.runs.some(run => run.target.id === id);
   }
   settled(id: string) {
     if (this.hasWork(id)) this.schedule(30);
+  }
+
+  private isLiveStoppedChild(job: DelegationJob) {
+    if (job.phase !== 'stopped' || !job.child) return false;
+    if (this.ports.liveChild) return this.ports.liveChild(job);
+    return !this.ports.archived(job);
   }
 
   private publish() {
@@ -156,18 +216,28 @@ export class AgentDelegationCoordinator {
     const jobs = this.store.current.jobs;
     const batches = new Set(jobs.filter(open).map(job => job.batch));
     for (const job of jobs) {
-      if (!batches.has(job.batch)) continue;
-      const parent = get(job.parent.id);
-      parent.total++;
-      if (!open(job)) { parent.done++; continue; }
-      if (job.phase === 'queued') parent.queued++;
-      else if (job.phase === 'review' || job.phase === 'accepting') parent.review++;
-      else if (job.phase === 'blocked') parent.blocked++;
-      else parent.running++;
-      if (job.notice === 'attention') parent.needsAttention = true;
-      const child = get(job.id);
-      child.parentId = job.parent.id;
-      child.slot = job.slot;
+      if (batches.has(job.batch)) {
+        const parent = get(job.parent.id);
+        parent.total++;
+        if (!open(job)) {
+          parent.done++;
+        } else {
+          if (job.phase === 'queued') parent.queued++;
+          else if (job.phase === 'review' || job.phase === 'accepting') parent.review++;
+          else if (job.phase === 'blocked') parent.blocked++;
+          else parent.running++;
+          if (job.notice === 'attention') parent.needsAttention = true;
+          const child = get(job.id);
+          child.parentId = job.parent.id;
+          child.slot = job.slot;
+        }
+      }
+      if (this.isLiveStoppedChild(job)) {
+        const child = get(job.id);
+        child.stoppedParentId = job.parent.id;
+        if (job.takenOver || this.takenOverIds.has(job.id)) child.takenOver = true;
+        child.slot = job.slot;
+      }
     }
     const ids = new Set([...next.keys(), ...this.projections.keys()]);
     const changed = [...ids].filter(id => JSON.stringify(next.get(id)) !== JSON.stringify(this.projections.get(id)));
@@ -218,6 +288,7 @@ export class AgentDelegationCoordinator {
         // Keep closed siblings of active batches for progress. A long-lived root
         // must not keep every past batch indefinitely, or lose a retained child's parent.
         const retained = new Set(state.jobs.filter(job => open(job) || job.releasePending
+          || this.isLiveStoppedChild(job)
           || job.updatedAt > Date.now() - retention).map(job => job.batch));
         const parents = new Set(state.jobs.filter(job => retained.has(job.batch)).map(job => job.parent.id));
         state.jobs = state.jobs.filter(job => retained.has(job.batch) || parents.has(job.id));
@@ -284,24 +355,41 @@ export class AgentDelegationCoordinator {
       return job;
     });
     if (accepting.phase === 'accepted') return this.release(accepting);
-    try {
-      await this.ports.accept(accepting);
-    } catch (error) {
-      await this.store.write(state => {
-        const job = state.jobs.find(other => other.id === accepting.id);
-        if (job?.phase === 'accepting') {
-          update(job, 'review', detail(error));
-          job.notice = 'attention';
-        }
+    const pendingAccept = (async () => {
+      try {
+        await this.ports.accept(accepting);
+      } catch (error) {
+        await this.store.write(state => {
+          const job = state.jobs.find(other => other.id === accepting.id);
+          if (job?.phase === 'accepting') {
+            if (job.takenOver || this.takenOverIds.has(job.id)) {
+              update(job, 'stopped');
+              unblockStrandedLead(state, job);
+            } else {
+              update(job, 'review', detail(error));
+              job.notice = 'attention';
+            }
+          }
+        });
+        throw error;
+      }
+      const result = await this.store.write(state => {
+        const job = state.jobs.find(other => other.id === accepting.id)!;
+        this.accepted(job);
+        return job;
       });
-      throw error;
+      this.schedule();
+      return result;
+    })();
+    this.accepting.set(accepting.id, pendingAccept);
+    let result: DelegationJob;
+    try {
+      result = await pendingAccept;
+    } finally {
+      if (this.accepting.get(accepting.id) === pendingAccept) {
+        this.accepting.delete(accepting.id);
+      }
     }
-    const result = await this.store.write(state => {
-      const job = state.jobs.find(other => other.id === accepting.id)!;
-      this.accepted(job);
-      return job;
-    });
-    this.schedule();
     return this.release(result);
   }
 
@@ -329,15 +417,19 @@ export class AgentDelegationCoordinator {
   }
 
   /** Fence dispatch first. Never cancel an unrelated user prompt on a reused session. */
-  async stop(id: string, explicitTarget = true, revision?: number) {
+  async stop(id: string, explicitTarget = true, revision?: number, options?: { takenOver?: boolean }) {
+    const alreadyTakenOver = this.takenOverIds.has(id);
+    if (options?.takenOver) this.takenOverIds.add(id);
     const initial = members(this.store.current, id);
     for (const member of initial) this.fences.set(member, (this.fences.get(member) || 0) + 1);
+    let committed = false;
     try {
       await this.ready;
       const runs = await this.store.write(state => {
         const ids = members(state, id);
         const rootJob = state.jobs.find(job => job.id === id);
         if (revision !== undefined && rootJob?.revision !== revision) throw new Error('Work changed before Stop');
+        if (options?.takenOver && rootJob) rootJob.takenOver = true;
         for (const job of state.jobs) {
           if (ids.has(job.id) && open(job) && job.phase !== 'accepting') {
             update(job, 'stopped');
@@ -345,14 +437,21 @@ export class AgentDelegationCoordinator {
         }
         // A human can take over an individual grandchild while its lead is idle.
         // In that case no final receipt will arrive to wake the lead.
-        const lead = state.jobs.find(job => job.id === rootJob?.parent.id);
-        if (lead?.phase === 'waiting' && !hasChildren(state, lead.id)) {
-          update(lead, 'blocked', 'The last child stopped before review. Continue this task or stop it.');
-        }
+        unblockStrandedLead(state, rootJob);
         const cancelled = state.runs.filter(run => ids.has(run.target.id));
         state.runs = state.runs.filter(run => !ids.has(run.target.id));
         return cancelled;
       });
+      committed = true;
+      if (options?.takenOver) {
+        const inFlightAccepts = [...new Set([...initial, id])]
+          .map(member => this.accepting.get(member))
+          .filter((pending): pending is Promise<unknown> => Boolean(pending));
+        if (inFlightAccepts.length) await Promise.allSettled(inFlightAccepts);
+        if (this.isManaged(id)) {
+          throw new Error('Delegation state did not settle after takeover');
+        }
+      }
       await Promise.all(runs.map(async run => {
         if (run.target.id === id && explicitTarget) return;
         try { await this.ports.cancel(run); }
@@ -364,6 +463,12 @@ export class AgentDelegationCoordinator {
           }
         }
       }));
+    } catch (error) {
+      if (!committed && options?.takenOver && !alreadyTakenOver) {
+        this.takenOverIds.delete(id);
+        this.publish();
+      }
+      throw error;
     } finally {
       for (const member of initial) {
         const remaining = this.fences.get(member)! - 1;

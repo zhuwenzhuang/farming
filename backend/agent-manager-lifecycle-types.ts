@@ -163,6 +163,7 @@ export interface DeleteAgentOptions extends BaseLifecycleOptions {
 }
 
 export interface ArchiveAgentOptions extends DeleteAgentOptions {
+  requireIdle?: boolean;
   reviewedAttentionSeq?: number;
   scheduleProviderArchive?: boolean;
 }
@@ -212,6 +213,7 @@ export interface ArchiveAgentResult extends DeleteAgentResult {
   archived?: boolean;
   providerArchived?: boolean;
   removedMainPageSessionKeys?: readonly string[];
+  status?: number;
   warning?: string;
 }
 

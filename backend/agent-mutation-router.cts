@@ -45,7 +45,7 @@ interface ExpressFactory {
 interface AgentMutationRouterPort {
   archiveAgent(
     agentId: string,
-    options: { acknowledgeUnprovenAcpExit: boolean },
+    options: { acknowledgeUnprovenAcpExit: boolean; requireIdle?: boolean },
   ): Promise<AgentMutationRecord>;
   publishAgentDelta(agentId: string): void;
   renameAgent(agentId: string, customTitle: string): AgentMutationRecord;
@@ -96,6 +96,7 @@ function createAgentMutationRouter(port: AgentMutationRouterPort): ExpressRouter
       'unread',
       'archived',
       'acknowledgeUnprovenAcpExit',
+      'requireIdle',
       'readAttentionSeq',
       'readOutputEpoch',
       'readOutputSeq',
@@ -111,7 +112,15 @@ function createAgentMutationRouter(port: AgentMutationRouterPort): ExpressRouter
       res.status(400).json({ error: 'Process-exit acknowledgement is only valid for Archive' });
       return;
     }
-    const archivePatchFields = new Set(['archived', 'acknowledgeUnprovenAcpExit']);
+    if (Object.prototype.hasOwnProperty.call(body, 'requireIdle') && typeof body.requireIdle !== 'boolean') {
+      res.status(400).json({ error: 'requireIdle must be a boolean' });
+      return;
+    }
+    if (body.requireIdle === true && body.archived !== true) {
+      res.status(400).json({ error: 'Idle check is only valid for Archive' });
+      return;
+    }
+    const archivePatchFields = new Set(['archived', 'acknowledgeUnprovenAcpExit', 'requireIdle']);
     const hasMixedLifecyclePatch = body.archived === true
       ? providedPatchFields.some(field => !archivePatchFields.has(field))
       : lifecyclePatchFields.length > 0 && providedPatchFields.length > 1;
@@ -183,11 +192,16 @@ function createAgentMutationRouter(port: AgentMutationRouterPort): ExpressRouter
     if (flagPatch.archived === true) {
       const result = await port.archiveAgent(req.params.agentId, {
         acknowledgeUnprovenAcpExit: body.acknowledgeUnprovenAcpExit === true,
+        ...(body.requireIdle === true ? { requireIdle: true } : {}),
       });
       if (result.error) {
-        const status = result.stopped === true
-          ? 409
-          : (result.error === 'Agent not found' ? 404 : 400);
+        const resultStatus = typeof result.status === 'number' && result.status >= 400 && result.status < 600
+          ? result.status
+          : null;
+        const status = resultStatus
+          ?? (result.stopped === true
+            ? 409
+            : (result.error === 'Agent not found' ? 404 : 400));
         res.status(status).json(result);
         return;
       }

@@ -431,7 +431,7 @@ interface CodeWorkspaceProps {
   onUpdateAgentFlags: (
     agentId: string,
     flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'unread' | 'archived' | 'launchPermissionMode' | 'readAttentionSeq'>>
-      & { agentRuntimeMode?: 'terminal' | 'chat' | 'acp'; readOutputEpoch?: string; readOutputSeq?: number; acknowledgeUnprovenAcpExit?: boolean },
+      & { agentRuntimeMode?: 'terminal' | 'chat' | 'acp'; readOutputEpoch?: string; readOutputSeq?: number; acknowledgeUnprovenAcpExit?: boolean; requireIdle?: boolean },
   ) => AgentFlagUpdateResponse | Promise<AgentFlagUpdateResponse>
   onOpenArchivedAgent: (agentId: string) => void
   onForkAgent: (
@@ -2997,18 +2997,22 @@ export function CodeWorkspace({
 
   const archiveAgentOptimistically = useCallback((
     agentId: string,
-    options: { acknowledgeUnprovenAcpExit?: boolean } = {},
+    options: { acknowledgeUnprovenAcpExit?: boolean; requireIdle?: boolean } = {},
   ) => {
     const authoritativeRevisionAtStart = captureMainPageSessionKeysAuthoritativeRevision()
     const archivedAgent = activeAgents.find(agent => agent.id === agentId)
-    if (archivedAgent) pendingArchivedFocusAgentRef.current = archivedAgent
-    discardAcpTranscriptSession(agentId)
-    discardAcpSessionState(agentId)
-    setOptimisticallyArchivedAgentIds(previous => {
-      if (previous.has(agentId)) return previous
-      return new Set(previous).add(agentId)
-    })
+    const guarded = options.requireIdle === true
+    if (!guarded) {
+      if (archivedAgent) pendingArchivedFocusAgentRef.current = archivedAgent
+      discardAcpTranscriptSession(agentId)
+      discardAcpSessionState(agentId)
+      setOptimisticallyArchivedAgentIds(previous => {
+        if (previous.has(agentId)) return previous
+        return new Set(previous).add(agentId)
+      })
+    }
     const rollback = () => {
+      if (guarded) return
       if (pendingArchivedFocusAgentRef.current?.id === agentId) {
         pendingArchivedFocusAgentRef.current = null
       }
@@ -3024,11 +3028,21 @@ export function CodeWorkspace({
       ...(options.acknowledgeUnprovenAcpExit === true
         ? { acknowledgeUnprovenAcpExit: true }
         : {}),
+      ...(guarded ? { requireIdle: true } : {}),
     })
     syncRemovedMainPageSessionsFromAgentUpdate(result, authoritativeRevisionAtStart)
     void Promise.resolve(result)
       .then(value => {
         if (value === true || (typeof value === 'object' && value !== null && value.archived === true)) {
+          if (guarded) {
+            if (archivedAgent) pendingArchivedFocusAgentRef.current = archivedAgent
+            discardAcpTranscriptSession(agentId)
+            discardAcpSessionState(agentId)
+            setOptimisticallyArchivedAgentIds(previous => {
+              if (previous.has(agentId)) return previous
+              return new Set(previous).add(agentId)
+            })
+          }
           setRelatedSession(current => current?.subagentSessionKey
             && current.subagentSessionKey === archivedAgent?.providerSessionKey ? null : current)
           return
@@ -4844,15 +4858,21 @@ export function CodeWorkspace({
     if (flags.archived !== true) focusAgentRow(agentId)
   }, [activeView, archiveAgentOptimistically, closeContextMenu, contextMenuAgent, focusAgentRow, mainPaneMode, onUpdateAgentFlags])
 
-  const updateSidebarAgentFlags = useCallback((agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>>) => {
+  const updateSidebarAgentFlags = useCallback((
+    agent: Agent,
+    flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>> & { requireIdle?: boolean },
+  ) => {
     const agentId = agent.id
     closeContextMenu()
     if (flags.archived === true && agent.requiresProcessExitAcknowledgement === true) {
       setArchiveExitDialog({ agentId, title: agentTitle(agent) })
       return
     }
-    if (flags.archived === true) archiveAgentOptimistically(agentId)
-    else {
+    if (flags.archived === true) {
+      archiveAgentOptimistically(agentId, {
+        ...(flags.requireIdle === true ? { requireIdle: true } : {}),
+      })
+    } else {
       void onUpdateAgentFlags(agentId, flags)
     }
     if (flags.archived !== true) focusAgentRow(agentId)

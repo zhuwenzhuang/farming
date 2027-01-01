@@ -1,4 +1,9 @@
-import { agentTurnActiveFromState, agentUnreadVisible } from '../../../shared/agent-state-semantics.js'
+import {
+  agentIdleForBulkArchive,
+  agentTurnActiveFromState,
+  agentUnreadVisible,
+  sameProjectWorkspace,
+} from '../../../shared/agent-state-semantics.js'
 import { useAgentSidebarDisclosure } from './AgentSidebarDisclosure'
 import { useScheduledCountdownNow } from '@/lib/shared-now'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
@@ -284,7 +289,7 @@ interface CodeSidebarProps {
   onOpenProjectMenu: (event: ContextMenuTriggerEvent, projectId: string, protectedAgentIds?: readonly string[]) => void
   onReorderProject: (workspace: string, beforeWorkspace: string, afterWorkspace: string) => void
   onOpenAgent: (agentId: string) => void
-  onUpdateAgentFlags: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>>) => void
+  onUpdateAgentFlags: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>> & { requireIdle?: boolean }) => void
   onReorderAgent: (agentId: string, beforeAgentId: string, afterAgentId: string) => void
   onOpenAgentMenu: (event: ContextMenuTriggerEvent, agentId: string, relatedVisibility?: RelatedRowsVisibility) => void
   onResumeAgentSession: (provider: string, sessionId: string, providerHomeId?: string) => void
@@ -608,6 +613,14 @@ export const CodeSidebar = memo(function CodeSidebar({
     () => new Map(liveAgents.map(agent => [agent.id, agent])),
     [liveAgents],
   )
+  const liveAgentBySessionKey = useMemo(
+    () => new Map(
+      liveAgents
+        .filter(agent => !agent.subagentParentSessionKey && Boolean(agent.providerSessionKey))
+        .map(agent => [agent.providerSessionKey!, agent]),
+    ),
+    [liveAgents],
+  )
   const attentionRowIds = useMemo(() => {
     const ids = new Set<string>()
     const parentSessions = new Set<string>()
@@ -621,10 +634,17 @@ export const CodeSidebar = memo(function CodeSidebar({
         if (agent.providerSessionKey && parentSessions.has(agent.providerSessionKey)) ids.add(agent.id)
       }
     }
-    // Nested workers share their top-level parent's pagination slot.
-    for (const id of ids) {
-      const worker = liveAgentById.get(id)
-      if (worker?.delegation?.parentId && nestedWorker(worker, liveAgentById)) ids.add(worker.delegation.parentId)
+    // Nested workers share their top-level parent's pagination slot across all delegation depths.
+    for (const id of [...ids]) {
+      const visited = new Set<string>([id])
+      let current = liveAgentById.get(id)
+      while (current && nestedWorker(current, liveAgentById)) {
+        const parentId = delegationParentId(current)
+        if (!parentId || visited.has(parentId)) break
+        visited.add(parentId)
+        ids.add(parentId)
+        current = liveAgentById.get(parentId)
+      }
     }
     return ids
   }, [liveAgents, liveAgentById])
@@ -632,11 +652,11 @@ export const CodeSidebar = memo(function CodeSidebar({
     const ids = new Set<string>()
     if (!dynamicPinningEnabled) return ids
     liveAgents.forEach(agent => {
-      if (agent.pinned === true || agent.delegation?.parentId) return
+      if (agent.pinned === true || nestedWorker(agent, liveAgentById)) return
       if (isAgentDynamicallyPinned(agent, now)) ids.add(agent.id)
     })
     return ids
-  }, [dynamicPinningEnabled, liveAgents, now])
+  }, [dynamicPinningEnabled, liveAgentById, liveAgents, now])
   const pinnedItems = displayedProjects
     .flatMap<PinnedSidebarItem>(project => [
       ...project.agents
@@ -766,6 +786,7 @@ export const CodeSidebar = memo(function CodeSidebar({
     <RelatedSidebarRows.Provider value={{
       agents: liveAgents,
       byId: liveAgentById,
+      bySessionKey: liveAgentBySessionKey,
       attentionRowIds,
       activeId: activeTerminalId,
       selected: relatedSession,
@@ -1431,7 +1452,7 @@ interface PinnedSectionProps {
   keyboardShortcutsEnabled: boolean
   now: number
   onOpenAgent: (agentId: string) => void
-  onUpdateAgentFlags: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>>) => void
+  onUpdateAgentFlags: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>> & { requireIdle?: boolean }) => void
   onReorderAgent: (agentId: string, beforeAgentId: string, afterAgentId: string) => void
   onOpenAgentMenu: (event: ContextMenuTriggerEvent, agentId: string, relatedVisibility?: RelatedRowsVisibility) => void
   onResumeAgentSession: (provider: string, sessionId: string, providerHomeId?: string) => void
@@ -1987,7 +2008,7 @@ interface ProjectSectionProps {
   onProjectDrop: (event: ReactDragEvent<HTMLElement>, projectId: string) => void
   onShowProjectPreview: (event: AgentPreviewAnchorEvent, target: ProjectPreviewTarget) => void
   onOpenAgent: (agentId: string) => void
-  onUpdateAgentFlags: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>>) => void
+  onUpdateAgentFlags: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>> & { requireIdle?: boolean }) => void
   onReorderAgent: (agentId: string, beforeAgentId: string, afterAgentId: string) => void
   onOpenAgentMenu: (event: ContextMenuTriggerEvent, agentId: string, relatedVisibility?: RelatedRowsVisibility) => void
   onResumeAgentSession: (provider: string, sessionId: string, providerHomeId?: string) => void
@@ -2046,7 +2067,12 @@ function projectHeaderMetrics(
     || project.agents.some(agent => !agent.isMain && agent.archived !== true)
   ) {
     const agents = project.agents
-      .filter(agent => !agent.isMain && agent.archived !== true)
+      .filter(agent => (
+        !agent.isMain
+        && agent.archived !== true
+        && agent.status !== 'dead'
+        && agent.status !== 'stopped'
+      ))
       .map(agentWithCurrentLiveState)
     agentCount = agents.length
     activeCount = agents.filter(agent => buildAgentRowDisplayState({
@@ -2218,8 +2244,17 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
     !agent.subagentParentSessionKey && !nestedWorker(agent, related.byId)
       && !agent.pinned && !dynamicallyPinnedAgentIds.has(agent.id)
   ))
-  const selectedParent = activeTerminalId ? related.byId.get(activeTerminalId)?.delegation?.parentId : undefined
-  const selectedRoot = selectedParent ? related.byId.get(selectedParent)?.delegation?.parentId : undefined
+  const activeAgentForSelection = activeTerminalId ? related.byId.get(activeTerminalId) : undefined
+  const activeOwner = activeAgentForSelection?.subagentParentSessionKey
+    ? related.bySessionKey.get(activeAgentForSelection.subagentParentSessionKey)
+    : activeAgentForSelection
+  const selectedParent = activeOwner && nestedWorker(activeOwner, related.byId)
+    ? delegationParentId(activeOwner)
+    : undefined
+  const selectedParentAgent = selectedParent ? related.byId.get(selectedParent) : undefined
+  const selectedRoot = selectedParentAgent && nestedWorker(selectedParentAgent, related.byId)
+    ? delegationParentId(selectedParentAgent)
+    : undefined
   const visibleAgentSessions = project.agentSessions.filter(session => !session.pinned)
   const pinnedSectionAgentIds = project.agents
     .filter(agent => !agent.subagentParentSessionKey && (agent.pinned || dynamicallyPinnedAgentIds.has(agent.id)))
@@ -3014,19 +3049,57 @@ function AgentNewWorktreeForkIcon() {
   )
 }
 
+function delegationParentId(agent: Agent | null | undefined) {
+  return agent?.delegation?.parentId || agent?.delegation?.stoppedParentId
+}
+
 function nestedWorker(agent: Agent, byId: ReadonlyMap<string, Agent>) {
-  const parent = agent.delegation?.parentId
-  return Boolean(parent && parent !== agent.id && byId.has(parent) && !byId.get(parent)?.isMain && !agent.pinned)
+  const parentId = delegationParentId(agent)
+  if (!parentId || parentId === agent.id || agent.pinned) return false
+  const parent = byId.get(parentId)
+  if (!parent || parent.isMain) return false
+  if (agent.delegation?.stoppedParentId) {
+    return sameProjectWorkspace(agent, parent)
+  }
+  return true
+}
+
+function descendantOfAny(
+  agent: Agent | undefined,
+  targetIds: ReadonlySet<string>,
+  byId: ReadonlyMap<string, Agent>,
+  bySessionKey: ReadonlyMap<string, Agent>,
+) {
+  if (!agent || targetIds.size === 0) return false
+  const visited = new Set<string>([agent.id])
+  let current: Agent | undefined = agent
+  while (current) {
+    if (targetIds.has(current.id)) return true
+    if (current.subagentParentSessionKey) {
+      const owner = bySessionKey.get(current.subagentParentSessionKey)
+      if (!owner || visited.has(owner.id)) return false
+      visited.add(owner.id)
+      current = owner
+      continue
+    }
+    if (!nestedWorker(current, byId)) return false
+    const parentId = delegationParentId(current)
+    if (!parentId || visited.has(parentId)) return false
+    visited.add(parentId)
+    current = byId.get(parentId)
+  }
+  return false
 }
 
 const RelatedSidebarRows = createContext<{
   agents: Agent[]
   byId: ReadonlyMap<string, Agent>
+  bySessionKey: ReadonlyMap<string, Agent>
   attentionRowIds: ReadonlySet<string>
   activeId: string | null
   selected?: RelatedSessionTarget | null
   onOpen?: (target: RelatedSessionTarget) => void
-}>({ agents: [], byId: new Map(), attentionRowIds: new Set(), activeId: null })
+}>({ agents: [], byId: new Map(), bySessionKey: new Map(), attentionRowIds: new Set(), activeId: null })
 
 function AgentRow({
   agent,
@@ -3061,7 +3134,7 @@ function AgentRow({
   now: number
   dynamicPinningEnabled?: boolean
   onOpenAgent?: (agentId: string) => void
-  onUpdateAgentFlags?: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>>) => void
+  onUpdateAgentFlags?: (agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>> & { requireIdle?: boolean }) => void
   reorderable?: boolean
   dragging?: boolean
   dropPosition?: 'before' | 'after'
@@ -3088,20 +3161,53 @@ function AgentRow({
   const disclosure = useAgentSidebarDisclosure()
   const work = liveAgent?.delegation
   const [workOpen, setWorkOpen] = useState(false)
+  const [stoppedWorkOpen, setStoppedWorkOpen] = useState(false)
   const workId = useId()
-  const workers = liveAgent && work?.total ? relatedRows.agents.filter(child => (
-    child.delegation?.parentId === liveAgent.id && nestedWorker(child, relatedRows.byId)
+  const allWorkers = liveAgent ? relatedRows.agents.filter(child => (
+    delegationParentId(child) === liveAgent.id && nestedWorker(child, relatedRows.byId)
   )) : []
-  const selectedWorker = relatedRows.activeId && relatedRows.byId.get(relatedRows.activeId)
-  const selectedAncestor = selectedWorker && selectedWorker.delegation?.parentId
-  const childSelected = Boolean(liveAgent && selectedAncestor && (selectedAncestor === liveAgent.id
-    || relatedRows.byId.get(selectedAncestor)?.delegation?.parentId === liveAgent.id))
-  const decisionWaiting = workers.some(child => child.runtimeObservation?.phase === 'waiting' || child.delegation?.needsAttention)
+  const workers = allWorkers.filter(child => child.delegation?.parentId === liveAgent?.id)
+  const stoppedWorkers = allWorkers.filter(child => child.delegation?.stoppedParentId === liveAgent?.id)
+  const stoppedWorkerIds = new Set(stoppedWorkers.map(child => child.id))
+  const archivableStoppedWorkers = stoppedWorkers.filter(child => {
+    const current = agentWithCurrentLiveState(child)
+    const hasOwnedNestedChild = relatedRows.agents.some(other => (
+      other.id !== current.id
+      && (
+        (current.providerSessionKey && other.subagentParentSessionKey === current.providerSessionKey)
+        || delegationParentId(other) === current.id
+      )
+    ))
+    return agentIdleForBulkArchive(current)
+      && current.requiresProcessExitAcknowledgement !== true
+      && pendingAgentQuestions(current).length === 0
+      && !hasOwnedNestedChild
+  })
+  const selectedWorker = relatedRows.activeId ? relatedRows.byId.get(relatedRows.activeId) : undefined
+  const activeWorkerIds = new Set(workers.map(child => child.id))
+  const activeChildSelected = descendantOfAny(selectedWorker, activeWorkerIds, relatedRows.byId, relatedRows.bySessionKey)
+  const stoppedChildSelected = descendantOfAny(selectedWorker, stoppedWorkerIds, relatedRows.byId, relatedRows.bySessionKey)
+  const decisionWaiting = activeWorkerIds.size > 0 && relatedRows.agents.some(candidate => {
+    const current = agentWithCurrentLiveState(candidate)
+    return (current.runtimeObservation?.phase === 'waiting' || current.delegation?.needsAttention)
+      && descendantOfAny(current, activeWorkerIds, relatedRows.byId, relatedRows.bySessionKey)
+  })
+  const stoppedAttentionWaiting = stoppedWorkerIds.size > 0 && relatedRows.agents.some(candidate => {
+    const current = agentWithCurrentLiveState(candidate)
+    return current.runtimeObservation?.phase === 'waiting'
+      && descendantOfAny(current, stoppedWorkerIds, relatedRows.byId, relatedRows.bySessionKey)
+  })
   useLayoutEffect(() => {
-    if (childSelected || decisionWaiting) setWorkOpen(true)
-  }, [childSelected, decisionWaiting])
+    if (activeChildSelected || decisionWaiting) setWorkOpen(true)
+  }, [activeChildSelected, decisionWaiting])
+  useLayoutEffect(() => {
+    if (stoppedChildSelected || stoppedAttentionWaiting) setStoppedWorkOpen(true)
+  }, [stoppedChildSelected, stoppedAttentionWaiting])
   const childAgents = liveAgent?.providerSessionKey && !liveAgent.subagentParentSessionKey
     ? relatedRows.agents.filter(child => child.subagentParentSessionKey === liveAgent.providerSessionKey) : []
+  const waitingChildAgent = childAgents.some(child => (
+    agentWithCurrentLiveState(child).runtimeObservation?.phase === 'waiting'
+  ))
   const hasRelatedRows = childAgents.length > 0 || Boolean(liveAgent?.providerSessionKey && nativeChildrenSession === liveAgent.providerSessionKey)
   const hasResources = Boolean(liveAgent && disclosure.resourceAgentIds.has(liveAgent.id))
   const expanded = liveAgent ? disclosure.expansion[liveAgent.id] === true : false
@@ -3109,9 +3215,9 @@ function AgentRow({
   const disclosureAgentId = liveAgent?.id
   useLayoutEffect(() => {
     // Discovering children preserves their default visibility, but never overrides
-    // an explicit choice made for this Agent's resources or earlier children.
-    if (disclosureAgentId && hasRelatedRows) setExpanded(disclosureAgentId, true, true)
-  }, [disclosureAgentId, hasRelatedRows, setExpanded])
+    // an explicit choice made for this Agent's resources or earlier children unless waiting on input.
+    if (disclosureAgentId && hasRelatedRows) setExpanded(disclosureAgentId, true, !waitingChildAgent)
+  }, [disclosureAgentId, hasRelatedRows, setExpanded, waitingChildAgent])
   const runtime = liveAgent?.runtimeBinding
   const scheduledCount = liveAgent?.status === 'running' && runtime?.kind === 'acp'
     ? Math.max(0, Number(runtime.scheduledTasks || 0))
@@ -3156,11 +3262,12 @@ function AgentRow({
   const sessionProvider = session?.provider ?? ''
   const sessionId = session?.id ?? ''
   const rowTestId = requiresResume ? 'code-active-session-row' : 'code-agent-row'
-  const childSessionId = liveAgent?.subagentParentSessionKey || liveAgent?.delegation?.parentId
+  const isNestedDelegatedChild = Boolean(liveAgent && nestedWorker(liveAgent, relatedRows.byId))
+  const childSessionId = liveAgent && (liveAgent.subagentParentSessionKey || isNestedDelegatedChild)
     ? liveAgent.providerSessionId || liveAgent.providerSessionKey || liveAgent.id : ''
-  const workerParent = liveAgent?.delegation?.parentId
+  const workerParent = isNestedDelegatedChild ? delegationParentId(liveAgent) : undefined
   const workerSlot = liveAgent && workerParent ? liveAgent.delegation?.slot ?? relatedRows.agents
-    .filter(child => child.delegation?.parentId === workerParent)
+    .filter(child => delegationParentId(child) === workerParent)
     .sort((a, b) => Number(a.startedAt) - Number(b.startedAt) || a.id.localeCompare(b.id))
     .findIndex(child => child.id === liveAgent.id) : undefined
   const providerIcon = childSessionId ? null : liveAgent
@@ -3482,6 +3589,51 @@ function AgentRow({
           </div>}
         </div>
       </section>
+    )}
+    {stoppedWorkers.length > 0 && (
+      <details
+        className="code-related-finished"
+        data-testid="code-delegation-finished"
+        open={stoppedWorkOpen}
+        onToggle={event => setStoppedWorkOpen(event.currentTarget.open)}
+      >
+        <summary className="code-agent-row related-child">
+          <ChevronRightGlyph className="code-related-disclosure-icon" />
+          <span className="code-agent-name">{copy.relatedFinished(stoppedWorkers.length)}</span>
+          {onUpdateAgentFlags && archivableStoppedWorkers.length > 0 && (
+            <span className="code-agent-row-actions">
+              <button
+                type="button"
+                className="code-agent-row-action archive"
+                data-testid="code-delegation-finished-archive"
+                aria-label={copy.archiveFinishedRelated}
+                title={copy.archiveFinishedRelated}
+                onClick={event => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  archivableStoppedWorkers.forEach(child => onUpdateAgentFlags(child, { archived: true, requireIdle: true }))
+                }}
+              >
+                <ArchiveGlyph />
+              </button>
+            </span>
+          )}
+        </summary>
+        {stoppedWorkOpen && stoppedWorkers.map(child => (
+          <AgentRow
+            key={child.id}
+            agent={child}
+            active={relatedRows.activeId === child.id}
+            now={now}
+            onOpenAgentMenu={onOpenAgentMenu}
+            onOpenAgent={onOpenAgent}
+            onUpdateAgentFlags={onUpdateAgentFlags}
+            onShowPreview={onShowPreview}
+            onHidePreview={onHidePreview}
+            copy={copy}
+          />
+        ))}
+      </details>
     )}
     <div id={relatedRowsId} className="code-agent-related-rows" hidden={relatedCollapsed}>
     {childAgents

@@ -81,7 +81,7 @@ async function run(): Promise<void> {
     },
     async archiveAgent(
       agentId: string,
-      options: { acknowledgeUnprovenAcpExit: boolean },
+      options: { acknowledgeUnprovenAcpExit: boolean; requireIdle?: boolean },
     ): Promise<Record<string, unknown>> {
       calls.push({ method: 'archive', value: { agentId, options } });
       return result('archive', { agentId, archived: true });
@@ -310,6 +310,50 @@ async function run(): Promise<void> {
       'recovered',
       'lifecycle-idle',
       'archive',
+      'recovered',
+      'lifecycle-idle',
+      'archive',
+    ]);
+
+    await assertJson(await patchAgent(baseUrl, '/agent-1', { requireIdle: true }), 400, {
+      error: 'Idle check is only valid for Archive',
+    });
+    assert.deepStrictEqual(calls.splice(0), [{ method: 'recovered' }]);
+
+    await assertJson(await patchAgent(baseUrl, '/agent-1', {
+      archived: true,
+      requireIdle: 'true',
+    }), 400, {
+      error: 'requireIdle must be a boolean',
+    });
+    assert.deepStrictEqual(calls.splice(0), [{ method: 'recovered' }]);
+
+    await assertJson(await patchAgent(baseUrl, '/agent-1', {
+      archived: true,
+      requireIdle: true,
+    }), 200, { agentId: 'agent-1', archived: true });
+    assert.deepStrictEqual(calls.splice(0), [
+      { method: 'recovered' },
+      { method: 'lifecycle-idle', value: 'agent-1' },
+      {
+        method: 'archive',
+        value: { agentId: 'agent-1', options: { acknowledgeUnprovenAcpExit: false, requireIdle: true } },
+      },
+    ]);
+
+    results.set('archive', {
+      error: 'Agent has active or flagged work and cannot be bulk-archived.',
+      status: 409,
+    });
+    await assertJson(await patchAgent(baseUrl, '/agent-1', {
+      archived: true,
+      requireIdle: true,
+    }), 409, {
+      error: 'Agent has active or flagged work and cannot be bulk-archived.',
+      status: 409,
+    });
+    results.delete('archive');
+    assert.deepStrictEqual(calls.splice(0).map(call => call.method), [
       'recovered',
       'lifecycle-idle',
       'archive',

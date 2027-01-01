@@ -35,6 +35,7 @@ const item = spawn.extend({
   result: z.string().max(4096).optional(), resultTruncated: z.boolean().optional(), error: z.string().max(1024).optional(),
   through: timestamp.optional(), turnHandle: z.string().optional(),
   releasePending: z.boolean().optional(),
+  takenOver: z.boolean().optional(),
   // A revision received in flight runs in the same Session, after the old receipt settles.
   next: text.optional(),
 });

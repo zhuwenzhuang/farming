@@ -82,6 +82,10 @@ function runtimeObservationWire(value) {
 function validDelegation(value) {
     const state = record(value);
     return state && (state.parentId === undefined || (typeof state.parentId === 'string' && state.parentId.length > 0))
+        && (state.stoppedParentId === undefined || (typeof state.stoppedParentId === 'string' && state.stoppedParentId.length > 0))
+        && !(state.parentId !== undefined && state.stoppedParentId !== undefined)
+        && (state.takenOver === undefined || typeof state.takenOver === 'boolean')
+        && !(state.takenOver === true && state.stoppedParentId === undefined)
         && (state.slot === undefined || (Number.isSafeInteger(state.slot) && Number(state.slot) >= 0))
         && typeof state.needsAttention === 'boolean'
         && ['total', 'done', 'running', 'queued', 'review', 'blocked']

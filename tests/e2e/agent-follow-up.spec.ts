@@ -179,3 +179,27 @@ test('renders the dark simultaneous state in Code and keeps CRT free of follow-u
   await expect(page.getByRole('button', { name: /follow up|待跟进/i })).toHaveCount(0)
   await expect(page.getByText(/follow up|待跟进/i)).toHaveCount(0)
 })
+
+test('stopped Agents do not leave phantom Project follow-up flags', async ({ page, workspaceRoot }) => {
+  const workspace = path.join(workspaceRoot, 'agent-follow-up-stopped')
+  fs.mkdirSync(workspace, { recursive: true })
+  const agentId = await createControlAgent(page, workspace, 'Exiting flagged Agent')
+  const keeperId = await createControlAgent(page, workspace, 'Active unflagged Agent')
+  await updateAgent(page, agentId, { followUp: true })
+
+  await openFarming(page)
+  const project = page.getByTestId('code-project-group').filter({ hasText: path.basename(workspace) })
+  await expect(agentRow(page, agentId)).toBeVisible()
+  await expect(agentRow(page, keeperId)).toBeVisible()
+  await expect(project).toHaveAttribute('data-project-follow-up-count', '1')
+  await expect(project.getByTestId('code-project-follow-up-count')).toHaveText('1')
+
+  // Exit the flagged shell so it transitions to stopped without being archived.
+  const exitResponse = await page.request.post(`/farming/api/control/agents/${agentId}/input`, {
+    data: { input: 'exit\r' },
+  })
+  expect(exitResponse.ok()).toBeTruthy()
+  await expect(agentRow(page, agentId)).toHaveCount(0)
+  await expect(project).toHaveAttribute('data-project-follow-up-count', '0')
+  await expect(project.getByTestId('code-project-follow-up-count')).toHaveCount(0)
+})

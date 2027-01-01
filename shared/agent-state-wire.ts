@@ -55,6 +55,8 @@ export interface RuntimeObservationWire {
 /** Only Farming-managed delegations have this projection. Forks and Side Chats retain their own identity. */
 export interface AgentDelegationWire {
   parentId?: string
+  stoppedParentId?: string
+  takenOver?: boolean
   slot?: number
   total: number
   done: number
@@ -197,6 +199,10 @@ function runtimeObservationWire(value: unknown): value is RuntimeObservationWire
 function validDelegation(value: unknown) {
   const state = record(value)
   return state && (state.parentId === undefined || (typeof state.parentId === 'string' && state.parentId.length > 0))
+    && (state.stoppedParentId === undefined || (typeof state.stoppedParentId === 'string' && state.stoppedParentId.length > 0))
+    && !(state.parentId !== undefined && state.stoppedParentId !== undefined)
+    && (state.takenOver === undefined || typeof state.takenOver === 'boolean')
+    && !(state.takenOver === true && state.stoppedParentId === undefined)
     && (state.slot === undefined || (Number.isSafeInteger(state.slot) && Number(state.slot) >= 0))
     && typeof state.needsAttention === 'boolean'
     && ['total', 'done', 'running', 'queued', 'review', 'blocked']

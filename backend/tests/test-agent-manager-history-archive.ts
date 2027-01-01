@@ -1103,6 +1103,261 @@ async function run() {
     assert.strictEqual(manager.agents.has('main-1'), false);
     assert.strictEqual(manager.mainAgentIdentity.currentId(), null);
 
+    // requireIdle admission check must protect active/flagged/manually-unread Agents from bulk archive.
+    const savedUnregisterAgentAndWait = manager.acpRuntime.unregisterAgentAndWait.bind(manager.acpRuntime);
+    manager.acpRuntime.unregisterAgentAndWait = async () => true;
+    try {
+      manager.agents.set('busy-takeover-child', {
+        id: 'busy-takeover-child',
+        command: 'codex',
+        cwd: '/repo',
+        projectWorkspace: '/repo',
+        output: '',
+        status: 'running',
+        engineName: 'local',
+        agentRuntimeMode: 'acp',
+        runtimeBinding: { kind: 'acp', state: 'working', pendingPermissions: [], pendingElicitations: [] },
+        chatTurn: { status: 'active' },
+        source: 'control-cli',
+        followUp: false,
+        pinned: false,
+        unread: false,
+      });
+      const busyRejected = await manager.archiveAgent('busy-takeover-child', { requireIdle: true, recordHistory: false });
+      assert.strictEqual(busyRejected.status, 409);
+      assert.match(busyRejected.error, /active or flagged work/i);
+      assert.strictEqual(manager.agents.has('busy-takeover-child'), true);
+
+      manager.agents.get('busy-takeover-child').runtimeBinding = { kind: 'acp', state: 'idle', pendingPermissions: [], pendingElicitations: [] };
+      manager.agents.get('busy-takeover-child').chatTurn = { status: 'completed' };
+      manager.agents.get('busy-takeover-child').followUp = true;
+      const flaggedRejected = await manager.archiveAgent('busy-takeover-child', { requireIdle: true, recordHistory: false });
+      assert.strictEqual(flaggedRejected.status, 409);
+      assert.strictEqual(manager.agents.has('busy-takeover-child'), true);
+
+      manager.agents.get('busy-takeover-child').followUp = false;
+      manager.agents.get('busy-takeover-child').unread = true;
+      manager.agents.get('busy-takeover-child').attentionReason = 'manual-unread';
+      const manualUnreadRejected = await manager.archiveAgent('busy-takeover-child', { requireIdle: true, recordHistory: false });
+      assert.strictEqual(manualUnreadRejected.status, 409);
+      assert.strictEqual(manager.agents.has('busy-takeover-child'), true);
+
+      manager.agents.get('busy-takeover-child').unread = false;
+      manager.agents.get('busy-takeover-child').attentionReason = '';
+      // ACP starting/loading states are not settled and must be rejected by requireIdle.
+      manager.agents.get('busy-takeover-child').runtimeBinding = { kind: 'acp', state: 'starting', pendingPermissions: [], pendingElicitations: [] };
+      const startingRejected = await manager.archiveAgent('busy-takeover-child', { requireIdle: true, recordHistory: false });
+      assert.strictEqual(startingRejected.status, 409);
+      assert.strictEqual(manager.agents.has('busy-takeover-child'), true);
+
+      // Human takeover provenance must protect an idle unflagged stopped child from bulk Archive,
+      // and requireIdle must await delegation recovery rather than failing open during initialization.
+      manager.agents.get('busy-takeover-child').runtimeBinding = { kind: 'acp', state: 'idle', pendingPermissions: [], pendingElicitations: [] };
+      const savedDelegation = manager.delegation;
+      let releaseDelegationReady;
+      let delegationLoaded = false;
+      const delegationReadyPromise = new Promise<void>(resolve => {
+        releaseDelegationReady = () => {
+          delegationLoaded = true;
+          resolve();
+        };
+      });
+      manager.delegation = {
+        whenReady: () => delegationReadyPromise,
+        hasWork: () => false,
+        hasStoppedChildren: () => false,
+        isTakenOver: id => delegationLoaded && id === 'busy-takeover-child',
+        projection: id => delegationLoaded && id === 'busy-takeover-child'
+          ? { stoppedParentId: 'parent-1', takenOver: true, total: 0, done: 0, running: 0, queued: 0, review: 0, blocked: 0, needsAttention: false }
+          : undefined,
+        forgetChild: () => {},
+      };
+      const pendingRecoveryArchive = manager.archiveAgent('busy-takeover-child', { requireIdle: true, recordHistory: false });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.strictEqual(
+        activeLifecycleOperation(manager.agents.get('busy-takeover-child')),
+        null,
+        'requireIdle archive must wait for delegation recovery before admitting a journal operation',
+      );
+      releaseDelegationReady();
+      const takenOverRejected = await pendingRecoveryArchive;
+      assert.strictEqual(takenOverRejected.status, 409);
+      assert.strictEqual(manager.agents.has('busy-takeover-child'), true);
+      assert.strictEqual(activeLifecycleOperation(manager.agents.get('busy-takeover-child')), null);
+
+      // Failed delegation initialization must fail closed (503) for guarded bulk Archive.
+      manager.delegation = {
+        whenReady: () => Promise.reject(new Error('delegation journal corrupt')),
+        hasWork: () => false,
+        hasStoppedChildren: () => false,
+        isTakenOver: () => false,
+        projection: () => undefined,
+        forgetChild: () => {},
+      };
+      const unavailableRejected = await manager.archiveAgent('busy-takeover-child', { requireIdle: true, recordHistory: false });
+      assert.strictEqual(unavailableRejected.status, 503);
+      assert.strictEqual(manager.agents.has('busy-takeover-child'), true);
+      assert.strictEqual(activeLifecycleOperation(manager.agents.get('busy-takeover-child')), null);
+      manager.delegation = savedDelegation;
+
+      // Human submission must durably persist takeover BEFORE dispatching to ACP, fail closed if persistence fails,
+      // and peer messages must NEVER mark human takeover on a stopped child.
+      {
+        const probeOrder = [];
+        let markShouldFail = false;
+        const probeAgent = {
+          id: 'takeover-order-child',
+          status: 'running',
+          source: 'control-cli',
+          agentRuntimeMode: 'acp',
+          runtimeBinding: { kind: 'acp', state: 'idle' },
+        };
+        const nop = () => {};
+        const probeManager = {
+          agents: new Map([[probeAgent.id, probeAgent]]),
+          assertSubagentParentAvailable: nop,
+          assertProjectInputAvailable: nop,
+          requireAcpAgentRecord: nop,
+          requireLiveAcpAgent: nop,
+          reconnectAcpAgent: async () => {},
+          sessionPersistence: { scheduleState: nop },
+          emit: nop,
+          acpRuntime: {
+            submitMessage: async (_id, _prompt, opts) => {
+              probeOrder.push('submitMessage');
+              opts.onSubmitted?.();
+              return { steered: true };
+            },
+          },
+          delegation: {
+            whenReady: async () => { probeOrder.push('whenReady'); },
+            isManaged: () => false,
+            isStoppedChild: () => true,
+            stop: async () => { probeOrder.push('stop'); },
+            markTakenOver: async () => {
+              probeOrder.push('markTakenOver:start');
+              await new Promise(resolve => setImmediate(resolve));
+              if (markShouldFail) throw new Error('disk full');
+              probeOrder.push('markTakenOver:done');
+            },
+          },
+        };
+        await AgentManager.prototype.sendComposerMessageNow.call(probeManager, probeAgent.id, 'peer update', {
+          peerMessage: { version: 1, direction: 'incoming', senderAddress: 'agent:root', senderName: 'Root' },
+        });
+        assert.deepStrictEqual(
+          probeOrder,
+          ['submitMessage'],
+          'peer messages must not establish human takeover on a stopped child',
+        );
+
+        probeOrder.length = 0;
+        await AgentManager.prototype.sendComposerMessageNow.call(probeManager, probeAgent.id, 'human follow-up', {});
+        assert.deepStrictEqual(
+          probeOrder,
+          ['whenReady', 'markTakenOver:start', 'markTakenOver:done', 'submitMessage'],
+          'human prompt must await durable takeover persistence BEFORE dispatching to ACP',
+        );
+
+        probeOrder.length = 0;
+        markShouldFail = true;
+        await assert.rejects(
+          () => AgentManager.prototype.sendComposerMessageNow.call(probeManager, probeAgent.id, 'human follow-up', {}),
+          /disk full/,
+        );
+        assert.deepStrictEqual(
+          probeOrder,
+          ['whenReady', 'markTakenOver:start'],
+          'failed takeover persistence must fail closed and never dispatch the human prompt',
+        );
+      }
+
+      // An idle child owning a live Side Chat must be rejected BEFORE creating any archive journal
+      // (preventing recoverable blocked archive operations and partial Side Chat loss).
+      const parentSideChatKey = encodeProviderSessionKey('codex', 'idle-parent-with-sidechat', 'default');
+      manager.agents.get('busy-takeover-child').providerSessionProvider = 'codex';
+      manager.agents.get('busy-takeover-child').providerSessionId = 'idle-parent-with-sidechat';
+      manager.agents.get('busy-takeover-child').providerSessionKey = parentSideChatKey;
+      manager.agents.set('owned-sidechat-1', {
+        id: 'owned-sidechat-1',
+        command: 'codex',
+        cwd: '/repo',
+        projectWorkspace: '/repo',
+        output: '',
+        status: 'running',
+        engineName: 'local',
+        agentRuntimeMode: 'acp',
+        runtimeBinding: { kind: 'acp', state: 'idle', pendingPermissions: [], pendingElicitations: [] },
+        subagentParentSessionKey: parentSideChatKey,
+        followUp: true,
+      });
+      const sideChatRejected = await manager.archiveAgent('busy-takeover-child', { requireIdle: true, recordHistory: false });
+      assert.strictEqual(sideChatRejected.status, 409);
+      assert.strictEqual(manager.agents.has('busy-takeover-child'), true);
+      assert.strictEqual(manager.agents.has('owned-sidechat-1'), true);
+      assert.strictEqual(
+        activeLifecycleOperation(manager.agents.get('busy-takeover-child')),
+        null,
+        'rejected requireIdle archive with owned Side Chats must not create a recoverable archive journal',
+      );
+      manager.agents.delete('owned-sidechat-1');
+      delete manager.agents.get('busy-takeover-child').providerSessionProvider;
+      delete manager.agents.get('busy-takeover-child').providerSessionId;
+      delete manager.agents.get('busy-takeover-child').providerSessionKey;
+
+      // An idle child owning a live delegated grandchild must also be rejected BEFORE journal creation.
+      manager.agents.set('owned-grandchild-1', {
+        id: 'owned-grandchild-1',
+        command: 'codex',
+        cwd: '/repo',
+        projectWorkspace: '/repo',
+        output: '',
+        status: 'running',
+        engineName: 'local',
+        source: 'control-cli',
+        parentAgentId: 'busy-takeover-child',
+      });
+      const grandchildRejected = await manager.archiveAgent('busy-takeover-child', { requireIdle: true, recordHistory: false });
+      assert.strictEqual(grandchildRejected.status, 409);
+      assert.strictEqual(activeLifecycleOperation(manager.agents.get('busy-takeover-child')), null);
+      manager.agents.delete('owned-grandchild-1');
+
+      const idleAccepted = await manager.archiveAgent('busy-takeover-child', {
+        requireIdle: true,
+        recordHistory: false,
+      });
+      assert.strictEqual(idleAccepted.error, undefined);
+      assert.strictEqual(idleAccepted.archived, true);
+      assert.strictEqual(manager.agents.has('busy-takeover-child'), false);
+
+      // An errored ACP child whose turn is no longer active must also remain bulk-archivable.
+      manager.agents.set('errored-stopped-child', {
+        id: 'errored-stopped-child',
+        command: 'codex',
+        cwd: '/repo',
+        projectWorkspace: '/repo',
+        output: '',
+        status: 'running',
+        engineName: 'local',
+        agentRuntimeMode: 'acp',
+        runtimeBinding: { kind: 'acp', state: 'error', pendingPermissions: [], pendingElicitations: [] },
+        chatTurn: { status: 'error' },
+        source: 'control-cli',
+        followUp: false,
+        pinned: false,
+        unread: false,
+      });
+      const erroredAccepted = await manager.archiveAgent('errored-stopped-child', {
+        requireIdle: true,
+        recordHistory: false,
+      });
+      assert.strictEqual(erroredAccepted.error, undefined);
+      assert.strictEqual(erroredAccepted.archived, true);
+      assert.strictEqual(manager.agents.has('errored-stopped-child'), false);
+    } finally {
+      manager.acpRuntime.unregisterAgentAndWait = savedUnregisterAgentAndWait;
+    }
+
     const state = manager.getState();
     assert.strictEqual(Array.isArray(state.taskHistory), true, 'state payload should include taskHistory');
     assert.strictEqual(state.taskHistory.length >= 3, true, 'state should expose archived entries');

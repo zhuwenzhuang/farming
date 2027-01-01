@@ -37,7 +37,7 @@ function session(overrides = {}) {
   };
 }
 
-function run() {
+async function run() {
   const {
     agentListRowIdentity,
     buildAgentListState,
@@ -246,7 +246,192 @@ function run() {
   assert.strictEqual(firstReveal.agentSessionsExpanded, true);
   assert.strictEqual(limitProjectAgentSessions([progressiveProject], new Map(), false)[0].agentSessions.length, 5);
 
+  const {
+    projectAgentLiveSummary,
+    reconcileAgentLiveStateDelta,
+    reconcileAgentLiveStates,
+    resetAgentLiveStates,
+    subscribeDynamicPinProjection,
+    updateAgentLiveState,
+  } = importTsModule('src/lib/agent-live-state.ts');
+  resetAgentLiveStates();
+  reconcileAgentLiveStates([
+    agent({ id: 'live-flag', cwd: '/flag-project', projectWorkspace: '/flag-project', status: 'running', followUp: true }),
+    agent({ id: 'stopped-flag', cwd: '/flag-project', projectWorkspace: '/flag-project', status: 'stopped', followUp: true, unread: true, isZombie: true }),
+    agent({ id: 'dead-flag', cwd: '/flag-project', projectWorkspace: '/flag-project', status: 'dead', followUp: true, unread: true }),
+    agent({ id: 'archived-flag', cwd: '/flag-project', projectWorkspace: '/flag-project', status: 'running', archived: true, followUp: true }),
+  ]);
+  assert.deepStrictEqual(projectAgentLiveSummary('/flag-project'), {
+    activeCount: 0,
+    agentCount: 1,
+    followUpCount: 1,
+    maxAttentionScore: 0,
+    unreadCount: 0,
+    workspace: '/flag-project',
+    zombieCount: 0,
+  }, 'project live summary must exclude stopped, dead, and archived agents from followUpCount and agentCount');
+
+  reconcileAgentLiveStateDelta([
+    agent({ id: 'live-flag', cwd: '/flag-project', projectWorkspace: '/flag-project', status: 'stopped', followUp: true }),
+  ], []);
+  assert.strictEqual(
+    projectAgentLiveSummary('/flag-project'),
+    null,
+    'transitioning the last flagged live agent to stopped must clear its project summary instead of leaving a phantom flag',
+  );
+
+  reconcileAgentLiveStateDelta([
+    agent({ id: 'live-flag', cwd: '/flag-project', projectWorkspace: '/flag-project', status: 'running', followUp: true }),
+  ], []);
+  assert.strictEqual(projectAgentLiveSummary('/flag-project')?.followUpCount, 1);
+
+  // Transitioning a live Agent from working -> waiting (and back) with unchanged unread state
+  // must notify the sidebar projection so collapsed Finished/Side Chat ancestors auto-expand.
+  reconcileAgentLiveStates([
+    agent({
+      id: 'bg-sidechat',
+      cwd: '/flag-project',
+      projectWorkspace: '/flag-project',
+      status: 'running',
+      unread: false,
+      runtimeObservation: { phase: 'working' },
+    }),
+  ]);
+  await Promise.resolve();
+  let projectionNotifications = 0;
+  const unsubscribeProjection = subscribeDynamicPinProjection(() => {
+    projectionNotifications += 1;
+  });
+  updateAgentLiveState('bg-sidechat', { runtimeObservation: { phase: 'waiting' } });
+  await Promise.resolve();
+  assert.strictEqual(
+    projectionNotifications,
+    1,
+    'entering waiting from working must invalidate sidebar projection even when unread is unchanged',
+  );
+  updateAgentLiveState('bg-sidechat', { runtimeObservation: { phase: 'working' } });
+  await Promise.resolve();
+  assert.strictEqual(
+    projectionNotifications,
+    2,
+    'leaving waiting back to working must also notify sidebar projection',
+  );
+  unsubscribeProjection();
+  resetAgentLiveStates();
+
+  // Stopped delegated children use stoppedParentId: unread is NOT suppressed after takeover/stop,
+  // and optimistic parent archival selects a surviving stopped child.
+  const { agentIdleForBulkArchive, agentUnreadVisible } = require('../../shared/agent-state-semantics.js');
+  const { agentAfterRemoval, mostRecentlyUpdatedAgent } = importTsModule('src/components/code/agent-selection.ts');
+  const managedChild = agent({
+    id: 'managed-child',
+    unread: true,
+    runtimeObservation: { phase: 'idle' },
+    delegation: {
+      parentId: 'parent-1',
+      slot: 0,
+      total: 0,
+      done: 0,
+      running: 0,
+      queued: 0,
+      review: 0,
+      blocked: 0,
+      needsAttention: false,
+    },
+  });
+  const stoppedChild = agent({
+    id: 'stopped-child',
+    unread: true,
+    runtimeObservation: { phase: 'idle' },
+    delegation: {
+      stoppedParentId: 'parent-1',
+      slot: 0,
+      total: 0,
+      done: 0,
+      running: 0,
+      queued: 0,
+      review: 0,
+      blocked: 0,
+      needsAttention: false,
+    },
+  });
+  const parentAgent = agent({ id: 'parent-1', startedAt: 90_000 });
+  assert.strictEqual(agentUnreadVisible(managedChild), false, 'active managed delegation suppresses routine unread');
+  assert.strictEqual(agentUnreadVisible(stoppedChild), true, 'stopped delegated child must surface subsequent unread results');
+  assert.strictEqual(
+    agentAfterRemoval([parentAgent, stoppedChild], parentAgent, new Set(['parent-1'])),
+    'stopped-child',
+    'optimistically archiving a parent must select its surviving stopped child instead of returning null',
+  );
+  assert.strictEqual(
+    agentAfterRemoval([parentAgent, stoppedChild], stoppedChild, new Set(['stopped-child'])),
+    'parent-1',
+    'removing a stopped child must return selection to its live parent',
+  );
+
+  // Cross-project stopped children stay top-level in their own project rather than nesting under another project's parent.
+  const crossProjectSibling = agent({ id: 'project-b-sibling', cwd: '/project-b', projectWorkspace: '/project-b', startedAt: 80_000 });
+  const crossProjectStoppedChild = agent({
+    id: 'project-b-stopped-child',
+    cwd: '/project-b',
+    projectWorkspace: '/project-b',
+    startedAt: 150_000,
+    lastActivity: 150_000,
+    delegation: {
+      stoppedParentId: 'parent-1',
+      slot: 0,
+      total: 0,
+      done: 0,
+      running: 0,
+      queued: 0,
+      review: 0,
+      blocked: 0,
+      needsAttention: false,
+    },
+  });
+  assert.strictEqual(
+    agentAfterRemoval([parentAgent, crossProjectSibling, crossProjectStoppedChild], crossProjectStoppedChild, new Set(['project-b-stopped-child'])),
+    'project-b-sibling',
+    'removing a cross-project stopped child must select its peer in its own project, not the other project parent',
+  );
+  assert.strictEqual(
+    mostRecentlyUpdatedAgent([parentAgent, crossProjectSibling, crossProjectStoppedChild])?.id,
+    'project-b-stopped-child',
+    'cross-project stopped child stays independent of another project parent in recent selection',
+  );
+
+  // Shared bulk-archive settlement predicate rejects ACP starting/loading/unknown and taken-over children.
+  assert.strictEqual(agentIdleForBulkArchive({
+    status: 'running',
+    runtimeBinding: { kind: 'acp', state: 'starting', pendingPermissions: [], pendingElicitations: [] },
+    runtimeObservation: { phase: 'starting' },
+  }), false);
+  assert.strictEqual(agentIdleForBulkArchive({
+    status: 'running',
+    runtimeBinding: { kind: 'acp', state: 'loading', pendingPermissions: [], pendingElicitations: [] },
+    runtimeObservation: { phase: 'starting' },
+  }), false);
+  assert.strictEqual(agentIdleForBulkArchive({
+    status: 'running',
+    runtimeBinding: { kind: 'acp', state: 'idle', pendingPermissions: [], pendingElicitations: [] },
+    runtimeObservation: { phase: 'idle' },
+    delegation: { stoppedParentId: 'parent-1', takenOver: true, total: 0, done: 0, running: 0, queued: 0, review: 0, blocked: 0, needsAttention: false },
+  }), false);
+  assert.strictEqual(agentIdleForBulkArchive({
+    status: 'running',
+    runtimeBinding: { kind: 'acp', state: 'error', pendingPermissions: [], pendingElicitations: [] },
+    runtimeObservation: { phase: 'unknown' },
+  }), true);
+  assert.strictEqual(agentIdleForBulkArchive({
+    status: 'running',
+    runtimeBinding: { kind: 'acp', state: 'idle', pendingPermissions: [], pendingElicitations: [] },
+    runtimeObservation: { phase: 'idle' },
+  }), true);
+
   console.log('test-code-agent-list-state passed');
 }
 
-run();
+run().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

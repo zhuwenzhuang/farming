@@ -1,10 +1,24 @@
 import type { Agent } from '@/types/agent'
-import { projectWorkspaceFromAgentState } from '../../../shared/agent-state-semantics.js'
+import { projectWorkspaceFromAgentState, sameProjectWorkspace } from '../../../shared/agent-state-semantics.js'
 
 type AgentSelectionCandidate = Pick<
   Agent,
   'id' | 'archived' | 'status' | 'isMain' | 'delegation' | 'lastActivity' | 'startedAt' | 'providerSessionProvider' | 'providerSessionTemporary'
->
+> & Partial<Pick<Agent, 'cwd' | 'projectWorkspace' | 'gitWorktree'>>
+
+function delegationParentId(agent: Pick<Agent, 'delegation'> | null | undefined) {
+  return agent?.delegation?.parentId || agent?.delegation?.stoppedParentId
+}
+
+function nestedUnderDelegationParent(
+  child: Pick<Agent, 'delegation'> & Partial<Pick<Agent, 'cwd' | 'projectWorkspace' | 'gitWorktree'>>,
+  parent: Partial<Pick<Agent, 'cwd' | 'projectWorkspace' | 'gitWorktree'>>,
+) {
+  if (child.delegation?.stoppedParentId) {
+    return sameProjectWorkspace(child, parent)
+  }
+  return Boolean(child.delegation?.parentId)
+}
 
 export function isOpenableAgent(agent: { archived?: boolean; status: string }) {
   return !agent.archived && agent.status !== 'dead' && agent.status !== 'stopped'
@@ -60,10 +74,11 @@ export function mostRecentlyUpdatedAgent<T extends AgentSelectionCandidate>(agen
   // A worker's activity belongs to its conversation. Explicit selections above
   // still restore the specific child the reader opened.
   const seen = new Set<string>()
-  while (selected?.delegation?.parentId && !seen.has(selected.id)) {
-    seen.add(selected.id)
-    const parent = agents.find(agent => agent.id === selected?.delegation?.parentId)
-    if (!parent || parent.isMain || !isOpenableAgent(parent)) break
+  while (delegationParentId(selected) && !seen.has(selected!.id)) {
+    const parentId = delegationParentId(selected)
+    seen.add(selected!.id)
+    const parent = agents.find(agent => agent.id === parentId)
+    if (!parent || parent.isMain || !isOpenableAgent(parent) || !nestedUnderDelegationParent(selected!, parent)) break
     selected = parent
   }
   return selected
@@ -100,11 +115,24 @@ export function agentAfterRemoval(
   excludedIds: ReadonlySet<string>,
 ): string | null {
   if (!current || current.isMain) return null
-  const parentId = current.delegation?.parentId
-  if (parentId && !excludedIds.has(parentId) && agents.some(a => a.id === parentId && isOpenableAgent(a))) return parentId
+  const parentId = delegationParentId(current)
+  const parent = parentId && !excludedIds.has(parentId)
+    ? agents.find(a => a.id === parentId && !a.isMain && isOpenableAgent(a))
+    : undefined
+  if (parent && nestedUnderDelegationParent(current, parent)) return parent.id
   const workspace = projectWorkspaceFromAgentState(current)
-  const peers = agents.filter(agent => !agent.isMain && !agent.delegation?.parentId
-    && projectWorkspaceFromAgentState(agent) === workspace)
+  const peers = agents.filter(agent => {
+    if (agent.isMain || projectWorkspaceFromAgentState(agent) !== workspace) return false
+    const delegatedParentId = delegationParentId(agent)
+    if (!delegatedParentId) return true
+    return !agents.some(candidate => (
+      candidate.id === delegatedParentId
+      && !excludedIds.has(candidate.id)
+      && !candidate.isMain
+      && isOpenableAgent(candidate)
+      && nestedUnderDelegationParent(agent, candidate)
+    ))
+  })
   if (!peers.some(agent => agent.id === current.id)) peers.push(current)
   peers.sort(compareProjectAgents)
   const index = peers.findIndex(agent => agent.id === current.id)

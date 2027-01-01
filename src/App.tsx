@@ -69,6 +69,7 @@ type AgentFlagPatch = Partial<{
   readOutputSeq: number
   agentRuntimeMode: 'terminal' | 'chat' | 'acp'
   acknowledgeUnprovenAcpExit: boolean
+  requireIdle: boolean
 }>
 type StartAgentExtras = {
   projectWorkspace?: string
@@ -1134,14 +1135,18 @@ export function App() {
       ? ws.agents.find(agent => agent.id === agentId) ?? null
       : null
     const switchingAgent = permissionAgent
-    if (flags.archived === true) {
-      // Archive removes the sidebar row optimistically. Close the matching
-      // workspace at the same time so selection moves to its stable neighbor
-      // instead of waiting for the HTTP response or a WebSocket update.
+    const optimisticArchive = flags.archived === true && flags.requireIdle !== true
+    const cleanupArchivedWorkspace = () => {
       destroyTerminalSession(agentId).catch(error => {
         console.error('Failed to destroy archived terminal session:', error)
       })
       closeTerminal(agentId, { focusNextTerminal: false })
+    }
+    if (optimisticArchive) {
+      // Archive removes the sidebar row optimistically. Close the matching
+      // workspace at the same time so selection moves to its stable neighbor
+      // instead of waiting for the HTTP response or a WebSocket update.
+      cleanupArchivedWorkspace()
     }
     if (switchingAgent) {
       if (permissionSwitchRequestRef.current) return false
@@ -1184,9 +1189,15 @@ export function App() {
         // Provider archive can fail after Farming has durably stopped and
         // archived the Agent. Preserve that committed outcome in the UI; the
         // persisted lifecycle operation remains blocked and retryable.
-        if (flags.archived === true && data?.archived === true) return data
-        if (flags.archived === true) closedAgentIdsRef.current.delete(agentId)
+        if (flags.archived === true && data?.archived === true) {
+          if (!optimisticArchive) cleanupArchivedWorkspace()
+          return data
+        }
+        if (optimisticArchive) closedAgentIdsRef.current.delete(agentId)
         return false
+      }
+      if (flags.archived === true && !optimisticArchive && (data?.archived === true || data === null)) {
+        cleanupArchivedWorkspace()
       }
       const settledSwitch = permissionSwitchStateRef.current
       if (data?.warning && settledSwitch?.kind !== 'runtime') notifyError(data.warning)

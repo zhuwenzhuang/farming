@@ -114,6 +114,18 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
       const record = job.child && manager.configManager?.getAgentSessionRecordForProviderSessionKey(job.child.sessionKey);
       return Boolean(record && record.id === job.child?.recordId && record.archived);
     },
+    liveChild: job => {
+      if (!job.child) return false;
+      const current = manager.agents.get(job.id);
+      return Boolean(
+        current
+        && !current.archived
+        && current.status !== 'stopped'
+        && current.status !== 'dead'
+        && current.persistentSessionId === job.child.recordId
+        && current.providerSessionKey === job.child.sessionKey,
+      );
+    },
     changed: ids => {
       const agentIds = ids.filter(id => manager.agents.has(id));
       if (agentIds.length) manager.emitStateChange({ agentIds });

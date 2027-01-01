@@ -79,3 +79,222 @@ test('delegated work stays under one conversation and collects itself without ch
     fs.rmSync(hold, { force: true })
   }
 })
+
+test('stopped delegated children stay nested under their parent instead of jumping to top level', async ({ page, workspaceRoot }, testInfo) => {
+  await page.setViewportSize({ width: 1360, height: 840 })
+  const hold = path.join(workspaceRoot, '.fake-hold-delegation')
+  fs.writeFileSync(hold, '')
+  try {
+    await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
+    const response = await page.request.post('/farming/api/control/agents', {
+      data: { command: 'codex', workspace: workspaceRoot, customTitle: '草和植物真实性-me', agentRuntimeMode: 'chat' },
+    })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    const { agentId } = await response.json() as { agentId: string }
+    await openFarming(page)
+    const parent = page.locator('[data-testid="code-agent-row"][data-agent-id="' + agentId + '"]')
+    await parent.click()
+    const input = page.getByTestId('code-acp-composer-input')
+    await expect(input).toBeEditable()
+    await input.fill('farming delegate sample')
+    await page.getByTestId('code-acp-composer-send').click()
+
+    const activeSection = page.getByTestId('code-agent-delegation')
+    await expect(activeSection).toContainText('2 项进行中')
+    await expect(page.getByTestId('code-agent-row')).toHaveCount(1)
+    type ControlAgentState = {
+      id: string
+      customTitle?: string
+      followUp?: boolean
+      status?: string
+      chatTurn?: { status?: string }
+      runtimeBinding?: { kind?: string; state?: string }
+      delegation?: { parentId?: string; stoppedParentId?: string; takenOver?: boolean }
+    }
+    const fetchAgents = async (): Promise<ControlAgentState[]> => {
+      const stateResponse = await page.request.get('/farming/api/control/agents')
+      expect(stateResponse.ok()).toBeTruthy()
+      return ((await stateResponse.json()) as { agents: ControlAgentState[] }).agents
+    }
+    // Wait for both delegated child Agents to actually start running their delegated prompts before interrupting.
+    let typographyId = ''
+    let motionId = ''
+    await expect.poll(async () => {
+      const children = (await fetchAgents()).filter(agent => agent.delegation?.parentId === agentId)
+      const typography = children.find(agent => agent.customTitle === 'Typography')
+      const motion = children.find(agent => agent.customTitle === 'Motion')
+      if (typography) typographyId = typography.id
+      if (motion) motionId = motion.id
+      return Boolean(
+        typography
+        && motion
+        && (typography.runtimeBinding?.state === 'working' || typography.chatTurn?.status === 'active')
+        && (motion.runtimeBinding?.state === 'working' || motion.chatTurn?.status === 'active'),
+      )
+    }, { timeout: 15_000 }).toBe(true)
+    await activeSection.locator('header button').first().click()
+    await expect(activeSection.getByTestId('code-agent-row')).toHaveCount(2)
+    await expect(activeSection).toContainText('Typography')
+    await expect(activeSection).toContainText('Motion')
+
+    // Interrupt the parent to stop all running delegated children without archiving them.
+    const interruptButton = page.getByRole('button', { name: '中止 Agent' })
+    await expect(interruptButton).toBeVisible()
+    await interruptButton.click()
+    fs.unlinkSync(hold)
+
+    await expect(activeSection).toHaveCount(0)
+    // Poll authoritative backend state until both stopped children settle to idle with stoppedParentId.
+    await expect.poll(async () => {
+      const agents = await fetchAgents()
+      const typography = agents.find(agent => agent.id === typographyId)
+      const motion = agents.find(agent => agent.id === motionId)
+      const settled = (agent: ControlAgentState | undefined) => Boolean(
+        agent
+        && agent.delegation?.stoppedParentId === agentId
+        && agent.delegation?.parentId === undefined
+        && agent.delegation?.takenOver === undefined
+        && agent.runtimeBinding?.state === 'idle'
+        && agent.chatTurn?.status !== 'active'
+        && agent.chatTurn?.status !== 'cancelling',
+      )
+      return settled(typography) && settled(motion)
+    }, { timeout: 15_000 }).toBe(true)
+
+    const finished = page.getByTestId('code-delegation-finished')
+    await expect(finished).toBeVisible()
+    await expect(finished.locator('> summary')).toContainText('已结束 · 2')
+    await expect(finished).not.toHaveAttribute('open', '')
+    // Only the parent remains at the top level of the Project; stopped children stay nested.
+    await expect(page.getByTestId('code-agent-row')).toHaveCount(1)
+
+    await finished.locator('> summary').click()
+    await expect(finished).toHaveAttribute('open', '')
+    await expect(finished.getByTestId('code-agent-row')).toHaveCount(2)
+    await expect(finished).toContainText('Typography')
+    await expect(finished).toContainText('Motion')
+    await expect(finished.locator('.code-collaboration-agent-icon')).toHaveCount(2)
+    await expect(finished.locator('.code-agent-dot.turn-active')).toHaveCount(0)
+
+    for (const appearance of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, appearance)
+      const shotPath = testInfo.outputPath(`stopped-children-${appearance}.png`)
+      await testInfo.attach(`stopped-children-${appearance}.png`, {
+        body: await page.getByTestId('code-sidebar').screenshot({ path: shotPath, animations: 'disabled' }),
+        contentType: 'image/png',
+      })
+    }
+
+    // Selecting a stopped child opens it and keeps it nested under its parent across reload.
+    const typographyRow = finished.getByTestId('code-agent-row').filter({ hasText: 'Typography' })
+    await typographyRow.click()
+    await expect(finished).toHaveAttribute('open', '')
+    await page.reload()
+    await expect(page.getByTestId('code-delegation-finished')).toBeVisible()
+    await expect(page.getByTestId('code-delegation-finished')).toHaveAttribute('open', '')
+    await expect(page.getByTestId('code-delegation-finished').getByTestId('code-agent-row')).toHaveCount(2)
+    await expect(page.locator('[data-testid="code-project-group"] > .code-project-expanded [data-testid="code-agent-row"]')).toHaveCount(3)
+
+    // Flagging one stopped child protects it from bulk Archive (both frontend filtering and backend 409 guard),
+    // while archiving the remaining idle stopped child cleanly with { archived: true, requireIdle: true }.
+    expect((await page.request.patch(`/farming/api/agents/${typographyId}`, { data: { followUp: true } })).ok()).toBeTruthy()
+    const reloadedFinished = page.getByTestId('code-delegation-finished')
+    await expect(reloadedFinished.getByTestId('code-agent-row').filter({ hasText: 'Typography' }).getByTestId('code-agent-follow-up')).toBeVisible()
+    const motionArchiveResponse = page.waitForResponse(res => (
+      res.request().method() === 'PATCH'
+      && res.url().endsWith(`/farming/api/agents/${motionId}`)
+    ))
+    await reloadedFinished.locator('> summary').hover()
+    await reloadedFinished.getByTestId('code-delegation-finished-archive').click()
+    const archivedMotion = await motionArchiveResponse
+    expect(archivedMotion.status()).toBe(200)
+    expect(archivedMotion.request().postDataJSON()).toEqual({ archived: true, requireIdle: true })
+    await expect(reloadedFinished.locator('> summary')).toContainText('已结束 · 1')
+    await expect(reloadedFinished.getByTestId('code-agent-row')).toHaveCount(1)
+    await expect(reloadedFinished).toContainText('Typography')
+
+    // Simulate a race where a stale bulk-archive request hits a newly flagged child: backend must reject with 409.
+    const racedFlaggedArchive = await page.request.patch(`/farming/api/agents/${typographyId}`, {
+      data: { archived: true, requireIdle: true },
+    })
+    expect(racedFlaggedArchive.status()).toBe(409)
+    await page.reload()
+    const persistedAfterBulk = await fetchAgents()
+    expect(persistedAfterBulk.some(agent => agent.id === motionId)).toBe(false)
+    expect(persistedAfterBulk.some(agent => agent.id === typographyId && agent.delegation?.stoppedParentId === agentId)).toBe(true)
+
+    // Unflagging restores bulk-archive eligibility until a human takes over the conversation.
+    expect((await page.request.patch(`/farming/api/agents/${typographyId}`, { data: { followUp: false } })).ok()).toBeTruthy()
+    const postReloadFinished = page.getByTestId('code-delegation-finished')
+    await expect(postReloadFinished.getByTestId('code-agent-row').filter({ hasText: 'Typography' }).getByTestId('code-agent-follow-up')).toHaveCount(0)
+    await expect(postReloadFinished.getByTestId('code-delegation-finished-archive')).toHaveCount(1)
+
+    // Human takeover: sending a follow-up prompt on the stopped child permanently excludes it from bulk Archive
+    // even after the human turn settles back to idle and across reload.
+    await postReloadFinished.getByTestId('code-agent-row').filter({ hasText: 'Typography' }).click()
+    const childInput = page.getByTestId('code-acp-composer-input')
+    await expect(childInput).toBeEditable()
+    await childInput.fill('Continue locally after stop')
+    await page.getByTestId('code-acp-composer-send').click()
+    await page.getByRole('button', { name: 'Allow' }).click()
+    await expect.poll(async () => {
+      const typography = (await fetchAgents()).find(agent => agent.id === typographyId)
+      return Boolean(
+        typography
+        && typography.delegation?.stoppedParentId === agentId
+        && typography.delegation?.takenOver === true
+        && typography.runtimeBinding?.state === 'idle'
+        && typography.chatTurn?.status === 'completed',
+      )
+    }, { timeout: 15_000 }).toBe(true)
+    await expect(postReloadFinished.getByTestId('code-delegation-finished-archive')).toHaveCount(0)
+    const takenOverBulkReject = await page.request.patch(`/farming/api/agents/${typographyId}`, {
+      data: { archived: true, requireIdle: true },
+    })
+    expect(takenOverBulkReject.status()).toBe(409)
+
+    // Reload and verify takenOver protection persists durably, while a background Side Chat
+    // transitioning from working -> waiting under a collapsed Finished group auto-expands the group live.
+    await page.reload()
+    await expect(page.getByTestId('code-delegation-finished').getByTestId('code-delegation-finished-archive')).toHaveCount(0)
+    expect((await page.request.patch(`/farming/api/agents/${typographyId}`, {
+      data: { archived: true, requireIdle: true },
+    })).status()).toBe(409)
+
+    // Create a Side Chat owned by the stopped child, select the root parent, collapse 已结束 · 1,
+    // then trigger a live working -> waiting permission request in the background Side Chat.
+    const openedSideChat = await page.request.post(`/farming/api/agents/${typographyId}/subagent`, { data: {} })
+    expect(openedSideChat.ok(), await openedSideChat.text()).toBeTruthy()
+    const openedSideChatBody = await openedSideChat.json() as { agentId?: string; error?: string }
+    expect(openedSideChatBody.error).toBeFalsy()
+    const sideChatId = openedSideChatBody.agentId || ''
+    expect(sideChatId).toBeTruthy()
+    await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
+    const finishedBeforeWaiting = page.getByTestId('code-delegation-finished')
+    await finishedBeforeWaiting.locator('> summary').click()
+    await expect(finishedBeforeWaiting).not.toHaveAttribute('open', '')
+
+    // Send a prompt to the background Side Chat; fake-acp-agent enters working then requests permission (waiting).
+    const sideChatPrompt = await page.request.post(`/farming/api/control/agents/${sideChatId}/messages`, {
+      data: {
+        message: 'Need permission while parent Finished group is collapsed',
+        requestId: 'sidechat-waiting-1',
+      },
+    })
+    expect(sideChatPrompt.ok(), await sideChatPrompt.text()).toBeTruthy()
+    await expect(finishedBeforeWaiting).toHaveAttribute('open', '')
+    await expect(finishedBeforeWaiting.locator(`[data-testid="code-agent-row"][data-agent-id="${sideChatId}"]`)).toBeVisible()
+
+    // Explicit individual Archive still cleans up the Side Chat and taken-over child cleanly.
+    expect((await page.request.patch(`/farming/api/agents/${sideChatId}`, {
+      data: { archived: true },
+    })).status()).toBe(200)
+    expect((await page.request.patch(`/farming/api/agents/${typographyId}`, {
+      data: { archived: true },
+    })).status()).toBe(200)
+    await expect(page.getByTestId('code-delegation-finished')).toHaveCount(0)
+    await expect(page.getByTestId('code-agent-row')).toHaveCount(1)
+  } finally {
+    fs.rmSync(hold, { force: true })
+  }
+})

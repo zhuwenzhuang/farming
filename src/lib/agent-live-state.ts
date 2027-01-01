@@ -196,7 +196,10 @@ function normalizedProjectAttentionScore(value: unknown) {
 function agentProjectMembership(agent: Agent): AgentProjectMembership {
   return {
     delegation: agent.delegation,
-    included: agent.isMain !== true && agent.archived !== true,
+    included: agent.isMain !== true
+      && agent.archived !== true
+      && agent.status !== 'dead'
+      && agent.status !== 'stopped',
     status: agent.status,
     workspace: projectWorkspaceFromAgentState(agent),
   }
@@ -290,6 +293,9 @@ function dynamicPinProjectionChanged(
   if (previous.unread !== next.unread || agentUnreadVisible(previous) !== agentUnreadVisible(next)) return true
   // A waiting turn can finish while the row stays unread and dynamically pinned.
   if (agentTurnActiveFromState(previous) !== agentTurnActiveFromState(next)) return true
+  // Entering or leaving waiting must wake collapsed delegation and Side Chat ancestors
+  // even when both working and waiting count as turn-active.
+  if ((previous.runtimeObservation?.phase === 'waiting') !== (next.runtimeObservation?.phase === 'waiting')) return true
   const previousAttention = agentHasCurrentDynamicPinAttention(previous)
   const nextAttention = agentHasCurrentDynamicPinAttention(next)
   if (previousAttention !== nextAttention) return true
@@ -705,14 +711,16 @@ export function useProjectAgentLiveSummary(workspace: string): ProjectAgentSumma
   return useSyncExternalStore(subscribeToProject, getSnapshot, getSnapshot)
 }
 
+export function subscribeDynamicPinProjection(listener: Listener) {
+  dynamicPinProjectionListeners.add(listener)
+  return () => {
+    dynamicPinProjectionListeners.delete(listener)
+  }
+}
+
 export function useDynamicPinProjectionRevision() {
   return useSyncExternalStore(
-    listener => {
-      dynamicPinProjectionListeners.add(listener)
-      return () => {
-        dynamicPinProjectionListeners.delete(listener)
-      }
-    },
+    subscribeDynamicPinProjection,
     () => dynamicPinProjectionRevision,
     () => dynamicPinProjectionRevision,
   )

@@ -127,7 +127,12 @@ function accumulateProjectAgentSummary(
   agent: AgentStateRecord,
   maxAttentionScore: number,
 ): void {
-  if (agent.isMain === true || agent.archived === true) return;
+  if (
+    agent.isMain === true
+    || agent.archived === true
+    || agent.status === 'dead'
+    || agent.status === 'stopped'
+  ) return;
   const workspace = projectWorkspaceFromAgentState(agent);
   if (!workspace) return;
   const summary = summaries.get(workspace) || {

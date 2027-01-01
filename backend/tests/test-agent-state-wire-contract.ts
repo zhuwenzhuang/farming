@@ -164,11 +164,93 @@ for (const provider of listProviderDescriptors()) {
     `${provider.id} production capabilities must satisfy the wire contract`,
   );
 }
-assert.strictEqual(
-  validatesProviderCapabilities(providerCapabilities('unknown-provider')),
-  true,
-  'the unknown-provider production projection must satisfy the wire contract',
-);
+assert.strictEqual(validatesProviderCapabilities(providerCapabilities('unknown-provider')), true,
+  'the unknown-provider production projection must satisfy the wire contract');
+
+assert.strictEqual(validateServerMessage({
+  type: 'state',
+  generation: 'delegation-stopped-validation',
+  sequence: 0,
+  state: {
+    agents: [{
+      ...wireAgent('stopped-child', 'running', 'Stopped child'),
+      delegation: {
+        stoppedParentId: 'agent-a',
+        takenOver: true,
+        slot: 1,
+        total: 0,
+        done: 0,
+        running: 0,
+        queued: 0,
+        review: 0,
+        blocked: 0,
+        needsAttention: false,
+      },
+    }],
+  },
+}).ok, true);
+
+for (const invalidDelegation of [
+  {
+    parentId: 'agent-a',
+    stoppedParentId: 'agent-a',
+    slot: 1,
+    total: 0,
+    done: 0,
+    running: 0,
+    queued: 0,
+    review: 0,
+    blocked: 0,
+    needsAttention: false,
+  },
+  {
+    stoppedParentId: '',
+    slot: 1,
+    total: 0,
+    done: 0,
+    running: 0,
+    queued: 0,
+    review: 0,
+    blocked: 0,
+    needsAttention: false,
+  },
+  {
+    parentId: 'agent-a',
+    takenOver: true,
+    slot: 1,
+    total: 0,
+    done: 0,
+    running: 0,
+    queued: 0,
+    review: 0,
+    blocked: 0,
+    needsAttention: false,
+  },
+  {
+    stoppedParentId: 'agent-a',
+    takenOver: 'true',
+    slot: 1,
+    total: 0,
+    done: 0,
+    running: 0,
+    queued: 0,
+    review: 0,
+    blocked: 0,
+    needsAttention: false,
+  },
+]) {
+  assert.strictEqual(validateServerMessage({
+    type: 'state',
+    generation: 'delegation-stopped-validation',
+    sequence: 0,
+    state: {
+      agents: [{
+        ...wireAgent('stopped-child-bad', 'running', 'Stopped child bad'),
+        delegation: invalidDelegation,
+      }],
+    },
+  }).ok, false, `delegation must reject invalid stoppedParentId shape: ${JSON.stringify(invalidDelegation)}`);
+}
 
 const initialState: AgentStatePayload = {
   agents: [

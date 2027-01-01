@@ -399,6 +399,24 @@ assert.deepStrictEqual(projectAgentSummaries([
     runtimeObservation: { phase: 'waiting' },
   },
   { id: 'archived', cwd: '/alpha', archived: true, unread: true },
+  {
+    id: 'stopped-flagged',
+    cwd: '/alpha',
+    status: 'stopped',
+    followUp: true,
+    unread: true,
+    isZombie: true,
+    attentionScore: 95,
+  },
+  {
+    id: 'dead-flagged',
+    cwd: '/alpha',
+    status: 'dead',
+    followUp: true,
+    unread: true,
+    isZombie: true,
+    attentionScore: 99,
+  },
 ], PROJECT_ATTENTION_SCORE_MAX), [
   {
     activeCount: 1,

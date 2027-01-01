@@ -7,6 +7,7 @@ import type { AcpPeerMessage } from '../shared/acp-peer-message.js';
 import type { ComposerSubmissionPhase, ComposerSubmissionStatus } from '../shared/composer-submission.js';
 import { EventEmitter } from 'events';
 import { interruptChatTurn, isChatTurnState } from '../shared/chat-turn-state.js';
+import { agentIdleForBulkArchive } from '../shared/agent-state-semantics.js';
 import { acpHomeDefaultsPatch, type AgentHomeDefaults } from './agent-home-defaults.cjs';
 import type {
   AcpConfigChange,
@@ -1479,6 +1480,7 @@ class AgentManager extends EventEmitter {
       this.terminalInputFences.delete(agentId);
       this.agentOrderAllocator.remove(agent);
       this.agentWorktreeRefreshQueue.forget(agentId);
+      this.delegation?.forgetChild(agentId);
     }
     return deleted;
   }
@@ -7251,6 +7253,24 @@ class AgentManager extends EventEmitter {
       this.assertSubagentParentAvailable(agentId);
       this.assertProjectInputAvailable(agentId);
       this.requireLiveAcpAgent(agentId);
+      if (!options.peerMessage && this.delegation && (
+        agent.source === 'control-cli'
+        || this.delegation.isManaged(agentId)
+        || this.delegation.isStoppedChild(agentId)
+      )) {
+        if (typeof this.delegation.whenReady === 'function') {
+          await this.delegation.whenReady();
+        }
+        if (this.delegation.isManaged(agentId)) {
+          await this.delegation.stop(agentId, true, undefined, { takenOver: true });
+        } else if (this.delegation.isStoppedChild(agentId)) {
+          await this.delegation.markTakenOver(agentId);
+        }
+        options.assertDeliveryOwner?.();
+        this.assertSubagentParentAvailable(agentId);
+        this.assertProjectInputAvailable(agentId);
+        this.requireLiveAcpAgent(agentId);
+      }
       const result = await this.acpRuntime.submitMessage(agentId, prompt, {
         expectedTurnId: options.expectedTurnId,
         delivery: options.delivery,
@@ -7264,9 +7284,6 @@ class AgentManager extends EventEmitter {
           // completion would let Archive detach the owning writer first.
           try {
             agent.providerSessionMaterialized = true;
-            if (!options.peerMessage && this.delegation?.isManaged(agentId)) {
-              void this.delegation.stop(agentId).catch(error => console.warn('Child takeover failed', error));
-            }
             // Inherited transcript entries and peer messages are not the child's task.
             // Seed the existing adaptive channel only on accepted user input.
             if (agent.subagentParentSessionKey && !agent.customTitle && !agent.adaptiveTitle
@@ -11402,6 +11419,53 @@ class AgentManager extends EventEmitter {
     if (options.reason === 'delegation-unstarted' && (agent.providerSessionMaterialized !== false
       || agent.chatTurn || agent.pinned || agent.followUp || this.inputCoordinator.hasPending(agentId))) {
       return { error: 'This child has since been used' };
+    }
+    if (options.requireIdle === true) {
+      if (this.delegation) {
+        try {
+          await this.delegation.whenReady();
+        } catch {
+          return {
+            error: 'Delegation state is unavailable; bulk archive cannot verify idle safety.',
+            status: 503,
+          };
+        }
+      }
+      const currentAgent = this.agents.get(agentId);
+      if (!currentAgent) return { error: 'Agent not found' };
+      const runtimeObservation = deriveRuntimeObservation(currentAgent);
+      const chat = runtimeBindingOf(currentAgent, 'acp');
+      const delegation = this.delegation?.projection(agentId);
+      const parentKey = currentAgent.providerSessionKey;
+      const hasOwnedDelegatedChildren = this.delegation?.hasStoppedChildren(agentId)
+        || [...this.agents.values()].some(child => (
+          child.parentAgentId === agentId && child.source === 'control-cli' && !child.archived
+        ));
+      const hasOwnedSideChats = Boolean(
+        parentKey
+        && !currentAgent.subagentParentSessionKey
+        && (
+          [...this.agents.values()].some(child => child.subagentParentSessionKey === parentKey)
+          || this.configManager?.listAgentSessionRecords?.().some(record => (
+            canonicalProviderSessionKey(record.subagentParentSessionKey) === parentKey
+            && (!record.archived || activeLifecycleOperation(record))
+          ))
+        ),
+      );
+      if (
+        !agentIdleForBulkArchive({ ...currentAgent, runtimeObservation, ...(delegation ? { delegation } : {}) })
+        || this.delegation?.hasWork(agentId)
+        || this.delegation?.isTakenOver(agentId)
+        || this.inputCoordinator.hasPending(agentId)
+        || (chat && this.agentReviewBlocked(agentId))
+        || hasOwnedDelegatedChildren
+        || hasOwnedSideChats
+      ) {
+        return {
+          error: 'Agent has active or flagged work and cannot be bulk-archived.',
+          status: 409,
+        };
+      }
     }
     if (options.reason !== 'delegation-accepted' && options.reviewedAttentionSeq !== undefined
       && this.delegation?.hasWork(agentId)) return { error: 'Use farming children accept for delegated work' };
