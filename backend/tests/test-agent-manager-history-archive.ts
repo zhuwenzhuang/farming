@@ -141,8 +141,14 @@ async function run() {
     manager.activityTracker.record('sub-archive', now);
 
     let committedArchiveUpdates = 0;
-    const observeCommittedArchive = () => {
-      if (manager.agents.get('sub-archive')?.archived === true) committedArchiveUpdates += 1;
+    let committedArchiveIncludedMainPageChange = false;
+    const observeCommittedArchive = (change) => {
+      if (manager.agents.get('sub-archive')?.archived === true) {
+        committedArchiveUpdates += 1;
+        if (change?.mainPageSessionKeysChanged === true) {
+          committedArchiveIncludedMainPageChange = true;
+        }
+      }
     };
     manager.on('update', observeCommittedArchive);
     const archivedPromise = manager.archiveAgent('sub-archive');
@@ -165,6 +171,11 @@ async function run() {
       committedArchiveUpdates,
       1,
       'the locally committed archive should immediately publish an authoritative state update',
+    );
+    assert.strictEqual(
+      committedArchiveIncludedMainPageChange,
+      true,
+      'the locally committed archive update must carry mainPageSessionKeysChanged atomically',
     );
     manager.off('update', observeCommittedArchive);
     resolveCodexArchive({ archived: true });
@@ -779,6 +790,314 @@ async function run() {
     manager.mainPageSessionIndex.removeAgents = removeMainPageProviderSessionsForAgents;
 
     assert.strictEqual((await manager.archiveAgent('missing-agent')).error, 'Agent not found');
+
+    const delegatedAgyKey = encodeProviderSessionKey('agy', 'delegated-agy-session', 'default');
+    settings.mainPageSessionKeys = [
+      delegatedAgyKey,
+      ...settings.mainPageSessionKeys,
+    ];
+    manager.agents.set('delegated-agy', {
+      id: 'delegated-agy',
+      command: 'agy',
+      cwd: '/repo',
+      projectWorkspace: '/repo',
+      output: '',
+      status: 'running',
+      engineName: 'local',
+      source: 'control-cli',
+      providerSessionProvider: 'agy',
+      providerSessionId: 'delegated-agy-session',
+      providerSessionKey: delegatedAgyKey,
+      providerHomeId: 'default',
+      task: 'delegated agy task',
+    });
+    const delegatedArchiveEvents = [];
+    const onDelegatedArchiveUpdate = (change) => {
+      delegatedArchiveEvents.push(change);
+    };
+    manager.on('update', onDelegatedArchiveUpdate);
+    const delegatedArchived = await manager.archiveAgent('delegated-agy', {
+      reason: 'delegation-accepted',
+    });
+    manager.off('update', onDelegatedArchiveUpdate);
+    assert.strictEqual(delegatedArchived.error, undefined);
+    assert.strictEqual(delegatedArchived.archived, true);
+    assert.strictEqual(delegatedArchived.removed, true);
+    assert.deepStrictEqual(delegatedArchived.removedMainPageSessionKeys, [delegatedAgyKey]);
+    assert.strictEqual(manager.agents.has('delegated-agy'), false);
+    assert(
+      !settings.mainPageSessionKeys.includes(delegatedAgyKey),
+      'delegation-accepted archive must remove the agy session key from mainPageSessionKeys',
+    );
+    assert(
+      delegatedArchiveEvents.some(event => (
+        Array.isArray(event?.agentIds)
+        && event.agentIds.includes('delegated-agy')
+        && event.mainPageSessionKeysChanged === true
+      )),
+      'delegation-accepted archive must broadcast mainPageSessionKeysChanged atomically with the archived Agent update',
+    );
+
+    // Late provider title resolution finishing during pending provider archive must not resurrect membership.
+    const lateTitleKey = encodeProviderSessionKey('codex', 'late-title-session', 'default');
+    settings.mainPageSessionKeys = [lateTitleKey];
+    manager.agents.set('late-title-agent', {
+      id: 'late-title-agent',
+      command: 'codex',
+      cwd: '/repo',
+      projectWorkspace: '/repo',
+      output: '',
+      status: 'running',
+      engineName: 'local',
+      agentRuntimeMode: 'terminal',
+      source: 'ui',
+      providerSessionProvider: 'codex',
+      providerSessionId: 'late-title-session',
+      providerSessionKey: lateTitleKey,
+      providerHomeId: 'default',
+      archived: false,
+    });
+    const originalFindAgentSession = manager.providerSessionService.findAgentSession;
+    const originalArchiveProviderSession = manager.archiveProviderSession;
+    let releaseLateTitle;
+    let releasePendingProviderArchive;
+    manager.providerSessionService.findAgentSession = () => new Promise(resolve => {
+      releaseLateTitle = resolve;
+    });
+    manager.archiveProviderSession = () => new Promise(resolve => {
+      releasePendingProviderArchive = resolve;
+    });
+    const lateTitlePromise = manager.providerSessionService.resolveTitle('late-title-agent');
+    const lateTitleArchivePromise = manager.archiveAgent('late-title-agent', { recordHistory: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(settings.mainPageSessionKeys, [], 'local archive must remove membership before provider archive settles');
+    releaseLateTitle({ title: 'Late provider title' });
+    await lateTitlePromise;
+    assert.deepStrictEqual(
+      settings.mainPageSessionKeys,
+      [],
+      'a late provider title resolution during pending Archive must not resurrect mainPageSessionKeys',
+    );
+    releasePendingProviderArchive({ archived: true });
+    const lateTitleArchived = await lateTitleArchivePromise;
+    manager.providerSessionService.findAgentSession = originalFindAgentSession;
+    manager.archiveProviderSession = originalArchiveProviderSession;
+    assert.strictEqual(lateTitleArchived.archived, true);
+    assert.strictEqual(manager.agents.has('late-title-agent'), false);
+    assert.deepStrictEqual(settings.mainPageSessionKeys, []);
+
+    // Recovery reconciliation of pending Delete placeholders must emit removedAgentIds + mainPageSessionKeysChanged together.
+    const terminalDeleteKey = encodeProviderSessionKey('codex', 'recover-term-delete', 'default');
+    const acpDeleteKey = encodeProviderSessionKey('agy', 'recover-acp-delete', 'default');
+    settings.mainPageSessionKeys = [terminalDeleteKey, acpDeleteKey];
+    const recoveryEvents = [];
+    const onRecoveryUpdate = (change) => recoveryEvents.push(change);
+    manager.on('update', onRecoveryUpdate);
+
+    manager.agents.set('recover-term-delete', {
+      id: 'recover-term-delete',
+      command: 'codex',
+      cwd: '/repo',
+      engineName: 'native',
+      engineStarted: false,
+      status: 'pending',
+      providerSessionProvider: 'codex',
+      providerSessionId: 'recover-term-delete',
+      providerSessionKey: terminalDeleteKey,
+    });
+    await manager.reconcileMissingTerminalLifecycleOperations([{
+      id: 'rec-term-1',
+      runtimeAgentId: 'recover-term-delete',
+      runtimeKind: 'terminal',
+      command: 'codex',
+      cwd: '/repo',
+      providerSessionProvider: 'codex',
+      providerSessionId: 'recover-term-delete',
+      providerSessionKey: terminalDeleteKey,
+      lifecycleJournal: {
+        sequence: 1,
+        entries: [{
+          id: 'op-term-delete',
+          type: 'delete',
+          state: 'pending',
+          requestKey: 'req-term-delete',
+          request: {},
+          result: null,
+          error: '',
+          startedAt: 1,
+          updatedAt: 1,
+          finishedAt: null,
+        }],
+      },
+    }], new Set());
+    assert.strictEqual(manager.agents.has('recover-term-delete'), false);
+    assert(
+      !settings.mainPageSessionKeys.includes(terminalDeleteKey),
+      'terminal delete recovery must remove main-page membership',
+    );
+    assert(
+      recoveryEvents.some(event => (
+        Array.isArray(event?.removedAgentIds)
+        && event.removedAgentIds.includes('recover-term-delete')
+        && event.mainPageSessionKeysChanged === true
+      )),
+      'terminal delete recovery must broadcast removedAgentIds and mainPageSessionKeysChanged together',
+    );
+
+    recoveryEvents.length = 0;
+    manager.agents.set('recover-acp-delete', {
+      id: 'recover-acp-delete',
+      command: 'agy',
+      cwd: '/repo',
+      engineName: 'native',
+      engineStarted: false,
+      status: 'pending',
+      agentRuntimeMode: 'acp',
+      providerSessionProvider: 'agy',
+      providerSessionId: 'recover-acp-delete',
+      providerSessionKey: acpDeleteKey,
+    });
+    await manager.reconcilePersistedAcpLifecycleOperations([{
+      id: 'rec-acp-1',
+      runtimeAgentId: 'recover-acp-delete',
+      runtimeKind: 'acp',
+      agentRuntimeMode: 'acp',
+      command: 'agy',
+      cwd: '/repo',
+      providerSessionProvider: 'agy',
+      providerSessionId: 'recover-acp-delete',
+      providerSessionKey: acpDeleteKey,
+      lifecycleJournal: {
+        sequence: 1,
+        entries: [{
+          id: 'op-acp-delete',
+          type: 'delete',
+          state: 'pending',
+          requestKey: 'req-acp-delete',
+          request: {},
+          result: null,
+          error: '',
+          startedAt: 1,
+          updatedAt: 1,
+          finishedAt: null,
+        }],
+      },
+    }], new Set());
+    manager.off('update', onRecoveryUpdate);
+    assert.strictEqual(manager.agents.has('recover-acp-delete'), false);
+    assert(
+      !settings.mainPageSessionKeys.includes(acpDeleteKey),
+      'ACP delete recovery must remove main-page membership',
+    );
+    assert(
+      recoveryEvents.some(event => (
+        Array.isArray(event?.removedAgentIds)
+        && event.removedAgentIds.includes('recover-acp-delete')
+        && event.mainPageSessionKeysChanged === true
+      )),
+      'ACP delete recovery must broadcast removedAgentIds and mainPageSessionKeysChanged together',
+    );
+
+    // Failed Create recovery placeholder removal must also include mainPageSessionKeysChanged to settle client observations.
+    const failedCreateTermEvents = [];
+    const onFailedCreateUpdate = (change) => failedCreateTermEvents.push(change);
+    manager.on('update', onFailedCreateUpdate);
+    manager.agents.set('recover-term-create-fail', {
+      id: 'recover-term-create-fail',
+      command: 'codex',
+      cwd: '/repo',
+      engineName: 'native',
+      engineStarted: false,
+      status: 'pending',
+      providerSessionProvider: 'codex',
+      providerSessionId: 'recover-term-create-fail',
+      providerSessionKey: encodeProviderSessionKey('codex', 'recover-term-create-fail', 'default'),
+    });
+    await manager.reconcileMissingTerminalLifecycleOperations([{
+      id: 'rec-term-create-fail',
+      runtimeAgentId: 'recover-term-create-fail',
+      runtimeKind: 'terminal',
+      command: 'codex',
+      cwd: '/repo',
+      providerSessionProvider: 'codex',
+      providerSessionId: 'recover-term-create-fail',
+      providerSessionKey: encodeProviderSessionKey('codex', 'recover-term-create-fail', 'default'),
+      lifecycleJournal: {
+        sequence: 1,
+        entries: [{
+          id: 'op-term-create-fail',
+          type: 'create',
+          state: 'pending',
+          requestKey: 'req-term-create-fail',
+          request: { agentId: 'recover-term-create-fail' },
+          result: null,
+          error: '',
+          startedAt: 1,
+          updatedAt: 1,
+          finishedAt: null,
+        }],
+      },
+    }], new Set());
+    assert.strictEqual(manager.agents.has('recover-term-create-fail'), false);
+    assert(
+      failedCreateTermEvents.some(event => (
+        Array.isArray(event?.removedAgentIds)
+        && event.removedAgentIds.includes('recover-term-create-fail')
+        && event.mainPageSessionKeysChanged === true
+      )),
+      'failed terminal Create recovery must broadcast removedAgentIds with mainPageSessionKeysChanged',
+    );
+
+    failedCreateTermEvents.length = 0;
+    manager.agents.set('recover-acp-create-fail', {
+      id: 'recover-acp-create-fail',
+      command: 'agy',
+      cwd: '/repo',
+      engineName: 'native',
+      engineStarted: false,
+      status: 'pending',
+      agentRuntimeMode: 'acp',
+      providerSessionProvider: 'agy',
+      providerSessionId: 'recover-acp-create-fail',
+      providerSessionKey: encodeProviderSessionKey('agy', 'recover-acp-create-fail', 'default'),
+    });
+    await manager.reconcilePersistedAcpLifecycleOperations([{
+      id: 'rec-acp-create-fail',
+      runtimeAgentId: 'recover-acp-create-fail',
+      runtimeKind: 'acp',
+      agentRuntimeMode: 'acp',
+      command: 'agy',
+      cwd: '/repo',
+      providerSessionProvider: 'agy',
+      providerSessionId: 'recover-acp-create-fail',
+      providerSessionKey: encodeProviderSessionKey('agy', 'recover-acp-create-fail', 'default'),
+      lifecycleJournal: {
+        sequence: 1,
+        entries: [{
+          id: 'op-acp-create-fail',
+          type: 'create',
+          state: 'pending',
+          requestKey: 'req-acp-create-fail',
+          request: { agentId: 'recover-acp-create-fail' },
+          result: null,
+          error: '',
+          startedAt: 1,
+          updatedAt: 1,
+          finishedAt: null,
+        }],
+      },
+    }], new Set());
+    manager.off('update', onFailedCreateUpdate);
+    assert.strictEqual(manager.agents.has('recover-acp-create-fail'), false);
+    assert(
+      failedCreateTermEvents.some(event => (
+        Array.isArray(event?.removedAgentIds)
+        && event.removedAgentIds.includes('recover-acp-create-fail')
+        && event.mainPageSessionKeysChanged === true
+      )),
+      'failed ACP Create recovery must broadcast removedAgentIds with mainPageSessionKeysChanged',
+    );
+
     const archivedMain = await manager.archiveAgent('main-1');
     assert.strictEqual(archivedMain.archived, true, 'Main Agent should support explicit Archive');
     assert.strictEqual(manager.agents.has('main-1'), false);

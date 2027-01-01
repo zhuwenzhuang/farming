@@ -1,5 +1,6 @@
 const assert = require('assert');
 const { PROJECT_ATTENTION_SCORE_MAX } = require('../../shared/browser-protocol.js');
+const { encodeProviderSessionKey } = require('../../shared/provider-session-identity.js');
 const {
   advanceAgentStateBroadcast,
   advanceAgentStateMutation,
@@ -577,5 +578,69 @@ assert.deepStrictEqual(
 assertInventoryInvariant();
 advanceAgentStateMutation(inventoryInvariantTracker, { upserts: [{ id: 'b', status: 'pending' }] });
 assertInventoryInvariant();
+
+const mainPageTracker = createAgentStateBroadcastTracker();
+const childOneSessionKey = encodeProviderSessionKey('agy', 'child-1', 'default');
+advanceAgentStateBroadcast(mainPageTracker, state(
+  [{ id: 'child-1', status: 'running' }, { id: 'child-2', status: 'running' }, { id: 'child-3', status: 'running' }],
+  { mainPageSessionKeys: [childOneSessionKey] },
+));
+const archivedWithKeyRemoval = advanceAgentStateMutation(mainPageTracker, {
+  upserts: [{ id: 'child-1', status: 'stopped', archived: true }],
+  state: { mainPageSessionKeys: [] },
+});
+assert.deepStrictEqual(archivedWithKeyRemoval, {
+  sequence: 1,
+  upserts: [{ id: 'child-1', status: 'stopped', archived: true }],
+  removedAgentIds: [],
+  state: { mainPageSessionKeys: [] },
+}, 'archiving an Agent with a mainPageSessionKeys change must broadcast both in one delta');
+
+const removedWithSameBaseline = advanceAgentStateMutation(mainPageTracker, {
+  removedAgentIds: ['child-2'],
+  state: { mainPageSessionKeys: [] },
+});
+assert.deepStrictEqual(removedWithSameBaseline, {
+  sequence: 2,
+  upserts: [],
+  removedAgentIds: ['child-2'],
+  state: { mainPageSessionKeys: [] },
+}, 'removing an Agent with an explicit unchanged mainPageSessionKeys baseline must still emit it to settle client observations');
+
+assert.strictEqual(
+  advanceAgentStateMutation(mainPageTracker, {
+    state: { mainPageSessionKeys: [] },
+  }),
+  null,
+  'an unchanged standalone mainPageSessionKeys mutation without Agent changes must not emit an empty delta',
+);
+
+const checkpointRemovalWithSameBaseline = advanceAgentStateBroadcast(
+  mainPageTracker,
+  state(
+    [{ id: 'child-1', status: 'stopped', archived: true }],
+    { mainPageSessionKeys: [] },
+  ),
+  { includeMainPageSessionKeys: true },
+);
+assert.deepStrictEqual(checkpointRemovalWithSameBaseline, {
+  sequence: 3,
+  upserts: [],
+  removedAgentIds: ['child-3'],
+  state: { mainPageSessionKeys: [] },
+}, 'authoritative snapshot checkpoint draining a membership-tagged removal must preserve unchanged mainPageSessionKeys');
+
+assert.strictEqual(
+  advanceAgentStateBroadcast(
+    mainPageTracker,
+    state(
+      [{ id: 'child-1', status: 'stopped', archived: true }],
+      { mainPageSessionKeys: [] },
+    ),
+    { includeMainPageSessionKeys: true },
+  ),
+  null,
+  'an unchanged authoritative checkpoint without Agent changes must not emit a delta',
+);
 
 console.log('agent state broadcast protocol tests passed');

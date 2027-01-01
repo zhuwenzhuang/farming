@@ -92,6 +92,7 @@ export interface WebSocketState {
   agentInventoryComplete: boolean
   taskHistory: TaskHistoryEntry[]
   mainPageSessionKeys: string[]
+  mainPageSessionKeysRevision: number
   mainAgentId: string | null
   connected: boolean
   error: string | null
@@ -193,6 +194,7 @@ export function useWebSocket() {
     agentInventoryComplete: false,
     taskHistory: [],
     mainPageSessionKeys: [],
+    mainPageSessionKeysRevision: 0,
     mainAgentId: null,
     connected: false,
     error: null,
@@ -1137,8 +1139,9 @@ export function useWebSocket() {
                   ? applyAgentStateDelta(prev.agents, reconciledAgents, [])
                   : (agentsChanged ? reconciledAgents : prev.agents)
                 const nextTaskHistory = msg.state.taskHistory ?? prev.taskHistory
-                const nextMainPageSessionKeys = Array.isArray(msg.state.mainPageSessionKeys)
-                  ? msg.state.mainPageSessionKeys
+                const hasMainPageSessionKeys = Array.isArray(msg.state.mainPageSessionKeys)
+                const nextMainPageSessionKeys = hasMainPageSessionKeys
+                  ? msg.state.mainPageSessionKeys!
                   : prev.mainPageSessionKeys
                 const nextProjectWorkspaces = Array.isArray(msg.state.projectWorkspaces)
                   ? msg.state.projectWorkspaces
@@ -1153,6 +1156,7 @@ export function useWebSocket() {
                   && !sameJsonValue(nextTaskHistory, prev.taskHistory)
                 const mainPageSessionKeysChanged = nextMainPageSessionKeys !== prev.mainPageSessionKeys
                   && !sameStringArray(nextMainPageSessionKeys, prev.mainPageSessionKeys)
+                const mainPageSessionKeysDelivered = hasMainPageSessionKeys
                 const projectWorkspacesChanged = nextProjectWorkspaces !== prev.projectWorkspaces
                   && (prev.projectWorkspaces === null || !sameStringArray(nextProjectWorkspaces ?? [], prev.projectWorkspaces))
                 const projectAgentSummariesChanged = nextProjectAgentSummaries !== prev.projectAgentSummaries
@@ -1164,6 +1168,7 @@ export function useWebSocket() {
                   nextAgents === prev.agents
                   && !taskHistoryChanged
                   && !mainPageSessionKeysChanged
+                  && !mainPageSessionKeysDelivered
                   && !projectWorkspacesChanged
                   && !projectAgentSummariesChanged
                   && !pinnedProjectWorkspacesChanged
@@ -1179,6 +1184,9 @@ export function useWebSocket() {
                   agentInventoryComplete: !snapshotTransition.cursor,
                   taskHistory: taskHistoryChanged ? nextTaskHistory : prev.taskHistory,
                   mainPageSessionKeys: mainPageSessionKeysChanged ? nextMainPageSessionKeys : prev.mainPageSessionKeys,
+                  mainPageSessionKeysRevision: mainPageSessionKeysDelivered
+                    ? prev.mainPageSessionKeysRevision + 1
+                    : prev.mainPageSessionKeysRevision,
                   projectWorkspaces: projectWorkspacesChanged ? nextProjectWorkspaces : prev.projectWorkspaces,
                   projectAgentSummaries: projectAgentSummariesChanged
                     ? nextProjectAgentSummaries
@@ -1234,8 +1242,9 @@ export function useWebSocket() {
                   msg.removedAgentIds,
                 )
                 const nextTaskHistory = msg.state?.taskHistory ?? prev.taskHistory
-                const nextMainPageSessionKeys = Array.isArray(msg.state?.mainPageSessionKeys)
-                  ? msg.state.mainPageSessionKeys
+                const hasMainPageSessionKeys = Array.isArray(msg.state?.mainPageSessionKeys)
+                const nextMainPageSessionKeys = hasMainPageSessionKeys
+                  ? msg.state!.mainPageSessionKeys!
                   : prev.mainPageSessionKeys
                 const nextProjectWorkspaces = Array.isArray(msg.state?.projectWorkspaces)
                   ? msg.state.projectWorkspaces
@@ -1250,6 +1259,7 @@ export function useWebSocket() {
                   && !sameJsonValue(nextTaskHistory, prev.taskHistory)
                 const mainPageSessionKeysChanged = nextMainPageSessionKeys !== prev.mainPageSessionKeys
                   && !sameStringArray(nextMainPageSessionKeys, prev.mainPageSessionKeys)
+                const mainPageSessionKeysDelivered = hasMainPageSessionKeys
                 const projectWorkspacesChanged = nextProjectWorkspaces !== prev.projectWorkspaces
                   && (prev.projectWorkspaces === null || !sameStringArray(nextProjectWorkspaces ?? [], prev.projectWorkspaces))
                 const projectAgentSummariesChanged = nextProjectAgentSummaries !== prev.projectAgentSummaries
@@ -1261,6 +1271,7 @@ export function useWebSocket() {
                   nextAgents === prev.agents
                   && !taskHistoryChanged
                   && !mainPageSessionKeysChanged
+                  && !mainPageSessionKeysDelivered
                   && !projectWorkspacesChanged
                   && !projectAgentSummariesChanged
                   && !pinnedProjectWorkspacesChanged
@@ -1274,6 +1285,9 @@ export function useWebSocket() {
                   agents: nextAgents,
                   taskHistory: taskHistoryChanged ? nextTaskHistory : prev.taskHistory,
                   mainPageSessionKeys: mainPageSessionKeysChanged ? nextMainPageSessionKeys : prev.mainPageSessionKeys,
+                  mainPageSessionKeysRevision: mainPageSessionKeysDelivered
+                    ? prev.mainPageSessionKeysRevision + 1
+                    : prev.mainPageSessionKeysRevision,
                   projectWorkspaces: projectWorkspacesChanged ? nextProjectWorkspaces : prev.projectWorkspaces,
                   projectAgentSummaries: projectAgentSummariesChanged ? nextProjectAgentSummaries : prev.projectAgentSummaries,
                   pinnedProjectWorkspaces: pinnedProjectWorkspacesChanged

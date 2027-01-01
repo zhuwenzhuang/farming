@@ -292,6 +292,10 @@ function agentInventoryMetadata(value) {
         && revisionField(value, 'agentInventoryTotal')
         && Number(value.agentInventoryRunning) <= Number(value.agentInventoryTotal);
 }
+function stringArrayField(value, key) {
+    const field = value[key];
+    return Array.isArray(field) && field.every(item => typeof item === 'string');
+}
 function stateMessage(value) {
     const state = value.state;
     const agents = objectMessage(state) ? state.agents : null;
@@ -303,6 +307,7 @@ function stateMessage(value) {
         || !agents.every(agent_state_wire_js_1.isAgentStateWire)
         || new Set(agents.map(agent => agent.id)).size !== agents.length
         || !agentInventoryMetadata(state)
+        || !optionalField(state, 'mainPageSessionKeys', () => stringArrayField(state, 'mainPageSessionKeys'))
         || !optionalField(state, 'projectAgentSummaries', () => projectAgentSummaries(state))
         || (Object.prototype.hasOwnProperty.call(state, 'agentInventoryScope') && Number(snapshot?.offset) !== 0)
         || (state.projectAgentSummaries !== undefined && Number(snapshot?.offset) !== 0))
@@ -325,7 +330,8 @@ function stateDeltaMessage(value) {
         && revisionField(value, 'sequence')
         && optionalField(value, 'state', () => (objectMessage(value.state)
             && !Object.prototype.hasOwnProperty.call(value.state, 'agents')
-            && agentInventoryMetadata(value.state)));
+            && agentInventoryMetadata(value.state)
+            && optionalField(value.state, 'mainPageSessionKeys', () => stringArrayField(value.state, 'mainPageSessionKeys'))));
 }
 function agentReadState(value) {
     return objectMessage(value)

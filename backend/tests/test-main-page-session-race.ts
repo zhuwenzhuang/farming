@@ -20,6 +20,7 @@ async function run() {
     observeMainPageSessionKeys,
     receiveInitialMainPageSessionKeys,
     receiveMainPageSessionKeysBaseline,
+    receiveMainPageSessionKeysBaselineIfCurrent,
     settleMainPageSessionKeyMutation,
   } = imported;
   const one = 'agent-session:codex:one';
@@ -72,6 +73,63 @@ async function run() {
     [two],
     'the next authoritative baseline should settle the temporary active-session projection',
   );
+
+  let sameBaselineObserved = observeMainPageSessionKeys(
+    createMainPageSessionMembershipState([remote]),
+    [one],
+  );
+  assert.deepStrictEqual(sameBaselineObserved.projectedKeys, [one, remote]);
+  sameBaselineObserved = receiveMainPageSessionKeysBaseline(sameBaselineObserved, [remote]);
+  assert.deepStrictEqual(
+    sameBaselineObserved.projectedKeys,
+    [remote],
+    'an authoritative baseline matching its prior value must still clear stale local active-session observations',
+  );
+
+  const sameBaselineController = new MainPageSessionMembershipController([remote], {
+    mutateMainPageSessionKeys: async () => [remote],
+    loadMainPageSessionKeys: async () => [remote],
+  });
+  sameBaselineController.observeSessionKeys([one]);
+  assert.deepStrictEqual(sameBaselineController.getSnapshot().projectedKeys, [one, remote]);
+  sameBaselineController.receiveRemoteBaseline([remote]);
+  assert.deepStrictEqual(
+    sameBaselineController.getSnapshot().projectedKeys,
+    [remote],
+    'receiving an identical authoritative baseline through the controller must clear temporary observations',
+  );
+
+  // Delayed HTTP Archive response must not overwrite newer WebSocket membership broadcasts.
+  const bulkArchiveController = new MainPageSessionMembershipController([one, two], {
+    mutateMainPageSessionKeys: async () => [],
+    loadMainPageSessionKeys: async () => [],
+  });
+  const archiveARevision = bulkArchiveController.captureAuthoritativeRevision();
+  bulkArchiveController.receiveRemoteBaseline([two]); // Archive A broadcast
+  bulkArchiveController.receiveRemoteBaseline([]); // Archive B broadcast
+  bulkArchiveController.receiveBaselineIfCurrent([two], archiveARevision); // Delayed Archive A HTTP response
+  assert.deepStrictEqual(
+    bulkArchiveController.getSnapshot().projectedKeys,
+    [],
+    'a delayed HTTP Archive response must not resurrect sessions already removed by newer WebSocket broadcasts',
+  );
+
+  // When HTTP beats WebSocket (authoritativeRevision unchanged), the scoped baseline applies and clears observations.
+  bulkArchiveController.observeSessionKeys([one]);
+  const currentRevision = bulkArchiveController.captureAuthoritativeRevision();
+  bulkArchiveController.receiveBaselineIfCurrent([remote], currentRevision);
+  assert.deepStrictEqual(
+    bulkArchiveController.getSnapshot().projectedKeys,
+    [remote],
+    'an in-order HTTP Archive response must apply immediately and clear temporary local observations',
+  );
+
+  const staleState = receiveMainPageSessionKeysBaselineIfCurrent(
+    createMainPageSessionMembershipState([two]),
+    [one, two],
+    999,
+  );
+  assert.deepStrictEqual(staleState.projectedKeys, [two]);
 
   const cappedBaseline = Array.from(
     { length: 50 },

@@ -107,3 +107,122 @@ for (const appearance of ['light', 'dark', 'paper']) {
     await expect(row(other)).toBeVisible()
   })
 }
+
+test('server-side Archive removes the Agent from the sidebar without leaving a resumable history row', async ({ page, workspaceRoot }) => {
+  const workspace = path.join(workspaceRoot, 'server-archive-project')
+  fs.mkdirSync(workspace, { recursive: true })
+  expect((await page.request.post('/farming/api/projects/mount', { data: { workspace } })).ok()).toBeTruthy()
+
+  const createAgyAgent = async (title: string) => {
+    const createResponse = await page.request.post('/farming/api/control/agents', {
+      data: { command: 'agy', workspace, agentRuntimeMode: 'chat', title },
+    })
+    expect(createResponse.ok()).toBeTruthy()
+    const { agentId } = await createResponse.json() as { agentId: string }
+    let providerSessionId = ''
+    await expect.poll(async () => {
+      const response = await page.request.get('/farming/api/control/agents')
+      if (!response.ok()) return ''
+      const payload = await response.json() as {
+        agents?: Array<{ id?: string; providerSessionId?: string }>
+      }
+      providerSessionId = payload.agents?.find(agent => agent.id === agentId)?.providerSessionId || ''
+      return providerSessionId
+    }).not.toBe('')
+    return { agentId, providerSessionId, title }
+  }
+
+  const initialWorker = await createAgyAgent('Server-archived initial agy worker')
+  const trackedSessions = [initialWorker]
+  let sessionInventoryLoads = 0
+
+  await page.route('**/api/agent-sessions*', async route => {
+    const url = new URL(route.request().url())
+    if (!url.pathname.endsWith('/api/agent-sessions')) {
+      await route.continue()
+      return
+    }
+    const now = new Date().toISOString()
+    sessionInventoryLoads += 1
+    const sessions = trackedSessions.map(worker => ({
+      provider: 'agy',
+      providerName: 'Antigravity',
+      providerHomeId: 'default',
+      id: worker.providerSessionId,
+      title: worker.title,
+      workspace,
+      cwd: workspace,
+      updatedAt: now,
+      createdAt: now,
+      archived: false,
+      pinned: false,
+      unread: false,
+      projectless: false,
+      source: 'agy',
+    }))
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        sessions,
+        nextCursor: '',
+        hasMore: false,
+        total: sessions.length,
+      }),
+    })
+  })
+
+  await openFarming(page)
+  const row = (id: string) => page.locator(`[data-testid="code-agent-row"][data-agent-id="${id}"]`)
+  const ghostHistoryRow = (title: string) => page.getByTestId('code-active-session-row').filter({ hasText: title })
+
+  await expect(row(initialWorker.agentId)).toBeVisible()
+  await expect.poll(() => sessionInventoryLoads).toBeGreaterThan(0)
+  await expect(ghostHistoryRow(initialWorker.title)).toHaveCount(0)
+
+  // Archive an already-indexed Agent out-of-band (as delegation-accepted does).
+  const firstArchive = await page.request.patch(`/farming/api/agents/${initialWorker.agentId}`, {
+    data: { archived: true },
+  })
+  expect(firstArchive.ok()).toBeTruthy()
+  await expect(row(initialWorker.agentId)).toHaveCount(0)
+  await expect(ghostHistoryRow(initialWorker.title)).toHaveCount(0)
+
+  // Now create a second Agent while the page is already open (live WebSocket
+  // discovery + local observation), open History and verify the dynamic session
+  // is loaded and rendered in browser state, then archive it out-of-band.
+  const loadsBeforeDynamic = sessionInventoryLoads
+  const dynamicWorker = await createAgyAgent('Server-archived delegated agy worker')
+  trackedSessions.push(dynamicWorker)
+  await expect(row(dynamicWorker.agentId)).toBeVisible()
+  await page.getByTestId('code-nav-history').click()
+  await expect.poll(() => sessionInventoryLoads).toBeGreaterThan(loadsBeforeDynamic)
+  await expect(
+    page.locator('[data-testid="code-history-view"], main').getByText(dynamicWorker.title).first(),
+  ).toBeVisible()
+  await expect(ghostHistoryRow(dynamicWorker.title)).toHaveCount(0)
+
+  const secondArchive = await page.request.patch(`/farming/api/agents/${dynamicWorker.agentId}`, {
+    data: { archived: true },
+  })
+  expect(secondArchive.ok()).toBeTruthy()
+  await expect(row(dynamicWorker.agentId)).toHaveCount(0)
+  await expect(ghostHistoryRow(dynamicWorker.title)).toHaveCount(0)
+
+  // Verify the sidebar stays free of archived resumable rows after reload too,
+  // after establishing that the mocked session inventory has loaded and rendered.
+  const loadsBeforeReload = sessionInventoryLoads
+  await page.reload()
+  await expect(page.getByTestId('code-project-title').filter({ hasText: 'server-archive-project' })).toBeVisible()
+  await page.getByTestId('code-nav-history').click()
+  await expect.poll(() => sessionInventoryLoads).toBeGreaterThan(loadsBeforeReload)
+  await expect(
+    page.locator('[data-testid="code-history-view"], main').getByText(initialWorker.title).first(),
+  ).toBeVisible()
+  await expect(
+    page.locator('[data-testid="code-history-view"], main').getByText(dynamicWorker.title).first(),
+  ).toBeVisible()
+  await expect(row(initialWorker.agentId)).toHaveCount(0)
+  await expect(row(dynamicWorker.agentId)).toHaveCount(0)
+  await expect(ghostHistoryRow(initialWorker.title)).toHaveCount(0)
+  await expect(ghostHistoryRow(dynamicWorker.title)).toHaveCount(0)
+})

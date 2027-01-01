@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appPath } from '@/lib/base-path'
 import {
   MainPageSessionMembershipController,
@@ -44,7 +44,10 @@ const defaultPorts: MainPageSessionMembershipPorts = {
   },
 }
 
-export function useMainPageSessionMembershipController(remoteMainPageSessionKeys: string[]) {
+export function useMainPageSessionMembershipController(
+  remoteMainPageSessionKeys: string[],
+  remoteMainPageSessionKeysRevision = 0,
+) {
   const [controller] = useState(() => (
     new MainPageSessionMembershipController(
       normalizeMainPageSessionKeys(remoteMainPageSessionKeys),
@@ -52,17 +55,22 @@ export function useMainPageSessionMembershipController(remoteMainPageSessionKeys
     )
   ))
   const lastRemoteBaselineRef = useRef(remoteMainPageSessionKeys)
+  const lastRemoteRevisionRef = useRef(remoteMainPageSessionKeysRevision)
   const state = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getSnapshot,
   )
 
-  useEffect(() => {
-    if (lastRemoteBaselineRef.current === remoteMainPageSessionKeys) return
+  useLayoutEffect(() => {
+    if (
+      lastRemoteBaselineRef.current === remoteMainPageSessionKeys
+      && lastRemoteRevisionRef.current === remoteMainPageSessionKeysRevision
+    ) return
     lastRemoteBaselineRef.current = remoteMainPageSessionKeys
+    lastRemoteRevisionRef.current = remoteMainPageSessionKeysRevision
     controller.receiveRemoteBaseline(normalizeMainPageSessionKeys(remoteMainPageSessionKeys))
-  }, [controller, remoteMainPageSessionKeys])
+  }, [controller, remoteMainPageSessionKeys, remoteMainPageSessionKeysRevision])
 
   const mainPageSessionKeys = useMemo(
     () => new Set(state.projectedKeys),
@@ -83,8 +91,16 @@ export function useMainPageSessionMembershipController(remoteMainPageSessionKeys
   const observeSessionKeys = useCallback((sessionKeys: string[]) => {
     controller.observeSessionKeys(normalizeMainPageSessionKeys(sessionKeys))
   }, [controller])
-  const receiveAuthoritativeSessionKeys = useCallback((sessionKeys: string[]) => {
-    controller.receiveRemoteBaseline(normalizeMainPageSessionKeys(sessionKeys))
+  const receiveAuthoritativeSessionKeys = useCallback((
+    sessionKeys: string[],
+    authoritativeRevisionAtStart?: number,
+  ) => {
+    const normalizedKeys = normalizeMainPageSessionKeys(sessionKeys)
+    if (typeof authoritativeRevisionAtStart === 'number') {
+      controller.receiveBaselineIfCurrent(normalizedKeys, authoritativeRevisionAtStart)
+      return
+    }
+    controller.receiveRemoteBaseline(normalizedKeys)
   }, [controller])
   const receiveInitialSettings = useCallback((
     authoritativeKeys: string[],
@@ -101,6 +117,7 @@ export function useMainPageSessionMembershipController(remoteMainPageSessionKeys
     mutateMainPageSessionKeys,
     observeSessionKeys,
     receiveAuthoritativeSessionKeys,
+    captureAuthoritativeRevision: controller.captureAuthoritativeRevision,
     captureInitialSettingsGuard: controller.captureInitialSettingsGuard,
     receiveInitialSettings,
   }

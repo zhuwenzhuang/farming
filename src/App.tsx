@@ -1578,6 +1578,7 @@ export function App() {
         projectAgentSummaries={ws.projectAgentSummaries}
         taskHistory={ws.taskHistory}
         mainPageSessionKeys={ws.mainPageSessionKeys}
+        mainPageSessionKeysRevision={ws.mainPageSessionKeysRevision}
         activeView={activeWorkspaceView}
         dialogOpen={effectiveDialog !== 'none'}
         usageSummary={usageSummary}

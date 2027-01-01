@@ -19,12 +19,14 @@ async function run() {
   const archiveTargets = projectArchiveTargets({
     workspace: '/repo',
     agents: [
-      { id: 'ordinary-agent', isMain: false, pinned: false },
-      { id: 'manual-pin', isMain: false, pinned: true },
-      { id: 'dynamic-pin', isMain: false, pinned: false },
+      { id: 'ordinary-agent', isMain: false, pinned: false, providerSessionKey: 'agent-session:codex:~2~default~ordinary-agent-session' },
+      { id: 'manual-pin', isMain: false, pinned: true, providerSessionKey: 'agent-session:codex:~2~default~manual-pin-session' },
+      { id: 'dynamic-pin', isMain: false, pinned: false, providerSessionKey: 'agent-session:codex:~2~default~dynamic-pin-session' },
       { id: 'main', isMain: true, pinned: false },
     ],
   }, [
+    { provider: 'codex', id: 'ordinary-agent-session', workspace: '/repo', pinned: false },
+    { provider: 'codex', id: 'dynamic-pin-session', workspace: '/repo', pinned: false },
     { provider: 'codex', id: 'ordinary-session', workspace: '/repo', pinned: false },
     { provider: 'codex', id: 'pinned-session', workspace: '/repo', pinned: true },
     { provider: 'codex', id: 'other-project', workspace: '/other', pinned: false },
@@ -32,7 +34,7 @@ async function run() {
   assert.deepStrictEqual(archiveTargets, {
     agentIds: ['ordinary-agent'],
     sessionHandles: ['agent-session:codex:~2~default~ordinary-session'],
-  }, 'Project Archive must protect every row shown in the pinned section');
+  }, 'Project Archive must protect pinned rows and exclude live-claimed Agent sessions from independent membership removal');
 
   const effects = [];
   const succeeded = await executeProjectRemoval(plan(), {

@@ -517,6 +517,7 @@ export interface AgentManagerState {
 export interface AgentManagerStateChange {
   agentIds?: AgentId[];
   mainAgentIdChanged?: boolean;
+  mainPageSessionKeysChanged?: boolean;
   removedAgentIds?: AgentId[];
   taskHistoryChanged?: boolean;
 }
@@ -1527,7 +1528,7 @@ class AgentManager extends EventEmitter {
       removedAgentIds.push(agent.id);
       this.forgetStoppedAgentRecord(agent.id, { emitUpdate: false });
     }
-    this.emitStateChange({ removedAgentIds });
+    this.emitStateChange({ removedAgentIds, mainPageSessionKeysChanged: true });
     return purged;
   }
 
@@ -1902,6 +1903,9 @@ class AgentManager extends EventEmitter {
     });
     this.mainPageSessionIndex = new AgentMainPageSessionIndex({
       config: this.configManager,
+      onChange: () => {
+        this.emitStateChange({ mainPageSessionKeysChanged: true });
+      },
       persistence: this.sessionPersistence,
     });
     const transcriptMediaPathPrefix = typeof options.transcriptMediaPathPrefix === 'function'
@@ -1954,6 +1958,15 @@ class AgentManager extends EventEmitter {
       agents: this.agents,
       getProviderHomes: () => this.configManager?.getSettings?.()?.agentHomes,
       commit: (agent: TypedAgentRecord, change: ProviderSessionChange = {}) => {
+        const activeOperation = activeLifecycleOperation(agent);
+        if (
+          this.agents.get(agent.id) !== agent
+          || agent.archived === true
+          || activeOperation?.type === 'archive'
+          || activeOperation?.type === 'delete'
+        ) {
+          return;
+        }
         if (change.kind === 'session-updated') this.sessionPersistence.persist(agent);
         this.updateEngineProviderSessionMetadata(agent);
         this.mainPageSessionIndex.remember(agent);
@@ -3145,6 +3158,7 @@ class AgentManager extends EventEmitter {
         { status: 'exited' },
       );
       setAgentRecordId(recoveredAgent, record.id || record.persistentSessionId || '');
+      let membershipChanged = false;
       try {
         if (operation.type === 'create') {
           this.lifecycleJournalService.transition(
@@ -3170,7 +3184,8 @@ class AgentManager extends EventEmitter {
               runtimeAgentId: '',
             },
           );
-          this.mainPageSessionIndex.removeAgents([recoveredAgent]);
+          this.mainPageSessionIndex.removeAgents([recoveredAgent], { emitChange: false });
+          membershipChanged = true;
         } else {
           this.lifecycleJournalService.transition(
             recoveredAgent,
@@ -3184,7 +3199,8 @@ class AgentManager extends EventEmitter {
               runtimeAgentId: '',
             },
           );
-          this.mainPageSessionIndex.removeAgents([recoveredAgent]);
+          this.mainPageSessionIndex.removeAgents([recoveredAgent], { emitChange: false });
+          membershipChanged = true;
           const providerArchive = await this.archiveProviderSession(recoveredAgent);
           this.lifecycleJournalService.transition(
             recoveredAgent,
@@ -3194,7 +3210,15 @@ class AgentManager extends EventEmitter {
           );
         }
         if (this.agents.get(agentId)?.engineStarted === false) {
+          const wasMain = this.mainAgentIdentity.isCurrent(agentId);
           this.forgetStoppedAgentRecord(agentId, { emitUpdate: false });
+          this.emitStateChange({
+            removedAgentIds: [agentId],
+            ...(wasMain ? { mainAgentIdChanged: true } : {}),
+            mainPageSessionKeysChanged: true,
+          });
+        } else if (membershipChanged) {
+          this.emitStateChange({ mainPageSessionKeysChanged: true });
         }
         changed = true;
       } catch (caughtError: unknown) {
@@ -3203,6 +3227,12 @@ class AgentManager extends EventEmitter {
         if (existingAgent?.engineStarted === false) {
           this.markRecoveredAgentLifecycleBlocked(existingAgent, operation, error);
           changed = true;
+        }
+        if (membershipChanged) {
+          this.emitStateChange({
+            ...(existingAgent?.engineStarted === false ? { agentIds: [agentId] } : {}),
+            mainPageSessionKeysChanged: true,
+          });
         }
         console.warn(
           `Failed to reconcile missing Terminal Agent ${agentId} ${operation.type}:`,
@@ -4084,6 +4114,7 @@ class AgentManager extends EventEmitter {
       );
       setAgentRecordId(staged, record.id || '');
       staged.structuredRuntimeProcess = null;
+      let membershipChanged = false;
       try {
         if (operation.type === 'create' && operation.state === 'membership-pending') {
           this.mainPageSessionIndex.remember(staged);
@@ -4116,7 +4147,8 @@ class AgentManager extends EventEmitter {
               structuredRuntimeProcess: null,
             },
           );
-          this.mainPageSessionIndex.removeAgents([staged]);
+          this.mainPageSessionIndex.removeAgents([staged], { emitChange: false });
+          membershipChanged = true;
         } else {
           this.lifecycleJournalService.transition(
             staged,
@@ -4131,7 +4163,8 @@ class AgentManager extends EventEmitter {
               structuredRuntimeProcess: null,
             },
           );
-          this.mainPageSessionIndex.removeAgents([staged]);
+          this.mainPageSessionIndex.removeAgents([staged], { emitChange: false });
+          membershipChanged = true;
           const providerArchive = await this.archiveProviderSession(staged);
           this.lifecycleJournalService.transition(
             staged,
@@ -4144,10 +4177,21 @@ class AgentManager extends EventEmitter {
           !(operation.type === 'create' && operation.state === 'membership-pending')
           && this.agents.get(agentId)?.engineStarted === false
         ) {
+          const wasMain = this.mainAgentIdentity.isCurrent(agentId);
           this.forgetStoppedAgentRecord(agentId, { emitUpdate: false });
+          this.emitStateChange({
+            removedAgentIds: [agentId],
+            ...(wasMain ? { mainAgentIdChanged: true } : {}),
+            mainPageSessionKeysChanged: true,
+          });
+        } else if (membershipChanged) {
+          this.emitStateChange({ mainPageSessionKeysChanged: true });
         }
       } catch (caughtError: unknown) {
       const error = caughtError as ErrorRecord;
+        if (membershipChanged) {
+          this.emitStateChange({ mainPageSessionKeysChanged: true });
+        }
         console.warn(
           `Failed to reconcile ACP Agent ${agentId} ${operation.type}:`,
           error && (error.message || error),
@@ -11485,7 +11529,7 @@ class AgentManager extends EventEmitter {
     agent.archivedAt = Date.now();
     let metadataWarning = '';
     try {
-      removedMainPageSessionKeys = this.mainPageSessionIndex.removeAgents([agent]);
+      removedMainPageSessionKeys = this.mainPageSessionIndex.removeAgents([agent], { emitChange: false });
     } catch (caughtError: unknown) {
       const error = caughtError as ErrorRecord;
       metadataWarning = `Agent archived, but main-page membership cleanup failed: ${error.message || error}`;
@@ -11510,7 +11554,11 @@ class AgentManager extends EventEmitter {
     // archive so every connected client can remove the Agent immediately.
     // The lifecycle journal remains provider-archive-pending until that
     // external mutation reaches its terminal state.
-    this.emitStateChange({ agentIds: [agentId], taskHistoryChanged: true });
+    this.emitStateChange({
+      agentIds: [agentId],
+      taskHistoryChanged: true,
+      mainPageSessionKeysChanged: true,
+    });
     if (options.scheduleProviderArchive !== false && !providerArchivedByRuntime) {
       const providerArchive = await this.archiveProviderSession(agent);
       if (providerArchive?.error) {
@@ -11954,6 +12002,7 @@ class AgentManager extends EventEmitter {
       persistentOperationId = admittedDelete.operation.id;
     }
 
+    let removedMainPageMembershipOnKill = false;
     if (persistentOperationId) {
       try {
         this.lifecycleJournalService.transition(agent, persistentOperationId, 'succeeded', '', {
@@ -11962,7 +12011,8 @@ class AgentManager extends EventEmitter {
           archivedAt: Date.now(),
           runtimeAgentId: '',
         });
-        this.mainPageSessionIndex.removeAgents([agent]);
+        this.mainPageSessionIndex.removeAgents([agent], { emitChange: false });
+        removedMainPageMembershipOnKill = true;
       } catch (caughtError: unknown) {
       const error = caughtError as ErrorRecord;
         const message = `Agent stopped, but Delete metadata could not be committed: ${error.message || error}`;
@@ -12002,6 +12052,7 @@ class AgentManager extends EventEmitter {
       if (options.emitUpdate !== false) {
         this.emitStateChange({
           agentIds: [agentId],
+          ...(removedMainPageMembershipOnKill ? { mainPageSessionKeysChanged: true } : {}),
           ...(options.recordHistory !== false && !isEphemeralShellAgent(agent)
             ? { taskHistoryChanged: true }
             : {}),
@@ -12021,6 +12072,7 @@ class AgentManager extends EventEmitter {
       this.emitStateChange({
         removedAgentIds: [agentId],
         ...(removedMainAgent ? { mainAgentIdChanged: true } : {}),
+        ...(removedMainPageMembershipOnKill ? { mainPageSessionKeysChanged: true } : {}),
         ...(options.recordHistory !== false && !isEphemeralShellAgent(agent)
           ? { taskHistoryChanged: true }
           : {}),
@@ -12375,6 +12427,7 @@ class AgentManager extends EventEmitter {
       ...(change.agentIds?.length ? { agentIds: [...new Set(change.agentIds)] } : {}),
       ...(change.removedAgentIds?.length ? { removedAgentIds: [...new Set(change.removedAgentIds)] } : {}),
       ...(change.mainAgentIdChanged === true ? { mainAgentIdChanged: true } : {}),
+      ...(change.mainPageSessionKeysChanged === true ? { mainPageSessionKeysChanged: true } : {}),
       ...(change.taskHistoryChanged === true ? { taskHistoryChanged: true } : {}),
     } satisfies AgentManagerStateChange);
   }

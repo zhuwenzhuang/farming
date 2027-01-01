@@ -4,7 +4,9 @@ import type {
   AgentRecord,
   PersistedAgentPrivateMetadata,
 } from './agent-manager-record-types.js';
+import { activeLifecycleOperation } from './agent-lifecycle-journal.cjs';
 import { canonicalProviderSessionKey, mainPageAgentSessionKey } from './main-page-session.cjs';
+import { decodeResumedProviderSessionSource } from '../shared/provider-session-identity.js';
 
 type MainPageSessionConfig = {
   getMainPageSessionKeys?(): string[];
@@ -22,7 +24,12 @@ type MainPageSessionPersistence = {
 
 type AgentMainPageSessionIndexOptions = {
   config: MainPageSessionConfig | null | undefined;
+  onChange?: () => void;
   persistence: MainPageSessionPersistence;
+};
+
+type MainPageSessionIndexMutationOptions = {
+  emitChange?: boolean;
 };
 
 function setAgentRecordId(agent: AgentRecord, recordId: unknown): void {
@@ -60,9 +67,15 @@ class AgentMainPageSessionIndex {
       .filter(key => Boolean(key));
   }
 
-  remember(agent: AgentRecord): void {
+  remember(agent: AgentRecord, options: MainPageSessionIndexMutationOptions = {}): void {
     const config = this.options.config;
     if (!agent || agent.wantsMain || !config) return;
+    const activeOperation = activeLifecycleOperation(agent);
+    if (
+      agent.archived === true
+      || activeOperation?.type === 'archive'
+      || activeOperation?.type === 'delete'
+    ) return;
     if (
       !agent.providerSessionProvider
       || !agent.providerSessionId
@@ -83,15 +96,20 @@ class AgentMainPageSessionIndex {
     }
     if (typeof config.rememberAgentSessionRecord === 'function') {
       setAgentRecordId(agent, config.rememberAgentSessionRecord(agent));
+      if (options.emitChange !== false) this.options.onChange?.();
       return;
     }
     this.set([
       sessionKey,
       ...currentKeys.filter(key => key !== sessionKey),
     ]);
+    if (options.emitChange !== false) this.options.onChange?.();
   }
 
-  removeAgents(agents: readonly AgentRecord[]): string[] {
+  removeAgents(
+    agents: readonly AgentRecord[],
+    options: MainPageSessionIndexMutationOptions = {},
+  ): string[] {
     const config = this.options.config;
     if (!config) return [];
 
@@ -103,7 +121,19 @@ class AgentMainPageSessionIndex {
           agent.providerSessionId,
           agent.providerHomeId || '',
         );
-      if (providerSessionKey) keysToRemove.add(providerSessionKey);
+      if (providerSessionKey) {
+        keysToRemove.add(providerSessionKey);
+        return;
+      }
+      const resumed = decodeResumedProviderSessionSource(agent.source);
+      if (resumed && !resumed.forked) {
+        const resumedKey = mainPageAgentSessionKey(
+          resumed.provider,
+          resumed.sessionId,
+          resumed.providerHomeId,
+        );
+        if (resumedKey) keysToRemove.add(resumedKey);
+      }
     });
     if (keysToRemove.size === 0) return [];
 
@@ -115,6 +145,7 @@ class AgentMainPageSessionIndex {
     } else {
       this.set(currentKeys.filter(key => !keysToRemove.has(key)));
     }
+    if (options.emitChange !== false) this.options.onChange?.();
     return removedKeys;
   }
 

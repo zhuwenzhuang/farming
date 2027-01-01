@@ -2291,6 +2291,12 @@ app.use(routePath(BASE_PATH, '/api/agents'), createAgentMutationRouter({
     if (result && !result.error && targetWorkspace) {
       safeReconcileRemovedAgentProject(targetWorkspace, { explicitRemoveProject: false }, 'after archiving Agent');
     }
+    if (result && result.archived === true) {
+      return {
+        ...result,
+        mainPageSessionKeys: currentMainPageSessionKeys(),
+      };
+    }
     return result;
   },
   publishAgentDelta: agentId => {
@@ -2633,7 +2639,9 @@ const agentSessionResumeCoordinator = new AgentSessionResumeCoordinator({
   removeMainPageSession: (provider, sessionId, providerHomeId) => {
     const sessionKey = mainPageAgentSessionKey(provider, sessionId, providerHomeId);
     if (typeof configManager.removeMainPageSessionKey === 'function') {
-      configManager.removeMainPageSessionKey(sessionKey);
+      if (configManager.removeMainPageSessionKey(sessionKey)) {
+        stateBroadcastScheduler.queueChange({ mainPageSessionKeysChanged: true });
+      }
       return;
     }
     const currentKeys = typeof configManager.getMainPageSessionKeys === 'function'
@@ -2641,6 +2649,7 @@ const agentSessionResumeCoordinator = new AgentSessionResumeCoordinator({
       : (Array.isArray(configManager.getSettings().mainPageSessionKeys) ? configManager.getSettings().mainPageSessionKeys : []);
     if (!currentKeys.includes(sessionKey)) return;
     configManager.updateSettings({ mainPageSessionKeys: currentKeys.filter((key: string) => key !== sessionKey) });
+    stateBroadcastScheduler.queueChange({ mainPageSessionKeysChanged: true });
   },
   runProviderSessionResumeAdmission: (provider, sessionId, providerHomeId, operation) => (
     agentManager.runProviderSessionResumeAdmission(
@@ -3255,12 +3264,18 @@ function buildStatePayload() {
   };
 }
 
+function currentMainPageSessionKeys(): string[] {
+  if (typeof configManager.getMainPageSessionKeys === 'function') {
+    return configManager.getMainPageSessionKeys();
+  }
+  const settings = configManager.getSettings();
+  return Array.isArray(settings.mainPageSessionKeys) ? settings.mainPageSessionKeys : [];
+}
+
 function currentAgentListMetadata(options: { includeWorkspaceRoots?: boolean } = {}) {
   const settings = configManager.getSettings();
   return {
-    mainPageSessionKeys: typeof configManager.getMainPageSessionKeys === 'function'
-      ? configManager.getMainPageSessionKeys()
-      : (Array.isArray(settings.mainPageSessionKeys) ? settings.mainPageSessionKeys : []),
+    mainPageSessionKeys: currentMainPageSessionKeys(),
     projectWorkspaces: settings.projectWorkspaces || [],
     pinnedProjectWorkspaces: settings.pinnedProjectWorkspaces || [],
     ...(options.includeWorkspaceRoots === true
@@ -3719,10 +3734,14 @@ function deliverStateBroadcast(
   mutation: AgentStateBroadcastSchedulerMutation<AgentStateRecord>,
   context: StateBroadcastContext | null,
 ) {
+  const includeMainPageSessionKeys = Boolean(
+    mutation.state && Object.prototype.hasOwnProperty.call(mutation.state, 'mainPageSessionKeys'),
+  );
   const delta = context?.authoritativeCheckpoint === true
     ? advanceAgentStateBroadcast(
         stateBroadcastTracker,
         buildStatePayload() as AgentStatePayload,
+        { includeMainPageSessionKeys },
       )
     : advanceAgentStateMutation(stateBroadcastTracker, mutation);
   if (!delta) return;
@@ -3787,7 +3806,10 @@ const stateBroadcastScheduler = createWebSocketAgentStateBroadcastScheduler<
     return projectAgentState(agent);
   },
   setTimer: setTimeout,
-  stateMetadata: () => agentManager.getStateMetadata(),
+  stateMetadata: () => ({
+    ...agentManager.getStateMetadata(),
+    mainPageSessionKeys: currentMainPageSessionKeys(),
+  }),
 });
 
 function broadcastState(

@@ -1,5 +1,6 @@
 import type { WorkspaceOpenFileTarget } from '@/lib/workspace-open-files'
 import { agentSessionId, agentSessionWorkspace } from './model'
+import { claimedAgentSessionHandle } from './session-display'
 import type { AgentSessionHistoryItem, ProjectGroup } from './types'
 import type { ProjectMutationOutcome } from './useProjectMutationController'
 
@@ -8,18 +9,27 @@ export interface ProjectArchiveTargets {
   sessionHandles: string[]
 }
 
-/** Selects only rows that remain in the Project section; pinned-section rows are protected. */
+/** Selects only rows that remain in the Project section; pinned-section and live-claimed rows are protected. */
 export function projectArchiveTargets(
   project: ProjectGroup,
-  mainPageSessions: AgentSessionHistoryItem[],
+  unclaimedMainPageSessions: AgentSessionHistoryItem[],
   protectedAgentIds: ReadonlySet<string> = new Set(),
 ): ProjectArchiveTargets {
+  const claimedSessionHandles = new Set(
+    project.agents
+      .map(agent => claimedAgentSessionHandle(agent))
+      .filter(Boolean),
+  )
   return {
     agentIds: project.agents
       .filter(agent => !agent.isMain && !agent.pinned && !protectedAgentIds.has(agent.id))
       .map(agent => agent.id),
-    sessionHandles: mainPageSessions
-      .filter(session => agentSessionWorkspace(session) === project.workspace && !session.pinned)
+    sessionHandles: unclaimedMainPageSessions
+      .filter(session => (
+        agentSessionWorkspace(session) === project.workspace
+        && !session.pinned
+        && !claimedSessionHandles.has(agentSessionId(session))
+      ))
       .map(agentSessionId),
   }
 }

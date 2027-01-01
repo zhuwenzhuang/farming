@@ -3,6 +3,7 @@ import type {
 } from '../websocket-agent-state-broadcast-scheduler.cjs';
 
 const assert = require('assert');
+const { encodeProviderSessionKey } = require('../../shared/provider-session-identity.js');
 const {
   createWebSocketAgentStateBroadcastScheduler,
 } = require('../websocket-agent-state-broadcast-scheduler.cjs') as typeof import('../websocket-agent-state-broadcast-scheduler.cjs');
@@ -30,6 +31,7 @@ function harness(options: {
     mutation: AgentStateBroadcastSchedulerMutation<Agent>,
     context: { label: string } | null,
   ) => void;
+  mainPageSessionKeys?: () => string[];
   missingAgentIds?: string[];
 } = {}) {
   const deliveries: Delivery[] = [];
@@ -53,7 +55,11 @@ function harness(options: {
     },
     stateMetadata: () => {
       metadataReads += 1;
-      return { mainAgentId: 'main-agent', taskHistory: [{ id: 'task-1' }] };
+      return {
+        mainAgentId: 'main-agent',
+        taskHistory: [{ id: 'task-1' }],
+        ...(options.mainPageSessionKeys ? { mainPageSessionKeys: options.mainPageSessionKeys() } : {}),
+      };
     },
   });
   return {
@@ -185,6 +191,37 @@ function run(): void {
       'the failed payload is drained and never replayed',
     );
     assert.strictEqual(test.metadataReads(), 3, 'each flush performs exactly one authoritative metadata read');
+  }
+
+  {
+    const keepKey = encodeProviderSessionKey('agy', 'keep', 'default');
+    let currentMainPageKeys = [keepKey];
+    const test = harness({
+      mainPageSessionKeys: () => [...currentMainPageKeys],
+      missingAgentIds: ['archived-child'],
+    });
+    test.scheduler.queueChange({
+      removedAgentIds: ['archived-child'],
+      mainPageSessionKeysChanged: true,
+    });
+    assert.strictEqual(test.deliveries.length, 1);
+    assert.deepStrictEqual(test.deliveries[0].mutation, {
+      upserts: [],
+      removedAgentIds: ['archived-child'],
+      state: {
+        mainPageSessionKeys: [keepKey],
+      },
+    }, 'mainPageSessionKeysChanged must deliver authoritative mainPageSessionKeys atomically with agent archival');
+
+    currentMainPageKeys = [];
+    test.advance(INTERVAL_MS);
+    test.scheduler.queueChange({ agentIds: ['agent-a'] });
+    assert.strictEqual(test.deliveries.length, 2);
+    assert.strictEqual(
+      test.deliveries[1].mutation.state,
+      undefined,
+      'drained mainPageSessionKeysChanged must not repeat on unrelated updates',
+    );
   }
 
   console.log('websocket agent state broadcast scheduler tests passed');

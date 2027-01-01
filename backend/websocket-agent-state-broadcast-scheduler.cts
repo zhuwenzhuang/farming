@@ -31,6 +31,7 @@
 interface AgentStateBroadcastSchedulerChange {
   agentIds?: string[];
   mainAgentIdChanged?: boolean;
+  mainPageSessionKeysChanged?: boolean;
   removedAgentIds?: string[];
   taskHistoryChanged?: boolean;
 }
@@ -48,7 +49,11 @@ interface AgentStateBroadcastSchedulerPorts<Agent, Context, Timer> {
   now(): number;
   projectAgent(agentId: string, now: number): Agent | null;
   setTimer(callback: () => void, delayMs: number): Timer;
-  stateMetadata(): { mainAgentId: unknown; taskHistory: unknown };
+  stateMetadata(): {
+    mainAgentId: unknown;
+    mainPageSessionKeys?: unknown;
+    taskHistory: unknown;
+  };
 }
 
 function createWebSocketAgentStateBroadcastScheduler<Agent, Context, Timer>(
@@ -57,6 +62,7 @@ function createWebSocketAgentStateBroadcastScheduler<Agent, Context, Timer>(
   const pendingAgentIds = new Set<string>();
   let pendingMetadata: Record<string, unknown> = {};
   let pendingMainAgentId = false;
+  let pendingMainPageSessionKeys = false;
   let pendingTaskHistory = false;
   let timer: Timer | null = null;
   let lastDeliveredAt = 0;
@@ -73,10 +79,14 @@ function createWebSocketAgentStateBroadcastScheduler<Agent, Context, Timer>(
     const state = {
       ...pendingMetadata,
       ...(pendingMainAgentId ? { mainAgentId: metadata.mainAgentId } : {}),
+      ...(pendingMainPageSessionKeys && metadata.mainPageSessionKeys !== undefined
+        ? { mainPageSessionKeys: metadata.mainPageSessionKeys }
+        : {}),
       ...(pendingTaskHistory ? { taskHistory: metadata.taskHistory } : {}),
     };
     pendingAgentIds.clear();
     pendingMainAgentId = false;
+    pendingMainPageSessionKeys = false;
     pendingTaskHistory = false;
     pendingMetadata = {};
     return {
@@ -110,6 +120,7 @@ function createWebSocketAgentStateBroadcastScheduler<Agent, Context, Timer>(
     change.agentIds?.forEach(agentId => pendingAgentIds.add(agentId));
     change.removedAgentIds?.forEach(agentId => pendingAgentIds.add(agentId));
     if (change.mainAgentIdChanged === true) pendingMainAgentId = true;
+    if (change.mainPageSessionKeysChanged === true) pendingMainPageSessionKeys = true;
     if (change.taskHistoryChanged === true) pendingTaskHistory = true;
     schedule();
   };

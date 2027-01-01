@@ -245,6 +245,23 @@ assert.strictEqual(validateServerMessage({
   upserts: [wireAgent('agent-overlap', 'running', 'Overlap')],
   removedAgentIds: ['agent-overlap'],
 }).ok, false, 'state deltas must reject identities that are both upserted and removed');
+for (const invalidKeys of [[42], null, 'not-an-array']) {
+  assert.strictEqual(validateServerMessage({
+    type: 'state',
+    generation,
+    sequence: 0,
+    state: {
+      agents: [],
+      mainPageSessionKeys: invalidKeys,
+    },
+  }).ok, false, `state snapshots must reject malformed mainPageSessionKeys (${JSON.stringify(invalidKeys)})`);
+  assert.strictEqual(validateServerMessage({
+    ...deltaMessage,
+    state: {
+      mainPageSessionKeys: invalidKeys,
+    },
+  }).ok, false, `state deltas must reject malformed mainPageSessionKeys (${JSON.stringify(invalidKeys)})`);
+}
 assert.strictEqual(
   agentStateDeltaDisposition(
     { generation, sequence: deltaMessage.sequence - 1 },

@@ -369,6 +369,7 @@ export interface DeleteForkWorktreeProjectResult {
 
 export interface AgentFlagUpdateResult {
   archived?: boolean
+  mainPageSessionKeys?: string[]
   removedMainPageSessionKeys?: string[]
   restarted?: boolean
   restartedAgentId?: string
@@ -395,6 +396,7 @@ interface CodeWorkspaceProps {
   projectAgentSummaries: ProjectAgentSummary[]
   taskHistory: TaskHistoryEntry[]
   mainPageSessionKeys: string[]
+  mainPageSessionKeysRevision?: number
   activeView: WorkspaceView
   dialogOpen: boolean
   usageSummary: UsageSummary | null
@@ -584,6 +586,7 @@ export function CodeWorkspace({
   projectAgentSummaries,
   taskHistory,
   mainPageSessionKeys: remoteMainPageSessionKeys,
+  mainPageSessionKeysRevision: remoteMainPageSessionKeysRevision = 0,
   activeView,
   dialogOpen,
   usageSummary,
@@ -875,9 +878,13 @@ export function CodeWorkspace({
     mutateMainPageSessionKeys,
     observeSessionKeys: observeMainPageSessionKeys,
     receiveAuthoritativeSessionKeys: receiveAuthoritativeMainPageSessionKeys,
+    captureAuthoritativeRevision: captureMainPageSessionKeysAuthoritativeRevision,
     captureInitialSettingsGuard: captureMainPageSessionKeysInitialGuard,
     receiveInitialSettings: receiveInitialMainPageSessionKeys,
-  } = useMainPageSessionMembershipController(remoteMainPageSessionKeys)
+  } = useMainPageSessionMembershipController(
+    remoteMainPageSessionKeys,
+    remoteMainPageSessionKeysRevision,
+  )
   const [composerProviderProfiles, setComposerProviderProfiles] = useState(defaultComposerProviderProfiles)
   const [codexTerminalProfileApplyingAgentIds, setCodexTerminalProfileApplyingAgentIds] = useState<Set<string>>(() => new Set())
   const [pendingCodexTerminalProfiles, setPendingCodexTerminalProfiles] = useState<Map<string, CodexTerminalProfile>>(() => new Map())
@@ -1292,23 +1299,42 @@ export function CodeWorkspace({
     () => applySessionDisplayOverrides(agentSessions, agentSessionPinnedOverrides, {}),
     [agentSessionPinnedOverrides, agentSessions]
   )
+  const optimisticallyArchivedSessionKeys = useMemo(() => {
+    if (optimisticallyArchivedAgentIds.size === 0) return null
+    const keys = new Set<string>()
+    agents.forEach(agent => {
+      if (!optimisticallyArchivedAgentIds.has(agent.id)) return
+      const handle = claimedAgentSessionHandle(agent)
+      if (handle) keys.add(handle)
+    })
+    return keys.size > 0 ? keys : null
+  }, [agents, optimisticallyArchivedAgentIds])
+  const effectiveMainPageSessionKeys = useMemo(() => {
+    if (!optimisticallyArchivedSessionKeys) return mainPageSessionKeys
+    const filtered = new Set<string>()
+    mainPageSessionKeys.forEach(key => {
+      if (!optimisticallyArchivedSessionKeys.has(key)) filtered.add(key)
+    })
+    return filtered
+  }, [mainPageSessionKeys, optimisticallyArchivedSessionKeys])
   const agentListState = useMemo(
     () => buildAgentListState({
       allAgents: visibleAgents,
       liveAgents: activeAgents,
       sessions: decoratedAgentSessions,
-      mainPageSessionKeys,
+      mainPageSessionKeys: effectiveMainPageSessionKeys,
     }),
-    [activeAgents, decoratedAgentSessions, mainPageSessionKeys, visibleAgents]
+    [activeAgents, decoratedAgentSessions, effectiveMainPageSessionKeys, visibleAgents]
   )
   const mainPageAgentSessions = agentListState.mainPageAgentSessions
+  const sidebarAgentSessions = agentListState.sidebarAgentSessions
   const unclaimedSearchableAgentSessions = agentListState.searchableAgentSessions
   const historyAgentSessions = agentListState.historyAgentSessions
   const visibleLiveAgents = agentListState.liveAgents
   const visibleArchivedAgents = agentListState.archivedAgents
   const visibleArchivedRuns = taskHistory
   const visibleHistoryAgentSessions = recentHistory
-    ? historyAgentSessionsForSessions(recentHistory.sessions, mainPageSessionKeys, agentListState.claimedAgentSessionKeys)
+    ? historyAgentSessionsForSessions(recentHistory.sessions, effectiveMainPageSessionKeys, agentListState.claimedAgentSessionKeys)
     : historyAgentSessions
   const [historySelectedTag, setHistorySelectedTag] = useState('')
   useEffect(() => {
@@ -2943,30 +2969,37 @@ export function CodeWorkspace({
     return mutateMainPageSessionKeys('add', [sessionHandle])
   }, [mutateMainPageSessionKeys])
 
-  const removeMainPageAgentSession = useCallback((sessionHandle: string) => {
-    return mutateMainPageSessionKeys('remove', [sessionHandle])
-  }, [mutateMainPageSessionKeys])
-
   const removeMainPageAgentSessions = useCallback((sessionHandles: string[]) => {
     return mutateMainPageSessionKeys('remove', sessionHandles)
   }, [mutateMainPageSessionKeys])
 
-  const syncRemovedMainPageSessionsFromAgentUpdate = useCallback((result: AgentFlagUpdateResponse | Promise<AgentFlagUpdateResponse>) => {
+  const syncRemovedMainPageSessionsFromAgentUpdate = useCallback((
+    result: AgentFlagUpdateResponse | Promise<AgentFlagUpdateResponse>,
+    authoritativeRevisionAtStart: number,
+  ) => {
     Promise.resolve(result)
       .then(value => {
         if (!value || typeof value !== 'object') return
+        if (Array.isArray(value.mainPageSessionKeys)) {
+          receiveAuthoritativeMainPageSessionKeys(
+            value.mainPageSessionKeys,
+            authoritativeRevisionAtStart,
+          )
+          return
+        }
         const removedKeys = Array.isArray(value.removedMainPageSessionKeys) ? value.removedMainPageSessionKeys : []
         if (removedKeys.length > 0) {
           removeMainPageAgentSessions(removedKeys)
         }
       })
       .catch(() => {})
-  }, [removeMainPageAgentSessions])
+  }, [receiveAuthoritativeMainPageSessionKeys, removeMainPageAgentSessions])
 
   const archiveAgentOptimistically = useCallback((
     agentId: string,
     options: { acknowledgeUnprovenAcpExit?: boolean } = {},
   ) => {
+    const authoritativeRevisionAtStart = captureMainPageSessionKeysAuthoritativeRevision()
     const archivedAgent = activeAgents.find(agent => agent.id === agentId)
     if (archivedAgent) pendingArchivedFocusAgentRef.current = archivedAgent
     discardAcpTranscriptSession(agentId)
@@ -2992,7 +3025,7 @@ export function CodeWorkspace({
         ? { acknowledgeUnprovenAcpExit: true }
         : {}),
     })
-    syncRemovedMainPageSessionsFromAgentUpdate(result)
+    syncRemovedMainPageSessionsFromAgentUpdate(result, authoritativeRevisionAtStart)
     void Promise.resolve(result)
       .then(value => {
         if (value === true || (typeof value === 'object' && value !== null && value.archived === true)) {
@@ -3007,20 +3040,27 @@ export function CodeWorkspace({
       })
       .catch(rollback)
     return result
-  }, [activeAgents, onUpdateAgentFlags, syncRemovedMainPageSessionsFromAgentUpdate])
+  }, [activeAgents, captureMainPageSessionKeysAuthoritativeRevision, onUpdateAgentFlags, syncRemovedMainPageSessionsFromAgentUpdate])
 
   useEffect(() => {
     let discoveredSession = false
     const discoveredSessionKeys: string[] = []
+    const activeTrackingKeys = new Set<string>()
     activeAgents.forEach(agent => {
       if (agent.providerSessionTemporary === true) return
       const sessionHandle = claimedAgentSessionHandle(agent)
       if (!sessionHandle) return
       const trackingKey = `${agent.id}:${sessionHandle}`
+      activeTrackingKeys.add(trackingKey)
       if (trackedMainPageAgentKeysRef.current.has(trackingKey)) return
       trackedMainPageAgentKeysRef.current.add(trackingKey)
       discoveredSessionKeys.push(sessionHandle)
       discoveredSession = true
+    })
+    trackedMainPageAgentKeysRef.current.forEach(trackingKey => {
+      if (!activeTrackingKeys.has(trackingKey)) {
+        trackedMainPageAgentKeysRef.current.delete(trackingKey)
+      }
     })
     if (discoveredSessionKeys.length > 0) observeMainPageSessionKeys(discoveredSessionKeys)
     if (discoveredSession) scheduleAgentSessionsBackgroundLoad(initialAgentInventoryObservedRef.current)
@@ -3366,6 +3406,7 @@ export function CodeWorkspace({
   }, [contextMenuAgentSession, toggleAgentSessionPinned])
 
   const archiveAgentSession = useCallback(async (session: AgentSessionHistoryItem) => {
+    const authoritativeRevisionAtStart = captureMainPageSessionKeysAuthoritativeRevision()
     const sessionHandle = agentSessionId(session)
     closeContextMenu()
     window.requestAnimationFrame(() => projectListRef.current?.focus({ preventScroll: true }))
@@ -3382,7 +3423,7 @@ export function CodeWorkspace({
       if (!response.ok || !Array.isArray(data?.mainPageSessionKeys)) {
         throw new Error(data?.error || copy.updateFailed)
       }
-      receiveAuthoritativeMainPageSessionKeys(data.mainPageSessionKeys)
+      receiveAuthoritativeMainPageSessionKeys(data.mainPageSessionKeys, authoritativeRevisionAtStart)
       setAgentSessionPinnedOverrides(previous => ({
         ...previous,
         [sessionHandle]: false,
@@ -3401,7 +3442,7 @@ export function CodeWorkspace({
         message: error instanceof Error ? error.message : copy.updateFailed,
       })
     }
-  }, [closeContextMenu, copy, invalidateAgentSessionsForHistory, receiveAuthoritativeMainPageSessionKeys])
+  }, [captureMainPageSessionKeysAuthoritativeRevision, closeContextMenu, copy, invalidateAgentSessionsForHistory, receiveAuthoritativeMainPageSessionKeys])
 
   const archiveContextMenuAgentSession = useCallback(() => {
     if (contextMenuAgentSession) void archiveAgentSession(contextMenuAgentSession)
@@ -3444,6 +3485,7 @@ export function CodeWorkspace({
       : current)
     const { session } = notice
     const controller = new AbortController()
+    const authoritativeRevisionAtStart = captureMainPageSessionKeysAuthoritativeRevision()
     const timeoutId = window.setTimeout(() => controller.abort(), ARCHIVE_UNDO_REQUEST_TIMEOUT_MS)
     let uncertainOutcome = true
     try {
@@ -3466,7 +3508,7 @@ export function CodeWorkspace({
       }
       uncertainOutcome = false
       clearArchiveUndoReconciliation()
-      receiveAuthoritativeMainPageSessionKeys(data.mainPageSessionKeys)
+      receiveAuthoritativeMainPageSessionKeys(data.mainPageSessionKeys, authoritativeRevisionAtStart)
       invalidateAgentSessionsForHistory()
       scheduleAgentSessionsBackgroundLoad(true)
       setArchivedSessionNotice(current => current?.id === notice.id ? null : current)
@@ -3482,7 +3524,7 @@ export function CodeWorkspace({
     } finally {
       window.clearTimeout(timeoutId)
     }
-  }, [archivedSessionNotice, clearArchiveUndoReconciliation, copy.undoArchiveTimedOut, copy.updateFailed, focusAgentSessionRow, invalidateAgentSessionsForHistory, receiveAuthoritativeMainPageSessionKeys, scheduleAgentSessionsBackgroundLoad, scheduleArchiveUndoReconciliation])
+  }, [archivedSessionNotice, captureMainPageSessionKeysAuthoritativeRevision, clearArchiveUndoReconciliation, copy.undoArchiveTimedOut, copy.updateFailed, focusAgentSessionRow, invalidateAgentSessionsForHistory, receiveAuthoritativeMainPageSessionKeys, scheduleAgentSessionsBackgroundLoad, scheduleArchiveUndoReconciliation])
 
   const closeArchivedSessionNotice = useCallback(() => {
     setArchivedSessionNotice(current => current?.busy ? current : null)
@@ -4795,16 +4837,12 @@ export function CodeWorkspace({
     } else if (flags.unread === false && manuallyUnreadActiveAgentIdRef.current === agentId) {
       manuallyUnreadActiveAgentIdRef.current = null
     }
-    if (flags.archived === true) {
-      const sessionHandle = claimedAgentSessionHandle(contextMenuAgent)
-      if (sessionHandle) removeMainPageAgentSession(sessionHandle)
-    }
     if (flags.archived === true) archiveAgentOptimistically(agentId)
     else {
       void onUpdateAgentFlags(agentId, flags)
     }
     if (flags.archived !== true) focusAgentRow(agentId)
-  }, [activeView, archiveAgentOptimistically, closeContextMenu, contextMenuAgent, focusAgentRow, mainPaneMode, onUpdateAgentFlags, removeMainPageAgentSession])
+  }, [activeView, archiveAgentOptimistically, closeContextMenu, contextMenuAgent, focusAgentRow, mainPaneMode, onUpdateAgentFlags])
 
   const updateSidebarAgentFlags = useCallback((agent: Agent, flags: Partial<Pick<Agent, 'followUp' | 'pinned' | 'archived'>>) => {
     const agentId = agent.id
@@ -4813,16 +4851,12 @@ export function CodeWorkspace({
       setArchiveExitDialog({ agentId, title: agentTitle(agent) })
       return
     }
-    if (flags.archived === true) {
-      const sessionHandle = claimedAgentSessionHandle(agent)
-      if (sessionHandle) removeMainPageAgentSession(sessionHandle)
-    }
     if (flags.archived === true) archiveAgentOptimistically(agentId)
     else {
       void onUpdateAgentFlags(agentId, flags)
     }
     if (flags.archived !== true) focusAgentRow(agentId)
-  }, [archiveAgentOptimistically, closeContextMenu, focusAgentRow, onUpdateAgentFlags, removeMainPageAgentSession])
+  }, [archiveAgentOptimistically, closeContextMenu, focusAgentRow, onUpdateAgentFlags])
 
   const reorderSidebarAgent = useCallback(async (
     agentId: string,
@@ -5430,7 +5464,7 @@ export function CodeWorkspace({
 
     const targets = projectArchiveTargets(
       contextMenuProject,
-      mainPageAgentSessions,
+      sidebarAgentSessions,
       new Set(projectMenu?.protectedAgentIds ?? []),
     )
     if (targets.agentIds.length === 0 && targets.sessionHandles.length === 0) {
@@ -5445,7 +5479,7 @@ export function CodeWorkspace({
     pendingArchivedFocusAgentRef.current = null
     closeContextMenu()
     focusProjectTitle(contextMenuProject.id)
-  }, [archiveAgentOptimistically, closeContextMenu, focusProjectTitle, mainPageAgentSessions, contextMenuProject, projectMenu?.protectedAgentIds, removeMainPageAgentSessions])
+  }, [archiveAgentOptimistically, closeContextMenu, focusProjectTitle, sidebarAgentSessions, contextMenuProject, projectMenu?.protectedAgentIds, removeMainPageAgentSessions])
 
   const buildProjectRemovalPlan = useCallback((project: ProjectGroup): ProjectRemovalPlan => ({
     workspace: project.workspace,

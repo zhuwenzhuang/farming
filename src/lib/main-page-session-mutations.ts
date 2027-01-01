@@ -25,6 +25,11 @@ export type MainPageSessionMembershipState = {
 
 export type MainPageSessionMembershipEvent =
   | { type: 'remote-baseline-received'; authoritativeKeys: string[] }
+  | {
+    type: 'scoped-baseline-received'
+    authoritativeKeys: string[]
+    authoritativeRevisionAtStart: number
+  }
   | { type: 'initial-settings-received'; authoritativeKeys: string[]; guard: MainPageSessionKeysInitialGuard }
   | { type: 'session-keys-observed'; sessionKeys: string[] }
   | { type: 'mutation-enqueued'; mutation: MainPageSessionKeyMutation }
@@ -105,6 +110,19 @@ export function reduceMainPageSessionMembership(
   event: MainPageSessionMembershipEvent,
 ): MainPageSessionMembershipState {
   if (event.type === 'remote-baseline-received') {
+    return membershipState({
+      ...state,
+      authoritativeKeys: [...event.authoritativeKeys],
+      authoritativeRevision: state.authoritativeRevision + 1,
+      membershipRevision: state.membershipRevision + 1,
+      observedSessionKeys: [],
+    })
+  }
+
+  if (event.type === 'scoped-baseline-received') {
+    if (state.authoritativeRevision !== event.authoritativeRevisionAtStart) {
+      return state
+    }
     return membershipState({
       ...state,
       authoritativeKeys: [...event.authoritativeKeys],
@@ -201,6 +219,18 @@ export function receiveMainPageSessionKeysBaseline(
   })
 }
 
+export function receiveMainPageSessionKeysBaselineIfCurrent(
+  state: MainPageSessionMembershipState,
+  authoritativeKeys: string[],
+  authoritativeRevisionAtStart: number,
+) {
+  return reduceMainPageSessionMembership(state, {
+    type: 'scoped-baseline-received',
+    authoritativeKeys,
+    authoritativeRevisionAtStart,
+  })
+}
+
 export function observeMainPageSessionKeys(
   state: MainPageSessionMembershipState,
   sessionKeys: string[],
@@ -294,8 +324,23 @@ export class MainPageSessionMembershipController {
     this.publish(receiveInitialMainPageSessionKeys(this.state, authoritativeKeys, guard))
   }
 
+  captureAuthoritativeRevision = () => this.state.authoritativeRevision
+
   receiveRemoteBaseline = (authoritativeKeys: string[]) => {
     this.publish(receiveMainPageSessionKeysBaseline(this.state, authoritativeKeys))
+  }
+
+  receiveBaselineIfCurrent = (
+    authoritativeKeys: string[],
+    authoritativeRevisionAtStart: number,
+  ) => {
+    this.publish(
+      receiveMainPageSessionKeysBaselineIfCurrent(
+        this.state,
+        authoritativeKeys,
+        authoritativeRevisionAtStart,
+      ),
+    )
   }
 
   observeSessionKeys = (sessionKeys: string[]) => {

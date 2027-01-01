@@ -320,6 +320,7 @@ function agentStateBroadcastSnapshotForScope(
 function advanceAgentStateBroadcast(
   tracker: AgentStateBroadcastTracker,
   state: AgentStatePayload,
+  options: { includeMainPageSessionKeys?: boolean } = {},
 ): AgentStateBroadcastDelta | null {
   const nextAgentSignatures = new Map<string, string>();
   const nextAgentInventoryContributions = new Map<string, { running: number; total: number }>();
@@ -364,12 +365,22 @@ function advanceAgentStateBroadcast(
   }
   if (upserts.length === 0 && removedAgentIds.length === 0 && !metadataChanged) return null;
 
+  const statePatch = metadataChanged
+    ? metadata
+    : (
+      options.includeMainPageSessionKeys === true
+      && (upserts.length > 0 || removedAgentIds.length > 0)
+      && Object.prototype.hasOwnProperty.call(metadata, 'mainPageSessionKeys')
+        ? { mainPageSessionKeys: metadata.mainPageSessionKeys }
+        : undefined
+    );
+
   tracker.sequence += 1;
   return {
     sequence: tracker.sequence,
     upserts,
     removedAgentIds,
-    ...(metadataChanged ? { state: metadata } : {}),
+    ...(statePatch ? { state: statePatch } : {}),
   };
 }
 
@@ -406,12 +417,24 @@ function advanceAgentStateMutation(
   }
 
   let metadataChanged = false;
+  let statePatch: Record<string, unknown> | undefined;
   if (mutation.state) {
     const nextMetadata = { ...tracker.metadata, ...mutation.state };
     const nextMetadataSignature = JSON.stringify(nextMetadata);
     metadataChanged = tracker.metadataSignature !== nextMetadataSignature;
     tracker.metadata = nextMetadata;
     tracker.metadataSignature = nextMetadataSignature;
+    if (metadataChanged) {
+      statePatch = mutation.state;
+    } else if (
+      (upserts.length > 0 || removedAgentIds.length > 0)
+      && Object.prototype.hasOwnProperty.call(mutation.state, 'mainPageSessionKeys')
+    ) {
+      // Deliver an explicit authoritative main-page baseline alongside Agent
+      // lifecycle transitions so clients settle any temporary local session
+      // observation even when the server baseline matches its prior value.
+      statePatch = { mainPageSessionKeys: mutation.state.mainPageSessionKeys };
+    }
   }
 
   tracker.currentState = null;
@@ -423,7 +446,7 @@ function advanceAgentStateMutation(
     sequence: tracker.sequence,
     upserts,
     removedAgentIds,
-    ...(metadataChanged ? { state: mutation.state } : {}),
+    ...(statePatch ? { state: statePatch } : {}),
   };
 }
 
