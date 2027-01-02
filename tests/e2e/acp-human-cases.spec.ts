@@ -913,6 +913,9 @@ test.describe('ACP human-like browser matrix', () => {
     await expect.poll(() => resumedMedia.evaluate(v => v.readyState)).toBeGreaterThanOrEqual(1)
     await resumedMedia.evaluate(async video => {
       video.muted = true
+      // The 2s synthetic VP8 clip can pause near EOF before the overlay opens;
+      // rewind to frame 0 so Linux WebKitGTK does not stall play() at tail.
+      video.currentTime = 0
       await video.play()
     })
     await expect(resumedPrimary).toHaveJSProperty('paused', false)
