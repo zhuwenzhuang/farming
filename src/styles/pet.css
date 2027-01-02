@@ -602,10 +602,15 @@
   background: var(--code-pet-actions-primary-hover);
 }
 
-.code-pet-about-invite {
+.code-pet-about-invite,
+.code-pet-support-invite {
   width: max-content;
   gap: 2px;
-  padding: 9px 36px 9px 13px;
+  padding: 9px 13px;
+}
+
+.code-pet-about-invite {
+  padding-right: 36px;
 }
 
 .code-pet-about-invite-link {
@@ -622,6 +627,14 @@
   text-align: left;
 }
 
+.code-pet-support-invite .code-pet-about-invite-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .code-pet-update-action {
   display: block;
   margin-top: 3px;
@@ -630,29 +643,15 @@
   font-weight: 500;
 }
 
-.code-pet-about-invite-dismiss {
-  justify-self: start;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--code-text-subtle);
-  cursor: pointer;
-  font: inherit;
-  font-size: 11.5px;
-  line-height: 16px;
-}
-
 @media (hover: hover) and (pointer: fine) {
-  .code-pet-about-invite-link:hover,
-  .code-pet-about-invite-dismiss:hover {
+  .code-pet-about-invite-link:hover {
     color: var(--code-text-strong);
     text-decoration: underline;
     text-underline-offset: 3px;
   }
 }
 
-.code-pet-about-invite-link:focus-visible,
-.code-pet-about-invite-dismiss:focus-visible {
+.code-pet-about-invite-link:focus-visible {
   color: var(--code-text-strong);
   text-decoration: underline;
   text-underline-offset: 3px;

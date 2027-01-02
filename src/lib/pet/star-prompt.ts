@@ -106,9 +106,10 @@ export async function starFarmingWithGh(): Promise<StarPromptStarResult | null> 
   }
 }
 
-async function postStarPromptAction(path: 'accept' | 'defer' | 'dismiss'): Promise<StarPromptStatus | null> {
+/** The user followed the invitation into About, or opened GitHub from the daisy. */
+export async function acceptStarInvitation(): Promise<StarPromptStatus | null> {
   try {
-    const response = await fetch(appPath(`/api/star-prompt/${path}`), {
+    const response = await fetch(appPath('/api/star-prompt/accept'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
@@ -122,19 +123,6 @@ async function postStarPromptAction(path: 'accept' | 'defer' | 'dismiss'): Promi
   } catch {
     return null
   }
-}
-
-export function deferStarPrompt(): Promise<StarPromptStatus | null> {
-  return postStarPromptAction('defer')
-}
-
-export function dismissStarPromptForever(): Promise<StarPromptStatus | null> {
-  return postStarPromptAction('dismiss')
-}
-
-/** The user followed the invitation into About, or opened GitHub from the daisy. */
-export function acceptStarInvitation(): Promise<StarPromptStatus | null> {
-  return postStarPromptAction('accept')
 }
 
 /**

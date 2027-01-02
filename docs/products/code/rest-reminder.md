@@ -62,9 +62,9 @@ under the Config instance, and local `gh` execution:
   dialog performs a fresh authoritative check, so a repository unstarred on
   GitHub returns to `pending`; an unreachable `gh` never overwrites state, and
   an older probe never overwrites a newer one.
-- **Invitation**: The bubble only offers **About Farming**. Choosing it opens
-  the About dialog exactly like clicking the Farming Code mark, and ends
-  automatic invitations: the user has seen what there is to see.
+- **Invitation**: The bubble offers only **Support Farming**. Choosing it opens
+  About and ends automatic invitations. Closing About without starring leaves
+  the repository unchanged and the invitation stays hidden after reload.
 - **About daisy**: Follow the [Farming watercolor style capsule](../../../public/farming-2/style_capsules/watercolor-pastoral.json)
   and the little garden beside the farmer's shoulder in the app artwork.
   Two small yellow blooms share a wash of overlapping foliage with the
@@ -80,15 +80,10 @@ under the Config instance, and local `gh` execution:
   blocks the tab, the daisy quietly becomes a link. Opening GitHub cannot be
   verified, so the outcome stays `pending`, but it also ends invitations.
   Further clicks in the same dialog replay the animation locally.
-- **State sources**: Only star results and fresh probes describe GitHub state
-  in About. Responses to invitation actions (accept, close, decline) may arrive
-  late and never override the star state or mode About has just probed.
-- **Backoff**: The invitation appears at most four times. Closing it backs off
-  2, 7 and 30 days; each later appearance also waits for a newly completed turn
-  after the cooldown. The fourth close ends the invitations. **No thanks** is
-  offered from the third appearance and ends them immediately. Declining and
-  accepting are recorded separately from star state, so starring or unstarring
-  later never revives the invitation.
+- **State sources**: Acceptance is recorded separately from star state, so
+  starring or unstarring later never revives the invitation. Only star results
+  and fresh probes describe GitHub state in About. A late acceptance response
+  never overrides the star state or mode About has just probed.
 - **Motion**: The bee rests above the daisy with a short dashed ink trail, as
   in the brand artwork. With a mouse or pen it follows the pointer inside the
   dialog and settles just above the blossom while the pointer is over the

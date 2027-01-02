@@ -189,7 +189,7 @@ test('a live eligibility notification opens the invitation without a protocol er
   expect(api.calls.star).toBe(0)
 })
 
-test('the Pet invitation is a plain "About Farming" that opens About and ends invitations', async ({ page }) => {
+test('the support invitation opens About and ends invitations without starring', async ({ page }) => {
   const api = await mockStarPromptApi(page, { initial: { eligible: true, mode: 'gh' } })
   await openFarming(page)
 
@@ -199,7 +199,7 @@ test('the Pet invitation is a plain "About Farming" that opens About and ends in
   await expect(bubble).not.toContainText(/Star/)
   await expect(page.getByTestId('pet-star-dismiss')).toHaveCount(0)
 
-  await page.getByTestId('pet-star-open-about').click()
+  await bubble.getByRole('button', { name: 'Support Farming', exact: true }).click()
   await expect(page.getByTestId('code-brand-dialog')).toBeVisible()
   await expect(bubble).toHaveCount(0)
   await expect.poll(() => api.calls.accept).toBe(1)
@@ -210,15 +210,20 @@ test('the Pet invitation is a plain "About Farming" that opens About and ends in
   await expect(page.getByTestId('pet-star-invitation')).toHaveCount(0)
 })
 
-test('closing the invitation defers it; No thanks only from the third appearance', async ({ page }) => {
-  const api = await mockStarPromptApi(page, { initial: { eligible: true, mode: 'gh', canDecline: false, dismissCount: 1 } })
+test('opening support and closing About keeps the invitation gone after reload', async ({ page }) => {
+  const api = await mockStarPromptApi(page, { initial: { eligible: true, canDecline: true, dismissCount: 2 } })
   await openFarming(page)
   const bubble = page.getByTestId('pet-star-invitation')
-  await expect(bubble).toBeVisible()
-  await expect(page.getByTestId('pet-star-dismiss')).toHaveCount(0)
-  await bubble.locator('.code-pet-close').click()
+  await expect(bubble.getByRole('button')).toHaveCount(1)
+  await page.getByTestId('pet-star-open-about').click()
+  await page.getByTestId('code-brand-dialog').locator('.code-brand-close').click()
+  await expect.poll(() => api.calls.accept).toBe(1)
+  const status = page.waitForResponse('**/api/star-prompt')
+  await page.reload()
+  await status
+  await expect(page.getByTestId('code-product-mark')).toBeVisible()
   await expect(bubble).toHaveCount(0)
-  expect(api.calls.defer).toBe(1)
+  expect(api.calls).toMatchObject({ defer: 0, dismiss: 0, star: 0 })
 })
 
 test('Pet rest-reminder invitation outranks the star invitation and never stacks two bubbles', async ({ page }) => {
@@ -239,7 +244,8 @@ test('Pet rest-reminder invitation outranks the star invitation and never stacks
   await expect(page.getByTestId('pet-rest-invitation')).toHaveCount(0)
   await expect(page.getByTestId('pet-star-invitation')).toBeVisible()
 
-  await page.getByTestId('pet-star-dismiss').click()
+  await page.getByTestId('pet-star-open-about').click()
+  await expect(page.getByTestId('code-brand-dialog')).toBeVisible()
   await expect(page.getByTestId('pet-star-invitation')).toHaveCount(0)
 })
 
@@ -418,15 +424,25 @@ test('reduced motion keeps the bee resting, without following or pollen', async 
 
 for (const appearance of ['light', 'dark', 'paper'] as const) {
   test(`visual verification across ${appearance} theme for the Pet invitation and About daisy`, async ({ page }) => {
+    const settings = await page.request.post('/farming/api/settings', {
+      data: { language: 'zh', instanceName: 'Farming demo' },
+    })
+    expect(settings.ok()).toBeTruthy()
     await mockStarPromptApi(page, { initial: { eligible: true, mode: 'gh' }, starSucceeds: true })
     await openFarming(page)
     await applyAppearance(page, appearance)
 
     const bubble = page.getByTestId('pet-star-invitation')
     await expect(bubble).toBeVisible()
+    await expect(bubble.getByRole('button', { name: '支持一下 Farming', exact: true })).toBeVisible()
+    await expect(bubble.locator('.code-pet-close')).toHaveCount(0)
 
     if (SCREENSHOT_DIR) {
       fs.mkdirSync(SCREENSHOT_DIR, { recursive: true })
+      await page.locator('.code-sidebar-footer').screenshot({
+        path: path.join(SCREENSHOT_DIR, `support-${appearance}.png`),
+        animations: 'disabled',
+      })
       const sidebarBox = await page.locator('.code-sidebar').boundingBox()
       if (sidebarBox) {
         await page.screenshot({

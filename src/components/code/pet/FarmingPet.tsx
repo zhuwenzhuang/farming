@@ -13,14 +13,12 @@ import {
   resolvePetNotificationIntent,
   type PetIntent,
 } from '@/lib/pet/intents'
-import { CheckGlyph, PlayGlyph } from '@/components/IconGlyphs'
+import { ArrowRightGlyph, CheckGlyph, PlayGlyph } from '@/components/IconGlyphs'
 import type { StarPromptStatus } from '../../../../shared/star-prompt'
 import {
   STAR_PROMPT_ELIGIBLE_EVENT,
   STAR_PROMPT_UPDATED_EVENT,
   acceptStarInvitation,
-  deferStarPrompt,
-  dismissStarPromptForever,
   fetchStarPromptStatus,
   readStarPromptUpdate,
 } from '@/lib/pet/star-prompt'
@@ -343,9 +341,7 @@ function petCopy(language: UiLanguage) {
       return zh ? `关闭并使用${appearanceName}` : `Close and use ${appearanceName}`
     },
     closeDue: zh ? '取消本次休息' : 'Cancel this break',
-    starInvite: zh ? '了解 Farming' : 'About Farming',
-    starNever: zh ? '不再提示' : 'No thanks',
-    starClose: zh ? '稍后再说' : 'Ask me later',
+    starInvite: zh ? '支持一下 Farming' : 'Support Farming',
   }
 }
 
@@ -597,16 +593,6 @@ function FarmingPetController({
     void acceptStarInvitation()
   }, [onOpenAbout])
 
-  const handleDeferStar = useCallback(() => {
-    setStarStatus(prev => (prev ? { ...prev, eligible: false } : prev))
-    void deferStarPrompt()
-  }, [])
-
-  const handleDismissStarForever = useCallback(() => {
-    setStarStatus(prev => (prev ? { ...prev, eligible: false, outcome: 'dismissed_forever' } : prev))
-    void dismissStarPromptForever()
-  }, [])
-
   const restIntent = useMemo<PetIntent | null>(() => {
     if (!settingsLoaded) return null
     if (restReminderEntryBlocked && restReminder?.phase !== 'resting') return null
@@ -848,7 +834,7 @@ function FarmingPetController({
   ) {
     return (
       <section
-        className="code-pet-bubble code-pet-about-invite"
+        className="code-pet-bubble code-pet-support-invite"
         data-pet-ui
         data-testid="pet-star-invitation"
         role="dialog"
@@ -857,28 +843,14 @@ function FarmingPetController({
       >
         <button
           type="button"
-          className="code-pet-close"
-          aria-label={copy.starClose}
-          onClick={handleDeferStar}
-        >×</button>
-        <button
-          type="button"
           className="code-pet-about-invite-link"
           data-testid="pet-star-open-about"
+          aria-haspopup="dialog"
           onClick={handleOpenAbout}
         >
           {copy.starInvite}
+          <ArrowRightGlyph />
         </button>
-        {starStatus?.canDecline ? (
-          <button
-            type="button"
-            className="code-pet-about-invite-dismiss"
-            data-testid="pet-star-dismiss"
-            onClick={handleDismissStarForever}
-          >
-            {copy.starNever}
-          </button>
-        ) : null}
       </section>
     )
   }
