@@ -86,6 +86,8 @@ export interface CodeCopy {
   askInSubagent: string
   terminalView: string
   transcriptView: string
+  chooseLaunchHome: string
+  launchDefaultHome: string
   chatWideWidth: string
   chatStandardWidth: string
   switchToTerminal: string
@@ -1027,6 +1029,8 @@ const EN_COPY: CodeCopy = {
   askInSubagent: 'Ask in subagent',
   terminalView: 'Terminal',
   transcriptView: 'Chat',
+  chooseLaunchHome: 'Right-click to choose a Home',
+  launchDefaultHome: 'Default Home',
   chatWideWidth: 'Wide layout',
   chatStandardWidth: 'Restore standard width',
   switchToTerminal: 'Switch to Terminal',
@@ -2022,6 +2026,8 @@ const ZH_COPY: CodeCopy = {
   askInSubagent: '在子 Agent中提问',
   terminalView: '终端',
   transcriptView: '对话',
+  chooseLaunchHome: '右键选择 Home 启动',
+  launchDefaultHome: '默认启动 Home',
   chatWideWidth: '宽屏展示',
   chatStandardWidth: '恢复标准宽度',
   switchToTerminal: '切换到终端',

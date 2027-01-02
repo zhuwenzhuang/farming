@@ -1,5 +1,8 @@
+import type { AgentHomeSetting } from './types'
+
 export interface AgentLaunchOption {
   name: string
+  homes?: AgentHomeSetting[]
   command?: string
   description?: string
   category?: string

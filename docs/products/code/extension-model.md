@@ -243,6 +243,12 @@ Chat-capable Providers default to Chat unless a Terminal preference is saved.
 In the Project quick-launch menu, Chat-capable Providers always launch Chat from
 the main row and offer Terminal in the right-side shortcut, while Terminal-only
 entries launch Terminal directly; neither action changes the saved default.
+Right-click either entry or press Right Arrow to see that Provider’s configured
+Homes in settings order. A check marks the default. Selecting a Home starts
+that entry’s runtime in the Project with a one-time Home override. Back returns
+to the list, and dismissing the menu cancels the choice. The server validates
+the selected Home at creation. If it is unavailable, the launch fails without
+retrying with another Home.
 
 The same identity binds new Chat Sessions to the adapter's Farming-managed ACP
 runtime. Plugins does not expose a custom executable selection. Existing

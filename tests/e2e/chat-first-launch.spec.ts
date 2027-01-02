@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { expect, openFarming, openNewAgentDialog, startAgentFromOpenDialog, test } from './fixtures'
 
 for (const appearance of ['light', 'dark', 'paper'] as const) {
@@ -84,6 +86,89 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await expect(modes.getByRole('button', { name: 'Terminal', exact: true })).toHaveAttribute('aria-pressed', 'true')
   })
 }
+
+test('Project quick launch chooses a Home for one Chat or Terminal only', async ({ page, workspaceRoot }, info) => {
+  const { settings } = await (await page.request.get('/farming/api/settings')).json()
+  const homes = ['work', 'review', ...Array.from({ length: 16 }, (_, i) => `team-${i + 1}`)].map((id, index) => {
+    const home = path.join(workspaceRoot, id)
+    fs.mkdirSync(home)
+    return { id, path: home, order: index + 1 }
+  })
+  const configured = await page.request.post('/farming/api/settings', { data: {
+    agentHomes: { codex: [...settings.agentHomes.codex.filter((home: { id: string }) => home.id === 'default'), ...homes] },
+    agentLaunchProfiles: { codex: { homeId: 'work', runtimeMode: 'terminal' } },
+  } })
+  expect(configured.ok(), await configured.text()).toBeTruthy()
+  try {
+    await openFarming(page)
+    await openNewAgentDialog(page)
+    await startAgentFromOpenDialog(page, 'bash', workspaceRoot)
+    const project = page.getByTestId('code-project-group').first()
+    const openMenu = async () => {
+      await project.hover()
+      await project.getByTestId('code-project-new-agent').click({ force: true })
+    }
+    const menu = page.getByTestId('code-project-new-agent-menu')
+    const chat = menu.getByTestId('code-project-agent-launch-codex')
+    const terminal = menu.getByTestId('code-project-agent-launch-terminal-codex')
+    const list = menu.getByRole('group', { name: 'Home' })
+    const starts: unknown[] = []
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/control/agents')) starts.push(request.postDataJSON())
+    })
+    await openMenu()
+    await chat.click({ button: 'right' })
+    await expect(list.getByRole('menuitem', { name: 'work' })).toHaveAccessibleDescription('Default Home')
+    const items = list.getByRole('menuitem', { name: /^(default|work|review|team-\d+)$/ })
+    await expect(items).toHaveText(['default', ...homes.map(home => home.id)])
+    await page.mouse.move(640, 450)
+    for (const appearance of ['light', 'dark', 'paper']) {
+      await page.evaluate(value => {
+        document.documentElement.dataset.appearance = value
+        document.body.dataset.appearance = value
+      }, appearance)
+      await menu.screenshot({ path: info.outputPath(`launch-homes-${appearance}.png`), animations: 'disabled' })
+    }
+    await menu.getByRole('menuitem', { name: 'Back' }).click()
+    await expect(chat).toBeFocused()
+    await chat.press('ArrowRight')
+    await expect(list).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await expect(list.getByRole('menuitem', { name: 'work' })).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(chat).toBeFocused()
+    await terminal.click({ button: 'right' })
+    await expect(menu).toContainText('Codex · Terminal')
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    expect(starts).toHaveLength(0)
+
+    for (const [entry, mode, home] of [[chat, 'chat', 'review'], [terminal, 'terminal', 'team-16'], [chat, 'chat', null]] as const) {
+      await openMenu()
+      if (home) await entry.click({ button: 'right' })
+      const created = page.waitForResponse(response => response.url().endsWith('/api/control/agents') && response.request().method() === 'POST')
+      if (home) await list.getByRole('menuitem', { name: home, exact: true }).click()
+      else await entry.click()
+      const response = await created
+      expect(response.ok(), await response.text()).toBeTruthy()
+      expect(response.request().postDataJSON().providerHomeId).toBe(home ?? undefined)
+      const { agentId } = await response.json()
+      const { agents } = await (await page.request.get('/farming/api/control/agents')).json()
+      expect(agents.find((agent: { id: string }) => agent.id === agentId)).toMatchObject({
+        providerHomeId: home ?? 'work', runtimeBinding: { kind: mode === 'chat' ? 'acp' : 'terminal' },
+      })
+    }
+    expect(starts).toHaveLength(3)
+    const after = await (await page.request.get('/farming/api/settings')).json()
+    expect(after.settings.agentLaunchProfiles.codex).toMatchObject({ homeId: 'work', runtimeMode: 'terminal' })
+  } finally {
+    const restored = await page.request.post('/farming/api/settings', { data: {
+      agentHomes: { codex: settings.agentHomes.codex },
+      agentLaunchProfiles: { codex: settings.agentLaunchProfiles.codex },
+    } })
+    expect(restored.ok(), await restored.text()).toBeTruthy()
+  }
+})
 
 test('unspecified API mode uses Provider default and explicit Terminal remains available', async ({ page, workspaceRoot }) => {
   const settings = await page.request.post('/farming/api/settings', { data: { agentLaunchProfiles: { codex: { runtimeMode: 'chat' } } } })

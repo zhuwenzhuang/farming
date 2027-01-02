@@ -871,7 +871,14 @@ export function CodeWorkspace({
   )
   const projectWorkspacesRef = useRef(projectWorkspaces)
   projectWorkspacesRef.current = projectWorkspaces
-  const [agentLaunchOptions, setAgentLaunchOptions] = useState<AgentLaunchOption[]>([])
+  const [launchProviders, setLaunchProviders] = useState<AgentLaunchOption[]>([])
+  const [launchHomes, setLaunchHomes] = useState<GlobalSettings['agentHomes']>()
+  const launchHomesRequestFenceRef = useRef(new LatestRequestFence())
+  const agentLaunchOptions = useMemo(() => launchProviders.map(option => ({
+    ...option,
+    homes: launchHomes?.[option.name]?.slice().sort((a, b) =>
+      (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER)),
+  })), [launchProviders, launchHomes])
   const agentLaunchOptionsRequestFenceRef = useRef(new LatestRequestFence())
   const {
     mainPageSessionKeys,
@@ -2166,6 +2173,7 @@ export function CodeWorkspace({
   }, [])
   const loadGlobalSettings = useCallback(() => {
     let cancelled = false
+    const homesRequest = launchHomesRequestFenceRef.current.begin()
     const launchRevision = launchSettingsWriteRevisionRef.current
     const instanceRevision = instanceNameWriteRevisionRef.current
     const membershipGuard = captureMainPageSessionKeysInitialGuard()
@@ -2175,6 +2183,7 @@ export function CodeWorkspace({
       .then((data: { settings?: GlobalSettings }) => {
         if (cancelled) return
         const settings = data.settings ?? {}
+        if (homesRequest.isCurrent()) setLaunchHomes(settings.agentHomes)
         receiveInitialMainPageSessionKeys(settings.mainPageSessionKeys ?? [], membershipGuard)
         receiveInitialProjectNames(settings.projectNames, projectNamesGuard)
         if (instanceNameWriteRevisionRef.current === instanceRevision && instanceNamePendingWritesRef.current === 0 && typeof settings.instanceName === 'string' && settings.instanceName.trim()) {
@@ -2950,11 +2959,11 @@ export function CodeWorkspace({
       .then((data: { agents?: AgentLaunchOption[] } | AgentLaunchOption[]) => {
         if (!requestLease.isCurrent()) return
         const agents = Array.isArray(data) ? data : data.agents ?? []
-        setAgentLaunchOptions(normalizeAgentLaunchOptions(agents))
+        setLaunchProviders(normalizeAgentLaunchOptions(agents))
       })
       .catch(() => {
         if (!requestLease.isCurrent()) return
-        setAgentLaunchOptions([])
+        setLaunchProviders([])
       })
   }, [])
 

@@ -187,6 +187,9 @@ Home 卡片复用 Project 和 Agent 的插入线样式：上半区／下半区�
 支持 Chat 的 Provider 默认使用 Chat，已保存的 Terminal 偏好仍然有效。
 Project 快速启动菜单中，支持 Chat 的 Provider 整行固定启动 Chat，右侧快捷按钮启动
 Terminal，仅支持 Terminal 的入口整行直接启动 Terminal；两个入口都不修改已保存的默认值。
+右键点击任一入口或按右方向键，可按设置中的顺序查看该 Provider 的 Home，默认项带勾。
+选择后在当前 Project 按原入口的模式启动，仅本次使用所选 Home。返回可重新选择入口，
+关闭菜单则取消。服务端创建时校验所选 Home，若已不可用则启动失败，不会换用其他 Home 重试。
 
 同一 Identity 把新建 Chat Session 绑定到 Adapter 的 Farming-managed ACP Runtime；Plugins
 不提供 Custom Executable 选择。已有 Session 保留持久化 Launch Identity，包括精确恢复所需

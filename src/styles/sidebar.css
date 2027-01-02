@@ -1034,6 +1034,22 @@
 
 .code-project-launch-menu {
   min-width: 190px;
+  user-select: none;
+}
+
+.code-project-launch-homes {
+  max-height: min(60dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.code-project-launch-homes button {
+  width: 100%;
+}
+
+.code-project-launch-homes button > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .code-project-launch-option {

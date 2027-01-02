@@ -7,6 +7,7 @@ import {
 import { useAgentSidebarDisclosure } from './AgentSidebarDisclosure'
 import { useScheduledCountdownNow } from '@/lib/shared-now'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
+import { useWorkspaceMenuKeyboard } from '../files/useWorkspaceMenuKeyboard'
 import { DelegatedAgentIcon, isDelegatedChildAgent } from './DelegatedAgentIcon'
 import { pendingAgentQuestions, revealQuestions } from './acp/acp-elicitation-presentation'
 import { NativeRelatedRows } from './NativeRelatedRows'
@@ -28,6 +29,7 @@ import {
   BrowserGlyph,
   ChatBubblesGlyph,
   ChatFailureGlyph,
+  CheckGlyph,
   TerminalSquareGlyph,
   ChevronDownGlyph,
   ChevronLeftGlyph,
@@ -276,7 +278,7 @@ interface CodeSidebarProps {
   canLoadMoreAgentSessions: boolean
   onLoadMoreAgentSessions: () => void
   onNewAgent: (workspace?: string, command?: string, returnFocusTarget?: HTMLElement | null) => void
-  onStartAgent: (command: string, workspace: string, options?: { projectWorkspace?: string; agentRuntimeMode?: 'terminal' | 'chat' | 'acp' }) => void
+  onStartAgent: (command: string, workspace: string, options?: { projectWorkspace?: string; agentRuntimeMode?: 'terminal' | 'chat' | 'acp'; providerHomeId?: string }) => void
   onToggleSidebar: () => void
   onDismissNavigationModal: () => void
   onOpenSearch: () => void
@@ -1997,7 +1999,7 @@ interface ProjectSectionProps {
   onToggleProjectSessions: (projectId: string, direction: 'more' | 'less') => void
   onMountProject: (workspace: string) => void
   onNewAgent: (workspace?: string, command?: string, returnFocusTarget?: HTMLElement | null) => void
-  onStartAgent: (command: string, workspace: string, options?: { projectWorkspace?: string; agentRuntimeMode?: 'terminal' | 'chat' | 'acp' }) => void
+  onStartAgent: CodeSidebarProps['onStartAgent']
   onOpenProjectMenu: (event: ContextMenuTriggerEvent, projectId: string, protectedAgentIds?: readonly string[]) => void
   reorderable: boolean
   dragging: boolean
@@ -2190,7 +2192,12 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
   const launchButtonRef = useRef<HTMLButtonElement | null>(null)
   const launchMenuRef = useRef<HTMLDivElement | null>(null)
   const worktreeButtonRef = useRef<HTMLButtonElement | null>(null)
-  const [launchMenu, setLaunchMenu] = useState<{ x: number; y: number } | null>(null)
+  type LaunchTarget = { provider: string; mode: 'chat' | 'terminal' }
+  const [launchMenu, setLaunchMenu] = useState<{
+    x: number; y: number
+    picker?: LaunchTarget
+    restore?: LaunchTarget
+  } | null>(null)
   const closeLaunchMenu = useCallback(() => setLaunchMenu(null), [])
   const [worktreeMenu, setWorktreeMenu] = useState<{ x: number; y: number } | null>(null)
   const [repositoryWorktrees, setRepositoryWorktrees] = useState<WorkspaceGitWorktrees | null>(() => (
@@ -2426,12 +2433,37 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
     visibleProjectAgents.length,
   ])
 
-  useDismissiblePopover(
-    launchMenu !== null,
-    launchMenuRef,
-    launchButtonRef,
-    closeLaunchMenu,
-  )
+  const navigateLaunchMenu = useWorkspaceMenuKeyboard({
+    menuOpen: !!launchMenu,
+    positionKey: launchMenu,
+    menuRef: launchMenuRef,
+    triggerRef: launchButtonRef,
+    onClose: closeLaunchMenu,
+  })
+
+  const picker = launchMenu?.picker
+  const homeProvider = picker && agentLaunchOptions.find(option => option.name === picker.provider)
+  const launchHomeTrigger = (option: AgentLaunchOption, mode: 'chat' | 'terminal') => {
+    if (!launchMenu || !option.homes?.length) return {}
+    const open = (event: ReactMouseEvent<HTMLButtonElement> | ReactKeyboardEvent<HTMLButtonElement>) => {
+      event.preventDefault()
+      event.stopPropagation()
+      setLaunchMenu({ x: launchMenu.x, y: launchMenu.y, picker: { provider: option.name, mode } })
+    }
+    return {
+      autoFocus: launchMenu.restore?.provider === option.name && launchMenu.restore.mode === mode,
+      'aria-description': copy.chooseLaunchHome,
+      'aria-keyshortcuts': 'ArrowRight Shift+F10',
+      onContextMenu: open,
+      onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+        if (event.key === 'ArrowRight' || (event.shiftKey && event.key === 'F10')) open(event)
+      },
+    }
+  }
+  const backToProviders = () => {
+    if (!launchMenu || !picker) return
+    setLaunchMenu({ x: launchMenu.x, y: launchMenu.y, restore: picker })
+  }
 
   const openProjectLaunchMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
     event.preventDefault()
@@ -2455,9 +2487,9 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
     setLaunchMenu(point)
   }
 
-  const startProjectAgent = (command: string, agentRuntimeMode?: 'chat' | 'terminal') => {
+  const startProjectAgent = (command: string, agentRuntimeMode: 'chat' | 'terminal', providerHomeId?: string) => {
     setLaunchMenu(null)
-    onStartAgent(command, project.workspace, agentRuntimeMode ? { agentRuntimeMode } : undefined)
+    onStartAgent(command, project.workspace, { agentRuntimeMode, ...(providerHomeId && { providerHomeId }) })
   }
   const currentProjectWorktreeName = currentWorktreeName(repositoryWorktrees)
   const repositoryWorktreeCount = repositoryWorktrees?.items.length || 0
@@ -2632,9 +2664,39 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
             className="code-menu-surface code-menu-list code-context-menu code-project-launch-menu"
             data-testid="code-project-new-agent-menu"
             role="menu"
+            onKeyDown={event => {
+              if (picker && event.key === 'ArrowLeft') {
+                event.preventDefault()
+                event.stopPropagation()
+                backToProviders()
+              } else navigateLaunchMenu(event)
+            }}
             style={{ left: launchMenu.x, top: launchMenu.y }}
           >
-            {agentLaunchOptions.map(option => {
+            {picker && homeProvider?.homes?.length ? <>
+              <button type="button" role="menuitem" onClick={backToProviders} aria-label={copy.back}>
+                <span className="code-context-menu-icon"><ChevronLeftGlyph /></span>
+                {agentDisplayName(homeProvider.name)} · {picker.mode === 'chat' ? copy.transcriptView : copy.terminalView}
+              </button>
+              <div className="code-context-menu-separator" role="separator" />
+              <div className="code-project-launch-homes" role="group" aria-label="Home">
+                {homeProvider.homes.map((home, index) => {
+                  const isDefault = home.id === (homeProvider.launchDefaults?.homeId || 'default')
+                  return <button
+                    key={home.id}
+                    autoFocus={index === 0}
+                    type="button"
+                    role="menuitem"
+                    title={formatWorkspaceForDisplay(home.path)}
+                    aria-description={isDefault ? copy.launchDefaultHome : undefined}
+                    onClick={() => startProjectAgent(homeProvider.command || homeProvider.name, picker.mode, home.id)}
+                  >
+                    <span className="code-context-menu-icon">{isDefault && <CheckGlyph />}</span>
+                    <span>{home.id}</span>
+                  </button>
+                })}
+              </div>
+            </> : agentLaunchOptions.map(option => {
               const command = option.command || option.name
               const displayName = agentDisplayName(option.name)
               const supportsChat = option.capabilities?.supportsChat === true
@@ -2658,7 +2720,8 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
                     className="code-project-agent-launch"
                     data-testid={`code-project-agent-launch-${option.name}`}
                     aria-label={`${displayName} · ${modeLabel}`}
-                    title={`${displayName} · ${modeLabel}`}
+                    title={[`${displayName} · ${modeLabel}`, option.homes?.length && copy.chooseLaunchHome].filter(Boolean).join('\n')}
+                    {...launchHomeTrigger(option, defaultMode)}
                     onClick={() => startProjectAgent(command, defaultMode)}
                   >
                     <AgentLaunchIcon name={option.name} />
@@ -2672,6 +2735,7 @@ const ProjectSectionContent = memo(function ProjectSectionContent({
                       data-testid={`code-project-agent-launch-terminal-${option.name}`}
                       aria-label={`${displayName} · ${copy.terminalView}`}
                       title={copy.terminalView}
+                      {...launchHomeTrigger(option, 'terminal')}
                       onClick={() => startProjectAgent(command, 'terminal')}
                     >
                       <TerminalSquareGlyph />
