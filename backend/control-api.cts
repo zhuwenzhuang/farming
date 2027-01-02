@@ -10,6 +10,8 @@ const express = require('express');
 const crypto = require('crypto');
 import { runtimeKind } from './agent-runtime-binding.cjs';
 const DEFAULT_INITIAL_INPUT_TIMEOUT_MS = 30000;
+const COMPOSER_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,160}$/;
+const STRUCTURED_INITIAL_INPUT_REQUEST_PREFIX = 'control-create-initial:';
 
 interface ExpressRequest {
   body: Record<string, unknown>;
@@ -271,6 +273,15 @@ function requestSignature(value: unknown): string {
     .digest('hex');
 }
 
+function structuredInitialInputRequestId(createRequestId: string): string {
+  if (COMPOSER_REQUEST_ID_PATTERN.test(createRequestId)) return createRequestId;
+  if (createRequestId) {
+    const digest = crypto.createHash('sha256').update(createRequestId).digest('hex');
+    return `${STRUCTURED_INITIAL_INPUT_REQUEST_PREFIX}${digest}`;
+  }
+  return `${STRUCTURED_INITIAL_INPUT_REQUEST_PREFIX}${crypto.randomUUID()}`;
+}
+
 function terminalReadinessOptions(agent: AgentRecord): TerminalReadinessState {
   return {
     command: agent.command,
@@ -466,7 +477,7 @@ function createControlRouter(
 
     let handoff: ReturnType<typeof prepareAgentHandoff> | undefined;
     if (body.handoffSourceSessionKey !== undefined) {
-      if (!/^[A-Za-z0-9._:-]{1,160}$/.test(createRequestId) || typeof body.handoffSourceSessionKey !== 'string'
+      if (!COMPOSER_REQUEST_ID_PATTERN.test(createRequestId) || typeof body.handoffSourceSessionKey !== 'string'
         || body.initialInput !== undefined || task) {
         res.status(400).json({ error: 'Handoff requires a requestId and source session key, without an initial task' });
         return;
@@ -567,10 +578,21 @@ function createControlRouter(
         const structuredRuntime = runtimeKind(started) !== 'terminal';
         if (structuredRuntime) {
           const message = handoff ? [{ type: 'text', text: initialInput, _meta: { farmingHandoff: handoff.context } }] : initialInput;
-          await agentManager.sendComposerMessage(agentId, message, handoff ? {
-            requestId: createRequestId,
+          const submission = await agentManager.sendComposerMessage(agentId, message, {
+            requestId: structuredInitialInputRequestId(createRequestId),
             delivery: 'prompt',
-          } : undefined);
+          });
+          if (isRecord(submission) && (
+            submission.accepted === false
+            || (typeof submission.error === 'string' && submission.error)
+          )) {
+            throw controlError(
+              'initial-input-not-accepted',
+              typeof submission.error === 'string' && submission.error
+                ? submission.error
+                : 'Initial Chat task was not accepted',
+            );
+          }
           notifyUpdate();
           return {
             status: 201,
@@ -624,6 +646,7 @@ function createControlRouter(
             code,
             agentId,
             initialInputDelivered: false,
+            ...(isRecord(deliveryError) && deliveryError.uncertain === true ? { uncertain: true } : {}),
           },
         };
       });

@@ -59,6 +59,11 @@ async function run() {
   let pendingReview = false;
   let onReviewWait = () => {};
   let onTranscriptRead = () => {};
+  let sendComposerMessageHandler: ((
+    agentId: string,
+    input: unknown,
+    options: Record<string, unknown> | undefined,
+  ) => Promise<unknown> | unknown) | null = null;
   const agentManager = {
     agentReviewBlocked: () => pendingReview,
     async waitForAgentReview() { onReviewWait(); },
@@ -131,6 +136,9 @@ async function run() {
     },
     async sendComposerMessage(agentId, input, options) {
       calls.push({ type: 'sendComposerMessage', agentId, input, options });
+      if (sendComposerMessageHandler) {
+        return sendComposerMessageHandler(agentId, input, options);
+      }
       return { accepted: true };
     },
     async clearAgentSessionBuffer(agentId, options) {
@@ -784,6 +792,102 @@ async function run() {
       workspace: '/tmp/async-ephemeral-lane',
       explicitRemoveProject: true,
     });
+
+    // Structured Chat creation with initialInput reuses durable composer
+    // admission across explicit, non-composer, and omitted requestIds without
+    // polluting createRequestId durability or falsely claiming delivery.
+    const durableBeforeChat = durableCreateResults.size;
+    let releaseChatAdmission!: () => void;
+    let chatAdmitting = false;
+    sendComposerMessageHandler = async () => {
+      chatAdmitting = true;
+      await new Promise<void>(resolve => { releaseChatAdmission = resolve; });
+      return { kind: 'acp', accepted: true };
+    };
+    const explicitChatBody = JSON.stringify({
+      command: 'codex', workspace: '/chat-repo', agentRuntimeMode: 'chat',
+      initialInput: 'Inspect structured admission', requestId: 'chat-create-1',
+    });
+    const startsBeforeChat = calls.filter(call => call.type === 'startAgent').length;
+    const sendsBeforeChat = calls.filter(call => call.type === 'sendComposerMessage').length;
+    const firstChat = fetchJson(baseUrl, '/api/control/agents', { method: 'POST', body: explicitChatBody });
+    await waitForValue(() => chatAdmitting);
+    const concurrentChat = fetchJson(baseUrl, '/api/control/agents', { method: 'POST', body: explicitChatBody });
+    releaseChatAdmission();
+    const [chatRes1, chatRes2] = await Promise.all([firstChat, concurrentChat]);
+    sendComposerMessageHandler = null;
+    const replayedChat = await fetchJson(baseUrl, '/api/control/agents', { method: 'POST', body: explicitChatBody });
+    for (const res of [chatRes1, chatRes2, replayedChat]) {
+      assert.strictEqual(res.response.status, 201);
+      assert.deepStrictEqual(res.body, { agentId: chatRes1.body.agentId, initialInputDelivered: true, inputMode: 'structured' });
+    }
+    assert.strictEqual(calls.filter(call => call.type === 'startAgent').length, startsBeforeChat + 1);
+    assert.deepStrictEqual(
+      calls.filter(call => call.type === 'sendComposerMessage').slice(sendsBeforeChat).map(call => call.options),
+      [{ requestId: 'chat-create-1', delivery: 'prompt' }],
+    );
+
+    const generatedChatIds: string[] = [];
+    for (const entry of [
+      { requestId: '  padded-id  ', pattern: /^control-create-initial:[0-9a-f]{64}$/, persisted: true },
+      { requestId: 'team/task with spaces', pattern: /^control-create-initial:[0-9a-f]{64}$/, persisted: true },
+      { requestId: 'x'.repeat(200), pattern: /^control-create-initial:[0-9a-f]{64}$/, persisted: true },
+      { requestId: undefined, pattern: /^control-create-initial:[A-Za-z0-9._:-]+$/, persisted: false },
+      { requestId: undefined, pattern: /^control-create-initial:[A-Za-z0-9._:-]+$/, persisted: false },
+    ]) {
+      const sendsBefore = calls.filter(call => call.type === 'sendComposerMessage').length;
+      const durableBefore = durableCreateResults.size;
+      const createdChat = await fetchJson(baseUrl, '/api/control/agents', {
+        method: 'POST',
+        body: JSON.stringify({
+          command: 'codex', workspace: '/chat-repo', agentRuntimeMode: 'chat', task: 'Structured task',
+          ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}),
+        }),
+      });
+      assert.strictEqual(createdChat.response.status, 201);
+      assert.strictEqual(createdChat.body.initialInputDelivered, true);
+      assert.strictEqual(createdChat.body.inputMode, 'structured');
+      assert.strictEqual(durableCreateResults.size, durableBefore + (entry.persisted ? 1 : 0));
+      const [sent] = calls.filter(call => call.type === 'sendComposerMessage').slice(sendsBefore);
+      assert.strictEqual(sent.options.delivery, 'prompt');
+      assert.match(sent.options.requestId, entry.pattern);
+      assert(sent.options.requestId.length <= 160);
+      if (!entry.persisted) {
+        assert.strictEqual(calls.findLast(call => call.type === 'startAgent').options.createRequestId, '');
+        generatedChatIds.push(sent.options.requestId);
+      }
+    }
+    assert.notStrictEqual(generatedChatIds[0], generatedChatIds[1]);
+    assert.strictEqual(durableCreateResults.size, durableBeforeChat + 4);
+
+    for (const failure of [
+      {
+        requestId: 'chat-create-uncertain',
+        handler: async () => { throw Object.assign(new Error('admission deadline reached'), { uncertain: true }); },
+        expected: { code: 'initial-input-failed', uncertain: true },
+      },
+      {
+        requestId: 'chat-create-unaccepted',
+        handler: async () => ({ accepted: false, error: 'prompt rejected' }),
+        expected: { code: 'initial-input-not-accepted', uncertain: undefined },
+      },
+    ]) {
+      sendComposerMessageHandler = failure.handler;
+      const sendsBefore = calls.filter(call => call.type === 'sendComposerMessage').length;
+      const reqBody = JSON.stringify({
+        command: 'codex', workspace: '/chat-repo', agentRuntimeMode: 'chat',
+        initialInput: 'Must not claim delivered', requestId: failure.requestId,
+      });
+      const failed = await fetchJson(baseUrl, '/api/control/agents', { method: 'POST', body: reqBody });
+      const replayed = await fetchJson(baseUrl, '/api/control/agents', { method: 'POST', body: reqBody });
+      assert.strictEqual(failed.response.status, 409);
+      assert.strictEqual(failed.body.initialInputDelivered, false);
+      assert.strictEqual(failed.body.code, failure.expected.code);
+      assert.strictEqual(failed.body.uncertain, failure.expected.uncertain);
+      assert.deepStrictEqual(replayed.body, failed.body);
+      assert.strictEqual(calls.filter(call => call.type === 'sendComposerMessage').length, sendsBefore + 1);
+    }
+    sendComposerMessageHandler = null;
 
     console.log('✓ Control API serializes exact-runtime Terminal mutations and readiness-bound startup input');
   } finally {
