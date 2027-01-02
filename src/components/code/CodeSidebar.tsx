@@ -15,6 +15,7 @@ import type {
   DragEvent as ReactDragEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
+  ReactNode,
   RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -3101,6 +3102,32 @@ const RelatedSidebarRows = createContext<{
   onOpen?: (target: RelatedSessionTarget) => void
 }>({ agents: [], byId: new Map(), bySessionKey: new Map(), attentionRowIds: new Set(), activeId: null })
 
+function DelegationHeader({
+  label, controls, open, onToggle, detail, attention, children,
+}: {
+  label: string
+  controls: string
+  open: boolean
+  onToggle: () => void
+  detail: string
+  attention?: boolean
+  children?: ReactNode
+}) {
+  return (
+    <header className="code-sidebar-resource-header">
+      <button type="button" className="code-sidebar-resource-section-toggle"
+        aria-controls={controls} aria-expanded={open} onClick={onToggle} title={detail || undefined}>
+        <span className="code-sidebar-resource-section-chevron" aria-hidden="true">
+          {open ? <ChevronDownGlyph /> : <ChevronRightGlyph />}
+        </span>
+        <span>{label}</span>
+        {detail && <small className={attention ? 'code-agent-delegation-attention' : undefined}>{detail}</small>}
+      </button>
+      {children}
+    </header>
+  )
+}
+
 function AgentRow({
   agent,
   session,
@@ -3168,6 +3195,7 @@ function AgentRow({
   )) : []
   const workers = allWorkers.filter(child => child.delegation?.parentId === liveAgent?.id)
   const stoppedWorkers = allWorkers.filter(child => child.delegation?.stoppedParentId === liveAgent?.id)
+  const activeWork = work && work.total > 0 && (workers.length || work.queued || work.blocked) ? work : null
   const stoppedWorkerIds = new Set(stoppedWorkers.map(child => child.id))
   const archivableStoppedWorkers = stoppedWorkers.filter(child => {
     const current = agentWithCurrentLiveState(child)
@@ -3201,8 +3229,13 @@ function AgentRow({
     if (activeChildSelected || decisionWaiting) setWorkOpen(true)
   }, [activeChildSelected, decisionWaiting])
   useLayoutEffect(() => {
-    if (stoppedChildSelected || stoppedAttentionWaiting) setStoppedWorkOpen(true)
-  }, [stoppedChildSelected, stoppedAttentionWaiting])
+    if (stoppedChildSelected || stoppedAttentionWaiting) {
+      setWorkOpen(true)
+      setStoppedWorkOpen(true)
+    } else if (!stoppedWorkers.length) {
+      setStoppedWorkOpen(false)
+    }
+  }, [stoppedChildSelected, stoppedAttentionWaiting, stoppedWorkers.length])
   const childAgents = liveAgent?.providerSessionKey && !liveAgent.subagentParentSessionKey
     ? relatedRows.agents.filter(child => child.subagentParentSessionKey === liveAgent.providerSessionKey) : []
   const waitingChildAgent = childAgents.some(child => (
@@ -3274,6 +3307,16 @@ function AgentRow({
     ? previewAgentIconNameForAgent(liveAgent)
     : agentIconName(session?.provider)
   const relatedCollapsed = !expanded
+  const progress = activeWork ? [
+    activeWork.done > 0 && `${activeWork.done}/${activeWork.total}`,
+    decisionWaiting || activeWork.needsAttention ? copy.delegationDecision
+      : copy.delegatedProgress(activeWork.running, activeWork.queued, activeWork.review, activeWork.blocked),
+  ].filter(Boolean).join(' · ') : ''
+  const renderWorker = (child: Agent) => (
+    <AgentRow key={child.id} agent={child} active={relatedRows.activeId === child.id} now={now}
+      onOpenAgentMenu={onOpenAgentMenu} onOpenAgent={onOpenAgent} onUpdateAgentFlags={onUpdateAgentFlags}
+      onShowPreview={onShowPreview} onHidePreview={onHidePreview} copy={copy} />
+  )
   const relatedVisibility: RelatedRowsVisibility | undefined = liveAgent && (hasRelatedRows || hasResources) ? {
     collapsed: relatedCollapsed,
     toggle: () => setExpanded(liveAgent.id, !expanded),
@@ -3561,79 +3604,51 @@ function AgentRow({
         data-agent-id={liveAgent.id}
       />
     )}
-    {work && work.total > 0 && (workers.length > 0 || work.queued > 0 || work.blocked > 0) && (
+    {(activeWork || stoppedWorkers.length > 0) && (
       <section className="code-sidebar-resource-section code-agent-delegation" data-testid="code-agent-delegation">
-        <header className="code-sidebar-resource-header">
-          <button type="button" className="code-sidebar-resource-section-toggle" aria-controls={workId}
-            aria-expanded={workOpen} onClick={() => setWorkOpen(!workOpen)}
-            title={copy.delegatedProgress(work.running, work.queued, work.review, work.blocked)}>
-            <span className="code-sidebar-resource-section-chevron" aria-hidden="true">
-              {workOpen ? <ChevronDownGlyph /> : <ChevronRightGlyph />}
-            </span>
-            <span>{copy.delegatedWork}</span>
-            {work.done > 0 && <small>{work.done}/{work.total}</small>}
-            <small className={work.blocked || work.needsAttention || decisionWaiting ? 'code-agent-delegation-attention' : ''}>
-              {decisionWaiting || work.needsAttention ? copy.delegationDecision
-                : copy.delegatedProgress(work.running, work.queued, work.review, work.blocked)}
-            </small>
-          </button>
-        </header>
+        <DelegationHeader
+          label={copy.delegatedWork}
+          controls={workId}
+          open={workOpen}
+          onToggle={() => setWorkOpen(!workOpen)}
+          detail={activeWork ? progress : workOpen ? '' : copy.delegatedFinishedCount(stoppedWorkers.length)}
+          attention={Boolean(activeWork?.blocked || activeWork?.needsAttention || decisionWaiting)}
+        />
         <div id={workId} hidden={!workOpen}>
-          {workOpen && workers.map(child => <AgentRow key={child.id} agent={child}
-            active={relatedRows.activeId === child.id} now={now}
-            onOpenAgentMenu={onOpenAgentMenu}
-            onOpenAgent={onOpenAgent} onUpdateAgentFlags={onUpdateAgentFlags}
-            onShowPreview={onShowPreview} onHidePreview={onHidePreview} copy={copy} />)}
-          {workOpen && work.queued > 0 && <div className="code-agent-delegation-queued">
-            {copy.delegatedProgress(0, work.queued, 0, 0)}
-          </div>}
+          {workOpen && workers.map(renderWorker)}
+          {workOpen && activeWork && activeWork.queued > 0 && (
+            <div className="code-agent-delegation-queued">{copy.delegatedProgress(0, activeWork.queued, 0, 0)}</div>
+          )}
+          {workOpen && stoppedWorkers.length > 0 && (
+            <section className="code-agent-delegation-finished" data-testid="code-delegation-finished">
+              <DelegationHeader
+                label={copy.delegatedFinished}
+                detail={String(stoppedWorkers.length)}
+                controls={workId + '-finished'}
+                open={stoppedWorkOpen}
+                onToggle={() => setStoppedWorkOpen(!stoppedWorkOpen)}
+              >
+                {onUpdateAgentFlags && archivableStoppedWorkers.length > 0 && (
+                  <button
+                    type="button"
+                    className="code-sidebar-resource-header-action"
+                    data-testid="code-delegation-finished-archive"
+                    aria-label={copy.archiveFinishedRelated}
+                    title={copy.archiveFinishedRelated}
+                    onClick={() => archivableStoppedWorkers.forEach(child =>
+                      onUpdateAgentFlags(child, { archived: true, requireIdle: true }))}
+                  >
+                    <ArchiveGlyph />
+                  </button>
+                )}
+              </DelegationHeader>
+              <div id={workId + '-finished'} hidden={!stoppedWorkOpen}>
+                {stoppedWorkOpen && stoppedWorkers.map(renderWorker)}
+              </div>
+            </section>
+          )}
         </div>
       </section>
-    )}
-    {stoppedWorkers.length > 0 && (
-      <details
-        className="code-related-finished"
-        data-testid="code-delegation-finished"
-        open={stoppedWorkOpen}
-        onToggle={event => setStoppedWorkOpen(event.currentTarget.open)}
-      >
-        <summary className="code-agent-row related-child">
-          <ChevronRightGlyph className="code-related-disclosure-icon" />
-          <span className="code-agent-name">{copy.relatedFinished(stoppedWorkers.length)}</span>
-          {onUpdateAgentFlags && archivableStoppedWorkers.length > 0 && (
-            <span className="code-agent-row-actions">
-              <button
-                type="button"
-                className="code-agent-row-action archive"
-                data-testid="code-delegation-finished-archive"
-                aria-label={copy.archiveFinishedRelated}
-                title={copy.archiveFinishedRelated}
-                onClick={event => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  archivableStoppedWorkers.forEach(child => onUpdateAgentFlags(child, { archived: true, requireIdle: true }))
-                }}
-              >
-                <ArchiveGlyph />
-              </button>
-            </span>
-          )}
-        </summary>
-        {stoppedWorkOpen && stoppedWorkers.map(child => (
-          <AgentRow
-            key={child.id}
-            agent={child}
-            active={relatedRows.activeId === child.id}
-            now={now}
-            onOpenAgentMenu={onOpenAgentMenu}
-            onOpenAgent={onOpenAgent}
-            onUpdateAgentFlags={onUpdateAgentFlags}
-            onShowPreview={onShowPreview}
-            onHidePreview={onHidePreview}
-            copy={copy}
-          />
-        ))}
-      </details>
     )}
     <div id={relatedRowsId} className="code-agent-related-rows" hidden={relatedCollapsed}>
     {childAgents

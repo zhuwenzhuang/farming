@@ -36,6 +36,8 @@ export interface CodeCopy {
   delegationDecision: string
   farmingActivity: Record<'delegate' | 'review' | 'board' | 'title' | 'organize', string>
   delegatedWork: string
+  delegatedFinished: string
+  delegatedFinishedCount: (count: number) => string
   delegatedProgress: (running: number, queued: number, review: number, blocked: number) => string
   delegatedUpdates: (count: number) => string
   showRelatedAgents: string
@@ -970,6 +972,8 @@ const EN_COPY: CodeCopy = {
   delegationDecision: 'Needs input',
   farmingActivity: { delegate: 'Delegating work', review: 'Reviewing subagent work', board: 'Working with the board', title: 'Naming this chat', organize: 'Coordinating work' },
   delegatedWork: 'Subagents',
+  delegatedFinished: 'Finished',
+  delegatedFinishedCount: count => `${count} finished`,
   delegatedProgress: (running, queued, review, blocked) => [
     running && running + ' running', queued && queued + ' queued', review && review + ' in review', blocked && blocked + ' blocked',
   ].filter(Boolean).join(' · '),
@@ -1959,7 +1963,9 @@ const ZH_COPY: CodeCopy = {
   subagent: '子 Agent',
   delegationDecision: '需要处理',
   farmingActivity: { delegate: '正在分派任务', review: '正在查看子 Agent 进度', board: '正在同步看板', title: '正在命名对话', organize: '正在协调任务' },
-  delegatedWork: '子 Agent',
+  delegatedWork: 'Subagents',
+  delegatedFinished: '已结束',
+  delegatedFinishedCount: count => `${count} 项已结束`,
   delegatedProgress: (running, queued, review, blocked) => [
     running && running + ' 项进行中', queued && queued + ' 项排队', review && review + ' 项已交回', blocked && blocked + ' 项受阻',
   ].filter(Boolean).join(' · '),

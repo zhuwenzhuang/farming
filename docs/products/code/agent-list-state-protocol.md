@@ -508,7 +508,13 @@ cancel subagents, or close the current view; empty groups expose no control.
 Resource sections retain their own inner disclosure. Storage failure preserves
 the in-memory choice, and simultaneous events resolve in UI event order.
 
-Hover or focus the **Finished** heading to reveal Archive. Touch layouts show
+Delegated work has one **Subagents** group under its parent. Active work
+appears first, followed by a collapsed **Finished** group for stopped children.
+Both headings share the same disclosure, typography and trailing count.
+Selecting a descendant or receiving a request for input reveals its ancestors.
+Bulk Archive applies only to eligible idle children in the finished group.
+
+For native child sessions, hover or focus the **Finished** heading to reveal Archive. Touch layouts show
 it directly. Archive hides every native child in that group, including rows
 beyond Show more. The browser remembers this choice per parent Session.
 The selected child stays outside the group. A child that resumes appears

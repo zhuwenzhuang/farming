@@ -1046,11 +1046,39 @@ body.code-mode.code-compact-layout .code-agent-row.related-child {
 }
 
 .code-agent-delegation .code-sidebar-resource-section-toggle {
+  flex: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+.code-agent-delegation-finished {
+  margin-inline-start: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .code-agent-delegation-finished > header {
+    position: relative;
+  }
+
+  .code-agent-delegation-finished > header > .code-sidebar-resource-header-action {
+    position: absolute;
+    inset-inline-end: 2px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .code-agent-delegation-finished > header:is(:hover, :focus-within) > .code-sidebar-resource-header-action {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .code-agent-delegation-finished > header:has(.code-sidebar-resource-header-action):is(:hover, :focus-within) > button > small {
+    opacity: 0;
+  }
+}
+
 .code-agent-delegation .code-sidebar-resource-section-toggle small:last-child {
+  margin-inline-start: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;

@@ -22,6 +22,7 @@ test('delegated work stays under one conversation and collects itself without ch
     await page.getByTestId('code-acp-composer-send').click()
     const section = page.getByTestId('code-agent-delegation')
     const toggle = section.locator('header button').first()
+    await expect(toggle).toHaveAccessibleName('Subagents 2 项进行中')
     await expect(section).toContainText('2 项进行中')
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByTestId('code-agent-row')).toHaveCount(1)
@@ -137,13 +138,47 @@ test('stopped delegated children stay nested under their parent instead of jumpi
     await expect(activeSection).toContainText('Typography')
     await expect(activeSection).toContainText('Motion')
 
-    // Interrupt the parent to stop all running delegated children without archiving them.
+    // Stop one child while its sibling continues. Both groups share one parent toggle.
     const interruptButton = page.getByRole('button', { name: '中止 Agent' })
+    const workToggle = activeSection.locator('> header > button[aria-expanded]')
+    const finished = activeSection.getByTestId('code-delegation-finished')
+    const finishedToggle = finished.locator('> header > button[aria-expanded]')
+    await activeSection.getByTestId('code-agent-row').filter({ hasText: 'Motion' }).click()
+    await interruptButton.click()
+    await expect(finishedToggle).toHaveAttribute('aria-expanded', 'true')
+    await parent.click()
+    await finishedToggle.click()
+    await expect(workToggle).toContainText('1 项进行中')
+    await expect(finishedToggle).toHaveAccessibleName('已结束 1')
+    await expect(activeSection.getByTestId('code-agent-row')).toHaveCount(1)
+    await workToggle.click()
+    await expect(finished).toBeHidden()
+    await expect(page.getByTestId('code-agent-row')).toHaveCount(1)
+    await workToggle.press('Enter')
+    await expect(finishedToggle).toHaveAttribute('aria-expanded', 'false')
+    await parent.focus()
+    await page.mouse.move(790, 460)
+    for (const appearance of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, appearance)
+      const styles = await activeSection.locator('header > button[aria-expanded]').evaluateAll(buttons =>
+        buttons.map(button => {
+          const style = getComputedStyle(button)
+          const icon = button.querySelector('svg')!.getBoundingClientRect()
+          return [style.color, style.fontSize, style.fontWeight, button.clientHeight, icon.width, icon.height]
+        }))
+      expect(styles).toHaveLength(2)
+      expect(styles[0]).toEqual(styles[1])
+      await activeSection.screenshot({
+        path: testInfo.outputPath(`mixed-children-${appearance}.png`), animations: 'disabled',
+      })
+    }
+
+    // Interrupt the parent to stop the remaining child without archiving either.
     await expect(interruptButton).toBeVisible()
     await interruptButton.click()
     fs.unlinkSync(hold)
 
-    await expect(activeSection).toHaveCount(0)
+    await expect(workToggle).not.toContainText('进行中')
     // Poll authoritative backend state until both stopped children settle to idle with stoppedParentId.
     await expect.poll(async () => {
       const agents = await fetchAgents()
@@ -161,15 +196,17 @@ test('stopped delegated children stay nested under their parent instead of jumpi
       return settled(typography) && settled(motion)
     }, { timeout: 15_000 }).toBe(true)
 
-    const finished = page.getByTestId('code-delegation-finished')
     await expect(finished).toBeVisible()
-    await expect(finished.locator('> summary')).toContainText('已结束 · 2')
-    await expect(finished).not.toHaveAttribute('open', '')
+    await expect(finishedToggle).toHaveAccessibleName('已结束 2')
+    await expect(finishedToggle).toHaveAttribute('aria-expanded', 'false')
+    await workToggle.click()
+    await expect(workToggle).toHaveAccessibleName('Subagents 2 项已结束')
+    await workToggle.click()
     // Only the parent remains at the top level of the Project; stopped children stay nested.
     await expect(page.getByTestId('code-agent-row')).toHaveCount(1)
 
-    await finished.locator('> summary').click()
-    await expect(finished).toHaveAttribute('open', '')
+    await finishedToggle.press('Space')
+    await expect(finishedToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(finished.getByTestId('code-agent-row')).toHaveCount(2)
     await expect(finished).toContainText('Typography')
     await expect(finished).toContainText('Motion')
@@ -188,10 +225,11 @@ test('stopped delegated children stay nested under their parent instead of jumpi
     // Selecting a stopped child opens it and keeps it nested under its parent across reload.
     const typographyRow = finished.getByTestId('code-agent-row').filter({ hasText: 'Typography' })
     await typographyRow.click()
-    await expect(finished).toHaveAttribute('open', '')
+    await expect(finishedToggle).toHaveAttribute('aria-expanded', 'true')
     await page.reload()
     await expect(page.getByTestId('code-delegation-finished')).toBeVisible()
-    await expect(page.getByTestId('code-delegation-finished')).toHaveAttribute('open', '')
+    await expect(workToggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(finishedToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByTestId('code-delegation-finished').getByTestId('code-agent-row')).toHaveCount(2)
     await expect(page.locator('[data-testid="code-project-group"] > .code-project-expanded [data-testid="code-agent-row"]')).toHaveCount(3)
 
@@ -204,12 +242,13 @@ test('stopped delegated children stay nested under their parent instead of jumpi
       res.request().method() === 'PATCH'
       && res.url().endsWith(`/farming/api/agents/${motionId}`)
     ))
-    await reloadedFinished.locator('> summary').hover()
+    await finishedToggle.hover()
     await reloadedFinished.getByTestId('code-delegation-finished-archive').click()
     const archivedMotion = await motionArchiveResponse
     expect(archivedMotion.status()).toBe(200)
     expect(archivedMotion.request().postDataJSON()).toEqual({ archived: true, requireIdle: true })
-    await expect(reloadedFinished.locator('> summary')).toContainText('已结束 · 1')
+    await page.mouse.move(790, 460)
+    await expect(finishedToggle).toHaveAccessibleName('已结束 1')
     await expect(reloadedFinished.getByTestId('code-agent-row')).toHaveCount(1)
     await expect(reloadedFinished).toContainText('Typography')
 
@@ -261,7 +300,7 @@ test('stopped delegated children stay nested under their parent instead of jumpi
       data: { archived: true, requireIdle: true },
     })).status()).toBe(409)
 
-    // Create a Side Chat owned by the stopped child, select the root parent, collapse 已结束 · 1,
+    // Create a Side Chat owned by the stopped child, select the root parent, collapse both groups,
     // then trigger a live working -> waiting permission request in the background Side Chat.
     const openedSideChat = await page.request.post(`/farming/api/agents/${typographyId}/subagent`, { data: {} })
     expect(openedSideChat.ok(), await openedSideChat.text()).toBeTruthy()
@@ -271,8 +310,10 @@ test('stopped delegated children stay nested under their parent instead of jumpi
     expect(sideChatId).toBeTruthy()
     await page.locator(`[data-testid="code-agent-row"][data-agent-id="${agentId}"]`).click()
     const finishedBeforeWaiting = page.getByTestId('code-delegation-finished')
-    await finishedBeforeWaiting.locator('> summary').click()
-    await expect(finishedBeforeWaiting).not.toHaveAttribute('open', '')
+    await finishedToggle.click()
+    await expect(finishedToggle).toHaveAttribute('aria-expanded', 'false')
+    await workToggle.click()
+    await expect(finishedBeforeWaiting).toBeHidden()
 
     // Send a prompt to the background Side Chat; fake-acp-agent enters working then requests permission (waiting).
     const sideChatPrompt = await page.request.post(`/farming/api/control/agents/${sideChatId}/messages`, {
@@ -282,7 +323,8 @@ test('stopped delegated children stay nested under their parent instead of jumpi
       },
     })
     expect(sideChatPrompt.ok(), await sideChatPrompt.text()).toBeTruthy()
-    await expect(finishedBeforeWaiting).toHaveAttribute('open', '')
+    await expect(workToggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(finishedToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(finishedBeforeWaiting.locator(`[data-testid="code-agent-row"][data-agent-id="${sideChatId}"]`)).toBeVisible()
 
     // Explicit individual Archive still cleans up the Side Chat and taken-over child cleanly.
@@ -293,6 +335,7 @@ test('stopped delegated children stay nested under their parent instead of jumpi
       data: { archived: true },
     })).status()).toBe(200)
     await expect(page.getByTestId('code-delegation-finished')).toHaveCount(0)
+    await expect(activeSection).toHaveCount(0)
     await expect(page.getByTestId('code-agent-row')).toHaveCount(1)
   } finally {
     fs.rmSync(hold, { force: true })
