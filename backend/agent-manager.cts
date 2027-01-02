@@ -293,7 +293,12 @@ import {
   AGENT_USAGE_RATE_WINDOW_MS,
   agentUsageRateWindowMs,
 } from './agent-usage-rate.cjs';
-import type { AgentStateWire } from '../shared/agent-state-wire.js';
+import {
+  AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH,
+  normalizeTaskProgressMessage,
+  type AgentStateWire,
+  type AgentTaskProgressWire,
+} from '../shared/agent-state-wire.js';
 import type {
   AgentUsageRate,
   UsageRateOptions,
@@ -659,6 +664,7 @@ const FARMING_LAUNCH_OWNED_ENV_KEYS: string[] = [
   'FARMING_CLI_BIN_DIR',
   'FARMING_COMPUTER_TOKEN',
   'FARMING_COMMUNICATION_TOKEN',
+  'FARMING_PROGRESS_EPOCH',
   'FARMING_CONFIG_DIR',
   'FARMING_CONTROL_URL',
   'FARMING_DISABLE_AUTH',
@@ -2001,6 +2007,7 @@ class AgentManager extends EventEmitter {
       observeProviderSession: agentId => this.providerSessionService.observe(agentId, { force: true }),
       onTurnSettled: ({ agent, settledTurnHandle, stopReason, summary }) => {
         this.delegation?.settled(agent.id);
+        this.reconcileTurnSettledTaskProgress(agent);
         this.notifyPeerTargetAvailability(agent.id);
         if (agent.cwd) {
           this.emit('turn-settled', {
@@ -2048,7 +2055,12 @@ class AgentManager extends EventEmitter {
       const previousRuntime = publicRuntimeBinding(agent);
       const chatTurnChanged = isChatTurnState(chatTurn)
         && JSON.stringify(agent.chatTurn) !== JSON.stringify(chatTurn);
-      if (chatTurnChanged) agent.chatTurn = { ...chatTurn };
+      if (chatTurnChanged) {
+        agent.chatTurn = { ...chatTurn };
+        if (agent.taskProgress && ['interrupted', 'cancelled', 'failed'].includes(agent.chatTurn.status)) {
+          this.clearAgentTaskProgress(agent);
+        }
+      }
       const previousState = runtime.state;
       const previousError = runtime.error;
       const sessionIdentityChanged = Boolean(
@@ -2661,6 +2673,8 @@ class AgentManager extends EventEmitter {
 
         if (stateProofAvailable === false) {
           this.providerSessionService.stop(sessionId);
+          delete agent.taskProgress;
+          agent.progressEpoch = '';
           agent.status = 'dead';
           agent.engineStatus = 'dead';
           agent.terminalBusy = false;
@@ -2691,6 +2705,8 @@ class AgentManager extends EventEmitter {
 
         const isMainAgent = this.mainAgentIdentity.isCurrent(sessionId);
         this.providerSessionService.stop(sessionId);
+        delete agent.taskProgress;
+        agent.progressEpoch = '';
         agent.status = isMainAgent ? 'dead' : 'stopped';
         agent.exitedAt = exitedAt || Date.now();
         agent.output = trimSessionOutput(`${agent.output}\nProcess exited with code ${code}`);
@@ -3902,6 +3918,7 @@ class AgentManager extends EventEmitter {
           || providerLaunchPermissionMode(provider, recoveryLaunchProfile)
           || 'approve';
         const sharedLaunchConfig = this.sharedConfigService?.captureLaunchConfig() || null;
+        agent.progressEpoch = crypto.randomUUID();
         const launchEnv = await this.buildAgentEnv(agentId, agent, sharedLaunchConfig);
         const recoveryMcpSource = Array.isArray(record.acpMcpServers)
           ? record.acpMcpServers.filter(isRecord)
@@ -4708,6 +4725,7 @@ class AgentManager extends EventEmitter {
     env.FARMING_AGENT_ID = agentId;
     env.FARMING_AGENT_RUNTIME = runtimeKind(agent) === 'acp' ? 'chat' : 'terminal';
     if (this.communicationToken) env.FARMING_COMMUNICATION_TOKEN = await this.communicationToken(agentId);
+    if (agent.progressEpoch) env.FARMING_PROGRESS_EPOCH = agent.progressEpoch;
     env.FARMING_IS_MAIN_AGENT = agent.wantsMain ? '1' : '0';
     env.FARMING_SKILLS_COMMAND = 'farming skills';
     env.FARMING_CAPABILITIES_COMMAND = 'farming capabilities';
@@ -5933,6 +5951,7 @@ class AgentManager extends EventEmitter {
       customTitle: inheritedTitle ?? (typeof options.customTitle === 'string' ? options.customTitle.trim().slice(0, 80) : ''),
       adaptiveTitle: typeof options.adaptiveTitle === 'string' ? options.adaptiveTitle.trim().slice(0, 80) : '',
       capabilityRuntimeEpoch: '',
+      progressEpoch: crypto.randomUUID(),
       terminalBusy: null,
       shellCwd: '',
       shellLastExitCode: null,
@@ -7454,6 +7473,11 @@ class AgentManager extends EventEmitter {
           // completion would let Archive detach the owning writer first.
           try {
             agent.providerSessionMaterialized = true;
+            // Delegation continuations and in-turn edits belong to the same task.
+            if (agent.taskProgress && options.delivery !== 'steer' && !options.peerMessage
+              && !this.hasActiveTaskProgressContinuation(agent)) {
+              this.clearAgentTaskProgress(agent);
+            }
             // Inherited transcript entries and peer messages are not the child's task.
             // Seed the existing adaptive channel only on accepted user input.
             if (agent.subagentParentSessionKey && !agent.customTitle && !agent.adaptiveTitle
@@ -7496,6 +7520,7 @@ class AgentManager extends EventEmitter {
         }
       }
       if (result.steered !== true && this.acpRuntime.turnCompletionEvents !== true) {
+        this.reconcileTurnSettledTaskProgress(agent);
         this.providerSessionService.observe(agentId, { force: true });
       }
       return { kind: 'acp', ...result };
@@ -8284,6 +8309,9 @@ class AgentManager extends EventEmitter {
     if (!engine) return;
 
     const submittedUserInput = markUserInput && hasSubmittedTerminalInput(input);
+    if (agent.taskProgress && submittedUserInput && !agentAttentionTurnActive(agent)) {
+      this.clearAgentTaskProgress(agent);
+    }
     const submittedDraft = submittedUserInput && (agent.terminalDraftInputReceived || hasTerminalDraftInput(input));
     if (
       markUserInput
@@ -8370,6 +8398,8 @@ class AgentManager extends EventEmitter {
       return;
     }
     this.terminalInputFences.delete(agentId);
+    delete agent.taskProgress;
+    agent.progressEpoch = '';
     const message = error instanceof Error
       ? error.message
       : String(error || 'Session not available');
@@ -8711,6 +8741,114 @@ class AgentManager extends EventEmitter {
     agent.adaptiveTitle = adaptiveTitle;
     this.emit('agent-update', { agentId, patch: { adaptiveTitle } });
     return this.adaptiveTitlePersistence.schedule(agentId, agent, adaptiveTitle, previousTitle);
+  }
+
+  private isAgentTurnActiveForTaskProgress(agent: TypedAgentRecord): boolean {
+    if (!isAcpAgent(agent)) return false;
+    const runtime = runtimeBindingOf(agent, 'acp');
+    return Boolean(
+      runtime?.state === 'working'
+      || runtime?.state === 'interrupting'
+      || agent.chatTurn?.status === 'active'
+      || agent.chatTurn?.status === 'cancelling'
+    );
+  }
+
+  private hasActiveTaskProgressContinuation(agent: TypedAgentRecord): boolean {
+    // An open group includes queued children and work awaiting the parent's review.
+    const group = this.delegation?.projection(agent.id);
+    if (group && group.total > group.done) return true;
+    const runtime = runtimeBindingOf(agent, 'acp');
+    if (!runtime) return false;
+    if (runtime.scheduledTasks || runtime.detachedCommands || agent.chatTurn?.backgroundCommands
+      || runtime.pendingPermission || runtime.pendingElicitation || runtime.pendingPermissions?.length
+      || runtime.pendingElicitations?.length || runtime.activeElicitations?.length) return true;
+    if (this.acpRuntime?.hasBinding?.(agent.id) && typeof this.acpRuntime.getSession === 'function') {
+      try {
+        const snapshot = this.acpRuntime.getSession(agent.id, { includeEntries: false, includeUpdates: false });
+        const goalStatus = isRecord(snapshot?.goal) ? String(snapshot.goal.status || '') : '';
+        if (goalStatus === 'active' || goalStatus === 'waiting') return true;
+      } catch {
+        // Missing or closed binding has no active Goal continuation.
+      }
+    }
+    return false;
+  }
+
+  private clearAgentTaskProgress(agent: TypedAgentRecord): void {
+    if (!agent.taskProgress) return;
+    delete agent.taskProgress;
+    if (this.agents.get(agent.id) === agent) this.emitStateChange({ agentIds: [agent.id] });
+  }
+
+  reconcileTurnSettledTaskProgress(agent: TypedAgentRecord): void {
+    if (!agent.taskProgress || this.agents.get(agent.id) !== agent) return;
+    if (!this.isAgentTurnActiveForTaskProgress(agent) && !this.hasActiveTaskProgressContinuation(agent)) {
+      this.clearAgentTaskProgress(agent);
+    }
+  }
+
+  // Delegation already publishes a list delta after this callback. Do not broadcast twice.
+  reconcileDelegationTaskProgress(agentIds: AgentId[]): void {
+    for (const id of agentIds) {
+      const agent = this.agents.get(id);
+      if (!agent?.taskProgress || this.agentReviewBlocked(id) || this.isAgentTurnActiveForTaskProgress(agent)) continue;
+      if (!this.hasActiveTaskProgressContinuation(agent)) delete agent.taskProgress;
+    }
+  }
+
+  setAgentTaskProgress(
+    agentId: AgentId,
+    update: { clear: true } | { percent: number; message?: string },
+    options: { progressEpoch?: string } = {},
+  ): { agentId: string; taskProgress: AgentTaskProgressWire | null } | { error: string; status: number } {
+    if (this.shutdownState.isShuttingDown()) {
+      return { error: 'Farming is shutting down; progress updates are not accepted', status: 409 };
+    }
+    if (this.lifecycleCoordinator.get(agentId) || this.pendingReplacementSnapshots.has(agentId)) {
+      return { error: 'Agent lifecycle change is in progress', status: 409 };
+    }
+    const agent = this.agents.get(agentId);
+    if (!agent) {
+      return { error: 'Agent not found', status: 404 };
+    }
+    if (agent.archived === true || agent.status !== 'running') {
+      return { error: 'Progress updates require a live running Agent', status: 409 };
+    }
+    if (!agent.progressEpoch || options.progressEpoch !== agent.progressEpoch) {
+      return { error: 'Agent session was replaced; progress update rejected', status: 409 };
+    }
+    if (runtimeKind(agent) === 'acp') {
+      const runtime = runtimeBindingOf(agent, 'acp');
+      if (
+        !runtime
+        || !this.acpRuntime.hasBinding(agentId)
+        || runtime.state === 'closed'
+        || runtime.state === 'error'
+      ) {
+        return { error: 'Progress updates require a live running Agent', status: 409 };
+      }
+    }
+    if ('clear' in update) {
+      this.clearAgentTaskProgress(agent);
+      return { agentId, taskProgress: null };
+    }
+    const { percent } = update;
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+      return { error: 'Progress percent must be an integer between 0 and 100', status: 400 };
+    }
+    const message = normalizeTaskProgressMessage(update.message);
+    if (message === null) {
+      return { error: `Progress message must be a single line of at most ${AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH} characters`, status: 400 };
+    }
+    const next: AgentTaskProgressWire = {
+      percent,
+      ...(message !== undefined ? { message } : {}),
+      updatedAt: Date.now(),
+    };
+    agent.taskProgress = next;
+    this.emitStateChange({ agentIds: [agentId] });
+    return { agentId, taskProgress: { ...next } };
   }
 
   setAgentTask(agentId: AgentId, task: string): UnknownRecord {
@@ -11766,6 +11904,8 @@ class AgentManager extends EventEmitter {
         removedMainPageSessionKeys,
       };
     }
+    delete agent.taskProgress;
+    agent.progressEpoch = '';
     agent.archived = true;
     agent.archivedAt = Date.now();
     let metadataWarning = '';
@@ -12288,6 +12428,8 @@ class AgentManager extends EventEmitter {
 
     if (options.retainAgentRecord === true) {
       this.runtimeStopTracker.markVerifiedStopped(agentId);
+      delete agent.taskProgress;
+      agent.progressEpoch = '';
       agent.status = 'stopped';
       agent.engineStatus = 'exited';
       if (options.emitUpdate !== false) {
@@ -12725,6 +12867,7 @@ class AgentManager extends EventEmitter {
       shellLastCommandDurationMs: finiteNumberOrNull(agent.shellLastCommandDurationMs),
       isMain,
       ...(this.delegation?.projection(agentId) ? { delegation: this.delegation.projection(agentId) } : {}),
+      ...(agent.taskProgress ? { taskProgress: { ...agent.taskProgress } } : {}),
       parentAgentId: agent.parentAgentId || '',
       subagentRetained: agent.subagentRetained === true,
       subagentParentSessionKey: agent.subagentParentSessionKey || '',

@@ -447,6 +447,44 @@ inventory arrives, the browser maintains the same count incrementally. Farming
 CRT accepts the shared additive Agent field but does not present or mutate this
 Farming Code interaction.
 
+## Task progress
+
+The backend owns the optional in-memory `taskProgress` projection on
+`AgentStateWire`: `{ percent: number; message?: string; updatedAt: number }`,
+where `percent` is an integer in `0..100`, `message` is optional bounded
+single-line text, and `updatedAt` is server Unix milliseconds. Progress is
+purely passive display metadata: it never emits transcript entries, wakes
+Agents, modifies unread or attention cursors, or alters Goal, planning,
+scheduling, or delegation state. Ordinary prompts without reporting omit the
+field, and a self-estimated percentage may move backward.
+
+An Agent reports or clears only its own progress through the native CLI
+(`farming progress <0..100> [message]` and `farming progress clear`) via
+`POST /api/control/progress`. The backend authenticates the caller with its
+trusted Agent credential (`X-Farming-Agent-Token`), accepts no target Agent
+option, verifies any declared Agent ID and the current launch's progress epoch
+(`X-Farming-Progress-Epoch`) so stale or replaced sessions cannot write into
+another Agent or replacement runtime, and clears the prior `message` when a
+percentage update omits text or on `clear`.
+
+Progress updates publish through the existing Agent-list snapshot and delta
+protocol (`state` and `state-delta`), so live browsers and reconnecting clients
+converge on the current in-memory value without a separate update channel.
+Progress is retained while the task remains active, including across idle turn
+gaps while a parent waits for open delegated children or active auto-continue
+(such as scheduled wakes, detached/background commands, pending approvals, or an
+active Goal). It clears when a turn settles with no active continuation, when
+the last delegated continuation closes while the Agent is idle, when a new
+non-continuation task begins, or when the Agent stops, exits, replaces its
+runtime, or is archived.
+
+In the Code sidebar, top-level Agents with a progress estimate show a
+determinate ring in the spinner's place. The muted, right-aligned message
+uses only the space left by the title. It truncates or disappears on narrow
+rows. The hover card retains the full text, percentage and update time.
+Terminal Agents should clear progress explicitly on completion because
+Terminal sessions have no definitive turn-end event.
+
 ## Dynamic pinning projection
 
 Farming Code may project recent or attention-requiring live Agents into the

@@ -187,6 +187,44 @@
 
 .code-agent-dot.dead { background: var(--code-danger); }
 
+.code-agent-dot.task-progress {
+  width: 13px;
+  height: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  animation: none;
+}
+
+.code-agent-progress-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.code-agent-progress-ring-svg {
+  display: block;
+}
+
+.code-agent-progress-ring-track {
+  stroke: var(--code-success-ring);
+}
+
+.code-agent-progress-ring-arc {
+  stroke: var(--code-success);
+  stroke-linecap: butt;
+  transition: stroke-dashoffset 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-agent-progress-ring-arc {
+    transition: none;
+  }
+}
+
 /* One status recipe across ordinary rows, compact collections and the rail. */
 .code-agent-status-glyph[role="img"] {
   display: inline-flex;
@@ -322,13 +360,12 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  body.code-mode:not(.code-compact-layout) .code-agent-row:hover:has(.code-agent-dot.turn-active) .code-agent-dot.turn-active {
+  body.code-mode:not(.code-compact-layout) .code-agent-row:hover .code-agent-dot:is(.turn-active, .task-progress) {
     opacity: 0;
   }
 }
 
-body.code-mode:not(.code-compact-layout) .code-agent-row:focus-visible:has(.code-agent-dot.turn-active) .code-agent-dot.turn-active,
-body.code-mode:not(.code-compact-layout) .code-agent-row:focus-within:has(.code-agent-dot.turn-active) .code-agent-dot.turn-active {
+body.code-mode:not(.code-compact-layout) .code-agent-row:is(:focus-visible, :focus-within) .code-agent-dot:is(.turn-active, .task-progress) {
   opacity: 0;
 }
 
@@ -498,6 +535,91 @@ body.code-mode:not(.code-compact-layout) .code-agent-row:focus-within:has(.code-
   color: var(--code-text-subtle);
   font-size: 12px;
   text-overflow: ellipsis;
+}
+
+.code-agent-row-copy.has-task-progress {
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+}
+
+.code-agent-row-copy.has-task-progress > .code-agent-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.code-agent-task-progress-slot {
+  flex: 1 0 0px;
+  min-width: 0;
+  align-self: stretch;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  container: code-agent-task-progress / inline-size;
+  overflow: visible;
+}
+
+.code-agent-name-fade {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0, var(--code-row-surface) 100%);
+}
+
+@container code-agent-task-progress (max-width: 10px) {
+  .code-agent-name-fade {
+    display: block;
+  }
+}
+
+.code-agent-task-progress-message {
+  display: block;
+  min-width: 0;
+  max-width: calc(100% - 8px);
+  margin-inline-start: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.25;
+  color: var(--code-text-subtle);
+}
+
+@container code-agent-task-progress (max-width: 72.99px) {
+  .code-agent-task-progress-message {
+    display: none;
+  }
+}
+
+.code-agent-hover-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.code-agent-hover-progress-percent {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-agent-hover-progress-message {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.code-agent-hover-progress-updated {
+  font-size: 13px;
+  color: var(--code-text-subtle);
 }
 
 @container code-sidebar (min-width: 360px) {

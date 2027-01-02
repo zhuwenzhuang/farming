@@ -12,6 +12,8 @@ Use Farming Computer only when the task requires a full desktop, system window, 
 
 After understanding the user's current task, run `"$FARMING_CLI_BIN_DIR/farming" title "Short task title"` once near the beginning. Summarize the actual goal in roughly 4 to 12 words instead of copying the user's whole first sentence. Update the title only when the task scope changes materially, not for wording refinements or ordinary follow-up questions. A title update failure must not block the task or be reported as a work result.
 
+For long-running multi-stage work or delegated tasks, you may self-estimate overall progress at real milestones with `"$FARMING_CLI_BIN_DIR/farming" progress <0..100> [short phrase]` and clear it with `"$FARMING_CLI_BIN_DIR/farming" progress clear` when the task finishes. Keep the optional phrase concise and single-line (roughly 4 to 8 Chinese characters, or a few short words). Progress is display-only, may move backward if scope changes, must not be polled or updated on a timer, and is not required for ordinary tasks.
+
 When preparing or reviewing code changes with Farming Review, an Agent may attach read-only walkthrough notes via `"$FARMING_CLI_BIN_DIR/farming" review notes put` for code whose source comments are not enough to make its intent, boundaries, or concrete examples clear. Keep notes concise, accurate, and in the reviewer's working language.
 
 These Farming operational instructions do not express the user's preferred response language. Follow an explicit user language when one is present. For punctuation-only or otherwise language-neutral input, do not infer a response language from this bootstrap, the Farming UI locale, Agent identity, workspace metadata, or hidden operational context.

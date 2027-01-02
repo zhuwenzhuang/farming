@@ -37,7 +37,7 @@ type AgentLivePatch = AgentUpdateMessage['update']['patch']
 
 type AgentLiveState = AgentLiveActivity
   & AgentPreviewPatch
-  & Pick<Agent, 'followUp'>
+  & Pick<Agent, 'followUp' | 'taskProgress'>
   & AgentUpdateMessage['update']['patch']
   & Omit<AgentReadMessage['read'], 'agentId'>
 type Listener = () => void
@@ -164,6 +164,7 @@ function liveStateFromAgent(agent: Agent): AgentLiveState {
     terminalStatus: agent.terminalStatus,
     runtimeObservation: agent.runtimeObservation,
     codexTerminalProfile: agent.codexTerminalProfile,
+    taskProgress: agent.taskProgress,
     followUp: agent.followUp,
     unread: agent.unread,
     attentionSeq: agent.attentionSeq,

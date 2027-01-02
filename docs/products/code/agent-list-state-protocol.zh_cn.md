@@ -217,6 +217,16 @@ Restore 后仍显示原值。Runtime 与权限重启必须保留标记，Fork �
 `followUpCount`；完整 Agent Inventory 到达后，Browser 以增量方式维护同一数量。Farming CRT
 可以忽略共享协议中的新增 Agent 字段，不展示也不修改这项 Farming Code 交互。
 
+## 任务进度
+
+后端在 `AgentStateWire` 上维护可选的当前会话内存态 `taskProgress` 投影：`{ percent: number; message?: string; updatedAt: number }`，其中 `percent` 为 `0..100` 整数，`message` 为可选有界单行文本，`updatedAt` 为服务器 Unix 毫秒时间戳。任务进度仅为被动展示元数据，不产生对话消息、不唤醒 Agent、不改动未读或注意力游标，也不影响 Goal、计划、调度或子 Agent 委派状态。普通任务未上报时省略该字段；自评百分比允许回退。
+
+Agent 仅能通过原生 CLI（`farming progress <0..100> [一句话]` 与 `farming progress clear`）经由 `POST /api/control/progress` 上报或清理自身进度。后端复用当前 Agent 的可信身份凭据（`X-Farming-Agent-Token`）鉴权，不提供目标 Agent 选项，并校验声明的 Agent ID 及当前运行期进度代次（`X-Farming-Progress-Epoch`），防止串到其他 Agent 或替代会话；执行 `clear` 或上报百分比未提供文字时清除旧文案。
+
+进度变更复用既有的 Agent 列表快照与增量协议（`state` 与 `state-delta`）广播，覆盖实时刷新与重连恢复，不另设独立更新通道。进度在任务进行期间保留，尤其在父 Agent 结束当前 Turn 等待活跃子任务以及自动继续期间（如定时唤醒、后台／独立命令、待确认请求或活跃 Goal）保持可见；当 Turn 结束且无活跃延续、空闲状态下最后一项委派延续关闭、新的非延续任务开始，或 Agent 停止、退出、替换运行时、归档时清除。
+
+Code 侧栏中，顶层 Agent 上报进度后，旋转图标变为按比例填充的进度环。淡色文案靠右对齐，只用标题剩余的空间，过长时省略，空间不足时隐藏。悬停卡片显示完整文案、百分比和更新时间。Terminal 会话没有明确的轮次结束事件，Agent 应在完成时主动清除进度。
+
 ## 动态置顶投影
 
 当本地持久化的“动态置顶”偏好打开时，Farming Code 可以把最近活跃或需要用户关注的 Live Agent

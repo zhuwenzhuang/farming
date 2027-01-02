@@ -1,4 +1,5 @@
 import type { TerminalIdentityProbeState } from './terminal-provider-control-coordinator.cjs';
+import type { AgentTaskProgressWire } from '../shared/agent-state-wire.js';
 import type { ChatTurnState } from '../shared/chat-turn-state.js';
 import type { SessionDisplayPatch } from '../shared/session-curation.js';
 export type AgentId = string;
@@ -159,6 +160,8 @@ export interface ComposerCommandRecord {
 
 export interface AgentRecord extends Record<string, unknown>, AgentDisplayState, AgentAttentionState, AgentShellState {
   chatTurn?: ChatTurnState | null;
+  progressEpoch?: string;
+  taskProgress?: AgentTaskProgressWire;
   acpFinalizedTurnHandle?: string;
   acpRuntimeExecutable?: string;
   acpRuntimeMode?: 'managed' | 'custom';

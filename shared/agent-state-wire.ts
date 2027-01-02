@@ -68,6 +68,52 @@ export interface AgentDelegationWire {
   needsAttention: boolean
 }
 
+export const AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH = 80
+
+export interface AgentTaskProgressWire {
+  percent: number
+  message?: string
+  updatedAt: number
+}
+
+/**
+ * Validates and normalizes an optional single-line task progress message:
+ * - `undefined` or whitespace-only -> `undefined` (clears prior message)
+ * - multiline, control characters, non-string, or exceeding max length -> `null` (invalid)
+ * - bounded single-line text -> trimmed string
+ */
+export function normalizeTaskProgressMessage(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') return null
+  if (/[\r\n\u2028\u2029\u0000-\u001F\u007F-\u009F]/.test(value)) return null
+  const trimmed = value.trim().replace(/ {2,}/g, ' ')
+  if (!trimmed) return undefined
+  if (Array.from(trimmed).length > AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH) return null
+  return trimmed
+}
+
+export function isAgentTaskProgressWire(value: unknown): value is AgentTaskProgressWire {
+  const progress = record(value)
+  return Boolean(
+    progress
+    && typeof progress.percent === 'number'
+    && Number.isInteger(progress.percent)
+    && progress.percent >= 0
+    && progress.percent <= 100
+    && (
+      progress.message === undefined
+      || (
+        typeof progress.message === 'string'
+        && progress.message.length > 0
+        && normalizeTaskProgressMessage(progress.message) === progress.message
+      )
+    )
+    && finiteNumber(progress.updatedAt)
+    && Number.isSafeInteger(progress.updatedAt)
+    && progress.updatedAt > 0
+  )
+}
+
 const SINGLE_RGI_EMOJI_RE = (() => {
   try {
     return new RegExp('^\\p{RGI_Emoji}$', 'v')
@@ -105,6 +151,7 @@ export function isValidDelegationIcon(value: unknown): value is string {
 /** Stable browser-facing projection. Backend-private Agent fields do not belong here. */
 export interface AgentStateWire {
   delegation?: AgentDelegationWire
+  taskProgress?: AgentTaskProgressWire
   id: string
   command: string
   cwd: string
@@ -256,6 +303,7 @@ export function isAgentStateWire(value: unknown): value is AgentStateWire {
     && typeof agent.cwd === 'string'
     && typeof agent.output === 'string'
     && (agent.delegation === undefined || validDelegation(agent.delegation))
+    && (agent.taskProgress === undefined || isAgentTaskProgressWire(agent.taskProgress))
     && (agent.followUp === undefined || typeof agent.followUp === 'boolean')
     && (agent.chatTurn == null || isChatTurnState(agent.chatTurn))
     && ['pending', 'running', 'stopped', 'dead'].includes(String(agent.status || ''))

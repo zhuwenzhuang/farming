@@ -1137,15 +1137,17 @@ class FakeAgent {
       } });
       return { stopReason: 'end_turn' };
     }
-    if (promptText === 'farming delegate sample' || promptText === 'farming delegate icons'
+    const reportTaskProgress = promptText === 'farming delegate sample with progress';
+    if (reportTaskProgress || promptText === 'farming delegate sample' || promptText === 'farming delegate icons'
       || promptText.startsWith('Farming reports completed or blocked child work.')
       || promptText.startsWith('Farming observed no new reply or tool progress')) {
       const environment = { ...process.env, ...sessionEnvironments.get(params.sessionId) };
       const cli = (...args: string[]) => runFarmingCli(environment, ...args);
       let response: string;
-      if (promptText === 'farming delegate sample') {
+      if (reportTaskProgress || promptText === 'farming delegate sample') {
         await Promise.all(['Typography', 'Motion'].map(title => cli('spawn', '--id', 'test-' + title, '--title', title,
           '--task', 'farming peer integration: ' + title + ' peer-delay=3000', '--json')));
+        if (reportTaskProgress) await cli('progress', '45', '等待动效样片');
         response = 'I split the typography and motion tests between two workers.';
       } else if (promptText === 'farming delegate icons') {
         await Promise.all([

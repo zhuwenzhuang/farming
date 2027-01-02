@@ -1,10 +1,49 @@
 // Generated from TypeScript. Do not edit.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH = void 0;
+exports.normalizeTaskProgressMessage = normalizeTaskProgressMessage;
+exports.isAgentTaskProgressWire = isAgentTaskProgressWire;
 exports.normalizeDelegationIcon = normalizeDelegationIcon;
 exports.isValidDelegationIcon = isValidDelegationIcon;
 exports.isAgentStateWire = isAgentStateWire;
 const chat_turn_state_js_1 = require("./chat-turn-state.js");
+exports.AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH = 80;
+/**
+ * Validates and normalizes an optional single-line task progress message:
+ * - `undefined` or whitespace-only -> `undefined` (clears prior message)
+ * - multiline, control characters, non-string, or exceeding max length -> `null` (invalid)
+ * - bounded single-line text -> trimmed string
+ */
+function normalizeTaskProgressMessage(value) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value !== 'string')
+        return null;
+    if (/[\r\n\u2028\u2029\u0000-\u001F\u007F-\u009F]/.test(value))
+        return null;
+    const trimmed = value.trim().replace(/ {2,}/g, ' ');
+    if (!trimmed)
+        return undefined;
+    if (Array.from(trimmed).length > exports.AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH)
+        return null;
+    return trimmed;
+}
+function isAgentTaskProgressWire(value) {
+    const progress = record(value);
+    return Boolean(progress
+        && typeof progress.percent === 'number'
+        && Number.isInteger(progress.percent)
+        && progress.percent >= 0
+        && progress.percent <= 100
+        && (progress.message === undefined
+            || (typeof progress.message === 'string'
+                && progress.message.length > 0
+                && normalizeTaskProgressMessage(progress.message) === progress.message))
+        && finiteNumber(progress.updatedAt)
+        && Number.isSafeInteger(progress.updatedAt)
+        && progress.updatedAt > 0);
+}
 const SINGLE_RGI_EMOJI_RE = (() => {
     try {
         return new RegExp('^\\p{RGI_Emoji}$', 'v');
@@ -141,6 +180,7 @@ function isAgentStateWire(value) {
         && typeof agent.cwd === 'string'
         && typeof agent.output === 'string'
         && (agent.delegation === undefined || validDelegation(agent.delegation))
+        && (agent.taskProgress === undefined || isAgentTaskProgressWire(agent.taskProgress))
         && (agent.followUp === undefined || typeof agent.followUp === 'boolean')
         && (agent.chatTurn == null || (0, chat_turn_state_js_1.isChatTurnState)(agent.chatTurn))
         && ['pending', 'running', 'stopped', 'dead'].includes(String(agent.status || ''))

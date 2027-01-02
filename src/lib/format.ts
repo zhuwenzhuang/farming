@@ -45,6 +45,33 @@ function titleComparisonKey(title: string) {
     .toLowerCase()
 }
 
+const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>()
+
+function relativeTimeFormatter(locale: string) {
+  let formatter = relativeTimeFormatters.get(locale)
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' })
+    relativeTimeFormatters.set(locale, formatter)
+  }
+  return formatter
+}
+
+export function formatRelativeTime(timestamp?: number | null, now = Date.now(), locale = 'en'): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return ''
+  const formatter = relativeTimeFormatter(locale)
+  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
+  if (seconds < 60) return formatter.format(0, 'second')
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return formatter.format(-minutes, 'minute')
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return formatter.format(-hours, 'hour')
+  const days = Math.floor(hours / 24)
+  if (days < 14) return formatter.format(-days, 'day')
+  if (days < 56) return formatter.format(-Math.floor(days / 7), 'week')
+  if (days < 365) return formatter.format(-Math.floor(days / 30), 'month')
+  return formatter.format(-Math.floor(days / 365), 'year')
+}
+
 export function formatRelativeAge(timestamp?: number | null, now = Date.now()): string {
   if (!timestamp || !Number.isFinite(timestamp)) return ''
 

@@ -600,6 +600,7 @@ const EXPECTED_API_ROUTE_MANIFEST = [
   'POST /api/control/e2e/close-websockets [guard:test-e2e]',
   'MIDDLEWARE /api/control [express.json(limit=1mb)]',
   'POST /api/control/children',
+  'POST /api/control/progress',
   'GET /api/control/agents',
   'POST /api/control/agents',
   'GET /api/control/agents/:agentId/messages/:requestId',

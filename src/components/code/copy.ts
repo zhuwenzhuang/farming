@@ -40,6 +40,10 @@ export interface CodeCopy {
   delegatedFinishedCount: (count: number) => string
   delegatedProgress: (running: number, queued: number, review: number, blocked: number) => string
   delegatedUpdates: (count: number) => string
+  taskProgressEstimate: (percent: number) => string
+  taskProgressRingLabel: (percent: number, message?: string) => string
+  taskProgressUpdated: (age: string) => string
+  taskProgressLastActive: (age: string) => string
   showRelatedAgents: string
   hideRelatedAgents: string
   extractedText: string
@@ -983,6 +987,12 @@ const EN_COPY: CodeCopy = {
     running && running + ' running', queued && queued + ' queued', review && review + ' in review', blocked && blocked + ' blocked',
   ].filter(Boolean).join(' · '),
   delegatedUpdates: count => count === 1 ? '1 subagent reported back' : count + ' subagents reported back',
+  taskProgressEstimate: percent => `Estimated progress · ${percent}%`,
+  taskProgressRingLabel: (percent, message) => message
+    ? `Estimated progress ${percent}%: ${message}`
+    : `Estimated progress ${percent}%`,
+  taskProgressUpdated: age => `Progress updated ${age}`,
+  taskProgressLastActive: age => `Last active ${age}`,
   showRelatedAgents: 'Show resources and subagents',
   hideRelatedAgents: 'Hide resources and subagents',
   extractedText: 'Extracted text',
@@ -1980,6 +1990,12 @@ const ZH_COPY: CodeCopy = {
     running && running + ' 项进行中', queued && queued + ' 项排队', review && review + ' 项已交回', blocked && blocked + ' 项受阻',
   ].filter(Boolean).join(' · '),
   delegatedUpdates: count => count + ' 个子 Agent 已回报',
+  taskProgressEstimate: percent => `预估进度 · ${percent}%`,
+  taskProgressRingLabel: (percent, message) => message
+    ? `预估进度 ${percent}%：${message}`
+    : `预估进度 ${percent}%`,
+  taskProgressUpdated: age => `进度更新 ${age}`,
+  taskProgressLastActive: age => `最后活动 ${age}`,
   showRelatedAgents: '显示资源和子 Agent',
   hideRelatedAgents: '隐藏资源和子 Agent',
   extractedText: '提取的正文',

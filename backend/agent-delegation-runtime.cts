@@ -145,7 +145,10 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
     },
     changed: ids => {
       const agentIds = ids.filter(id => manager.agents.has(id));
-      if (agentIds.length) manager.emitStateChange({ agentIds });
+      if (agentIds.length) {
+        manager.reconcileDelegationTaskProgress(agentIds);
+        manager.emitStateChange({ agentIds });
+      }
     },
     error: error => console.warn('Agent delegation failed', error instanceof Error ? error.message : String(error)),
   }, manager.recoveryGate.wait());

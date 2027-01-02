@@ -12,7 +12,11 @@ const path = require('path');
 import { renderMainAgentSkills } from './main-agent-skills.cjs';
 import { bearerAuthorizationHeader } from './auth.cjs';
 import * as storageLayout from './storage-layout.cjs';
-import { normalizeDelegationIcon } from '../shared/agent-state-wire.js';
+import {
+  AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH,
+  normalizeDelegationIcon,
+  normalizeTaskProgressMessage,
+} from '../shared/agent-state-wire.js';
 
 interface AuthOptions {
   authDisabled?: boolean;
@@ -119,6 +123,7 @@ type ParsedArgs =
   | { command: 'mark-read' | 'archive'; options: { agentId: string; through?: number } }
   | { command: 'send'; options: { agentId: string; input: string } }
   | { command: 'title'; options: { title: string } }
+  | { command: 'progress'; options: { clear: true } | { clear: false; percent: number; message?: string } }
   | { command: 'kill'; options: { agentId: string; removeProject: boolean } }
   | { command: 'project-remove'; options: { workspace: string; json: boolean } };
 
@@ -137,6 +142,7 @@ const CONTROL_COMMANDS = new Set([
   'archive',
   'send',
   'title',
+  'progress',
   'kill',
   'project',
 ]);
@@ -178,6 +184,8 @@ function usage(): string {
   farming message grants
   farming message revoke <grantId>
   farming title <concise-title...>
+  farming progress <0..100> [message...]
+  farming progress clear
   farming kill <agentId> [--remove-project]
   farming project remove <workspace> [--json]
 
@@ -186,6 +194,8 @@ Examples:
   farming skills
   farming capabilities
   farming title "Fix ACP session titles"
+  farming progress 45 "等待动效样片"
+  farming progress clear
   farming list --parent "$FARMING_AGENT_ID"
   farming output agent-123 --tail 2000
   farming send agent-123 "Please run the focused tests"`;
@@ -413,6 +423,27 @@ function parseArgs(argv: string[]): ParsedArgs {
     const title = rest.join(' ').replace(/\s+/g, ' ').trim();
     if (!title) throw new Error('title requires a concise title');
     return { command, options: { title } };
+  }
+
+  if (command === 'progress') {
+    const [first, ...tail] = rest;
+    if (!first) throw new Error('progress requires a percentage (0..100) or "clear"');
+    if (first === 'clear') {
+      if (tail.length) throw new Error('progress clear does not accept additional arguments');
+      return { command, options: { clear: true } };
+    }
+    if (first.startsWith('-')) throw new Error(`Unknown option: ${first}`);
+    if (!/^\d+$/.test(first) || Number(first) > 100) {
+      throw new Error('progress requires an integer percentage between 0 and 100');
+    }
+    const percent = Number(first);
+    const flag = tail.find(arg => /^-(?:-|[A-Za-z])/.test(arg));
+    if (flag && tail[0] !== '--') throw new Error(`Unknown option: ${flag}`);
+    const message = normalizeTaskProgressMessage((tail[0] === '--' ? tail.slice(1) : tail).join(' '));
+    if (message === null) {
+      throw new Error(`Progress message must be a single line without control characters, at most ${AGENT_TASK_PROGRESS_MAX_MESSAGE_LENGTH} characters`);
+    }
+    return { command, options: { clear: false, percent, ...(message ? { message } : {}) } };
   }
 
   if (command === 'kill') {
@@ -815,6 +846,37 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
       },
     );
     io.stdout.write(`Title updated: ${result.adaptiveTitle || parsed.options.title}\n`);
+    return 0;
+  }
+
+  if (parsed.command === 'progress') {
+    const token = String(process.env.FARMING_COMMUNICATION_TOKEN || '').trim();
+    const agentId = String(process.env.FARMING_AGENT_ID || '').trim();
+    if (!token || !agentId) {
+      throw new Error('progress is available only inside the current Farming Agent session');
+    }
+    const progressEpoch = String(process.env.FARMING_PROGRESS_EPOCH || '').trim();
+    const body = 'percent' in parsed.options
+      ? { percent: parsed.options.percent, message: parsed.options.message }
+      : { clear: true };
+    const result = await request<{ taskProgress?: { percent: number; message?: string } | null }>(
+      '/api/control/progress',
+      {
+        method: 'POST',
+        headers: {
+          'X-Farming-Agent-Token': token,
+          'X-Farming-Agent-Id': agentId,
+          ...(progressEpoch ? { 'X-Farming-Progress-Epoch': progressEpoch } : {}),
+        },
+        body,
+      },
+    );
+    if (parsed.options.clear || !result?.taskProgress) {
+      io.stdout.write('Progress cleared\n');
+    } else {
+      const suffix = result.taskProgress.message ? ` ${result.taskProgress.message}` : '';
+      io.stdout.write(`Progress updated: ${result.taskProgress.percent}%${suffix}\n`);
+    }
     return 0;
   }
 

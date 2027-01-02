@@ -67,7 +67,7 @@ import {
 } from '@/lib/workspace-files'
 import { appPath } from '@/lib/base-path'
 import { isAcpRuntime } from '@/lib/agent-runtime'
-import { agentDisplayName, formatRelativeAge, subagentTitle } from '@/lib/format'
+import { agentDisplayName, formatRelativeAge, formatRelativeTime, subagentTitle } from '@/lib/format'
 import { agentIconName, agentIconNameFromCommand, type AgentIconName } from '@/lib/agent-presentation'
 import { GLOBAL_WORKSPACE_FILES_AGENT_ID } from '@/lib/global-workspace-files'
 import { workspaceOpenFileKey } from '@/lib/workspace-open-files'
@@ -81,7 +81,7 @@ import {
   type AgentRowBacking,
 } from './agent-row-state'
 import type { CodeCopy } from './copy'
-import { AgentStatusIndicator } from './AgentStatusIndicator'
+import { AgentStatusIndicator, TaskProgressRing } from './AgentStatusIndicator'
 import { InfoCard, InfoCardRow } from './InfoCard'
 import {
   MAIN_AGENT_PROJECT_ID,
@@ -1155,6 +1155,7 @@ export const CodeSidebar = memo(function CodeSidebar({
         <AgentHoverPreview
           preview={visibleAgentPreview}
           copy={copy}
+          language={language}
           now={now}
           surfaceRef={previewSurfaceRef}
           onKeepOpen={clearPreviewTimer}
@@ -3014,26 +3015,72 @@ function ProjectHoverPreview({ preview, copy, ...interaction }: PreviewInteracti
   )
 }
 
-function AgentHoverPreview({ preview, now, copy, ...interaction }: PreviewInteraction & {
+function parentAgentTaskProgress(agent: Agent | null | undefined) {
+  if (!agent || agent.subagentParentSessionKey || isDelegatedChildAgent(agent)) return undefined
+  if (agent.status === 'stopped' || agent.status === 'dead') return undefined
+  return agent.taskProgress
+}
+
+function AgentHoverPreview({ preview, now, copy, language, ...interaction }: PreviewInteraction & {
   preview: AgentPreviewTarget & { anchor: HTMLElement; branch: string }
   copy: CodeCopy
+  language: UiLanguage
   now: number
 }) {
   const agent = useAgentWithLiveState(preview.agent)
   const row = agent ? buildAgentRowDisplayState({ kind: 'agent', agent }, now, { copy }) : null
+  const taskProgress = parentAgentTaskProgress(agent)
+  const taskProgressMessage = taskProgress?.message
+  const lastActive = agent?.lastActivity || agent?.startedAt || preview.lastActive
   const delegatedEmojiIcon = isDelegatedChildAgent(agent) && agent?.delegation?.icon && agent.delegation.icon !== 'provider'
     ? <DelegatedAgentIcon sessionId={agent.providerSessionId || agent.providerSessionKey || agent.id} agent={agent} />
     : null
+  const headerMeta = taskProgress
+    ? (lastActive
+      ? (
+        <span
+          data-testid="code-agent-hover-preview-last-activity"
+          title={new Date(lastActive).toLocaleString()}
+        >
+          {copy.taskProgressLastActive(formatRelativeTime(lastActive, now, language))}
+        </span>
+      )
+      : undefined)
+    : formatRelativeAge(preview.lastActive, now)
   return (
     <InfoCard anchor={preview.anchor} testId="code-agent-hover-preview"
       icon={delegatedEmojiIcon || (preview.provider ? <AgentLaunchIcon name={preview.provider} variant="color" /> : <ChatBubblesGlyph />)}
-      title={preview.title} meta={formatRelativeAge(preview.lastActive, now)} {...interaction}>
+      title={preview.title} meta={headerMeta} {...interaction}>
       {row?.failureMessage && <InfoCardRow icon={<ChatFailureGlyph />} testId="code-agent-hover-preview-failure">
         {row.failureMessage}
       </InfoCardRow>}
       {row?.detachedTitle && <InfoCardRow icon={<TerminalSquareGlyph />} testId="code-agent-hover-preview-background">
         {row.detachedTitle}
       </InfoCardRow>}
+      {taskProgress && (
+        <InfoCardRow
+          icon={<TaskProgressRing percent={taskProgress.percent} size={16} decorative />}
+          testId="code-agent-hover-preview-progress"
+        >
+          <span className="code-agent-hover-progress">
+            <span className="code-agent-hover-progress-percent" data-testid="code-agent-hover-preview-progress-percent">
+              {copy.taskProgressEstimate(taskProgress.percent)}
+            </span>
+            {taskProgressMessage && (
+              <span className="code-agent-hover-progress-message" data-testid="code-agent-hover-preview-progress-message">
+                {taskProgressMessage}
+              </span>
+            )}
+            <span
+              className="code-agent-hover-progress-updated"
+              data-testid="code-agent-hover-preview-progress-updated"
+              title={new Date(taskProgress.updatedAt).toLocaleString()}
+            >
+              {copy.taskProgressUpdated(formatRelativeTime(taskProgress.updatedAt, now, language))}
+            </span>
+          </span>
+        </InfoCardRow>
+      )}
       <InfoCardRow icon={<AgentPreviewFolderIcon />}>{preview.project}</InfoCardRow>
       {preview.branch && (
         <InfoCardRow icon={<AgentPreviewBranchIcon />} testId="code-agent-hover-preview-branch">{preview.branch}</InfoCardRow>
@@ -3363,6 +3410,12 @@ function AgentRow({
   const sessionId = session?.id ?? ''
   const rowTestId = requiresResume ? 'code-active-session-row' : 'code-agent-row'
   const isNestedDelegatedChild = Boolean(liveAgent && nestedWorker(liveAgent, relatedRows.byId))
+  const taskProgress = parentAgentTaskProgress(liveAgent)
+  const taskProgressMessage = taskProgress?.message
+  const showTaskProgressMessage = Boolean(taskProgressMessage)
+  const taskProgressRingLabel = taskProgress
+    ? copy.taskProgressRingLabel(taskProgress.percent, taskProgressMessage)
+    : undefined
   const childSessionId = liveAgent && (liveAgent.subagentParentSessionKey || isNestedDelegatedChild)
     ? liveAgent.providerSessionId || liveAgent.providerSessionKey || liveAgent.id : ''
   const workerParent = isNestedDelegatedChild ? delegationParentId(liveAgent) : undefined
@@ -3517,9 +3570,19 @@ function AgentRow({
           <AgentLaunchIcon name={providerIcon} variant="color" />
         </span>
       )}
-      <span className={`code-agent-row-copy ${detailLabel ? 'has-details' : ''}`}>
+      <span className={`code-agent-row-copy ${showTaskProgressMessage ? 'has-task-progress' : detailLabel ? 'has-details' : ''}`}>
         <span className="code-agent-name">{liveAgent?.subagentParentSessionKey ? subagentTitle(liveAgent, copy.subagent) : rowState.title}</span>
-        {detailLabel && (
+        {showTaskProgressMessage ? (
+          <span className="code-agent-task-progress-slot">
+            <span className="code-agent-name-fade" aria-hidden="true" />
+            <span
+              className="code-agent-task-progress-message"
+              data-testid="code-agent-task-progress-message"
+            >
+              {taskProgressMessage}
+            </span>
+          </span>
+        ) : detailLabel && (
           <span
             className="code-agent-meta"
             data-testid="code-agent-row-detail"
@@ -3542,7 +3605,12 @@ function AgentRow({
           }}>
           <QuestionGlyph /><span>{pendingQuestions.length > 99 ? '99+' : pendingQuestions.length}</span>
         </button> : null}
-        <AgentStatusIndicator state={rowState} className="code-agent-dot" />
+        <AgentStatusIndicator
+          state={rowState}
+          className="code-agent-dot"
+          taskProgress={taskProgress}
+          taskProgressLabel={taskProgressRingLabel}
+        />
         {rowState.forkedToNewWorktree && (
           <span
             className="code-agent-fork-new-worktree"

@@ -1495,6 +1495,12 @@ function agentProjectWorkspaceForId(agentId: string): string {
 app.use(routePath(BASE_PATH, '/api/control'), createControlRouter(
   agentManager,
   {
+  authenticateAgentToken: async token => {
+    const grant = await agentCommunication.credentials.authenticate(token);
+    return grant && grant.principal.kind === 'agent'
+      ? { agentId: grant.principal.agentId }
+      : null;
+  },
   delegate,
   notifyUpdate: broadcastState,
   mountProjectWorkspace: (workspace, mountOptions) => {

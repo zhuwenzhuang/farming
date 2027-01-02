@@ -1,6 +1,7 @@
 import { acpLastAssistantText } from './acp-turn-summary.cjs';
 import type { ArchiveAgentOptions } from './agent-manager-lifecycle-types.js';
 import { terminalInputReady } from './terminal-status.cjs';
+import type { AgentTaskProgressWire } from '../shared/agent-state-wire.js';
 import type { ComposerSubmissionStatus } from '../shared/composer-submission.js';
 import { prepareAgentHandoff } from './agent-handoff.cjs';
 import type { LifecycleOperationResult } from './agent-manager-lifecycle-types.js';
@@ -191,6 +192,11 @@ interface AgentManager {
     agentId: string,
     title: string,
   ): Promise<Record<string, unknown>> | Record<string, unknown>;
+  setAgentTaskProgress?(
+    agentId: string,
+    update: { clear: true } | { percent: number; message?: string },
+    options?: { progressEpoch?: string },
+  ): { agentId: string; taskProgress: AgentTaskProgressWire | null } | { error: string; status: number };
   startAgent(
     command: string,
     workspace: string | null,
@@ -200,6 +206,7 @@ interface AgentManager {
 }
 
 interface ControlRouterOptions {
+  authenticateAgentToken?(token: string): Promise<{ agentId: string } | null>;
   delegate?(token: string, request: Record<string, unknown>): Promise<unknown>;
   mountProjectWorkspace(workspace: string, options?: { ephemeral?: boolean }): unknown;
   getProjectMembershipGeneration?(workspace: string): number;
@@ -417,6 +424,56 @@ function createControlRouter(
     } catch (error) {
       res.status(409).json({ error: errorMessage(error, 'Delegation was rejected') });
     }
+  });
+
+  router.post('/progress', async (req, res) => {
+    if (!options.authenticateAgentToken || typeof agentManager.setAgentTaskProgress !== 'function') {
+      return void res.status(503).json({ error: 'Agent progress reporting is unavailable' });
+    }
+    const token = String(req.get('X-Farming-Agent-Token') || '').trim();
+    if (!token) {
+      return void res.status(403).json({ error: 'Run this command from a Farming Agent session' });
+    }
+    let identity: { agentId: string } | null;
+    try {
+      identity = await options.authenticateAgentToken(token);
+    } catch {
+      return void res.status(503).json({ error: 'Agent identity verification is unavailable' });
+    }
+    if (!identity?.agentId) {
+      return void res.status(403).json({ error: 'A valid local Farming Agent identity is required' });
+    }
+    const declaredAgentId = String(req.get('X-Farming-Agent-Id') || '').trim();
+    if (declaredAgentId && declaredAgentId !== identity.agentId) {
+      return void res.status(403).json({ error: 'Agent identity does not match the running Agent' });
+    }
+    const body = isRecord(req.body) ? req.body : null;
+    if (!body) {
+      return void res.status(400).json({ error: 'Invalid progress payload' });
+    }
+    const allowedKeys = new Set(['clear', 'percent', 'message']);
+    const unsupportedKey = Object.keys(body).find(key => !allowedKeys.has(key));
+    if (unsupportedKey) {
+      return void res.status(400).json({ error: `Unsupported progress field: ${unsupportedKey}` });
+    }
+    const progressEpoch = String(req.get('X-Farming-Progress-Epoch') || '').trim();
+    let update: { clear: true } | { percent: number; message?: string };
+    if (body.clear !== undefined) {
+      if (body.clear !== true || body.percent !== undefined || body.message !== undefined) {
+        return void res.status(400).json({ error: 'clear must be true without percent or message' });
+      }
+      update = { clear: true };
+    } else {
+      update = {
+        percent: body.percent as number,
+        ...(body.message !== undefined ? { message: body.message as string } : {}),
+      };
+    }
+    const result = agentManager.setAgentTaskProgress(identity.agentId, update, { progressEpoch });
+    if ('error' in result) {
+      return void res.status(result.status).json({ error: result.error });
+    }
+    res.json(result);
   });
 
   router.get('/agents', (req, res) => {
