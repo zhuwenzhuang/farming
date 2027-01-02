@@ -164,7 +164,8 @@ test('stopped delegated children stay nested under their parent instead of jumpi
         buttons.map(button => {
           const style = getComputedStyle(button)
           const icon = button.querySelector('svg')!.getBoundingClientRect()
-          return [style.color, style.fontSize, style.fontWeight, button.clientHeight, icon.width, icon.height]
+          const label = button.querySelector('span:nth-child(2)')!.getBoundingClientRect()
+          return [style.color, style.fontSize, style.fontWeight, button.clientHeight, icon.width, icon.height, icon.left, label.left]
         }))
       expect(styles).toHaveLength(2)
       expect(styles[0]).toEqual(styles[1])

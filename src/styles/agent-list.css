@@ -1051,10 +1051,6 @@ body.code-mode.code-compact-layout .code-agent-row.related-child {
   white-space: nowrap;
 }
 
-.code-agent-delegation-finished {
-  margin-inline-start: 16px;
-}
-
 @media (hover: hover) and (pointer: fine) {
   .code-agent-delegation-finished > header {
     position: relative;
