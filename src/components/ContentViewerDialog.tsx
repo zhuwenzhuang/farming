@@ -4,7 +4,7 @@ import { CloseGlyph } from '@/components/IconGlyphs'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
 import { useWorkspaceMediaUrl } from '@/hooks/useWorkspaceMedia'
 
-// Full-viewport content inspection shares one shell, focus scope and toolbar
+// Content inspection shares one shell, focus scope and toolbar
 // geometry. The content renderer retains zoom, pan and source ownership.
 interface ContentViewerProps {
   title: string
@@ -14,15 +14,18 @@ interface ContentViewerProps {
   actions?: ReactNode
   children: ReactNode
   testId?: string
+  compact?: boolean
   // Static images close on a completed click/tap; interactive diagrams do not.
   dismissOnClick?: boolean
 }
 
-export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef, actions, children, testId, dismissOnClick = false }: ContentViewerProps) {
+export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef, actions, children, testId, compact = false, dismissOnClick = false }: ContentViewerProps) {
   const closeRef = useRef<HTMLButtonElement | null>(null)
-  const dialogRef = useModalFocusScope<HTMLDivElement>({ open: true, initialFocusRef: closeRef, returnFocusRef, onEscape: onClose })
-  return createPortal(
-    <div ref={dialogRef} className="code-content-viewer" role="dialog" aria-modal="true" aria-label={title} data-testid={testId}
+  const dialogRef = useModalFocusScope<HTMLDivElement>({
+    open: true, initialFocusRef: closeRef, returnFocusRef, onEscape: onClose, dismissOnPointerOutside: compact,
+  })
+  const dialog = (
+    <div ref={dialogRef} className="code-content-viewer" data-compact={compact || undefined} role="dialog" aria-modal="true" aria-label={title} data-testid={testId}
       onClick={dismissOnClick ? onClose : undefined}>
       <header className="code-content-viewer-header">
         <span className="code-content-viewer-title">{title}</span>
@@ -32,8 +35,13 @@ export function ContentViewerDialog({ title, closeLabel, onClose, returnFocusRef
         </div>
       </header>
       <div className="code-content-viewer-body">{children}</div>
-    </div>, document.body,
+    </div>
   )
+  // Keep the dialog in the same slot when resizing so media playback survives.
+  return createPortal(<>
+    {compact && <div className="code-content-viewer-backdrop" aria-hidden="true" />}
+    {dialog}
+  </>, document.body)
 }
 
 export const ImageCopyContext = createContext({

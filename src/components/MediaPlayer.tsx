@@ -12,6 +12,7 @@ interface MediaPlayerProps {
   filePath?: string
   mimeType?: string
   active?: boolean
+  autoPlay?: boolean
   variant?: 'inline' | 'panel'
   className?: string
   testId?: string
@@ -34,6 +35,7 @@ export function MediaPlayer({
   label,
   copy,
   active = true,
+  autoPlay = false,
   variant = 'inline',
   className = '',
   testId,
@@ -115,7 +117,7 @@ export function MediaPlayer({
     ? <AudioFileCard key={requestUrl} playerRef={playerRef} src={requestUrl} filePath={filePath}
         mimeType={mimeType} label={label} copy={copy} active={active} onError={handleError}
         testId={testId || (panel ? 'code-file-audio-preview' : undefined)} />
-    : <video {...playerProps} playsInline />
+    : <video {...playerProps} playsInline autoPlay={autoPlay && active} tabIndex={autoPlay ? 0 : undefined} />
 
   if (panel) {
     if (!requestUrl) {

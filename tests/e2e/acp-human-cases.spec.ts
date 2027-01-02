@@ -661,6 +661,11 @@ test.describe('ACP human-like browser matrix', () => {
     await expect(paragraph.locator('strong')).toHaveText('尾随过弯')
     await expect(paragraph.locator('a')).toContainText('movie.mp4')
     await expect(answer.locator('video')).toHaveCount(0)
+    await paragraph.locator('a').click()
+    const missingVideo = page.getByTestId('code-agent-transcript-video-overlay')
+    await expect(missingVideo.getByRole('alert')).toBeVisible()
+    await missingVideo.locator('.code-content-viewer-actions button').last().click()
+    await expect(missingVideo).toHaveCount(0)
     await expect(strip.locator('img')).toHaveCount(3)
     await expect(strip.locator('.code-agent-transcript-image-caption')).toHaveText(['直道远楼', '尾随过弯', '维修区'])
     await expect(answer.locator('img')).toHaveCount(3)
@@ -858,12 +863,47 @@ test.describe('ACP human-like browser matrix', () => {
     await expect(primaryVideo).toHaveJSProperty('paused', false)
     await expect.poll(() => primaryMedia.evaluate(v => v.currentTime / v.duration)).toBeGreaterThan(0.5)
 
-    // Clicking a plain video link opens the File Editor video tab on demand and pauses the Chat player.
+    // A linked video opens on demand. Resizing must retain the playing element and position.
     const plainLink = answer.locator('a').first()
     await plainLink.scrollIntoViewIfNeeded()
     await plainLink.click()
-    await expect(page.getByTestId('code-file-video-preview')).toBeVisible()
+    const viewer = page.getByTestId('code-agent-transcript-video-overlay')
+    const linkedPlayer = viewer.locator('video')
+    await expect(viewer).toHaveAccessibleName('访花 01.webm')
+    await expect(viewer).toHaveAttribute('data-compact', 'true')
+    await expect(linkedPlayer).toBeInViewport({ ratio: 0.95 })
+    await expect(linkedPlayer).toHaveJSProperty('controls', true)
+    await expect.poll(() => linkedPlayer.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0)
     await expect.poll(() => primaryMedia.evaluate(v => v.paused)).toBe(true)
+    const linkedMedia = await linkedPlayer.evaluateHandle((v: HTMLVideoElement) => {
+      v.pause()
+      v.currentTime = v.duration / 2
+      return v
+    })
+    const compactWidth = (await viewer.boundingBox())!.width
+    for (const appearance of ['light', 'dark', 'paper'] as const) {
+      await page.evaluate(value => {
+        document.documentElement.dataset.appearance = value
+        document.body.dataset.appearance = value
+      }, appearance)
+      await page.screenshot({ path: info.outputPath(`chat-video-preview-${appearance}.png`), animations: 'disabled' })
+    }
+    await viewer.getByRole('button', { name: 'Enlarge video' }).click()
+    await expect.poll(async () => (await viewer.boundingBox())!.width).toBeGreaterThan(compactWidth)
+    await expect(linkedPlayer).toBeInViewport({ ratio: 0.95 })
+    await expect(linkedPlayer).toHaveJSProperty('paused', true)
+    await viewer.getByRole('button', { name: 'Return to small player' }).click()
+    await expect(viewer).toHaveAttribute('data-compact', 'true')
+    expect(await linkedMedia.evaluate(v => v.isConnected && Math.abs(v.currentTime - v.duration / 2) < 0.1)).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+    await expect(plainLink).toBeFocused()
+    await expect.poll(() => linkedMedia.evaluate(v => !v.hasAttribute('src') && v.paused)).toBe(true)
+    await linkedMedia.dispose()
+    await plainLink.click()
+    await viewer.getByRole('button', { name: 'Open video in Files' }).click()
+    await expect(viewer).toHaveCount(0)
+    await expect(page.getByTestId('code-file-video-preview')).toBeVisible()
 
     // Return to Chat, resume playback, and verify switching away to another Agent releases the media stream.
     await openAgent(agentId)

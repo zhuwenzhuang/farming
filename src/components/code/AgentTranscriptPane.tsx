@@ -71,11 +71,14 @@ import {
   CloudDownloadGlyph,
   CopyGlyph,
   DifferenceGlyph,
+  ExpandEditorGlyph,
+  FileGlyph,
   ForkGlyph,
   ImagesGlyph,
   LoadingGlyph,
   PencilGlyph,
   SearchGlyph,
+  ShrinkEditorGlyph,
   ShareGlyph,
   SparkleGlyph,
   TerminalSquareGlyph,
@@ -112,7 +115,7 @@ import { MarkdownCodeBlock } from '@/components/MarkdownCodeBlock'
 import { MediaPlayer } from '@/components/MediaPlayer'
 import { workspaceShareAbsolutePath } from '@/lib/workspace-share-target'
 import { playableMedia } from '../../../shared/playable-media'
-import { ImageCopyContext, ImageRetryLabel, ImageViewerDialog, usePreviewImage } from '@/components/ContentViewerDialog'
+import { ContentViewerDialog, ImageCopyContext, ImageRetryLabel, ImageViewerDialog, usePreviewImage } from '@/components/ContentViewerDialog'
 import { remarkStreamingContent, richContentPhase } from '@/lib/streaming-markdown'
 import { rehypeGuardInvalidKatex } from '@/lib/markdown-preview-compatibility'
 import type { PluggableList } from 'unified'
@@ -232,9 +235,43 @@ interface AgentTranscriptProcessPresentation {
   subagentTranscript?: AgentTranscript
 }
 
+interface TranscriptVideoPreview {
+  src: string
+  title: string
+  trigger: HTMLAnchorElement
+  openFile: () => void
+}
+
+function TranscriptVideoViewer({ preview, copy, onClose }: {
+  preview: TranscriptVideoPreview
+  copy: CodeCopy
+  onClose: () => void
+}) {
+  const trigger = useRef(preview.trigger)
+  const [expanded, setExpanded] = useState(false)
+  const resizeLabel = expanded ? copy.videoRestore : copy.videoExpand
+  return (
+    <ContentViewerDialog title={preview.title} compact={!expanded} closeLabel={copy.close}
+      returnFocusRef={trigger} onClose={onClose} testId="code-agent-transcript-video-overlay"
+      actions={<>
+        <button type="button" aria-label={copy.videoOpenFile} title={copy.videoOpenFile}
+          onClick={() => { onClose(); preview.openFile() }}><FileGlyph /></button>
+        <button type="button" aria-label={resizeLabel} title={resizeLabel} aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}>
+          {expanded ? <ShrinkEditorGlyph /> : <ExpandEditorGlyph />}
+        </button>
+      </>}>
+      <MediaPlayer kind="video" variant="panel" src={preview.src} label={preview.title} copy={copy}
+        className="code-content-viewer-video" testId="code-agent-transcript-video-player" autoPlay />
+    </ContentViewerDialog>
+  )
+}
+
 interface TranscriptFileOpenContextValue {
+  onPreviewVideo?: (preview: TranscriptVideoPreview) => void
   fileLinkAccess?: FileLinkAccess
   active?: boolean
+  mediaActive?: boolean
   workspaceRootId?: string
   workspaceRootSubpath?: string
   agentId?: string
@@ -262,7 +299,7 @@ function TranscriptFileLink({ filePath, literalFilePath, target, children, fallb
   fallback: ReactNode
   inferred?: boolean
 }) {
-  const { fileLinkAccess, active, workspaceRootId, onOpenFile } = useContext(TranscriptFileOpenContext)
+  const { fileLinkAccess, active, workspaceRootId, workspaceRootSubpath, allowGlobalExternal, onOpenFile, onPreviewVideo } = useContext(TranscriptFileOpenContext)
   const insideLinkLabel = useContext(TranscriptFileLinkLabelContext)
   const rootId = target?.globalRoot ? GLOBAL_WORKSPACE_FILES_AGENT_ID : workspaceRootId
   const subscribe = useCallback((listener: () => void) => {
@@ -284,15 +321,24 @@ function TranscriptFileLink({ filePath, literalFilePath, target, children, fallb
     return <TranscriptFileLinkLabelContext.Provider value>{fallback}</TranscriptFileLinkLabelContext.Provider>
   }
   const path = confirmed ?? filePath
+  const openFile = () => void onOpenFile(path, {
+    ...target,
+    ...(target?.globalRoot ? { exactExternal: true } : {}),
+    ...(!inferred && !target?.lineNumber && isWorkspaceHtmlFile(path) ? { interactiveHtml: true } : {}),
+  })
   return <a className="code-agent-transcript-markdown-file-link" href="#"
     onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
     onClick={event => {
       event.preventDefault()
-      void onOpenFile(path, {
-        ...target,
-        ...(target?.globalRoot ? { exactExternal: true } : {}),
-        ...(!inferred && !target?.lineNumber && isWorkspaceHtmlFile(path) ? { interactiveHtml: true } : {}),
-      })
+      if (onPreviewVideo && !target?.lineNumber && playableMedia(path)?.kind === 'video'
+        && (!target?.globalRoot || allowGlobalExternal) && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        onPreviewVideo({
+          src: transcriptMediaUrl(rootId, path, target?.globalRoot === true, workspaceRootSubpath),
+          title: fileReferenceDisplayText(path), trigger: event.currentTarget, openFile,
+        })
+        return
+      }
+      openFile()
     }}><TranscriptFileLinkLabelContext.Provider value>
       {inferred ? <TranscriptFileLinkLabel filePath={path} lineNumber={target?.lineNumber} /> : children}
     </TranscriptFileLinkLabelContext.Provider></a>
@@ -842,6 +888,11 @@ function AgentTranscriptUserImages({ images }: { images: AgentTranscriptUserImag
   return <AgentTranscriptImages images={images} className="code-agent-transcript-user-images" testId="code-agent-transcript-user-images" fallbackAlt="Attached image" />
 }
 
+function transcriptMediaUrl(rootId: string, path: string, exactExternal: boolean, subpath?: string) {
+  const resolvedPath = exactExternal ? path : rebaseWorkspaceRelativePath(path, subpath)
+  return rawWorkspaceFileUrl(rootId, resolvedPath, undefined, { exactExternal })
+}
+
 function transcriptLocalImageUrl(
   href: string,
   workspaceRoot?: string,
@@ -855,13 +906,7 @@ function transcriptLocalImageUrl(
   if (exactExternal && !allowGlobalExternal) return ''
   const effectiveRootId = exactExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : rootId
   if (!effectiveRootId) return ''
-  const resolvedPath = exactExternal ? target.filePath : rebaseWorkspaceRelativePath(target.filePath, workspaceRootSubpath)
-  return rawWorkspaceFileUrl(
-    effectiveRootId,
-    resolvedPath,
-    undefined,
-    { exactExternal },
-  )
+  return transcriptMediaUrl(effectiveRootId, target.filePath, exactExternal, workspaceRootSubpath)
 }
 
 function transcriptLocalMedia(
@@ -877,9 +922,8 @@ function transcriptLocalMedia(
   if (exactExternal && !allowGlobalExternal) return
   const effectiveRootId = exactExternal ? GLOBAL_WORKSPACE_FILES_AGENT_ID : rootId
   if (!effectiveRootId) return
-  const resolvedPath = exactExternal ? target.filePath : rebaseWorkspaceRelativePath(target.filePath, workspaceRootSubpath)
   return {
-    src: rawWorkspaceFileUrl(effectiveRootId, resolvedPath, undefined, { exactExternal }),
+    src: transcriptMediaUrl(effectiveRootId, target.filePath, exactExternal, workspaceRootSubpath),
     filePath: workspaceShareAbsolutePath(exactExternal ? '/' : workspaceRoot || '', target.filePath),
   }
 }
@@ -965,7 +1009,7 @@ function safeResourceHref(uri?: string) {
 }
 
 function AgentTranscriptUserFiles({ files, copy }: { files: AgentTranscriptUserFile[]; copy: CodeCopy }) {
-  const { agentId, active, workspaceRoot, workspaceRootId, workspaceRootSubpath, allowGlobalExternal, onOpenFile } = useContext(TranscriptFileOpenContext)
+  const { agentId, mediaActive, workspaceRoot, workspaceRootId, workspaceRootSubpath, allowGlobalExternal, onOpenFile } = useContext(TranscriptFileOpenContext)
   const fileOwnerId = workspaceRootId || agentId
   if (files.length <= 0) return null
   return (
@@ -1017,7 +1061,7 @@ function AgentTranscriptUserFiles({ files, copy }: { files: AgentTranscriptUserF
                 )}
                 label={fileReferenceDisplayText(file.name)}
                 copy={copy}
-                active={active !== false}
+                active={mediaActive !== false}
                 testId={`code-agent-transcript-${media.kind}`}
               />
             )
@@ -1220,13 +1264,13 @@ function AgentTranscriptResultImages({
 }
 
 function AgentTranscriptAudios({ audios, copy }: { audios: AgentTranscriptAudio[]; copy: CodeCopy }) {
-  const { active } = useContext(TranscriptFileOpenContext)
+  const { mediaActive } = useContext(TranscriptFileOpenContext)
   if (audios.length <= 0) return null
   return (
     <div className="code-agent-transcript-audios" data-testid="code-agent-transcript-audios">
       {audios.map(audio => (
         <MediaPlayer key={audio.id} kind="audio" label={audio.name || copy.audioFormat('')}
-          src={audio.url} mimeType={audio.mimeType} active={active !== false} copy={copy} />
+          src={audio.url} mimeType={audio.mimeType} active={mediaActive !== false} copy={copy} />
       ))}
     </div>
   )
@@ -3272,7 +3316,7 @@ function AgentTranscriptTurnView({
       ? <TranscriptParagraphImages as="li" node={node}>{children}</TranscriptParagraphImages>
       : <li {...props}>{children}</li>,
     img: function TranscriptEmbeddedMedia({ src, alt, node }) {
-      const { agentId, workspaceRootId, workspaceRootSubpath, allowGlobalExternal, active } = useContext(TranscriptFileOpenContext)
+      const { agentId, workspaceRootId, workspaceRootSubpath, allowGlobalExternal, mediaActive } = useContext(TranscriptFileOpenContext)
       const fileOwnerId = workspaceRootId || agentId
       const source = typeof src === 'string' ? src : ''
       const media = transcriptMediaSource(source)
@@ -3280,7 +3324,7 @@ function AgentTranscriptTurnView({
         const local = media.remote ? undefined : transcriptLocalMedia(source, workspaceRoot, fileOwnerId, allowGlobalExternal, workspaceRootSubpath)
         const label = (alt || '').trim() || fileReferenceDisplayText(source) || (media.kind === 'audio' ? 'Audio' : 'Video')
         return <MediaPlayer kind={media.kind} src={media.remote ? source : local?.src || ''} filePath={local?.filePath}
-          label={label} copy={copy} active={active !== false}
+          label={label} copy={copy} active={mediaActive !== false}
           testId={`code-agent-transcript-${media.kind}`} />
       }
       if (node?.data?.transcriptImage) return <TranscriptImageReference reference={node.data.transcriptImage} />
@@ -3886,6 +3930,7 @@ export function AgentTranscriptPane({
     text: string
   } | null>(null)
   const [imagePreview, setImagePreview] = useState<TranscriptImagePreview | null>(null)
+  const [videoPreview, setVideoPreview] = useState<TranscriptVideoPreview | null>(null)
   const imagePreviewTriggerRef = useRef<HTMLButtonElement | null>(null)
   const closeImagePreview = useCallback(() => setImagePreview(null), [])
   const openImagePreview = useCallback<OpenTranscriptImagePreview>((preview, trigger) => {
@@ -5171,13 +5216,15 @@ export function AgentTranscriptPane({
   const transcriptFileOpenContext = useMemo(() => ({
     fileLinkAccess,
     active,
+    mediaActive: active && !videoPreview,
+    onPreviewVideo: setVideoPreview,
     workspaceRootId: workspaceRootId || agentId,
     workspaceRootSubpath,
     agentId,
     workspaceRoot,
     allowGlobalExternal: !readOnly,
     onOpenFile: onOpenWorkspaceFilePath ? handleOpenFile : undefined,
-  }), [agentId, handleOpenFile, onOpenWorkspaceFilePath, readOnly, workspaceRoot, workspaceRootId, workspaceRootSubpath, fileLinkAccess, active])
+  }), [agentId, handleOpenFile, onOpenWorkspaceFilePath, readOnly, workspaceRoot, workspaceRootId, workspaceRootSubpath, fileLinkAccess, active, videoPreview])
   useEffect(() => {
     if (!active || !workspaceRoot || !hasPatchResults) return undefined
     let cancelled = false
@@ -5556,6 +5603,7 @@ export function AgentTranscriptPane({
   const [checkpointModalId, setCheckpointModalId] = useState<string | null>(null)
   const [checkpointRefreshNonce, setCheckpointRefreshNonce] = useState(0)
   const isTranscriptWorking = transcript?.state === 'working'
+  useEffect(() => { setVideoPreview(null) }, [agentId, active])
   useEffect(() => {
     setImagePreview(null)
     setCheckpointModalId(null)
@@ -5909,6 +5957,7 @@ export function AgentTranscriptPane({
         </div>,
         document.body,
       ) : null}
+      {active && videoPreview && <TranscriptVideoViewer preview={videoPreview} copy={copy} onClose={() => setVideoPreview(null)} />}
       {(() => {
         const activeImage = imagePreview ? imagePreview.items[imagePreview.index] ?? null : null
         if (!imagePreview || !activeImage) return null

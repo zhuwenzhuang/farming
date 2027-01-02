@@ -727,6 +727,9 @@ export interface CodeCopy {
   spreadsheetLoading: string
   blend: Record<'preview' | 'loading' | 'failed' | 'large' | 'unsupported' | 'webgl' | 'curves' | 'wire' | 'full' | 'reset', string>
   videoPlaybackFailed: string
+  videoExpand: string
+  videoRestore: string
+  videoOpenFile: string
   audioPlaybackFailed: string
   audioFormat: (format: string) => string
   audioPlay: string
@@ -1719,6 +1722,9 @@ const EN_COPY: CodeCopy = {
     webgl: '3D preview requires WebGL 2.', curves: 'Curves', wire: 'Wireframe', full: 'Full scene', reset: 'Reset view',
   },
   videoPlaybackFailed: 'Could not play this video. The file may have changed or the browser may not support its encoding.',
+  videoExpand: 'Enlarge video',
+  videoRestore: 'Return to small player',
+  videoOpenFile: 'Open video in Files',
   videoUnavailable: label => `Video unavailable: ${label}`,
   audioPlaybackFailed: 'Could not play this audio. The file may have changed or the browser may not support its encoding.',
   audioFormat: format => format ? `${format} audio` : 'Audio',
@@ -2745,6 +2751,9 @@ const ZH_COPY: CodeCopy = {
     webgl: '三维预览需要浏览器支持 WebGL 2。', curves: '曲线', wire: '线框', full: '完整场景', reset: '重置视角',
   },
   videoPlaybackFailed: '视频无法播放，文件可能已更改，或浏览器不支持该编码。',
+  videoExpand: '放大视频',
+  videoRestore: '返回小窗',
+  videoOpenFile: '在文件中打开视频',
   videoUnavailable: label => `视频不可用：${label}`,
   audioPlaybackFailed: '音频无法播放，文件可能已更改，或浏览器不支持该编码。',
   audioFormat: format => format ? `${format} 音频` : '音频',

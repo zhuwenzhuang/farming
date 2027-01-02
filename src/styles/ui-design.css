@@ -340,6 +340,40 @@ textarea.code-field {
   overflow: hidden;
 }
 
+.code-content-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10040;
+  background: var(--code-bg-backdrop);
+}
+
+.code-content-viewer[data-compact] {
+  margin: auto;
+  width: min(720px, 100vw - 24px);
+  height: fit-content;
+  max-height: calc(100dvh - 24px);
+  border-radius: 12px;
+  box-shadow: var(--code-shadow-raised);
+}
+
+.code-content-viewer-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--code-bg-inset);
+}
+
+.code-content-viewer[data-compact] .code-content-viewer-body {
+  flex: 0 1 auto;
+}
+
+.code-content-viewer[data-compact] .code-content-viewer-video {
+  height: auto;
+  aspect-ratio: auto 16/9;
+  max-height: min(75dvh, 100dvh - 96px);
+}
+
 .code-content-viewer-header {
   display: flex;
   align-items: center;
