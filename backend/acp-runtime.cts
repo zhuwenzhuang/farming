@@ -169,6 +169,7 @@ interface SessionResponse extends UnknownRecord {
 type AcpPromptOutcome = { ok: true; response: UnknownRecord } | { ok: false; error: unknown };
 
 interface AcpTurn {
+  startedAt: number;
   managedGoalVersion?: string;
   background?: AcpBackgroundCommands;
   commandIds?: Set<string>;
@@ -2957,6 +2958,7 @@ class AcpRuntime extends EventEmitter {
     });
     const turn = {
       id: binding.nextTurnId++,
+      startedAt: Date.now(),
       phase: 'admitting',
       previousState: binding.state,
       providerSettled: false,
@@ -3196,10 +3198,9 @@ class AcpRuntime extends EventEmitter {
     await this.reconcileScheduledTasks(binding);
     if (!this.isOpenBinding(binding) || binding.activeTurn || binding.sessionMutation || binding.state !== 'idle') return;
     const policy = acpSessionProviderPolicy(binding.provider);
-    if (!policy.backgroundReplyEndsWithUsage) return;
+    if (!policy.backgroundReplyEndsWithUsage || !policy.hasActiveWork) return;
     const detached = new Set(binding.detachedCommands.keys());
-    const active = (policy.hasActiveWork ? await policy.hasActiveWork(binding.providerHomePath, binding.sessionId, detached).catch(() => false) : false)
-      || (policy.hasPendingWake ? await policy.hasPendingWake(binding.providerHomePath, binding.sessionId).catch(() => false) : false);
+    const active = await policy.hasActiveWork(binding.providerHomePath, binding.sessionId, detached).catch(() => false);
     if (!active || !this.isOpenBinding(binding) || binding.activeTurn || binding.sessionMutation || binding.state !== 'idle') return;
     this.startBackgroundReply(binding, 'background:recover:' + ((binding.nativeTurnSequence || 0) + 1), 'background');
   }
@@ -3251,7 +3252,7 @@ class AcpRuntime extends EventEmitter {
   canVerifyDeferredAutonomousWake(binding: AcpBinding): boolean {
     if (binding.activeTurn || binding.sessionMutation || binding.state !== 'idle' || binding.nativeWorkHydration) return false;
     const policy = acpSessionProviderPolicy(binding.provider);
-    if (!policy.backgroundReplyEndsWithUsage || (!policy.hasActiveWork && !policy.hasPendingWake)) return false;
+    if (!policy.backgroundReplyEndsWithUsage || !policy.hasActiveWork) return false;
     if (binding.stopReason === '') return true;
     if (binding.stopReason === 'cancelled') {
       return Date.now() >= binding.lastCancelledAt + AUTONOMOUS_WAKE_CANCEL_GRACE_MS;
@@ -3331,8 +3332,9 @@ class AcpRuntime extends EventEmitter {
       let active = false;
       try {
         const detached = new Set(binding.detachedCommands.keys());
-        active = (policy.hasActiveWork ? await policy.hasActiveWork(binding.providerHomePath, pending.sessionId, detached).catch(() => false) : false)
-          || (policy.hasPendingWake ? await policy.hasPendingWake(binding.providerHomePath, pending.sessionId).catch(() => false) : false);
+        if (policy.hasActiveWork) {
+          active = await policy.hasActiveWork(binding.providerHomePath, pending.sessionId, detached).catch(() => false);
+        }
       } finally {
         pending.settle(active);
       }
@@ -3365,8 +3367,8 @@ class AcpRuntime extends EventEmitter {
     if (entry && (kind === 'tool_call' || kind === 'tool_call_update')) {
       const input = recordValue(entry.rawInput);
       const scheduleInfo = policy.scheduleTool?.(entry) || null;
-      const wasScheduled = binding.scheduledTasks.has(toolId);
-      const isAgyStoppableTool = Boolean(scheduleInfo || wasScheduled)
+      const existing = binding.scheduledTasks.get(toolId);
+      const isAgyStoppableTool = Boolean(scheduleInfo || existing)
         || (Boolean(policy.commandOwnership(entry))
           && (typeof input.CommandLine === 'string' || typeof input.Script === 'string' || typeof input.ScriptPath === 'string'));
       binding.agentTasks?.observe(entry, isAgyStoppableTool);
@@ -3377,10 +3379,9 @@ class AcpRuntime extends EventEmitter {
           this.applyBackgroundTurn(binding, toolId, String(status), undefined, 'background', appendedEntry);
           turn = binding.activeTurn;
         }
-      } else if (scheduleInfo || wasScheduled) {
+      } else if (scheduleInfo || existing) {
         if (['pending', 'in_progress'].includes(String(entry.status))) {
           if (scheduleInfo) {
-            const existing = binding.scheduledTasks.get(toolId);
             const createdAt = existing?.createdAt
               ?? (typeof entry.lastActivityAt === 'number' && Number.isFinite(entry.lastActivityAt) ? entry.lastActivityAt : Date.now());
             const computedWake = scheduleInfo.durationSeconds !== undefined
@@ -3401,7 +3402,7 @@ class AcpRuntime extends EventEmitter {
             });
             this.armScheduleReconcile(binding);
           }
-        } else if (binding.scheduledTasks.delete(toolId)) {
+        } else if (existing && binding.scheduledTasks.delete(toolId)) {
           binding.independentWorkGeneration += 1;
           this.armScheduleReconcile(binding);
           if (entry.status === 'completed') {
@@ -3412,7 +3413,7 @@ class AcpRuntime extends EventEmitter {
               const wakeId = 'background:schedule:' + toolId;
               const fenceTurnId = binding.nextTurnId;
               const fenceSessionId = binding.sessionId;
-              void policy.hasPendingWake(binding.providerHomePath, fenceSessionId).then(pending => {
+              void policy.hasPendingWake(binding.providerHomePath, fenceSessionId, existing.createdAt).then(pending => {
                 if (pending && this.isOpenBinding(binding) && binding.sessionId === fenceSessionId
                   && binding.nextTurnId === fenceTurnId && !binding.activeTurn && !binding.sessionMutation && binding.state === 'idle') {
                   this.startBackgroundReply(binding, wakeId, 'schedule');
@@ -3491,7 +3492,7 @@ class AcpRuntime extends EventEmitter {
     this.applyBackgroundTurn(binding, id, 'started', undefined, trigger, options.insertBeforeEntry);
     const turn = binding.activeTurn;
     if (!turn?.providerInitiated || turn.nativeTurnId !== id) return;
-    const work = turn.background = this.backgroundCommands(binding, []);
+    const work = turn.background = this.backgroundCommands(binding, turn, []);
     if (binding.chatTurn) binding.chatTurn = { ...binding.chatTurn, backgroundCommands: 0 };
     void work.completion.then(reason => {
       if (this.isCurrentTurn(binding, turn)) this.applyBackgroundTurn(binding, id, reason === 'cancelled' ? 'cancelled' : 'completed');
@@ -3500,14 +3501,14 @@ class AcpRuntime extends EventEmitter {
     });
   }
 
-  backgroundCommands(binding: AcpBinding, running: TranscriptEntry[]) {
+  backgroundCommands(binding: AcpBinding, turn: AcpTurn, running: TranscriptEntry[]) {
     const policy = acpSessionProviderPolicy(binding.provider);
     const pendingWake = policy.hasPendingWake;
     const hasActiveWork = policy.hasActiveWork;
     return new AcpBackgroundCommands(running, policy.backgroundReplyEndsWithUsage === true,
       () => binding.pendingPermissions.size > 0 || binding.pendingElicitations.size > 0
         || Boolean(binding.activeTurn?.concurrentSteers?.some(request => !request.settled)),
-      pendingWake ? () => pendingWake(binding.providerHomePath, binding.sessionId) : undefined,
+      pendingWake ? () => pendingWake(binding.providerHomePath, binding.sessionId, turn.startedAt) : undefined,
       hasActiveWork ? () => hasActiveWork(binding.providerHomePath, binding.sessionId, new Set(binding.detachedCommands.keys())) : undefined);
   }
 
@@ -4999,7 +5000,7 @@ class AcpRuntime extends EventEmitter {
         const running = [...turn.commandIds || []].map(id => inputState.toolEntries.get(id))
           .filter((entry): entry is TranscriptEntry => entry?.status === 'in_progress' && policy.commandOwnership(entry) === 'awaited');
         if (running.length || turn.commandIds?.size && policy.hasPendingWake) {
-          const background = turn.background = this.backgroundCommands(binding, running);
+          const background = turn.background = this.backgroundCommands(binding, turn, running);
           try {
             if (await background.needsHold() && this.isCurrentTurn(binding, turn)) {
               turn.providerSettled = false;

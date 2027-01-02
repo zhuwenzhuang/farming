@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import {
   buildAgyTrajectoryMetadataBlob,
   hasAgyActiveWork,
+  hasAgyPendingWake,
   readAgyConversationWorkspace,
 } from './agy-conversation-store.cjs';
 import { normalizeProvider } from './agent-session-history.cjs';
@@ -897,8 +898,8 @@ export async function checkAgyDestinationWritable(
   agyHome: string,
   sessionId: string,
 ): Promise<{ ok: boolean; reason?: 'active_session' | 'wal_active'; message?: string }> {
-  const active = await hasAgyActiveWork(agyHome, sessionId);
-  if (active) {
+  // Even a dormant session may still own undelivered results.
+  if (await hasAgyActiveWork(agyHome, sessionId) || await hasAgyPendingWake(agyHome, sessionId)) {
     return {
       ok: false,
       reason: 'active_session',

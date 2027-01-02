@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { AcpBackgroundCommands } from '../acp-background-commands.cjs';
 import { AgyBackgroundTaskControl } from '../agy-background-task-control.cjs';
+import { checkAgyDestinationWritable } from '../session-transfer-adapters.cjs';
 import {
   ensureAgyConversationDatabase,
   hasAgyActiveWork,
@@ -130,6 +132,51 @@ test('hasAgyActiveWork detects live commands and generating planner steps while 
   db.exec('UPDATE steps SET status = 3 WHERE idx = 4');
   assert.equal(await hasAgyActiveWork(home, live, new Set(['call_daemon'])), false);
   assert.equal(await hasAgyPendingWake(home, live), false);
+});
+
+test('an undelivered result is pending for its turn and protected on transfer, but is not running work', async t => {
+  const { home, insert } = fixture(t);
+  insert(90, 'call_done', `${live}/task-90`, 3);
+  const directory = path.join(home, 'brain', live, '.system_generated');
+  const inbox = path.join(directory, 'messages');
+  fs.mkdirSync(path.join(inbox, 'undelivered'), { recursive: true });
+  fs.writeFileSync(path.join(inbox, 'undelivered', 'result'), '');
+  const timestamp = '2027-01-02T12:26:22.728150Z';
+  const before = Date.parse(timestamp) - 1000;
+  const after = Date.parse(timestamp) + 1000;
+  fs.writeFileSync(path.join(inbox, 'result.json'), JSON.stringify({
+    id: 'result', priority: 'MESSAGE_PRIORITY_HIGH', timestamp,
+  }));
+  assert.equal(await hasAgyActiveWork(home, live), false);
+  assert.equal(await hasAgyPendingWake(home, live, before), true);
+  assert.equal(await hasAgyPendingWake(home, live, Date.parse(timestamp) + 1), false);
+  assert.equal(await hasAgyPendingWake(home, live, after), false);
+  assert.equal((await checkAgyDestinationWritable(home, live)).reason, 'active_session');
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const work = new AcpBackgroundCommands([], true, () => false,
+    () => hasAgyPendingWake(home, live, before), () => hasAgyActiveWork(home, live));
+  try {
+    assert.equal(await work.needsHold(), true, 'the owning turn awaits the new notification');
+    const unconfirmed = assert.rejects(work.completion, /without a confirmed follow-up/);
+    t.mock.timers.tick(120_000);
+    await unconfirmed;
+  } finally { work.close(); t.mock.timers.reset(); }
+
+  const file = path.join(inbox, 'result.json');
+  fs.writeFileSync(file, JSON.stringify({ id: 'result', priority: 'MESSAGE_PRIORITY_HIGH' }));
+  fs.utimesSync(file, new Date(timestamp), new Date(timestamp));
+  assert.equal(await hasAgyPendingWake(home, live, before), true);
+  assert.equal(await hasAgyPendingWake(home, live, after), false);
+  fs.writeFileSync(path.join(inbox, 'read.json'), JSON.stringify({ result: true }));
+  const logs = path.join(directory, 'logs');
+  fs.mkdirSync(logs);
+  fs.writeFileSync(path.join(logs, 'transcript.jsonl'), JSON.stringify({
+    type: 'SYSTEM_MESSAGE', content: 'MESSAGE_PRIORITY_HIGH', created_at: timestamp,
+  }));
+  assert.equal(await hasAgyActiveWork(home, live), false);
+  assert.equal(await hasAgyPendingWake(home, live, before), true);
+  assert.equal(await hasAgyPendingWake(home, live, after), false);
 });
 
 test('readAgyBackgroundTaskIds resolves schedule and run_workflow handles alongside run_command', async t => {

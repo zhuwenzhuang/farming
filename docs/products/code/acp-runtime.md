@@ -12,6 +12,13 @@ Antigravity can return `end_turn` while it still awaits a command, workflow, or 
 
 Antigravity's **Stop** button sends the native `manage_task` request through the owning conversation. Farming resolves the ACP tool call (including background commands, workflows, and active schedules) to a live native task ID and verifies the association again on click. Identical command lines can therefore be stopped separately. Success requires both a completed kill for the selected ID and the original task's terminal update. If confirmation times out, the outcome remains unknown and Farming does not resend the request.
 
+An undelivered Antigravity result can keep its own turn waiting for a reply.
+The Host excludes notifications that predate the turn or scheduled task.
+Recovery, verification of late events after a load or cancellation, and renewal
+of a silence deadline require a live native step in the same session, such as
+an awaited command or planner generation. An unread result alone cannot start
+or renew a turn. It still blocks replacement of the session during transfer.
+
 ## Opening a stored session
 
 Resume first reuses an active Agent with the exact provider, Home and session.

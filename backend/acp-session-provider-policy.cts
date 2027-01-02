@@ -37,7 +37,8 @@ interface AcpSessionProviderPolicy {
   liveScheduledTasks?: (home: string, sessionId: string) => Promise<AgyLiveScheduledTasksSnapshot | null>;
   backgroundReplyEndsWithUsage?: boolean;
   cancelStopsDetachedCommands?: boolean;
-  hasPendingWake?: (home: string, sessionId: string) => Promise<boolean>;
+  /** A queued result can hold a current turn, but cannot prove live execution. */
+  hasPendingWake?: (home: string, sessionId: string, sinceMs: number) => Promise<boolean>;
   hasActiveWork?: (home: string, sessionId: string, detachedToolCallIds: ReadonlySet<string>) => Promise<boolean>;
   agentTaskControl?: boolean;
   asyncTaskEvents?: boolean;

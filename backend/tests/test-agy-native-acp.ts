@@ -582,6 +582,20 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
     assert.equal(runtime.getSession('agy-0').scheduledTaskCount, 0);
     nativeDb.exec('UPDATE steps SET status = 3 WHERE idx = 1');
 
+    // Simulate a restart after a tool finished but its notification was never delivered.
+    const inbox = path.join(homes[0], 'brain', sessions[0].sessionId, '.system_generated', 'messages');
+    fs.mkdirSync(path.join(inbox, 'undelivered'), { recursive: true });
+    fs.writeFileSync(path.join(inbox, 'undelivered', 'old'), '');
+    fs.writeFileSync(path.join(inbox, 'old.json'), JSON.stringify({
+      id: 'old', priority: 'MESSAGE_PRIORITY_HIGH', timestamp: new Date(Date.now() - 3_600_000).toISOString(),
+    }));
+    await runtime.unregisterAgentAndWait('agy-0');
+    await prepare('agy-0', homes[0], sessions[0].sessionId);
+    const recovered = runtime.bindings.get('agy-0')!;
+    await recovered.nativeWorkHydration;
+    assert.equal(runtime.getSession('agy-0').state, 'idle', 'an old result must not open a recovery turn');
+    assert.equal(runtime.getSession('agy-0').entries.some(e => e.type === 'autonomous_turn'), false);
+
     // Genuine live wake after session/load (verified by live planner step in SQLite) activates even when stopReason is '',
     // and non-forced idle release must not terminate the waking Agent.
     nativeDb.prepare('INSERT INTO steps (idx, step_type, status) VALUES (2, 15, 8)').run();
