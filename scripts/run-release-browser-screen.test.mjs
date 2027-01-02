@@ -431,4 +431,23 @@ test('Kanban, Review, background commands and timeline outbox select their ownin
   for (const lane of ['browser-activity', 'structured-composer', 'media-html-preview', 'agent-ordering', 'desktop-app-mode', 'background-work', 'mobile-auth', 'interaction']) {
     assert(v22118Plan.lanes.some(candidate => candidate.name === lane), `missing lane ${lane}`);
   }
+
+  const v22119Plan = selectBrowserScreen([
+    'shared/model-proxy.js',
+    'shared/model-proxy.ts',
+    'src/components/code/DelegatedAgentIcon.tsx',
+    'src/components/code/agent-launch-options.ts',
+    'src/components/code/project-removal.ts',
+    'src/components/code/useMainPageSessionMembershipController.ts',
+    'src/lib/main-page-session-mutations.ts',
+    'src/lib/pet/star-prompt.ts',
+    'tests/e2e/agent-follow-up.spec.ts',
+    'tests/e2e/agent-removal-selection.spec.ts',
+    'tests/e2e/agent-task-progress.spec.ts',
+    'tests/e2e/pet-star-prompt.spec.ts',
+  ]);
+  assert.deepEqual(v22119Plan.unmapped, []);
+  for (const lane of ['delegation', 'task-progress', 'agent-lifecycle-ui', 'launch-homes', 'pet-star-prompt']) {
+    assert(v22119Plan.lanes.some(candidate => candidate.name === lane), `missing lane ${lane}`);
+  }
 });

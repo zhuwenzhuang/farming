@@ -14,6 +14,22 @@ const projectRoot = path.resolve(__dirname, '..');
 const packageVersion = require(path.join(projectRoot, 'package.json')).version;
 const tasks: FastScreenTask[] = [
   {
+    name: 'optional agent-reported task progress CLI, lifecycle and wire contracts',
+    args: ['--import', 'tsx', 'backend/tests/test-agent-task-progress.ts'],
+  },
+  {
+    name: 'main-page session index ownership and membership reconciliation',
+    args: ['--import', 'tsx', 'backend/tests/test-agent-main-page-session-index.ts'],
+  },
+  {
+    name: 'main-page session membership reducer and controller race safety',
+    args: ['--import', 'tsx', 'backend/tests/test-main-page-session-race.ts'],
+  },
+  {
+    name: 'live Antigravity background execution verification and task handles',
+    args: ['--import', 'tsx', 'backend/tests/test-agy-background-task-ids.ts'],
+  },
+  {
     name: 'atomic fixture gate publication and exact failure cleanup',
     args: ['--import', 'tsx', '--test', 'backend/tests/test-atomic-test-gate.ts'],
   },

@@ -1,6 +1,6 @@
 {
   "name": "farming-code",
-  "version": "2.2.118",
+  "version": "2.2.119",
   "farmingUserInstall": 1,
   "description": "Farming Code is a self-hosted browser workspace for running and supervising AI coding agents",
   "main": "backend/server.cjs",
@@ -197,7 +197,11 @@
     "release:fast-screen:outbox": "FARMING_VISUAL_OUTPUT_DIR=${FARMING_PLAYWRIGHT_OUTPUT_DIR:-.tmp/release-outbox}/visual playwright test tests/e2e/composer-outbox.spec.ts tests/e2e/visual-regression.spec.ts --project=chromium --workers=1 --retries=0 --grep 'stages messages immediately|uncertain delivery pauses|keeps an acknowledged message visible|only definite failure|shows the outbox capacity|captures queued follow-ups'",
     "release:fast-screen:media-html-preview": "playwright test tests/e2e/html-preview.spec.ts --project=chromium --workers=1 --retries=0",
     "release:fast-screen:agent-ordering": "playwright test tests/e2e/agent-ordering.spec.ts --project=chromium --workers=1 --retries=0",
-    "release:fast-screen:desktop-app-mode": "playwright test tests/e2e/app-mode.spec.ts --project=chromium --workers=1 --retries=0"
+    "release:fast-screen:desktop-app-mode": "playwright test tests/e2e/app-mode.spec.ts --project=chromium --workers=1 --retries=0",
+    "release:fast-screen:task-progress": "playwright test tests/e2e/agent-task-progress.spec.ts --project=chromium --workers=1 --retries=0",
+    "release:fast-screen:agent-lifecycle-ui": "playwright test tests/e2e/agent-removal-selection.spec.ts tests/e2e/agent-follow-up.spec.ts --project=chromium --workers=1 --retries=0",
+    "release:fast-screen:launch-homes": "playwright test tests/e2e/chat-first-launch.spec.ts tests/e2e/agent-plugins.spec.ts --project=chromium --workers=1 --retries=0",
+    "release:fast-screen:pet-star-prompt": "playwright test tests/e2e/pet-star-prompt.spec.ts --project=chromium --workers=1 --retries=0"
   },
   "keywords": [
     "farming-code",

@@ -61,6 +61,10 @@ const definitions = [
   ['media-html-preview', 'release:fast-screen:media-html-preview'],
   ['agent-ordering', 'release:fast-screen:agent-ordering'],
   ['desktop-app-mode', 'release:fast-screen:desktop-app-mode'],
+  ['task-progress', 'release:fast-screen:task-progress'],
+  ['agent-lifecycle-ui', 'release:fast-screen:agent-lifecycle-ui'],
+  ['launch-homes', 'release:fast-screen:launch-homes'],
+  ['pet-star-prompt', 'release:fast-screen:pet-star-prompt'],
 ];
 export function selectBrowserScreen(files) {
   const selected = new Set();
@@ -96,7 +100,8 @@ export function selectBrowserScreen(files) {
       || filename.startsWith('tests/e2e/agent-home-defaults.spec.ts-snapshots/')) select(['model-isolation']);
     if (['shared/agent-state-wire.js', 'shared/agent-state-wire.ts'].includes(filename)) select(['wire-state']);
     if (/^backend\/agent-delegation(?:-runtime|-store)?\.cts$/.test(filename)
-      || ['src/components/code/CollaborationAgentIcon.tsx', 'src/components/code/agent-selection.ts',
+      || ['src/components/code/CollaborationAgentIcon.tsx', 'src/components/code/DelegatedAgentIcon.tsx',
+        'src/components/code/agent-selection.ts',
         'tests/e2e/agent-delegation.spec.ts'].includes(filename)) select(['delegation']);
     if (filename === 'src/lib/format.ts') select(['interaction', 'agent-opening']);
     if (['tests/e2e/pet-rest-reminder.spec.ts', 'src/styles/pet.css'].includes(filename)) select(['pet-reminders']);
@@ -212,6 +217,13 @@ export function selectBrowserScreen(files) {
       'src/lib/terminal-session-replication.ts'].includes(filename)) select(['interaction', 'mobile-auth']);
     if (['shared/desktop-contract.ts', 'src/components/DesktopConnectionsPanel.tsx',
       'tests/e2e/app-mode.spec.ts'].includes(filename)) select(['desktop-app-mode']);
+    if (['tests/e2e/agent-task-progress.spec.ts'].includes(filename)) select(['task-progress']);
+    if (['src/components/code/project-removal.ts', 'src/components/code/useMainPageSessionMembershipController.ts',
+      'src/lib/main-page-session-mutations.ts', 'tests/e2e/agent-removal-selection.spec.ts',
+      'tests/e2e/agent-follow-up.spec.ts'].includes(filename)) select(['agent-lifecycle-ui']);
+    if (['src/components/code/agent-launch-options.ts', 'shared/model-proxy.ts',
+      'shared/model-proxy.js'].includes(filename)) select(['launch-homes']);
+    if (['src/lib/pet/star-prompt.ts', 'tests/e2e/pet-star-prompt.spec.ts'].includes(filename)) select(['pet-star-prompt']);
     if (!mapped && /^(src|frontend|extensions|shared)\/|^tests\/e2e\//.test(filename)) unmapped.push(filename);
   }
   return {
