@@ -31,7 +31,8 @@ function headline(account: ProviderQuota) {
 }
 
 function entryFor(provider: UsageProviderSummary) {
-  const accounts = provider.quota.accounts ?? [provider.quota]
+  const accounts = (provider.quota.accounts ?? [provider.quota])
+    .filter(account => account.available || account.reasonCode !== 'authentication')
   const readings = accounts
     .map(account => ({ account, used: headline(account) }))
     .filter((row): row is { account: ProviderQuota; used: number } => row.used !== undefined)
@@ -60,12 +61,28 @@ function description(entry: Entry) {
   return [entry.provider.providerName, entry.accounts.length > 1 && entry.account.homeLabel, `${quotaLeft(entry.used)} left`].filter(Boolean).join(', ')
 }
 
-function QuotaDetails({ entry, now, preview, dismiss }: { entry: Entry; now: number; preview: Preview; dismiss: () => void }) {
+function previewGroups(entry: Entry) {
   const ordered = [entry.account, ...entry.accounts.filter(account => account !== entry.account)]
-  return <>{ordered.map((account, index) => {
+  type Group = { account: ProviderQuota; limits: ReturnType<typeof quotaWindows>; homes: string[] }
+  const groups = new Map<string | ProviderQuota, Group>()
+  for (const account of ordered) {
     const limits = quotaWindows(account)
+    // Group equal readings only within this provider. Errors and reset controls belong to one Home.
+    const key = limits.length && !account.resetOffer && account.resetCreditsAvailable == null
+      ? JSON.stringify(limits.map(({ label, windowMinutes, usedPercent, resetsAt }) => [label, windowMinutes, usedPercent, resetsAt]))
+      : account
+    const group: Group = groups.get(key) ?? { account, limits, homes: [] }
+    const home = account.homeLabel || account.homeId
+    if (home) group.homes.push(home)
+    groups.set(key, group)
+  }
+  return [...groups.values()]
+}
+
+function QuotaDetails({ entry, now, preview, dismiss }: { entry: Entry; now: number; preview: Preview; dismiss: () => void }) {
+  return <>{previewGroups(entry).map(({ account, limits, homes }, index) => {
     return <div className="code-quota-account" key={account.homeId ?? index}>
-      {ordered.length > 1 && <strong>{account.homeLabel || account.homeId}</strong>}
+      {entry.accounts.length > 1 && homes.length > 0 && <strong>{homes.join(' · ')}</strong>}
       {!limits.length && <span>{account.reason || 'Quota unavailable'}</span>}
       {limits.map((limit, i) => {
         const value = quotaLeft(limit.usedPercent)

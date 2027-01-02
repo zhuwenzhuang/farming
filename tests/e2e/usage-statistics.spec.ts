@@ -15,15 +15,29 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
         resetOffer: homeId === 'default' ? 'fake-offer' : undefined,
         headline: used > 42 ? secondary : primary }
     }
+    const agyHome = (homeId: string, resetMinutes = 57) => {
+      const limits = [
+        { ...meter(29, 10080, 365), label: 'Gemini Models · weekly' },
+        { ...meter(38, 300, resetMinutes), label: 'Gemini Models · 5h' },
+        { ...meter(13, 10080, 3360), label: 'Claude and GPT models · weekly' },
+        { ...meter(0, 300, 0), label: 'Claude and GPT models · 5h', resetsAt: null },
+      ]
+      return { homeId, homeLabel: homeId, available: true, source: 'fixture', sampledAt, limits, headline: limits[1] }
+    }
     const providers = [['codex', 'Codex', 95], ['claude', 'Claude Code', 62],
       ['agy', 'Antigravity', 38], ['copilot', 'GitHub Copilot', 0]] as const
     const rows = providers.map(([provider, providerName, used]) => {
       const limit = { ...meter(used, provider === 'copilot' ? 43200 : 10080, 3060),
-        label: provider === 'copilot' ? 'AI Credits' : provider === 'agy' ? 'Gemini · Weekly' : 'Weekly' }
+        label: provider === 'copilot' ? 'AI Credits' : 'Weekly' }
+      const accounts = provider === 'codex'
+        ? [home('default', 95), home('work', 27),
+          { homeId: 'api-key', available: false, source: 'fixture', reasonCode: 'authentication', reason: 'ChatGPT account login required' },
+          { homeId: 'offline', available: false, source: 'fixture', reasonCode: 'timeout', reason: 'Quota request timed out' }]
+        : provider === 'agy'
+          ? [agyHome('antigravity-cli'), agyHome('default'), ...(appearance === 'paper' ? [agyHome('other', 90)] : [])]
+          : [{ available: true, source: 'fixture', sampledAt, homeId: 'default', limits: [limit], headline: limit }]
       return { provider, providerName, auth: { available: true, status: 'Logged in', source: 'fixture' },
-        quota: { available: true, source: 'fixture', accounts: provider === 'codex'
-          ? [home('default', 95), home('work', 27)]
-          : [{ available: true, source: 'fixture', sampledAt, homeId: 'default', limits: [limit], headline: limit }] },
+        quota: { available: true, source: 'fixture', accounts },
         tokenUsage: { ...usage.providers[0]!.tokenUsage, available: provider !== 'copilot',
           tokensPerMinute: provider === 'claude' ? 60 : provider === 'copilot' ? null : 0 } }
     })
@@ -90,6 +104,9 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await codex.hover()
     await expect(card).toContainText('reset 2d 3h')
     await expect(card).toContainText('work')
+    await expect(card).not.toContainText('api-key')
+    await expect(card).not.toContainText('ChatGPT account login')
+    await expect(card).toContainText('Quota request timed out')
     await expect(card).toContainText('2 resets left')
     await expect(card.getByText('5%', { exact: true })).toHaveCSS('font-weight', '500')
     await expect(card.getByText('5%', { exact: true })).not.toHaveCSS('color', normalColor)
@@ -132,6 +149,12 @@ for (const appearance of ['light', 'dark', 'paper'] as const) {
     await page.getByRole('button', { name: 'Done', exact: true }).click()
     await codex.hover()
     await expect(card).toContainText('1 reset left')
+    await page.keyboard.press('Escape')
+    await strip.getByTestId('code-quota-agy').hover()
+    await expect(card).toContainText('default · antigravity-cli')
+    await expect(card.locator('.code-quota-window')).toHaveCount(appearance === 'paper' ? 8 : 4)
+    if (appearance === 'paper') await expect(card.getByText('other', { exact: true })).toBeVisible()
+    await card.screenshot({ path: testInfo.outputPath(`agy-preview-${appearance}.png`) })
     await page.keyboard.press('Escape')
     await strip.evaluate(node => { node.style.width = '168px' })
     const more = strip.getByRole('button', { name: /Show all quotas/ })

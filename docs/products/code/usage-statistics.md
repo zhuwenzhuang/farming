@@ -15,7 +15,9 @@ available quota reading stay hidden from the collapsed bar and keep their
 failure details in the expanded view. The row stays on one line. Select
 `+N` to see all providers. Hover or focus a provider for individual windows,
 automatic reset times and available manual resets. Click to keep the card open.
-The expanded view retains local token rates and history.
+The card skips Homes that require sign-in and lists Home names together when
+all quota windows match. Manual resets stay separate for each Home.
+The expanded view retains diagnostics, local token rates and history.
 
 Codex reports an available count independently of the optional credit list.
 Show zero only when reported, and the earliest known future expiry when available.
