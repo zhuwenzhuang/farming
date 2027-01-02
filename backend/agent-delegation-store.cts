@@ -6,6 +6,7 @@ import { atomicWriteJsonAsync } from './atomic-json-store.cjs';
 const key = z.string().regex(/^[A-Za-z0-9._:-]{1,160}$/);
 const timestamp = z.number().int().nonnegative();
 const text = z.string().trim().min(1).max(16384);
+const reportText = z.string().trim().min(1).max(4096);
 const identity = z.object({
   id: key, recordId: z.string().min(1), sessionKey: z.string().min(1).max(2048),
   project: z.string().max(4096).optional(), providerSessionId: z.string().max(2048).optional(),
@@ -16,12 +17,16 @@ const spawn = z.object({
   dangerouslySkipPermissions: z.boolean().optional(),
 });
 const owned = z.object({ agentId: key, revision: z.number().int().positive() });
+const childReport = z.object({
+  revision: z.number().int().positive(), createdAt: timestamp, text: reportText,
+});
 export const delegationCommand = z.discriminatedUnion('action', [
   spawn.extend({ action: z.literal('spawn') }).strict(),
   z.object({ action: z.literal('list') }).strict(),
   owned.extend({ action: z.literal('accept'), through: timestamp }).strict(),
   owned.extend({ action: z.literal('send'), task: text }).strict(),
   owned.extend({ action: z.literal('stop') }).strict(),
+  z.object({ action: z.literal('report'), text: reportText }).strict(),
 ]);
 
 const item = spawn.extend({
@@ -39,6 +44,8 @@ const item = spawn.extend({
   takenOver: z.boolean().optional(),
   // A revision received in flight runs in the same Session, after the old receipt settles.
   next: text.optional(),
+  // Bounded one-way progress reports waiting for an idle direct parent.
+  reports: z.array(childReport).max(8).optional(),
 });
 const delivery = z.object({
   target: identity, requestId: key, revision: z.number().int().positive().optional(),
@@ -47,6 +54,8 @@ const delivery = z.object({
   senderName: z.string().min(1).max(240).optional(),
   // A single review continuation can cover several sibling results.
   reviews: z.array(owned).max(128).optional(),
+  // Marks a one-way progress report from a running child to its direct parent.
+  report: z.literal(true).optional(),
 });
 const journal = z.object({
   version: z.literal(1), jobs: z.array(item).max(4096), runs: z.array(delivery).max(256),
@@ -54,6 +63,7 @@ const journal = z.object({
 export type DelegationCommand = z.infer<typeof delegationCommand>;
 export type DelegationSession = z.infer<typeof identity>;
 export type DelegationJob = z.infer<typeof item>;
+export type DelegationReport = z.infer<typeof childReport>;
 export type DelegationDelivery = z.infer<typeof delivery>;
 export type DelegationState = z.infer<typeof journal>;
 
@@ -91,7 +101,14 @@ export class DelegationStore {
     if (jobs.size !== next.jobs.length || new Set(next.runs.map(run => run.target.id)).size !== next.runs.length
       || next.jobs.some(job => job.id === job.parent.id || (job.child && job.child.id !== job.id)
         || (job.depth === 1 ? job.parent.id !== job.root : !sameSession(jobs.get(job.parent.id)?.child, job.parent)))
-      || next.runs.some(run => !run.reviews?.length && !sameSession(jobs.get(run.target.id)?.child, run.target))) {
+      || next.runs.some(run => {
+        if (run.report) {
+          const senderJob = run.sender ? jobs.get(run.sender.id) : undefined;
+          return Boolean(run.reviews?.length) || !senderJob
+            || !sameSession(senderJob.child, run.sender) || !sameSession(senderJob.parent, run.target);
+        }
+        return !run.reviews?.length && !sameSession(jobs.get(run.target.id)?.child, run.target);
+      })) {
       throw new Error('Invalid delegation journal identities');
     }
     this.state = next;

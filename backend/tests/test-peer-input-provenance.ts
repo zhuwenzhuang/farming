@@ -19,6 +19,22 @@ test('delegation title survives replay without changing the prompt sent to the c
   assert.deepEqual(normalizeAcpPeerMessage(restored?.entries[0]._meta?.peerMessage), named);
 });
 
+test('child progress report envelope is one-way, title-independent, and distinct from peer requests and human input', () => {
+  const reportSource = {
+    version: 1, direction: 'incoming', senderAddress: 'agent:worker-1',
+    senderAgentId: 'worker-1', senderSessionKey: 'worker-session', senderTaskId: 'child-report:abc',
+  } as const;
+  const named = { ...reportSource, senderSessionTitle: 'Worker One' };
+  const wrapped = acpPeerPrompt(prompt, named);
+  assert.deepEqual(wrapped, acpPeerPrompt(prompt, reportSource));
+  assert.match(String(wrapped[0]?.text), /one-way progress report from your running direct child/i);
+  assert.match(String(wrapped[0]?.text), /not final delivery/i);
+  assert.match(String(wrapped[0]?.text), /not a new instruction from the human user/i);
+  assert.match(String(wrapped[0]?.text), /not waiting for a reply/i);
+  assert.doesNotMatch(String(wrapped[0]?.text), /Your final response will be returned/i);
+  assert.equal(isAcpPeerPromptEcho(prompt, named, wrapped[0]), true);
+});
+
 test('host deduplication distinguishes identical text from different senders', () => {
   assert.notEqual(promptContentHash(prompt, 'prompt', source), promptContentHash(prompt, 'prompt'));
   assert.notEqual(promptContentHash(prompt, 'prompt', source), promptContentHash(prompt, 'prompt', { ...source, senderAddress: 'peer:reviewer' }));

@@ -579,12 +579,34 @@ groups ready results into a continuation for that parent. No browser needs to
 stay open. The parent checks `farming children --json` and the deliverables,
 then chooses an action on a direct child.
 
-- `farming children send ID --revision N -- TEXT` requests changes in the same Chat.
+- `farming children send ID --revision N -- TEXT` queues changes in the same Chat.
+  The receipt marks `delivery: "queued"` along with `executingRevision` (when an earlier
+  revision is still running) and `queuedRevision`, without claiming the follow-up has
+  already been dispatched.
 - `farming children accept ID --revision N --through S` acknowledges the reviewed
   attention sequence and archives the verified idle child. Only its matching
   runtime claims are released. The parent still verifies and closes the cards.
 - `farming children stop ID --revision N` stops the branch. Human takeover
   ends automatic management of that branch.
+- `farming parent report -- TEXT` lets a running delegated child send a one-way
+  progress update to its original direct parent using its trusted Agent identity.
+  It queues when the parent is busy, returns immediately so the child can continue
+  without waiting for a reply, and is delivered with a distinct child progress
+  envelope that never impersonates the human user, auto-accepts, or ends the child
+  task. If the child reaches `review` or `blocked` while the parent is still busy,
+  undelivered same-revision reports remain visible in `farming children --json`
+  alongside the final delivery (without a duplicate wakeup) until accepted, stopped,
+  or superseded by a newer revision. Stale, stopped, or taken-over children cannot
+  send reports, and pending unsent reports are cleared on stop/takeover.
+
+`farming children --json` exposes real live runtime state (`runtime.state`,
+`backgroundCommands`, `pendingPermissions`, `pendingElicitations`, `scheduledTasks`,
+and `nextWakeAt`), executing vs. queued revisions (`executingRevision`,
+`queuedRevision`), and real capabilities (`capabilities.supportsSteer`,
+`capabilities.canSteer`, plus top-level `availableSlots`, `remainingDepth`, and
+`maxParallel`) without inventing synthetic capabilities or guessing failure causes.
+Delegation commands include a concise `next` hint when action or non-polling waiting
+is needed.
 
 After ten minutes without a new reply or a change in tool status or output,
 Farming wakes the direct parent to check running work. It groups due reminders,
@@ -899,8 +921,9 @@ the viewer, polling, or resending the message. Workspace version changes still
 refresh affected images automatically. Embedded audio and video (`![alt](path)`)
 and authorized audio and video resources render inline players with
 byte-range streaming without autoplaying, pause when leaving the Chat, and
-release media requests on unmount. Plain audio and video links (`[label](path)`) and other
-file links open on demand without starting players in the transcript.
+release media requests on unmount. Clicking a local video link opens a compact player
+over Chat. Enlarge it or return to the small player without losing playback position,
+or open the video in Files. Other file links, including audio, open on demand.
 Audio cards show the filename, format, playback position and duration. The
 menu offers a copy of the file and, for local files, its actual workspace path.
 Video retains the browser's native controls.

@@ -157,9 +157,14 @@ async function test() {
     command: 'capabilities',
     options: { json: true },
   });
-  for (const command of ['skills', 'capabilities', 'list', 'output', 'send', 'title', 'kill', 'project']) {
+  for (const command of ['skills', 'capabilities', 'list', 'output', 'send', 'title', 'kill', 'project', 'children', 'parent']) {
     assert.deepStrictEqual(parseArgs([command, '--help']), { command: 'help' });
   }
+  assert.deepStrictEqual(parseArgs(['parent', 'report', '--help']), { command: 'help' });
+  assert.deepStrictEqual(parseArgs(['parent', 'report', '--', '--flag-like', 'progress']), {
+    command: 'parent',
+    args: ['report', '--', '--flag-like', 'progress'],
+  });
   const browserCapabilities = farmingCapabilities({
     enabled: true,
     available: true,
@@ -390,6 +395,20 @@ async function test() {
       );
       assert.strictEqual(lastControlRequests[1].path, '/api/control/children');
       assert.strictEqual(lastControlRequests[1].body.dangerouslySkipPermissions, true);
+
+      lastControlRequests = [];
+      await run(['parent', 'report', '--', '--step=1', 'compiled', 'ok'], io);
+      assert.deepStrictEqual(lastControlRequests[0], {
+        method: 'POST',
+        path: '/api/control/children',
+        body: { agentId: 'agent-main', action: 'report', text: '--step=1 compiled ok' },
+      });
+      await assert.rejects(() => run(['parent', 'report', '--'], io), /Expected report text/);
+      await assert.rejects(() => run(['parent', 'ask', '--', 'hi'], io), /farming parent --help/);
+
+      let helpOut = '';
+      await run(['parent', '--help'], { stdout: { write(chunk) { helpOut += chunk; } } });
+      assert(helpOut.includes('farming parent report -- <text...>'));
     } finally {
       if (prevRuntime === undefined) delete process.env.FARMING_AGENT_RUNTIME;
       else process.env.FARMING_AGENT_RUNTIME = prevRuntime;

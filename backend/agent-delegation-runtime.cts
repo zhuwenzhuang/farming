@@ -27,13 +27,26 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
       || !current.providerSessionKey || !current.persistentSessionId || !manager.acpRuntime.hasBinding(id)) return null;
     const chat = runtimeBindingOf(current, 'acp');
     if (!chat) return null;
+    const pendingPermissions = chat.pendingPermissions?.length || (chat.pendingPermission ? 1 : 0);
+    const pendingElicitations = chat.pendingElicitations?.length || (chat.pendingElicitation ? 1 : 0);
+    const nextWakeAt = typeof chat.nextWakeAt === 'number'
+      && Number.isFinite(chat.nextWakeAt) && chat.nextWakeAt > 0
+      ? chat.nextWakeAt : undefined;
     return {
       id, sessionKey: current.providerSessionKey, recordId: current.persistentSessionId,
       project: current.projectWorkspace || current.cwd, providerSessionId: current.providerSessionId,
       lastProgressAt: chat.state === 'working' && current.chatTurn?.status !== 'cancelling'
-        && !chat.pendingPermission && !chat.pendingElicitation
-        && !manager.lifecycleCoordinator.get(id) && !(chat.nextWakeAt && chat.nextWakeAt > Date.now())
+        && pendingPermissions === 0 && pendingElicitations === 0
+        && !manager.lifecycleCoordinator.get(id) && !(nextWakeAt && nextWakeAt > Date.now())
         ? manager.acpRuntime.lastProgressAt(id) : undefined,
+      runtimeState: chat.state || '',
+      backgroundCommands: (current.chatTurn?.backgroundCommands ?? 0) + (chat.detachedCommands ?? 0),
+      pendingPermissions,
+      pendingElicitations,
+      scheduledTasks: chat.scheduledTasks ?? 0,
+      ...(nextWakeAt !== undefined ? { nextWakeAt } : {}),
+      supportsSteer: chat.supportsSteer === true,
+      canSteer: chat.canSteer === true,
       busy: chat.state !== 'idle' || current.chatTurn?.status === 'active' || current.chatTurn?.status === 'cancelling'
         || Boolean(manager.lifecycleCoordinator.get(id)) || manager.agentReviewBlocked(id)
         || manager.inputCoordinator.hasPending(id),
@@ -141,8 +154,15 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
     const grant = await credentials.authenticate(token);
     if (!grant || grant.principal.kind !== 'agent') throw new Error('A local Farming Agent identity is required');
     const id = grant.principal.agentId;
-    if (body.parentAgentId !== id) throw new Error('Parent identity does not match the running Agent');
-    const { parentAgentId: _parent, ...params } = body;
+    const isReport = body.action === 'report';
+    if (isReport) {
+      if (body.agentId !== id) throw new Error('Agent identity does not match the running Agent');
+    } else if (body.parentAgentId !== id) {
+      throw new Error('Parent identity does not match the running Agent');
+    }
+    const params: Record<string, unknown> = { ...body };
+    if (isReport) delete params.agentId;
+    else delete params.parentAgentId;
     if (params.action === 'spawn') {
       const caller = manager.agents.get(id);
       const command = params.command || getProviderAdapter(caller?.providerSessionProvider)?.commands[0];
@@ -155,7 +175,11 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
       params.command = command;
     }
     const parsed = delegationCommand.safeParse(params);
-    if (!parsed.success) throw new Error('Invalid child request. Check farming children --help');
+    if (!parsed.success) {
+      throw new Error(isReport
+        ? 'Invalid parent report. Check farming parent --help'
+        : 'Invalid child request. Check farming children --help');
+    }
     return coordinator.command(id, parsed.data);
   };
 }

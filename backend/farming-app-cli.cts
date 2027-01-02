@@ -168,8 +168,8 @@ const DEFAULT_SERVER_LOG_MAX_BYTES = 256 * 1024 * 1024;
 const DEFAULT_SERVER_LOG_MAX_FILES = 20;
 const SERVER_STOP_POLL_MS = 100;
 const SERVER_COMMANDS = new Set(['start', 'serve', 'daemon', 'stop', 'status', 'logs', 'url', 'help']);
-const CONTROL_COMMANDS = new Set(['skills', 'capabilities', 'list', 'spawn', 'children', 'output', 'mark-read', 'archive', 'send', 'message', 'title', 'kill', 'project']);
-const SERVER_BACKED_CONTROL_COMMANDS = new Set(['kanban', 'harness', 'capabilities', 'list', 'spawn', 'children', 'output', 'mark-read', 'archive', 'send', 'message', 'title', 'kill', 'project']);
+const CONTROL_COMMANDS = new Set(['skills', 'capabilities', 'list', 'spawn', 'children', 'parent', 'output', 'mark-read', 'archive', 'send', 'message', 'title', 'kill', 'project']);
+const SERVER_BACKED_CONTROL_COMMANDS = new Set(['kanban', 'harness', 'capabilities', 'list', 'spawn', 'children', 'parent', 'output', 'mark-read', 'archive', 'send', 'message', 'title', 'kill', 'project']);
 const SERVER_PACKAGE_REQUIRED_FILES = [
   'backend/server.cjs',
   'dist/index.html',
@@ -2226,6 +2226,7 @@ Agent control commands are also available:
   farming children accept <agentId> --revision <n> --through <attentionSeq>
   farming children send <agentId> --revision <n> -- <text...>
   farming children stop <agentId> --revision <n>
+  farming parent report -- <text...>
   farming output <agentId> [--tail <chars>] [--json]
   farming mark-read <agentId> [--through <attentionSeq>]
   farming archive <agentId> [--through <attentionSeq>]

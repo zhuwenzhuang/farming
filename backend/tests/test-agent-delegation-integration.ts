@@ -106,6 +106,174 @@ test('one Chat checks a grouped quiet reminder, reviews receipts and archives bo
   }
 });
 
+test('delegation runtime exposes live runtime status and delivers authenticated child parent report alongside final review', { timeout: 40000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farm-dr-'));
+  const config = new ConfigManager({ configDir: root });
+  config.init();
+  const socketPath = path.join(root, 'host.sock');
+  const engine = new AcpRuntime({ configDir: root, resolveLaunch: () => ({
+    command: process.execPath, args: ['--import', require.resolve('tsx'), path.resolve('backend/tests/fixtures/fake-acp-agent.mts')], version: 'test',
+  }) });
+  const host = new AcpRuntimeHostProcess({ configDir: root, socketPath, runtime: engine, exitOnShutdown: false });
+  const facade = new AcpRuntimeHostRuntime({ configDir: root, socketPath, connectRetries: 5 });
+  const app = express();
+  const server = app.listen(0, '127.0.0.1');
+  if (!server.listening) await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const communication: AgentCommunicationRuntime = new AgentCommunicationRuntime(root, () => manager);
+  const manager = new AgentManager(config, {
+    acpRuntime: facade, skipExecutablePreflight: true, authDisabled: true,
+    agentShellEnvProvider: () => ({ ...process.env, FARMING_E2E_FAKE_EXECUTABLES: '1' }),
+    controlUrl: 'http://127.0.0.1:' + address.port, communicationToken: id => communication.tokenForLaunch(id),
+  });
+  const delegate = attachAgentDelegation(root, manager, communication.credentials);
+  const router = createControlRouter(manager, { delegate, mountProjectWorkspace: () => {} });
+  if (typeof router === 'function') app.use('/api/control', router);
+  const hold = path.join(root, '.fake-hold-delegation');
+  try {
+    await host.start();
+    await manager.recoveryGate.wait();
+    await fs.writeFile(hold, '');
+    const parent = await manager.startAgent('codex', root, null, { agentRuntimeMode: 'chat', wantsMain: false });
+    assert.ok(parent);
+    const parentGrant = await communication.tokenForLaunch(parent);
+    const spawned = await delegate(parentGrant, {
+      action: 'spawn', parentAgentId: parent, requestId: 'report-worker',
+      command: 'codex', title: 'Report Worker', task: 'farming peer integration: Report Worker peer-delay=3000',
+    }) as { agentId: string; status: string; queuedRevision?: number; next?: string };
+    assert.equal(spawned.queuedRevision, 1);
+    assert.match(String(spawned.next), /without polling/);
+
+    const deadline = Date.now() + 10_000;
+    let listed: {
+      availableSlots: number; remainingDepth: number; maxParallel: number;
+      children: Array<{
+        agentId: string; status: string; revision: number; executingRevision?: number; queuedRevision?: number;
+        runtime?: { state?: string; backgroundCommands: number; pendingPermissions: number; pendingElicitations: number; scheduledTasks: number; nextWakeAt?: number };
+        capabilities?: { supportsSteer: boolean; canSteer: boolean };
+      }>;
+    } | null = null;
+    while (Date.now() < deadline) {
+      listed = await delegate(parentGrant, { action: 'list', parentAgentId: parent }) as typeof listed;
+      if (listed?.children[0]?.status === 'running' && listed.children[0].runtime?.state === 'working') break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(listed);
+    const child = listed.children[0]!;
+    assert.equal(child.status, 'running');
+    assert.equal(child.executingRevision, 1);
+    assert.equal(child.queuedRevision, undefined);
+    assert.equal(listed.availableSlots, 4);
+    assert.equal(listed.remainingDepth, 2);
+    assert.equal(typeof child.runtime?.backgroundCommands, 'number');
+    assert.equal(typeof child.runtime?.pendingPermissions, 'number');
+    assert.equal(typeof child.runtime?.pendingElicitations, 'number');
+    assert.equal(typeof child.runtime?.scheduledTasks, 'number');
+    assert.equal(typeof child.capabilities?.supportsSteer, 'boolean');
+    assert.equal(typeof child.capabilities?.canSteer, 'boolean');
+
+    // Verify live runtime binding fields (detached/background commands, pending approval/elicitation, scheduled wake) flow through.
+    const liveChild = manager.agents.get(child.agentId)!;
+    const wakeAt = Date.now() + 120_000;
+    liveChild.chatTurn = { turnId: 'turn-live', status: 'active', message: '', backgroundCommands: 1, updatedAt: Date.now() };
+    if (liveChild.runtimeBinding && liveChild.runtimeBinding.kind === 'acp') {
+      liveChild.runtimeBinding.detachedCommands = 2;
+      liveChild.runtimeBinding.pendingPermissions = [{ requestId: 'p1' }];
+      liveChild.runtimeBinding.pendingElicitations = [{ requestId: 'e1' }];
+      liveChild.runtimeBinding.activeElicitations = [{ requestId: 'e2', status: 'accepted' }];
+      liveChild.runtimeBinding.scheduledTasks = 1;
+      liveChild.runtimeBinding.nextWakeAt = wakeAt;
+    }
+    const observed = await delegate(parentGrant, { action: 'list', parentAgentId: parent }) as typeof listed;
+    assert.equal(observed!.children[0]?.runtime?.backgroundCommands, 3);
+    assert.equal(observed!.children[0]?.runtime?.pendingPermissions, 1);
+    assert.equal(observed!.children[0]?.runtime?.pendingElicitations, 1);
+    assert.equal(observed!.children[0]?.runtime?.scheduledTasks, 1);
+    assert.equal(observed!.children[0]?.runtime?.nextWakeAt, wakeAt);
+    if (liveChild.runtimeBinding && liveChild.runtimeBinding.kind === 'acp') {
+      delete liveChild.runtimeBinding.detachedCommands;
+      liveChild.runtimeBinding.pendingPermissions = [];
+      liveChild.runtimeBinding.pendingElicitations = [];
+      liveChild.runtimeBinding.activeElicitations = [];
+      delete liveChild.runtimeBinding.scheduledTasks;
+      delete liveChild.runtimeBinding.nextWakeAt;
+    }
+
+    // Auth boundaries for parent report: mismatched agentId, parent token, and external token must be rejected.
+    const childGrant = await communication.tokenForLaunch(child.agentId);
+    const external = await communication.credentials.issue(
+      { kind: 'external', peerId: 'ext', name: 'Ext' }, [parent, child.agentId], Date.now() + 60_000,
+    );
+    await assert.rejects(delegate(childGrant, { action: 'report', agentId: parent, text: 'spoofed' }), /identity/);
+    await assert.rejects(delegate(parentGrant, { action: 'report', agentId: parent, text: 'root has no parent' }), /active delegated child/);
+    await assert.rejects(delegate(external.token, { action: 'report', agentId: child.agentId, text: 'external' }), /identity/);
+
+    // Child sends one-way progress report through trusted identity -> delivered to parent transcript while child keeps running.
+    const receipt = await delegate(childGrant, {
+      action: 'report', agentId: child.agentId, text: 'farming peer integration: Halfway checkpoint passed',
+    }) as { parentAgentId: string; status: string; revision: number; next: string };
+    assert.equal(receipt.parentAgentId, parent);
+    assert.equal(receipt.status, 'queued');
+    assert.equal(receipt.revision, 1);
+    assert.match(receipt.next, /without waiting/);
+
+    const reportBy = Date.now() + 10_000;
+    let sawReport = false;
+    while (!sawReport && Date.now() < reportBy) {
+      const session = await manager.getAcpSessionForRead(parent);
+      const entries = (session?.entries || []) as Array<{
+        role?: string; content?: Array<{ text?: string }>;
+        _meta?: { peerMessage?: { senderAddress?: string; senderTaskId?: string; senderAgentId?: string } };
+      }>;
+      sawReport = entries.some(entry => (
+        entry._meta?.peerMessage?.senderAddress === 'agent:' + child.agentId
+        && entry._meta?.peerMessage?.senderAgentId === child.agentId
+        && Boolean(entry._meta?.peerMessage?.senderTaskId?.startsWith('child-report:'))
+        && JSON.stringify(entry.content || []).includes('farming peer integration: Halfway checkpoint passed')
+      ));
+      if (!sawReport) await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    assert.ok(sawReport, 'parent transcript must receive attributed child progress report');
+
+    // Child is still running after progress report; release hold so final review completes cleanly.
+    const midList = await delegate(parentGrant, { action: 'list', parentAgentId: parent }) as typeof listed;
+    assert.equal(midList!.children[0]?.status, 'running');
+    await fs.unlink(hold);
+
+    const reviewBy = Date.now() + 15_000;
+    let finalChild: { agentId: string; status: string; revision: number; through?: number } | undefined;
+    while (Date.now() < reviewBy) {
+      const current = await delegate(parentGrant, { action: 'list', parentAgentId: parent }) as {
+        children: Array<{ agentId: string; status: string; revision: number; through?: number }>;
+      };
+      finalChild = current.children[0];
+      if (finalChild?.status === 'review' || finalChild?.status === 'accepted') break;
+      await new Promise(resolve => setTimeout(resolve, 80));
+    }
+    assert.ok(finalChild && (finalChild.status === 'review' || finalChild.status === 'accepted'), JSON.stringify(finalChild));
+    if (finalChild.status === 'review') {
+      await delegate(parentGrant, {
+        action: 'accept', parentAgentId: parent, agentId: finalChild.agentId,
+        revision: finalChild.revision, through: finalChild.through,
+      });
+    }
+  } finally {
+    await fs.rm(hold, { force: true }).catch(() => {});
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    try { await manager.dispose(); }
+    finally {
+      facade.disconnect();
+      try { await host.dispose(); }
+      finally {
+        try { await manager.sessionPersistence.flushState(); }
+        finally { await fs.rm(root, { recursive: true, force: true }); }
+      }
+    }
+  }
+});
+
 test('delegated children honor default skip-permissions and inherit live parent full access across providers', { timeout: 60000 }, async () => {
   const previousFakeExecutables = process.env.FARMING_E2E_FAKE_EXECUTABLES;
   const previousFakeAcpAgent = process.env.FARMING_E2E_FAKE_ACP_AGENT;

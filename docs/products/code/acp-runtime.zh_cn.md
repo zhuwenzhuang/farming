@@ -412,10 +412,25 @@ Goal 和当前计划在会话正文与输入框之间占用独立空间。Chat �
 关闭网页也能运行。上级用 `farming children --json` 查看状态并核对交付物，
 然后对自己的直接下级执行以下操作。
 
-- `farming children send ID --revision N -- TEXT` 在原会话内返工。
+- `farming children send ID --revision N -- TEXT` 在原会话内排队追加返工；回执明确返回
+  `delivery: "queued"` 以及当前执行版本 `executingRevision`（若上一版本仍在运行）和待执行
+  版本 `queuedRevision`，不把尚未派发的请求说成已投递。
 - `farming children accept ID --revision N --through S` 确认已验收的消息序号，
   归档对应的空闲会话，并释放与该运行实例和会话匹配的看板认领。上级仍需验收和关闭卡片。
 - `farming children stop ID --revision N` 停止该分支。人直接接手也会结束该分支的自动管理。
+- `farming parent report -- TEXT` 允许运行中的直属子 Agent 使用既有受信 Agent 身份向原直属父
+  发送单向进展汇报。父忙时排队，子不等父回复即可继续执行；投递采用专用的子级单向进展提示，
+  不会冒充用户、不会自动验收、也不会结束子任务。若父忙期间子已进入 `review` 或 `blocked`，
+  同 revision 尚未投递的汇报会随最终状态一并保留在 `farming children --json` 的 `reports`
+  中供父查看（不触发重复唤醒），直到验收、停止或进入新 revision 后清理；过期、已停止或
+  已被人工接管的子 Agent 无法发送汇报，未派发汇报会在停止/接管时清空。
+
+`farming children --json` 直接复用运行时真实状态暴露 `runtime`（`state`、后台命令数
+`backgroundCommands`、待批准数 `pendingPermissions`、待答复数 `pendingElicitations`、
+定时唤醒 `scheduledTasks` 与 `nextWakeAt`）、当前执行与待执行版本（`executingRevision`、
+`queuedRevision`）以及真实能力字段（单子级 `capabilities.supportsSteer` / `canSteer` 与
+顶层 `availableSlots` / `remainingDepth` / `maxParallel`），不猜测网络原因，不虚构能力；
+各委托命令在需要时返回简短 `next` 提示下一步，避免父 Agent 轮询。
 
 执行中的子 Agent 连续 10 分钟没有新回复、工具状态变化或输出变化时，Farming 会唤醒
 直属上级检查进度。到期提醒会合并，上级忙时等它空闲后再核对。持续静默时，每个子 Agent
@@ -628,8 +643,8 @@ Composer 的失败反馈为标题、原因和可选恢复操作分配独立位�
 原地重试，每次只重新加载该图片的原地址，不打开查看器、不轮询、不重发消息。
 工作区文件版本变化时仍自动刷新对应图片。内嵌音视频（`![alt](path)`）
 和已授权的音视频资源会在对话中直接渲染支持分段加载的播放器，不自动播放，
-离开对话时暂停并在卸载时释放媒体请求。普通音视频链接（`[label](path)`）和其他文件链接
-仍按需点击打开，不自动展开播放器。
+离开对话时暂停并在卸载时释放媒体请求。点击本地视频链接会在对话上方打开小窗播放。
+放大和缩回小窗时保留播放进度，也可在文件中打开视频。音频等其他文件链接仍按需点击打开。
 音频卡片显示文件名、格式、播放进度和时长。可在菜单中另存副本，本地文件还可复制实际路径。
 视频保留浏览器原生控件。
 

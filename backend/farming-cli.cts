@@ -90,6 +90,7 @@ interface CliIo {
 
 type ParsedArgs =
   | { command: 'children'; args: string[] }
+  | { command: 'parent'; args: string[] }
   | { command: 'kanban'; args: string[] }
   | { command: 'harness'; args: string[] }
   | { command: 'message'; options: CommunicationCommand }
@@ -128,6 +129,7 @@ const CONTROL_COMMANDS = new Set([
   'list',
   'spawn',
   'children',
+  'parent',
   'output',
   'mark-read',
   'archive',
@@ -157,6 +159,7 @@ function usage(): string {
   farming children accept <agentId> --revision <n> --through <attentionSeq>
   farming children send <agentId> --revision <n> -- <text...>
   farming children stop <agentId> --revision <n>
+  farming parent report -- <text...>  (one-way progress update to your direct parent)
   farming output <agentId> [--tail <chars>] [--json]
   farming mark-read <agentId> [--through <attentionSeq>]
   farming archive <agentId> [--through <attentionSeq>]
@@ -239,6 +242,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (command === 'children') return { command, args: rest };
+  if (command === 'parent') return { command, args: rest };
   if (command === 'kanban') return { command, args: rest };
   if (command === 'harness') return { command, args: rest };
   if (command === 'message') {
@@ -601,12 +605,13 @@ function managedSpawn(options: { task: string; independent: boolean; ephemeralPr
     && process.env.FARMING_AGENT_RUNTIME === 'chat' && process.env.FARMING_AGENT_ID);
 }
 
-async function childCommand(body: Record<string, unknown>) {
+async function delegationCommand(body: Record<string, unknown>) {
   const token = process.env.FARMING_COMMUNICATION_TOKEN;
-  if (!token || !process.env.FARMING_AGENT_ID) throw new Error('Run this command inside a Farming Chat Agent');
+  const agentId = process.env.FARMING_AGENT_ID;
+  if (!token || !agentId) throw new Error('Run this command inside a Farming Chat Agent');
   return request<Record<string, unknown>>('/api/control/children', {
     method: 'POST', headers: { 'X-Farming-Agent-Token': token },
-    body: { parentAgentId: process.env.FARMING_AGENT_ID, ...body },
+    body: body.action === 'report' ? { ...body, agentId } : { parentAgentId: agentId, ...body },
   });
 }
 
@@ -626,6 +631,21 @@ function childAction(args: string[]) {
   if (action === 'send' && rest.length && !values.through) return { action, agentId, revision, task: rest.join(' ') };
   if (action === 'stop' && !rest.length && !values.through) return { action, agentId, revision };
   throw new Error('Check farming children --help for the accepted arguments');
+}
+
+function parentAction(args: string[]) {
+  const { positionals: [action = '', ...rest] } = parseFlags({
+    args, allowPositionals: true,
+    options: { json: { type: 'boolean' } },
+  });
+  if (action !== 'report') {
+    throw new Error('Check farming parent --help for the accepted arguments');
+  }
+  const text = rest.join(' ').trim();
+  if (!text) {
+    throw new Error('Expected report text: farming parent report -- <text...>');
+  }
+  return { action: 'report', text };
 }
 
 async function run(argv: string[] = process.argv.slice(2), io: CliIo = process): Promise<number> {
@@ -687,8 +707,14 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
   }
 
   if (parsed.command === 'children') {
-    const result = await childCommand(childAction(parsed.args));
+    const result = await delegationCommand(childAction(parsed.args));
     if (parsed.args[0] === 'wait' && result.waiting) result.instruction = 'End this turn. Farming will deliver child updates automatically.';
+    io.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return 0;
+  }
+
+  if (parsed.command === 'parent') {
+    const result = await delegationCommand(parentAction(parsed.args));
     io.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return 0;
   }
@@ -697,7 +723,7 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
     if (managedSpawn(parsed.options)) {
       const { parent, workspace, childCommand: command, task, dangerouslySkipPermissions, title } = parsed.options;
       const requestId = parsed.options.requestId || randomUUID();
-      const result = await childCommand({
+      const result = await delegationCommand({
         action: 'spawn', parentAgentId: parent, requestId, command, task,
         ...(dangerouslySkipPermissions !== undefined ? { dangerouslySkipPermissions } : {}),
         title: title || undefined, workspace: workspace || undefined,

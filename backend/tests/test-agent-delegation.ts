@@ -578,3 +578,362 @@ test('a waiting child does not silently strand a tree when its last worker is ta
   assert.equal(h.service.projection(worker2)?.takenOver, true);
   assert.equal((await h.list()).find(item => item.agentId === lead2)?.status, 'blocked');
 });
+
+test('children exposes live runtime state, executing vs queued revisions, real capabilities, queued send receipt and concise next hints', async t => {
+  const h = await setup(t);
+  h.root.busy = true;
+  const emptyList = await h.service.command(h.root.id, { action: 'list' }) as {
+    children: unknown[]; waiting: boolean; remainingDepth: number; maxParallel: number; availableSlots: number; next?: string;
+  };
+  assert.deepEqual(emptyList.children, []);
+  assert.equal(emptyList.waiting, false);
+  assert.equal(emptyList.remainingDepth, 2);
+  assert.equal(emptyList.maxParallel, 5);
+  assert.equal(emptyList.availableSlots, 5);
+  assert.equal(emptyList.next, undefined, 'no misleading next hint when idle with no children');
+
+  const spawned = await h.service.command(h.root.id, {
+    action: 'spawn', command: 'codex', task: 'first pass', title: 'worker-a', requestId: 'worker-a',
+  });
+  assert.ok('agentId' in spawned && 'availableSlots' in spawned && 'remainingDepth' in spawned && 'next' in spawned);
+  assert.equal(spawned.status, 'queued');
+  assert.equal(spawned.revision, 1);
+  assert.equal(spawned.queuedRevision, 1);
+  assert.equal(spawned.executingRevision, undefined);
+  assert.equal(spawned.runtime, undefined, 'unlaunched child must not fabricate runtime state');
+  assert.equal(spawned.capabilities, undefined, 'unlaunched child must not fabricate capabilities');
+  assert.equal(spawned.availableSlots, 5);
+  assert.equal(spawned.remainingDepth, 2);
+  assert.match(String(spawned.next), /without polling/);
+
+  const childId = spawned.agentId;
+  await until(() => h.pending.has(childId), 'child started');
+
+  // Populate real live runtime signals and capabilities on the running child.
+  const liveChild = h.agents.get(childId)!;
+  const wakeAt = Date.now() + 90_000;
+  liveChild.runtimeState = 'working';
+  liveChild.backgroundCommands = 2;
+  liveChild.pendingPermissions = 1;
+  liveChild.pendingElicitations = 0;
+  liveChild.scheduledTasks = 1;
+  liveChild.nextWakeAt = wakeAt;
+  liveChild.supportsSteer = true;
+  liveChild.canSteer = true;
+
+  const runningList = await h.service.command(h.root.id, { action: 'list' }) as {
+    children: Array<{
+      agentId: string; status: string; revision: number; executingRevision?: number; queuedRevision?: number;
+      runtime?: { state?: string; backgroundCommands: number; pendingPermissions: number; pendingElicitations: number; scheduledTasks: number; nextWakeAt?: number };
+      capabilities?: { supportsSteer: boolean; canSteer: boolean };
+    }>;
+    availableSlots: number; remainingDepth: number; maxParallel: number; next?: string;
+  };
+  assert.equal(runningList.availableSlots, 4);
+  assert.equal(runningList.remainingDepth, 2);
+  assert.equal(runningList.maxParallel, 5);
+  assert.match(String(runningList.next), /human approval or reply.*without polling/i);
+  const runningChild = runningList.children[0]!;
+  assert.equal(runningChild.revision, 1);
+  assert.equal(runningChild.executingRevision, 1);
+  assert.equal(runningChild.queuedRevision, undefined);
+  assert.deepEqual(runningChild.runtime, {
+    state: 'working',
+    backgroundCommands: 2,
+    pendingPermissions: 1,
+    pendingElicitations: 0,
+    scheduledTasks: 1,
+    nextWakeAt: wakeAt,
+  });
+  assert.deepEqual(runningChild.capabilities, { supportsSteer: true, canSteer: true });
+
+  // Clear pending approval -> next hint reverts to normal non-polling wait.
+  liveChild.pendingPermissions = 0;
+  liveChild.pendingElicitations = 1;
+  const elicitationList = await h.service.command(h.root.id, { action: 'list' }) as { next?: string };
+  assert.match(String(elicitationList.next), /human approval or reply/i);
+  liveChild.pendingElicitations = 0;
+  const normalWaitList = await h.service.command(h.root.id, { action: 'list' }) as { next?: string };
+  assert.match(String(normalWaitList.next), /without polling/i);
+  assert.doesNotMatch(String(normalWaitList.next), /human approval/i);
+
+  // Sending rework while running queues revision 2 behind executing revision 1 without claiming delivery.
+  const queuedSend = await h.send(childId, 'second pass', 1) as {
+    status: string; revision: number; executingRevision?: number; queuedRevision?: number;
+    delivery?: string; capabilities?: { supportsSteer: boolean; canSteer: boolean }; next?: string;
+  };
+  assert.equal(queuedSend.status, 'running');
+  assert.equal(queuedSend.revision, 2);
+  assert.equal(queuedSend.executingRevision, 1);
+  assert.equal(queuedSend.queuedRevision, 2);
+  assert.equal(queuedSend.delivery, 'queued');
+  assert.deepEqual(queuedSend.capabilities, { supportsSteer: true, canSteer: true });
+  assert.match(String(queuedSend.next), /Queued revision 2 behind running revision 1; not yet dispatched/);
+
+  // Sending again while revision 1 is still running updates queuedRevision to 3 while executingRevision stays 1.
+  const queuedSend2 = await h.send(childId, 'third pass', 2) as {
+    revision: number; executingRevision?: number; queuedRevision?: number; delivery?: string;
+  };
+  assert.equal(queuedSend2.revision, 3);
+  assert.equal(queuedSend2.executingRevision, 1);
+  assert.equal(queuedSend2.queuedRevision, 3);
+  assert.equal(queuedSend2.delivery, 'queued');
+
+  const duringQueuedList = await h.list() as Array<{ revision: number; executingRevision?: number; queuedRevision?: number }>;
+  assert.equal(duringQueuedList[0]?.revision, 3);
+  assert.equal(duringQueuedList[0]?.executingRevision, 1);
+  assert.equal(duringQueuedList[0]?.queuedRevision, 3);
+
+  // Finish revision 1 -> revision 3 dispatches automatically.
+  h.end(childId, 'v1 ignored', 1);
+  await until(() => h.calls.length === 2, 'revision 3 dispatched');
+  assert.equal(h.calls[1]?.text, 'third pass');
+  assert.equal(h.calls[1]?.revision, 3);
+  const rev3List = await h.list() as Array<{ revision: number; executingRevision?: number; queuedRevision?: number }>;
+  assert.equal(rev3List[0]?.revision, 3);
+  assert.equal(rev3List[0]?.executingRevision, 3);
+  assert.equal(rev3List[0]?.queuedRevision, undefined);
+
+  // Finish revision 3 -> review state shows review next hint, no executing/queued revision, and review still holds a spawn slot.
+  liveChild.canSteer = false;
+  h.end(childId, 'v3 final', 2);
+  await until(() => h.service.projection(h.root.id)?.review === 1, 'review ready');
+  const reviewList = await h.service.command(h.root.id, { action: 'list' }) as {
+    children: Array<{ status: string; executingRevision?: number; queuedRevision?: number; capabilities?: { supportsSteer: boolean; canSteer: boolean } }>;
+    availableSlots: number; next?: string;
+  };
+  assert.equal(reviewList.availableSlots, 4, 'unaccepted review child still reserves a spawn slot');
+  assert.equal(reviewList.children[0]?.status, 'review');
+  assert.equal(reviewList.children[0]?.executingRevision, undefined);
+  assert.equal(reviewList.children[0]?.queuedRevision, undefined);
+  assert.deepEqual(reviewList.children[0]?.capabilities, { supportsSteer: true, canSteer: false });
+  assert.match(String(reviewList.next), /accept, send, or stop/);
+
+  // Accept frees slot and omits next when no open children remain.
+  const accepted = await h.accept(childId, 2, 3) as { status: string; next?: string };
+  assert.equal(accepted.status, 'accepted');
+  assert.equal(accepted.next, undefined);
+  const postAcceptList = await h.service.command(h.root.id, { action: 'list' }) as {
+    availableSlots: number; next?: string;
+  };
+  assert.equal(postAcceptList.availableSlots, 5);
+  assert.equal(postAcceptList.next, undefined);
+});
+
+test('parent report enforces direct-parent identity, queues when busy, coexists with final delivery, and never auto-accepts', async t => {
+  const h = await setup(t);
+  const report = (childId: string, text: string) =>
+    h.service.command(childId, { action: 'report', text });
+
+  // Root and unrelated outsiders cannot report to a parent.
+  await assert.rejects(report(h.root.id, 'no parent'), /active delegated child/);
+  await assert.rejects(report('outsider', 'no parent'), /active delegated child/);
+
+  const childId = await h.start('worker-report');
+  await until(() => h.pending.has(childId), 'child running');
+
+  // Idle parent receives a one-way progress report immediately; child continues running and cannot be accepted.
+  const firstReceipt = await report(childId, 'Indexed 40% of files') as {
+    parentAgentId: string; revision: number; status: string; queuedReports: number; parentBusy: boolean; next: string;
+  };
+  assert.equal(firstReceipt.parentAgentId, h.root.id);
+  assert.equal(firstReceipt.revision, 1);
+  assert.equal(firstReceipt.status, 'queued');
+  assert.equal(firstReceipt.queuedReports, 1);
+  assert.equal(firstReceipt.parentBusy, false);
+  assert.match(firstReceipt.next, /without waiting/);
+
+  await until(() => h.pending.has(h.root.id), 'idle parent woken by child progress report');
+  const firstDelivery = h.calls.at(-1)!;
+  assert.equal(firstDelivery.target.id, h.root.id);
+  assert.equal(firstDelivery.sender?.id, childId);
+  assert.equal(firstDelivery.report, true);
+  assert.match(firstDelivery.requestId, /^child-report:/);
+  assert.equal(firstDelivery.text, 'Indexed 40% of files');
+  assert.equal(firstDelivery.reviews, undefined);
+
+  // Verify the prompt envelope is explicitly a one-way child progress update, NOT ordinary peer request or human user.
+  const prompt = acpPeerPrompt([{ type: 'text', text: firstDelivery.text }], {
+    version: 1, direction: 'incoming', senderAddress: 'agent:' + childId,
+    senderAgentId: childId, senderSessionKey: h.agents.get(childId)!.sessionKey,
+    senderSessionTitle: firstDelivery.senderName, senderTaskId: firstDelivery.requestId,
+  });
+  assert.match(String(prompt[0]?.text), /one-way progress report from your running direct child/i);
+  assert.match(String(prompt[0]?.text), /not final delivery/i);
+  assert.match(String(prompt[0]?.text), /not a new instruction from the human user/i);
+  assert.match(String(prompt[0]?.text), /not waiting for a reply/i);
+  assert.doesNotMatch(String(prompt[0]?.text), /Your final response will be returned/i);
+
+  // Child stays running; report does not complete or allow acceptance.
+  assert.equal((await h.list())[0]?.status, 'running');
+  await assert.rejects(h.accept(childId, 1, 1), /Review/);
+
+  // While parent is busy handling the first report, additional reports queue without blocking the child and enforce max 8 bound.
+  const queued1 = await report(childId, 'Indexed 70% of files') as { parentBusy: boolean; queuedReports: number };
+  assert.equal(queued1.parentBusy, true);
+  assert.equal(queued1.queuedReports, 1);
+  for (let i = 2; i <= 8; i++) {
+    const r = await report(childId, `Milestone ${i}`) as { queuedReports: number };
+    assert.equal(r.queuedReports, i);
+  }
+  await assert.rejects(report(childId, 'Overflow report 9'), /8 queued progress reports/);
+
+  // Parent finishes its turn -> all 8 queued reports coalesce into one delivery.
+  h.end(h.root.id, 'noted');
+  await until(() => h.calls.filter(run => run.report).length === 2, 'coalesced queued reports delivered');
+  const secondDelivery = h.calls.at(-1)!;
+  assert.equal(secondDelivery.report, true);
+  assert.match(secondDelivery.text, /Indexed 70% of files[\s\S]*Milestone 8/);
+  h.end(h.root.id, 'noted again');
+
+  // Child finishes its task normally -> final review wakes parent and accepts cleanly.
+  h.end(childId, 'All files indexed', 5);
+  await until(() => h.calls.some(run => run.reviews?.some(ref => ref.agentId === childId)), 'final review wake delivered');
+  const reviewWake = h.calls.at(-1)!;
+  assert.match(reviewWake.requestId, /^review-/);
+  assert.equal(reviewWake.report, undefined);
+  await assert.rejects(report(childId, 'late report after review'), /active delegated child/);
+  h.end(h.root.id, 'reviewing');
+  await h.accept(childId, 5, 1);
+  assert.deepEqual(h.archived, [childId]);
+});
+
+test('busy parent preserves same-revision queued reports on review and blocked without duplicate wakeups, and clears them on accept, stop, or new revision', async t => {
+  const h = await setup(t);
+  const report = (childId: string, text: string) =>
+    h.service.command(childId, { action: 'report', text });
+  h.root.busy = true;
+
+  const [revChild, errChild, reworkChild] = await Promise.all([
+    h.start('finish-fast'),
+    h.start('fail-fast'),
+    h.start('rework-fast'),
+  ]);
+  await until(() => h.pending.size === 3, 'all three children started');
+
+  // Parent is busy: all three children send progress reports right before settling.
+  await report(revChild, 'Passed unit tests; packaging output');
+  await report(errChild, 'Hit missing dependency while building');
+  await report(reworkChild, 'Halfway through draft');
+
+  // While parent is STILL busy, children transition to review / blocked.
+  h.end(revChild, 'Final package ready', 7);
+  h.pending.get(errChild)!({ outcome: 'failed', text: 'Build exited 1' });
+  h.end(reworkChild, 'Draft ready', 3);
+  await until(() => {
+    const p = h.service.projection(h.root.id);
+    return p?.review === 2 && p?.blocked === 1;
+  }, 'children settled to review and blocked while parent busy');
+
+  // Parent becomes free -> receives ONLY ONE grouped review wake (no duplicate standalone report wakeups!).
+  h.root.busy = false;
+  await until(() => h.pending.has(h.root.id), 'single review wake delivered');
+  const parentWakes = h.calls.filter(run => run.target.id === h.root.id);
+  assert.equal(parentWakes.length, 1, 'must not emit duplicate report wakeups after review/blocked');
+  assert.match(parentWakes[0]!.requestId, /^review-/);
+  assert.equal(parentWakes[0]!.report, undefined);
+
+  // children --json exposes the undelivered same-revision reports alongside review and blocked results.
+  const listed = await h.list() as Array<{
+    agentId: string; status: string; result?: string; error?: string;
+    reports?: Array<{ revision: number; createdAt: number; text: string }>;
+  }>;
+  assert.deepEqual(listed.find(c => c.agentId === revChild)?.reports?.map(r => r.text), ['Passed unit tests; packaging output']);
+  assert.deepEqual(listed.find(c => c.agentId === errChild)?.reports?.map(r => r.text), ['Hit missing dependency while building']);
+  assert.deepEqual(listed.find(c => c.agentId === reworkChild)?.reports?.map(r => r.text), ['Halfway through draft']);
+  h.end(h.root.id, 'inspected');
+
+  // 1. accept clears reports on revChild.
+  await h.accept(revChild, 7, 1);
+  // 2. stop clears reports on errChild.
+  await h.service.command(h.root.id, { action: 'stop', agentId: errChild, revision: 1 });
+  // 3. send (new revision) clears old revision reports on reworkChild.
+  await h.send(reworkChild, 'Revise draft', 1);
+  const afterActions = await h.list() as Array<{ agentId: string; reports?: unknown[] }>;
+  assert.equal(afterActions.find(c => c.agentId === revChild)?.reports, undefined);
+  assert.equal(afterActions.find(c => c.agentId === errChild)?.reports, undefined);
+  assert.equal(afterActions.find(c => c.agentId === reworkChild)?.reports, undefined);
+
+  await h.service.stop(h.root.id);
+});
+
+test('nested worker reports only to direct lead, respects takeover/stale guards, failure boundaries and journal validation', async t => {
+  const h = await setup(t);
+  const report = (childId: string, text: string) =>
+    h.service.command(childId, { action: 'report', text });
+
+  // Depth-2 worker reports ONLY to its direct depth-1 lead (never to root); lead returns to waiting afterwards.
+  const lead = await h.start('lead');
+  await until(() => h.pending.has(lead), 'lead started');
+  const worker = await h.start('worker', lead);
+  await until(() => h.pending.has(worker), 'worker started');
+  h.end(lead, 'delegated to worker', 1);
+  await until(() => !h.pending.has(lead), 'lead yielded to waiting');
+
+  await report(worker, 'Worker step 1 complete');
+  await until(() => h.pending.has(lead), 'direct lead woken by worker report');
+  const leadWake = h.calls.at(-1)!;
+  assert.equal(leadWake.target.id, lead);
+  assert.equal(leadWake.sender?.id, worker);
+  assert.equal(leadWake.report, true);
+  assert.equal(h.calls.filter(run => run.target.id === h.root.id).length, 0, 'worker report must never skip to root');
+  h.end(lead, 'continue worker', 2);
+  await until(() => !h.pending.has(lead), 'lead returned to waiting');
+  assert.equal((await h.list()).find(c => c.agentId === lead)?.status, 'waiting');
+
+  // Taken-over child cannot send reports, and pending queued reports are dropped on takeover.
+  h.root.busy = true;
+  const takenChild = await h.start('taken-child');
+  await until(() => h.pending.has(takenChild), 'taken child started');
+  await report(takenChild, 'Should be dropped after takeover');
+  await h.service.stop(takenChild, true, undefined, { takenOver: true });
+  await assert.rejects(report(takenChild, 'after takeover'), /active delegated child/);
+  h.root.busy = false;
+  await pause(80);
+  assert.equal(h.calls.some(run => run.sender?.id === takenChild && run.report), false, 'taken-over report must never dispatch');
+
+  // Failed delivery of a report to root does NOT end/fail the child or auto-retry.
+  const resilient = await h.start('resilient-child');
+  await until(() => h.pending.has(resilient), 'resilient child started');
+  await report(resilient, 'Non-fatal progress update');
+  await until(() => h.pending.has(h.root.id), 'report dispatched to root');
+  const reportRunsBeforeFail = h.calls.filter(run => run.sender?.id === resilient && run.report).length;
+  assert.equal(reportRunsBeforeFail, 1);
+  h.pending.get(h.root.id)!({ outcome: 'failed', text: 'parent turn failed' });
+  await pause(80);
+  assert.equal((await h.list()).find(c => c.agentId === resilient)?.status, 'running', 'child continues running after report delivery failure');
+  assert.equal(h.calls.filter(run => run.sender?.id === resilient && run.report).length, 1, 'failed report must not auto-retry');
+
+  // Replaced parent session blocks new reports immediately.
+  const savedParentSession = h.root.sessionKey;
+  h.root.sessionKey = 'replaced-parent-session';
+  await assert.rejects(report(resilient, 'to replaced parent'), /parent session is unavailable/i);
+  h.root.sessionKey = savedParentSession;
+
+  await h.service.stop(h.root.id);
+
+  // DelegationStore.load() rejects forged report runs with mismatched parent or reviews.
+  const badDir = await mkdtemp(path.join(os.tmpdir(), 'farm-delegate-bad-'));
+  try {
+    const store = new DelegationStore(badDir, () => {});
+    const now = Date.now();
+    const rootSession = { id: 'director', recordId: 'record-director', sessionKey: 'session-director' };
+    const childSession = { id: 'child-1', recordId: 'record-child-1', sessionKey: 'session-child-1' };
+    const otherSession = { id: 'outsider', recordId: 'record-outsider', sessionKey: 'session-outsider' };
+    await store.write(state => {
+      state.jobs.push({
+        id: 'child-1', requestId: 'r1', command: 'codex', task: 'work', intent: 'a'.repeat(64),
+        parent: rootSession, child: childSession, root: 'director', batch: 'b1', depth: 1,
+        revision: 1, phase: 'running', updatedAt: now,
+      });
+      state.runs.push({
+        target: otherSession, sender: childSession, senderName: 'Child', requestId: 'child-report:forged',
+        report: true, createdAt: now, text: 'forged parent',
+      });
+    });
+    const reloaded = new DelegationStore(badDir, () => {});
+    await assert.rejects(reloaded.load(), /Invalid delegation journal identities/);
+  } finally {
+    await rm(badDir, { recursive: true, force: true });
+  }
+});

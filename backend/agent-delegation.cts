@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AgentDelegationWire } from '../shared/agent-state-wire.js';
 import {
   DelegationStore, sameSession, type DelegationSession, type DelegationJob, type DelegationState,
-  type DelegationCommand, type DelegationDelivery,
+  type DelegationCommand, type DelegationDelivery, type DelegationReport,
 } from './agent-delegation-store.cjs';
 
 const MAX_ACTIVE = 5;
 const MAX_PENDING = 128;
+const MAX_PENDING_REPORTS = 8;
+const MAX_DELIVERY_TEXT = 16384;
 const COALESCE_MS = 1100;
 const REMINDER_MS = 10 * 60_000;
 const RECOVERY_TIMEOUT_MS = 90_000;
@@ -19,6 +21,14 @@ export interface DelegationAgent extends DelegationSession {
   attention: boolean;
   /** Undefined outside observable working turns. Zero until the first live output. */
   lastProgressAt?: number;
+  runtimeState?: string;
+  backgroundCommands?: number;
+  pendingPermissions?: number;
+  pendingElicitations?: number;
+  scheduledTasks?: number;
+  nextWakeAt?: number;
+  supportsSteer?: boolean;
+  canSteer?: boolean;
 }
 export interface DeliveryResult {
   outcome?: 'completed' | 'failed' | 'canceled';
@@ -57,6 +67,7 @@ function update(job: DelegationJob, phase: DelegationJob['phase'], error?: strin
   job.error = error?.slice(0, 1024);
   job.notice = phase === 'blocked' || phase === 'review' ? 'pending' : undefined;
   delete job.lastReminderAt;
+  if (!open(job) || phase === 'queued' || phase === 'starting') delete job.reports;
   if (!open(job)) {
     // The intent digest still deduplicates retries. Retire the large prompt and result.
     job.task = job.requestId;
@@ -83,13 +94,105 @@ function reserveSlot(state: DelegationState, job: DelegationJob) {
   while (reserved.has(slot)) slot++;
   job.slot = slot;
 }
-function describe(job: DelegationJob) {
+function executingRevisionOf(state: DelegationState, job: DelegationJob) {
+  if (job.phase !== 'running') return undefined;
+  return state.runs.find(run => run.target.id === job.id && run.revision !== undefined)?.revision;
+}
+function queuedRevisionOf(job: DelegationJob) {
+  return job.next !== undefined || job.phase === 'queued' || job.phase === 'starting'
+    ? job.revision : undefined;
+}
+function describeRuntime(live: DelegationAgent) {
+  return {
+    ...(live.runtimeState ? { state: live.runtimeState } : {}),
+    backgroundCommands: live.backgroundCommands || 0,
+    pendingPermissions: live.pendingPermissions || 0,
+    pendingElicitations: live.pendingElicitations || 0,
+    scheduledTasks: live.scheduledTasks || 0,
+    ...(live.nextWakeAt !== undefined ? { nextWakeAt: live.nextWakeAt } : {}),
+  };
+}
+function describeCapabilities(live: DelegationAgent) {
+  return {
+    supportsSteer: live.supportsSteer === true,
+    canSteer: live.canSteer === true,
+  };
+}
+function treeCapacity(state: DelegationState, id: string) {
+  const caller = state.jobs.find(job => job.id === id);
+  const root = caller?.root || id;
+  let active = 0;
+  let review = 0;
+  for (const job of state.jobs) {
+    if (job.root !== root) continue;
+    if (executing(job)) active++;
+    if (job.phase === 'review' || job.phase === 'accepting') review++;
+  }
+  return {
+    remainingDepth: 2 - (caller?.depth || 0),
+    maxParallel: MAX_ACTIVE,
+    availableSlots: Math.max(0, MAX_ACTIVE - active - review),
+  };
+}
+function describe(job: DelegationJob, state: DelegationState, live?: DelegationAgent | null) {
+  const executingRevision = executingRevisionOf(state, job);
+  const queuedRevision = queuedRevisionOf(job);
+  const pendingReports = (job.phase === 'review' || job.phase === 'blocked') && job.reports?.length
+    ? job.reports.map(({ revision, createdAt, text }) => ({ revision, createdAt, text }))
+    : undefined;
   return {
     agentId: job.id, requestId: job.requestId, title: job.title, status: job.phase, revision: job.revision,
+    ...(executingRevision !== undefined ? { executingRevision } : {}),
+    ...(queuedRevision !== undefined ? { queuedRevision } : {}),
     ...(job.through !== undefined && job.phase === 'review' ? { through: job.through } : {}),
     ...(job.result ? { result: job.result } : {}), ...(job.resultTruncated && { resultTruncated: true }),
+    ...(pendingReports ? { reports: pendingReports } : {}),
     ...(job.error ? { error: job.error } : {}),
+    ...(open(job) && live ? { runtime: describeRuntime(live), capabilities: describeCapabilities(live) } : {}),
   };
+}
+function listNextHint(
+  items: Array<{ status: DelegationJob['phase']; runtime?: ReturnType<typeof describeRuntime> }>,
+  waiting: boolean,
+) {
+  if (items.some(item => item.status === 'review' || item.status === 'blocked')) {
+    return 'Verify results and deliverables, then run farming children accept, send, or stop.';
+  }
+  const waitingForHuman = items.some(item => (
+    item.status !== 'accepted' && item.status !== 'stopped'
+    && ((item.runtime?.pendingPermissions || 0) > 0 || (item.runtime?.pendingElicitations || 0) > 0)
+  ));
+  if (waitingForHuman) {
+    return 'A child awaits human approval or reply. End this turn without polling.';
+  }
+  if (waiting) {
+    return 'End this turn without polling; Farming will notify you on updates.';
+  }
+  return undefined;
+}
+function spawnNextHint(phase: DelegationJob['phase']) {
+  if (phase === 'review' || phase === 'blocked') {
+    return 'Run farming children --json to inspect this child.';
+  }
+  if (phase === 'accepted' || phase === 'stopped') return undefined;
+  return 'End this turn without polling once you finish local work; Farming will notify you on updates.';
+}
+function sendNextHint(job: DelegationJob, executingRevision: number | undefined) {
+  if (executingRevision !== undefined) {
+    return `Queued revision ${job.revision} behind running revision ${executingRevision}; not yet dispatched. End this turn without polling.`;
+  }
+  return `Queued revision ${job.revision} for dispatch; not yet delivered. End this turn without polling.`;
+}
+function acceptNextHint(state: DelegationState, parent: DelegationSession, error?: string) {
+  if (error) {
+    return 'Repeat farming children accept with the same revision and through to retry board claim release.';
+  }
+  const remaining = state.jobs.filter(other => sameSession(other.parent, parent) && open(other));
+  if (!remaining.length) return undefined;
+  if (remaining.some(other => other.phase === 'review' || other.phase === 'blocked')) {
+    return 'Run farming children --json to handle remaining updates.';
+  }
+  return 'End this turn without polling; Farming will notify you on updates.';
 }
 function members(state: DelegationState, rootId: string) {
   const ids = new Set([rootId]);
@@ -258,18 +361,68 @@ export class AgentDelegationCoordinator {
 
   async command(id: string, command: DelegationCommand) {
     await this.whenReady();
-    const parent = identity(this.owner(id));
+    const caller = identity(this.owner(id));
+    if (command.action === 'report') {
+      const result = await this.store.write(state => {
+        if (!sameSession(this.owner(id), caller)) throw new Error('Child session changed');
+        const job = state.jobs.find(item => item.id === id);
+        if (!job || !open(job) || job.takenOver || this.takenOverIds.has(job.id)
+          || job.phase !== 'running' || !sameSession(job.child, caller)) {
+          throw new Error('Only an active delegated child can report to its direct parent');
+        }
+        const revision = executingRevisionOf(state, job);
+        if (revision === undefined) {
+          throw new Error('Only an active delegated child can report to its direct parent');
+        }
+        const parent = this.exact(job.parent);
+        const parentJob = state.jobs.find(item => item.id === job.parent.id);
+        if (!parent || (parentJob && (!open(parentJob) || parentJob.takenOver || this.takenOverIds.has(parentJob.id)))) {
+          throw new Error('Original direct parent session is unavailable');
+        }
+        const pending = job.reports || [];
+        if (pending.length >= MAX_PENDING_REPORTS) {
+          throw new Error(`Parent already has ${MAX_PENDING_REPORTS} queued progress reports from this child. Continue working without sending more reports yet.`);
+        }
+        job.reports = [...pending, {
+          revision,
+          createdAt: Date.now(),
+          text: command.text,
+        }];
+        const parentBusy = parent.busy || state.runs.some(run => run.target.id === parent.id)
+          || Boolean(parentJob && parentJob.phase !== 'waiting');
+        return {
+          parentAgentId: job.parent.id,
+          revision,
+          status: 'queued' as const,
+          queuedReports: job.reports.length,
+          parentBusy,
+          next: 'Continue your task without waiting for a parent reply.',
+        };
+      });
+      this.schedule();
+      return result;
+    }
+    const parent = caller;
     const children = this.store.current.jobs.filter(job => sameSession(job.parent, parent));
     if (command.action === 'list') {
+      const state = this.store.current;
       const batch = children.at(-1)?.batch;
+      const listed = children.filter(job => open(job) || job.batch === batch).map(job => {
+        const since = this.quietSince(job);
+        const live = open(job) && job.child ? this.exact(job.child) : null;
+        return {
+          ...describe(job, state, live),
+          ...(since !== undefined && { quietForMs: Math.max(0, Date.now() - since) }),
+        };
+      });
+      const waiting = children.some(job => open(job) && !job.notice);
+      const capacity = treeCapacity(state, id);
+      const next = listNextHint(listed, waiting);
       return {
-        children: children.filter(job => open(job) || job.batch === batch).map(job => {
-          const since = this.quietSince(job);
-          return { ...describe(job), ...(since !== undefined && { quietForMs: Math.max(0, Date.now() - since) }) };
-        }),
-        waiting: children.some(job => open(job) && !job.notice),
-        remainingDepth: 2 - (this.store.current.jobs.find(job => job.id === id)?.depth || 0),
-        maxParallel: MAX_ACTIVE,
+        children: listed,
+        waiting,
+        ...capacity,
+        ...(next ? { next } : {}),
       };
     }
     if (command.action === 'spawn') {
@@ -280,15 +433,23 @@ export class AgentDelegationCoordinator {
         const previous = state.jobs.find(job => job.requestId === command.requestId && sameSession(job.parent, parent));
         if (previous) {
           if (previous.intent !== intent) throw new Error('Delegation ID already used for a different request');
-          return describe(previous);
+          const capacity = treeCapacity(state, id);
+          const live = open(previous) && previous.child ? this.exact(previous.child) : null;
+          const next = spawnNextHint(previous.phase);
+          return {
+            ...describe(previous, state, live),
+            availableSlots: capacity.availableSlots,
+            remainingDepth: capacity.remainingDepth,
+            ...(next ? { next } : {}),
+          };
         }
-        const caller = state.jobs.find(job => job.id === id);
-        if (caller && (!sameSession(caller.child, parent) || caller.phase !== 'running')) {
+        const callerJob = state.jobs.find(job => job.id === id);
+        if (callerJob && (!sameSession(callerJob.child, parent) || callerJob.phase !== 'running')) {
           throw new Error('Only an active, owned child may delegate further');
         }
-        const depth = (caller?.depth || 0) + 1;
+        const depth = (callerJob?.depth || 0) + 1;
         if (depth > 2) throw new Error('Delegation depth reached. Finish locally or return the dependency to your parent.');
-        const root = caller?.root || id;
+        const root = callerJob?.root || id;
         if (this.fences.has(root) || state.jobs.filter(job => job.root === root && open(job)).length >= MAX_PENDING) {
           throw new Error('Tree stopped or at capacity. Review the existing work first.');
         }
@@ -305,7 +466,14 @@ export class AgentDelegationCoordinator {
           phase: 'queued', updatedAt: Date.now(),
         };
         state.jobs.push(job);
-        return describe(job);
+        const capacity = treeCapacity(state, id);
+        const next = spawnNextHint(job.phase);
+        return {
+          ...describe(job, state),
+          availableSlots: capacity.availableSlots,
+          remainingDepth: capacity.remainingDepth,
+          ...(next ? { next } : {}),
+        };
       });
       this.schedule();
       return result;
@@ -321,7 +489,7 @@ export class AgentDelegationCoordinator {
     if (command.action === 'stop') {
       const job = checked(this.store.current);
       await this.stop(job.id, false, command.revision);
-      return describe(checked(this.store.current));
+      return describe(checked(this.store.current), this.store.current);
     }
     if (command.action === 'send') {
       const result = await this.store.write(state => {
@@ -347,7 +515,13 @@ export class AgentDelegationCoordinator {
           job.task = command.task;
           if (job.phase !== 'starting') update(job, 'queued');
         }
-        return describe(job);
+        const live = job.child ? this.exact(job.child) : null;
+        const described = describe(job, state, live);
+        return {
+          ...described,
+          delivery: 'queued' as const,
+          next: sendNextHint(job, described.executingRevision),
+        };
       });
       this.schedule();
       return result;
@@ -406,7 +580,10 @@ export class AgentDelegationCoordinator {
   }
 
   private async release(job: DelegationJob) {
-    if (!job.releasePending || !this.ports.release) return describe(job);
+    if (!job.releasePending || !this.ports.release) {
+      const next = acceptNextHint(this.store.current, job.parent, job.error);
+      return { ...describe(job, this.store.current), ...(next ? { next } : {}) };
+    }
     let failure: string | undefined;
     try { await this.ports.release(job); }
     catch (error) {
@@ -419,7 +596,8 @@ export class AgentDelegationCoordinator {
         current.error = failure?.slice(0, 1024);
         if (!failure) delete current.releasePending;
       }
-      return describe(current);
+      const next = acceptNextHint(state, current.parent, current.error);
+      return { ...describe(current, state), ...(next ? { next } : {}) };
     });
   }
 
@@ -578,6 +756,72 @@ export class AgentDelegationCoordinator {
       state.runs.push(run);
     }
 
+    // Deliver queued one-way child progress reports after ready review/blocked wakes.
+    // Reports on review/blocked jobs stay visible in farming children --json without duplicate wakes.
+    for (const job of state.jobs) {
+      if (!job.reports?.length) continue;
+      if (job.phase === 'review' || job.phase === 'blocked') continue;
+      if ((job.phase !== 'running' && job.phase !== 'waiting')
+        || job.takenOver || this.takenOverIds.has(job.id) || !job.child) {
+        delete job.reports;
+        continue;
+      }
+      const expectedRevision = job.phase === 'running'
+        ? executingRevisionOf(state, job)
+        : job.revision;
+      const validReports = expectedRevision === undefined
+        ? []
+        : job.reports.filter(entry => entry.revision === expectedRevision);
+      if (!validReports.length) {
+        delete job.reports;
+        continue;
+      }
+      if (validReports.length !== job.reports.length) job.reports = validReports;
+      const liveChild = this.exact(job.child);
+      if (!liveChild) {
+        if (now - this.recoveredAt < RECOVERY_TIMEOUT_MS) this.schedule(2000);
+        else delete job.reports;
+        continue;
+      }
+      const parentId = job.parent.id;
+      if (due.has(parentId) || state.runs.some(run => run.target.id === parentId)) continue;
+      const parent = this.exact(job.parent);
+      if (!parent) {
+        if (now - this.recoveredAt < RECOVERY_TIMEOUT_MS) this.schedule(2000);
+        else delete job.reports;
+        continue;
+      }
+      if (parent.busy) { this.schedule(3000); continue; }
+      const own = state.jobs.find(item => item.id === parentId);
+      if (own && (own.phase !== 'waiting' || (used.get(own.root) || 0) >= MAX_ACTIVE)) continue;
+      const batch: DelegationReport[] = [];
+      let length = 0;
+      for (const entry of job.reports) {
+        const nextLength = batch.length ? length + 2 + entry.text.length : entry.text.length;
+        if (batch.length && nextLength > MAX_DELIVERY_TEXT) break;
+        batch.push(entry);
+        length = nextLength;
+      }
+      const remaining = job.reports.slice(batch.length);
+      if (remaining.length) job.reports = remaining;
+      else delete job.reports;
+      const run: DelegationDelivery = {
+        target: identity(parent),
+        sender: identity(liveChild),
+        senderName: this.ports.senderName(job.id).slice(0, 240),
+        requestId: 'child-report:' + randomUUID(),
+        report: true,
+        createdAt: now,
+        text: batch.map(entry => entry.text).join('\n\n'),
+      };
+      if (own) {
+        run.revision = own.revision;
+        update(own, 'running');
+        reserve(own);
+      }
+      state.runs.push(run);
+    }
+
     for (const job of state.jobs) {
       if (job.phase !== 'queued' || this.fences.has(job.id) || this.fences.has(job.root)) continue;
       const active = used.get(job.root) || 0;
@@ -663,9 +907,38 @@ export class AgentDelegationCoordinator {
   }
 
   private async deliver(run: DelegationDelivery, recover: boolean) {
-    const current = () => !this.disposed && Boolean(this.exact(run.target))
-      && (!run.sender || Boolean(this.exact(run.sender)))
-      && this.store.current.runs.some(item => item.requestId === run.requestId);
+    const current = () => {
+      if (this.disposed || !this.exact(run.target)
+        || !this.store.current.runs.some(item => item.requestId === run.requestId)) return false;
+      if (!run.sender) return true;
+      if (!this.exact(run.sender)) return false;
+      if (run.report) {
+        const senderJob = this.store.current.jobs.find(item => item.id === run.sender!.id);
+        if (!senderJob || (senderJob.phase !== 'running' && senderJob.phase !== 'waiting')
+          || senderJob.takenOver || this.takenOverIds.has(senderJob.id)) return false;
+      }
+      return true;
+    };
+    if (run.report && !recover && !current()) {
+      await this.store.write(state => {
+        const index = state.runs.findIndex(other => other.requestId === run.requestId);
+        if (index < 0) return;
+        state.runs.splice(index, 1);
+        const targetJob = state.jobs.find(other => other.id === run.target.id);
+        if (!targetJob || targetJob.phase !== 'running') return;
+        if (targetJob.next) {
+          targetJob.task = targetJob.next;
+          delete targetJob.next;
+          update(targetJob, 'queued');
+        } else if (hasChildren(state, targetJob.id)) {
+          update(targetJob, 'waiting');
+        } else {
+          update(targetJob, 'blocked', 'The last child stopped before review. Continue this task or stop it.');
+        }
+      });
+      this.schedule();
+      return;
+    }
     let result: DeliveryResult | 'pending' | null = null;
     try {
       if (!recover && current()) result = await this.ports.execute(run, current);
@@ -698,7 +971,14 @@ export class AgentDelegationCoordinator {
       }
       const job = state.jobs.find(other => other.id === run.target.id);
       if (!job || job.phase !== 'running') return;
-      if (error) { update(job, 'blocked', error); return; }
+      if (job.reports?.length && run.revision !== undefined) {
+        job.reports = job.reports.filter(entry => entry.revision === run.revision);
+        if (!job.reports.length) delete job.reports;
+      }
+      if (error) {
+        update(job, 'blocked', error);
+        return;
+      }
       if (job.next) {
         job.task = job.next;
         delete job.next;
