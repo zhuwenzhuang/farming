@@ -8,10 +8,12 @@ import {
   AgentDelegationCoordinator, type DelegationAgent, type DelegationPorts, type DeliveryResult,
 } from '../agent-delegation.cts';
 import { DelegationStore, type DelegationDelivery } from '../agent-delegation-store.cts';
+import { AcpSessionState } from '../acp-session-state.cts';
+import { acpPeerPrompt } from '../acp-peer-prompt.cts';
 
 function agent(id: string): DelegationAgent {
   return { id, sessionKey: 'session-' + id, recordId: 'record-' + id, busy: false,
-    through: 0, turnHandle: '', attention: false };
+    through: 0, turnHandle: '', attention: false, lastProgressAt: 0 };
 }
 async function until(check: () => boolean, note: string) {
   const limit = Date.now() + 7000;
@@ -109,6 +111,110 @@ async function setup(t: TestContext) {
   return { get service() { return service; }, dir, root, agents, ports, calls, pending, archived, canceled, abandoned, errors,
     start, list, accept, send, end, restart };
 }
+
+test('only live replies and changed tool evidence advance the progress clock', () => {
+  const state = new AcpSessionState({ sessionId: 'worker' });
+  const apply = (receivedAt: number | null, sessionUpdate: string, fields = {}) =>
+    state.apply({ sessionId: 'worker', update: { sessionUpdate, ...fields } }, { receivedAt });
+  const content = { type: 'text', text: 'output' };
+  apply(null, 'agent_message_chunk', { content });
+  apply(1, 'agent_thought_chunk', { content });
+  apply(2, 'usage_update');
+  assert.equal(state.lastProgressAt, 0);
+  apply(3, 'agent_message_chunk', { content });
+  assert.equal(state.lastProgressAt, 3);
+  const tool = { toolCallId: 'render', status: 'in_progress' };
+  apply(4, 'tool_call', tool);
+  apply(5, 'tool_call_update', tool);
+  assert.equal(state.lastProgressAt, 4);
+  apply(6, 'tool_call_update', { ...tool, rawOutput: { frame: 14 } });
+  apply(7, 'tool_call_update', { ...tool, rawOutput: { frame: 14 } });
+  assert.equal(state.lastProgressAt, 6);
+  apply(8, 'tool_call_update', { ...tool, status: 'completed' });
+  assert.equal(state.lastProgressAt, 8);
+});
+
+async function timedSetup(t: TestContext) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const h = await setup(t);
+  async function advance(ms: number) {
+    t.mock.timers.tick(ms);
+    // Drain the serialized journal, asynchronous launches and resulting dispatches.
+    for (let i = 0; i < 5; i++) {
+      await h.service.whenReady();
+      t.mock.timers.tick(1);
+    }
+  }
+  return { h, advance };
+}
+
+test('quiet siblings wake once per ten minutes, with fresh checks after a busy parent and normal review after a reminder', async t => {
+  const { h, advance } = await timedSetup(t);
+  const minute = 60_000;
+  const ids = await Promise.all(['a', 'b', 'c', 'd'].map(key => h.start(key)));
+  await advance(1);
+  assert.equal(h.pending.size, 4);
+  const [a, b, c, d] = ids;
+  h.agents.get(d)!.lastProgressAt = undefined; // scheduled or awaiting input
+  await advance(9 * minute);
+  assert.equal(h.calls.length, 4);
+  h.root.busy = true;
+  await advance(minute + 1200);
+  assert.equal(h.calls.length, 4);
+  h.agents.get(c)!.lastProgressAt = Date.now();
+  h.root.busy = false;
+  await advance(3100);
+  const wake = h.calls.at(-1)!;
+  assert.equal(wake.target.id, h.root.id);
+  assert.deepEqual(wake.reviews?.map(ref => ref.agentId), [a, b]);
+  assert.match(wake.text, /10 min/);
+  const prompt = acpPeerPrompt([{ type: 'text', text: wake.text }], {
+    version: 1, direction: 'incoming', senderAddress: 'farming:children', senderTaskId: wake.requestId,
+  });
+  assert.match(prompt[0].text, /quietForMs/);
+  assert.equal((await h.list()).find(job => job.agentId === a)?.status, 'running');
+  h.end(h.root.id);
+  await advance(9 * minute);
+  assert.equal(h.calls.length, 5);
+  h.agents.get(b)!.lastProgressAt = Date.now();
+  h.agents.get(c)!.lastProgressAt = Date.now();
+  await advance(minute + 1200);
+  assert.equal(h.calls.length, 6);
+  assert.deepEqual(h.calls.at(-1)?.reviews, [{ agentId: a, revision: 1 }]);
+  assert.match(h.calls.at(-1)!.text, /20 min/);
+  h.end(a);
+  await advance(2000);
+  assert.equal(h.calls.length, 6);
+  h.end(h.root.id);
+  await advance(2000);
+  assert.match(h.calls.at(-1)!.requestId, /^review-/);
+  assert.equal(h.calls.length, 7);
+  assert.deepEqual(h.canceled, []);
+  await h.service.stop(h.root.id);
+});
+
+test('quiet worker wakes only its waiting lead and reminder cooldown survives controller recovery', async t => {
+  const { h, advance } = await timedSetup(t);
+  const lead = await h.start('lead');
+  await advance(1);
+  const worker = await h.start('worker', lead);
+  await advance(1);
+  h.end(lead);
+  await advance(100);
+  await advance(601_500);
+  assert.equal(h.calls.at(-1)?.target.id, lead);
+  assert.deepEqual(h.calls.at(-1)?.reviews, [{ agentId: worker, revision: 1 }]);
+  h.end(lead);
+  await advance(100);
+  h.ports.reconcile = async () => 'pending';
+  await h.restart();
+  await advance(30_000);
+  assert.equal(h.calls.length, 3);
+  h.agents.get(worker)!.sessionKey = 'replacement';
+  await advance(601_500);
+  assert.equal(h.calls.length, 3);
+  await h.service.stop(h.root.id);
+});
 
 test('sibling slots, retries, strict review and recovery keep the exact child and revision', async t => {
   const h = await setup(t);

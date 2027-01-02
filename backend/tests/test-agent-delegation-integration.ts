@@ -17,7 +17,7 @@ import { attachAgentDelegation } from '../agent-delegation-runtime.cts';
 
 const require = createRequire(import.meta.url);
 
-test('one Chat delegates via its own CLI, reviews grouped receipts and archives both children without a browser', { timeout: 40000 }, async () => {
+test('one Chat checks a grouped quiet reminder, reviews receipts and archives both children via CLI', { timeout: 40000 }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farm-d-'));
   const config = new ConfigManager({ configDir: root });
   config.init();
@@ -53,11 +53,32 @@ test('one Chat delegates via its own CLI, reviews grouped receipts and archives 
     await assert.rejects(delegate('invalid', request), /identity/);
     const external = await communication.credentials.issue({ kind: 'external', peerId: 'external', name: 'Reporter' }, [parent], Date.now() + 60_000);
     await assert.rejects(delegate(external.token, request), /identity/);
+    const hold = path.join(root, '.fake-hold-delegation');
+    await fs.writeFile(hold, '');
     await manager.sendComposerMessage(parent, 'farming delegate sample');
-    const get = async () => (await delegate(grant, request) as { children: {agentId: string; status: string; error?: string}[] }).children;
+    assert.ok((facade.lastProgressAt(parent) || 0) > 0, 'live output crosses the Host boundary');
+    assert.equal(facade.lastProgressAt(parent), engine.lastProgressAt(parent));
+    const get = async () => (await delegate(grant, request) as { children: {agentId: string; status: string; error?: string; quietForMs?: number}[] }).children;
     let children = await get();
     assert.equal(children.length, 2);
     assert.equal(manager.getAgentState(parent)?.delegation?.total, 2);
+    const readyBy = Date.now() + 8000;
+    while (Date.now() < readyBy && children.some(job => job.quietForMs === undefined)) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      children = await get();
+    }
+    assert.ok(children.every(job => job.quietForMs !== undefined));
+    const now = Date.now;
+    t.mock.method(Date, 'now', () => now() + 601_500);
+    manager.delegation!.settled(parent);
+    const checkBy = Date.now() + 8000;
+    let checked = false;
+    while (!checked && Date.now() < checkBy) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      checked = JSON.stringify((await manager.getAcpSessionForRead(parent))?.entries).includes('Checked quiet workers: 2');
+    }
+    await fs.unlink(hold);
+    assert.ok(checked, 'the parent verified both live children in one turn');
     const start = Date.now();
     while (Date.now() - start < 24000) {
       children = await get();
@@ -69,7 +90,7 @@ test('one Chat delegates via its own CLI, reviews grouped receipts and archives 
     assert.equal(manager.getAgentState(parent)?.delegation, undefined);
     const transcript = await manager.getAcpSessionForRead(parent);
     const entries = transcript?.entries as { _meta?: { peerMessage?: { senderAddress?: string } } }[];
-    assert.equal(entries.filter(entry => entry._meta?.peerMessage?.senderAddress === 'farming:children').length, 1);
+    assert.equal(entries.filter(entry => entry._meta?.peerMessage?.senderAddress === 'farming:children').length, 2);
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

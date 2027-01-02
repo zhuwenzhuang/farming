@@ -74,6 +74,7 @@ class AcpRuntimeHostService extends EventEmitter {
       if (!agentId) return;
       this.state.patchBinding(agentId, {
         ...(Number.isFinite(Number(event.revision)) ? { revision: Number(event.revision) } : {}),
+        ...(typeof event.lastProgressAt === 'number' ? { lastProgressAt: event.lastProgressAt } : {}),
         ...(typeof event.title === 'string' ? { title: event.title } : {}),
         ...(typeof event.updatedAt === 'string' ? { updatedAt: event.updatedAt } : {}),
       });

@@ -7020,6 +7020,7 @@ class AcpRuntime extends EventEmitter {
     const processEnv = binding.runtime?.env;
     const runtimeState = {
       goalControl: this.goals.snapshot(binding).goalControl,
+      lastProgressAt: binding.sessionState.lastProgressAt,
       state: binding.state,
       error: binding.error,
       errorKind,
@@ -7491,6 +7492,10 @@ class AcpRuntime extends EventEmitter {
     return Number(this.bindings.get(agentId)?.transcriptProjectionRevision || 0);
   }
 
+  lastProgressAt(agentId: string) {
+    return this.bindings.get(agentId)?.sessionState.lastProgressAt;
+  }
+
   transcriptSettled(agentId: string): boolean {
     const binding = this.bindings.get(agentId);
     return Boolean(
@@ -7564,6 +7569,7 @@ class AcpRuntime extends EventEmitter {
       agentId: binding.agentId,
       updatedAt: binding.updatedAt,
       revision: binding.sessionState.revision,
+      lastProgressAt: binding.sessionState.lastProgressAt,
       title: binding.sessionState.title,
     });
     return true;

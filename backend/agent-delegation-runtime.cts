@@ -30,6 +30,10 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
     return {
       id, sessionKey: current.providerSessionKey, recordId: current.persistentSessionId,
       project: current.projectWorkspace || current.cwd, providerSessionId: current.providerSessionId,
+      lastProgressAt: chat.state === 'working' && current.chatTurn?.status !== 'cancelling'
+        && !chat.pendingPermission && !chat.pendingElicitation
+        && !manager.lifecycleCoordinator.get(id) && !(chat.nextWakeAt && chat.nextWakeAt > Date.now())
+        ? manager.acpRuntime.lastProgressAt(id) : undefined,
       busy: chat.state !== 'idle' || current.chatTurn?.status === 'active' || current.chatTurn?.status === 'cancelling'
         || Boolean(manager.lifecycleCoordinator.get(id)) || manager.agentReviewBlocked(id)
         || manager.inputCoordinator.hasPending(id),

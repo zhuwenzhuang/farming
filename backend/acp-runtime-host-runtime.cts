@@ -189,6 +189,7 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
           key !== 'agentId'
           && key !== 'bindingEpoch'
           && key !== 'revision'
+          && key !== 'lastProgressAt'
           && key !== 'title'
           && key !== 'updatedAt'
         ));
@@ -541,6 +542,11 @@ class AcpRuntimeHostRuntime extends EventEmitter implements AcpRuntimeContract {
 
   transcriptProjectionRevision(agentId: string): number {
     return Number(this.sessions.get(agentId)?.transcriptProjectionRevision || 0);
+  }
+
+  lastProgressAt(agentId: string) {
+    const value = this.sessions.get(agentId)?.lastProgressAt;
+    return typeof value === 'number' ? value : undefined;
   }
 
   getSessionRequestOptions(agentId: string): AcpSessionRequestOptions {

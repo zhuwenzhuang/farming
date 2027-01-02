@@ -586,6 +586,15 @@ then chooses an action on a direct child.
 - `farming children stop ID --revision N` stops the branch. Human takeover
   ends automatic management of that branch.
 
+After ten minutes without a new reply or a change in tool status or output,
+Farming wakes the direct parent to check running work. It groups due reminders,
+rechecks when the parent is free, and repeats at most once per child every ten
+minutes while silence continues. `farming children --json` exposes `quietForMs`
+for monitored turns. Usage, reasoning and replay do not reset the clock.
+Queued work, scheduled waits and requests for human input are excluded.
+A quiet command may still be working. The parent decides whether to intervene,
+and normal result delivery continues independently.
+
 The Config journal persists intent before dispatch. Recovery reconciles
 outstanding requests against their original sessions and prompt receipts.
 Uncertain delivery, a new revision, a pending decision or a newer result

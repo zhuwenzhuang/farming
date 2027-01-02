@@ -11,6 +11,7 @@ const MAX_CODEX_SUBAGENT_ID_CHARS = 160;
 const MAX_CODEX_SUBAGENT_NAME_CHARS = 120;
 const NATIVE_TERMINAL_METADATA_FIELDS = ['terminal_info', 'terminal_output', 'terminal_output_delta', 'terminal_exit'];
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { AcpNotice } from '../shared/acp-notice.js';
 import { acpSessionProviderPolicy } from './acp-session-provider-policy.cjs';
 import type { NativeSubagentAssociation } from './acp-native-subagents.cjs';
@@ -439,6 +440,8 @@ class AcpSessionState {
   private promptEchoBlocks = new WeakMap<AcpEntry, number>();
   private promptNoticeIds = new WeakMap<AcpEntry, string[]>();
   private retryUntilProgress: AcpEntry | null = null;
+  // Live work only. Metadata, usage, reasoning and history replay can all advance revision.
+  lastProgressAt = 0;
   provider: string;
   sessionId: string;
   cwd: string;
@@ -1248,6 +1251,10 @@ class AcpSessionState {
       this.applySessionMessage(update, kind === 'session_message_chunk');
     } else if (kind === 'user_message_chunk' || kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
       this.applyMessageChunk(update, kind);
+      if (receivedAt !== null && kind === 'agent_message_chunk' && update.content
+        && (update.content.type !== 'text' || String(update.content.text || '').trim())) {
+        this.lastProgressAt = Math.max(this.lastProgressAt, receivedAt);
+      }
     } else if (kind === 'tool_call') {
       this.applyToolCall(update, false, receivedAt);
     } else if (kind === 'tool_call_update') {
@@ -1563,6 +1570,9 @@ class AcpSessionState {
     const id = String(update.toolCallId || '');
     if (!id) return;
     let entry = this.toolEntries.get(id);
+    const previousStatus = entry?.status;
+    const previousContent = entry?.content;
+    const previousOutput = entry?.rawOutput;
     if (!entry) {
       entry = this.pushEntry({
         id,
@@ -1605,7 +1615,13 @@ class AcpSessionState {
         entry._meta = clone(metadata);
       }
     }
-    if (receivedAt !== null) entry.lastActivityAt = receivedAt;
+    if (receivedAt !== null) {
+      entry.lastActivityAt = receivedAt;
+      if (entry.status !== previousStatus || !isDeepStrictEqual(entry.content, previousContent)
+        || !isDeepStrictEqual(entry.rawOutput, previousOutput)) {
+        this.lastProgressAt = Math.max(this.lastProgressAt, receivedAt);
+      }
+    }
     this.touchEntry(entry);
   }
 

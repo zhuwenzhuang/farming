@@ -561,6 +561,7 @@ export interface AcpRuntimeContract {
     readId?: string,
   ): Promise<Record<string, unknown> | null>;
   transcriptProjectionRevision(agentId: string): number;
+  lastProgressAt(agentId: string): number | undefined;
   getSessionRequestOptions(agentId: string): AcpSessionRequestOptions;
   bindingCheckpoint(binding: AcpBindingContract): AcpBindingCheckpointView;
   runWithForkReservation<T>(

@@ -1137,7 +1137,8 @@ class FakeAgent {
       } });
       return { stopReason: 'end_turn' };
     }
-    if (promptText === 'farming delegate sample' || promptText.startsWith('Farming reports completed or blocked child work.')) {
+    if (promptText === 'farming delegate sample' || promptText.startsWith('Farming reports completed or blocked child work.')
+      || promptText.startsWith('Farming observed no new reply or tool progress')) {
       const environment = { ...process.env, ...sessionEnvironments.get(params.sessionId) };
       const cli = (...args: string[]) => runFarmingCli(environment, ...args);
       let response: string;
@@ -1145,6 +1146,11 @@ class FakeAgent {
         await Promise.all(['Typography', 'Motion'].map(title => cli('spawn', '--id', 'test-' + title, '--title', title,
           '--task', 'farming peer integration: ' + title + ' peer-delay=3000', '--json')));
         response = 'I split the typography and motion tests between two workers.';
+      } else if (promptText.startsWith('Farming observed')) {
+        const work = JSON.parse(await cli('children', '--json'));
+        const quiet = work.children.filter((job: { status: string; quietForMs: number; agentId: string }) =>
+          job.status === 'running' && job.quietForMs >= 600_000 && promptText.includes(job.agentId));
+        response = 'Checked quiet workers: ' + quiet.length;
       } else {
         const work = JSON.parse(await cli('children', '--json'));
         for (const job of work.children) {

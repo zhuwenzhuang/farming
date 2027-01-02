@@ -8,6 +8,7 @@ import {
 const MAX_ACTIVE = 5;
 const MAX_PENDING = 128;
 const COALESCE_MS = 1100;
+const REMINDER_MS = 10 * 60_000;
 const RECOVERY_TIMEOUT_MS = 90_000;
 const retention = 30 * 86400000;
 
@@ -16,6 +17,8 @@ export interface DelegationAgent extends DelegationSession {
   through: number;
   turnHandle: string;
   attention: boolean;
+  /** Undefined outside observable working turns. Zero until the first live output. */
+  lastProgressAt?: number;
 }
 export interface DeliveryResult {
   outcome?: 'completed' | 'failed' | 'canceled';
@@ -53,6 +56,7 @@ function update(job: DelegationJob, phase: DelegationJob['phase'], error?: strin
   job.updatedAt = Date.now();
   job.error = error?.slice(0, 1024);
   job.notice = phase === 'blocked' || phase === 'review' ? 'pending' : undefined;
+  delete job.lastReminderAt;
   if (!open(job)) {
     // The intent digest still deduplicates retries. Retire the large prompt and result.
     job.task = job.requestId;
@@ -259,7 +263,10 @@ export class AgentDelegationCoordinator {
     if (command.action === 'list') {
       const batch = children.at(-1)?.batch;
       return {
-        children: children.filter(job => open(job) || job.batch === batch).map(describe),
+        children: children.filter(job => open(job) || job.batch === batch).map(job => {
+          const since = this.quietSince(job);
+          return { ...describe(job), ...(since !== undefined && { quietForMs: Math.max(0, Date.now() - since) }) };
+        }),
         waiting: children.some(job => open(job) && !job.notice),
         remainingDepth: 2 - (this.store.current.jobs.find(job => job.id === id)?.depth || 0),
         maxParallel: MAX_ACTIVE,
@@ -480,9 +487,15 @@ export class AgentDelegationCoordinator {
   }
 
   private schedule(delay = 0) {
-    if (this.disposed || (this.timer && this.due <= Date.now() + delay)) return;
+    if (this.disposed) return;
+    const now = Date.now();
+    if (this.timer && this.due <= now + delay) {
+      // A wall-clock jump can leave a monotonic timeout waiting past its deadline.
+      if (this.due >= now) return;
+      delay = 0;
+    }
     clearTimeout(this.timer);
-    this.due = Date.now() + delay;
+    this.due = now + delay;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.tick().catch(error => {
@@ -498,17 +511,33 @@ export class AgentDelegationCoordinator {
     return live && sameSession(session, live) && !this.fences.has(session.id) ? live : null;
   }
 
+  private quietSince(job: DelegationJob) {
+    if (job.phase !== 'running' || !job.child) return;
+    const progress = this.exact(job.child)?.lastProgressAt;
+    if (progress !== undefined) return Math.max(job.updatedAt, progress);
+  }
+
   private plan(state: DelegationState) {
     const launches: DelegationJob[] = [];
     const now = Date.now();
     const due = new Map<string, DelegationJob[]>();
+    const quiet = new Map<string, number>();
     const used = new Map<string, number>();
     const review = new Map<string, number>();
     const reserve = (job: DelegationJob) => used.set(job.root, (used.get(job.root) || 0) + 1);
     for (const job of state.jobs) {
       if (executing(job)) reserve(job);
       if (job.phase === 'review' || job.phase === 'accepting') review.set(job.root, (review.get(job.root) || 0) + 1);
-      if (job.notice !== 'pending') continue;
+      if (job.phase === 'running') {
+        const since = this.quietSince(job);
+        if (since === undefined) continue;
+        const remaining = Math.max(since, job.lastReminderAt || 0) + REMINDER_MS - now;
+        if (remaining > 0) {
+          this.schedule(Math.min(remaining, REMINDER_MS) + COALESCE_MS);
+          continue;
+        }
+        quiet.set(job.id, now - since);
+      } else if (job.notice !== 'pending') continue;
       const list = due.get(job.parent.id) || [];
       list.push(job);
       due.set(job.parent.id, list);
@@ -521,7 +550,7 @@ export class AgentDelegationCoordinator {
       const parent = this.exact(first.parent);
       if (!parent) {
         if (now - this.recoveredAt < RECOVERY_TIMEOUT_MS) this.schedule(2000);
-        else for (const job of jobs) job.notice = 'attention';
+        else for (const job of jobs) if (job.notice === 'pending') job.notice = 'attention';
         continue;
       }
       if (state.runs.some(run => run.target.id === id)) continue;
@@ -529,12 +558,18 @@ export class AgentDelegationCoordinator {
       const own = state.jobs.find(job => job.id === id);
       if (own && (own.phase !== 'waiting' || (used.get(own.root) || 0) >= MAX_ACTIVE)) continue;
       const ready = jobs.filter(job => sameSession(job.parent, parent));
+      const reminders = ready.filter(job => quiet.has(job.id));
       const run: DelegationDelivery = {
-        target: identity(parent), requestId: 'review-' + randomUUID(), createdAt: now,
+        target: identity(parent), requestId: (reminders.length ? 'progress-' : 'review-') + randomUUID(), createdAt: now,
         reviews: ready.map(job => ({ agentId: job.id, revision: job.revision })),
-        text: String(ready.length),
+        text: reminders.length ? reminders.map(job =>
+          job.id + ' — ' + Math.floor(quiet.get(job.id)! / 60_000) + ' min without visible progress').join('\n')
+          : String(ready.length),
       };
-      for (const job of ready) job.notice = 'sent';
+      for (const job of ready) {
+        if (job.phase === 'running') job.lastReminderAt = now;
+        else job.notice = 'sent';
+      }
       if (own) {
         run.revision = own.revision;
         update(own, 'running');
@@ -587,6 +622,8 @@ export class AgentDelegationCoordinator {
     if (this.disposed) return;
     const launches = await this.store.write(state => this.plan(state));
     if (this.disposed) return;
+    // Cover new runs and temporarily unobservable turns even when no receipt arrives.
+    if (this.store.current.jobs.some(job => job.phase === 'running')) this.schedule(REMINDER_MS + COALESCE_MS);
     for (const job of launches) void this.launch(job).catch(this.ports.error);
     for (const run of this.store.current.runs) {
       if (this.inFlight.has(run.requestId)) continue;

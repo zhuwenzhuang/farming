@@ -32,6 +32,7 @@ const item = spawn.extend({
   intent: z.string().length(64), updatedAt: timestamp,
   phase: z.enum(['queued', 'starting', 'running', 'waiting', 'review', 'blocked', 'accepting', 'accepted', 'stopped']),
   notice: z.enum(['pending', 'sent', 'attention']).optional(),
+  lastReminderAt: timestamp.optional(),
   result: z.string().max(4096).optional(), resultTruncated: z.boolean().optional(), error: z.string().max(1024).optional(),
   through: timestamp.optional(), turnHandle: z.string().optional(),
   releasePending: z.boolean().optional(),

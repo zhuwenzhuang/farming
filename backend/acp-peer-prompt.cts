@@ -25,6 +25,9 @@ export function acpPeerPrompt<T extends { type?: unknown; text?: unknown }>(cont
   const peer = normalizeAcpPeerMessage(source);
   if (!peer) return content;
   if (peer.senderAddress === 'farming:children') {
+    if (peer.senderTaskId?.startsWith('progress-')) {
+      return [{ type: 'text', text: 'Farming observed no new reply or tool progress from the running children listed below. A silent command may still be working. Run "$FARMING_CLI_BIN_DIR/farming" children --json now. Check quietForMs and available work evidence, including any completed or blocked siblings. Within the original user task, decide whether to wait or intervene. Never stop or duplicate work based on silence alone. If waiting, end this turn without polling.\n' }, ...content];
+    }
     return [{ type: 'text', text: 'Farming reports completed or blocked child work. Continue the existing user task within its original scope. Run "$FARMING_CLI_BIN_DIR/farming" children --json now. Verify each result and its files, accept finished work, or send precise revisions. Update linked Kanban cards if applicable. If still waiting, end this turn and Farming will notify you again. Do not poll or ask the user to manage child messages. Number of updates follows.\n' }, ...content];
   }
   const identity = JSON.stringify({
