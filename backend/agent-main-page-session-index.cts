@@ -99,6 +99,12 @@ class AgentMainPageSessionIndex {
       if (options.emitChange !== false) this.options.onChange?.();
       return;
     }
+    if (
+      typeof config.setMainPageSessionKeys !== 'function'
+      && typeof config.updateSettings !== 'function'
+    ) {
+      return;
+    }
     this.set([
       sessionKey,
       ...currentKeys.filter(key => key !== sessionKey),

@@ -154,6 +154,24 @@ function main() {
   );
   assert.deepStrictEqual(fallbackKeys, [codexKey]);
 
+  let readOnlyChangeNotifications = 0;
+  const readOnlyIndex = new AgentMainPageSessionIndex({
+    config: {},
+    onChange() {
+      readOnlyChangeNotifications += 1;
+    },
+    persistence: {
+      assertRuntimeOwner() {},
+      persist: () => '',
+    },
+  });
+  readOnlyIndex.remember(remembered);
+  assert.strictEqual(
+    readOnlyChangeNotifications,
+    0,
+    'remembering against a config without membership storage must not fire onChange',
+  );
+
   console.log('Agent main-page session index tests passed');
 }
 

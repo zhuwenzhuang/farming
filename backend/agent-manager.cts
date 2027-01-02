@@ -1980,7 +1980,12 @@ class AgentManager extends EventEmitter {
         }
         if (change.kind === 'session-updated') this.sessionPersistence.persist(agent);
         this.updateEngineProviderSessionMetadata(agent);
-        this.mainPageSessionIndex.remember(agent);
+        const isTitleOnlyUpdate = Boolean(
+          change.event && !Object.prototype.hasOwnProperty.call(change.event, 'previousSessionId'),
+        );
+        if (!isTitleOnlyUpdate) {
+          this.mainPageSessionIndex.remember(agent);
+        }
         if (change.event) {
           this.emit('provider-session-updated', change.event);
           const providerTitle = typeof change.event.title === 'string'
