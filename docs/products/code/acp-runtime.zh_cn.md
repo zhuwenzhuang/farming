@@ -472,9 +472,9 @@ Goal 和当前计划在会话正文与输入框之间占用独立空间。Chat �
 | 传输 | 官方 A2A SDK 嵌入现有后端，在配置 base path 下的 `/api/a2a/agents/:agentId` 提供认证 JSON-RPC |
 | 能力 | 文本 SendMessage、GetTask、ListTasks、状态/结果流、重新订阅、精确运行中请求取消与受保护 Agent Card；不支持推送通知、任意媒体和 Task continuation |
 | 身份 | 本地 Agent 凭据；外部由 owner 签发指定接收方和有效期的授权，与 owner 凭据分离 |
-| 投递 | 新请求要求实时接收方 Chat，本地发送还要求实时来源；执行前核对确切接收 Session；默认排队 Prompt，不使用原始 Terminal 输入 |
+| 投递 | 接收方 Chat 必须在线，本地发送还要求来源在线。每个接收方独立按先后顺序排队。等待当前轮次、审批、用户输入、生命周期变更或提交完成的时间不计入准入超时，也不阻塞人工输入。派发时核对原接收会话，单独开启一轮 Prompt。 |
 | 完成 | 关联轮次最终助手正文完成 Task，输入准入和通知摘要不代表完成 |
-| 恢复 | Config 内按调用者与消息 ID 持久去重，意图改变冲突；未知执行不自动重放 |
+| 恢复 | Config 内按调用者与消息 ID 持久去重，拒绝用同一 ID 更改请求。重启后仅恢复尚未派发的排队请求，仍需匹配原接收会话。执行结果不确定时不重放。 |
 | 跟进 | 新 Task 可引用一条 `referenceTaskIds`；同向跟进或反向回复均要求原参与方及确切 Session，不重开已完成 Task |
 
 SendMessage 默认等待终态或中断结果，设置 `configuration.returnImmediately` 才立即返回。
@@ -485,9 +485,11 @@ SendMessage 默认等待终态或中断结果，设置 `configuration.returnImme
 ListTasks 只列出调用方发给所选接收方的请求，支持有界分页和上下文、状态、时间过滤。
 结果附件须显式请求，历史可裁剪。Task 是一次请求及其结果，不是 workspace 待办或调度条目。
 
-取消必须定位原 Host prompt 的 binding 和 turn handle。尚无 provider-owned turn 的排队请求、
-结果未知或已结束请求拒绝取消，不能因此中断后续 turn。取消确认本身不等于已取消，必须有原请求
-的 canceled 回执。已证明的执行失败标记 failed，不确定的投递保留 unknown。
+取消排队中的请求会直接将其标记为 canceled，不中断接收方的当前轮次。
+已派发请求的取消仍必须定位原 Host prompt 的 binding 和 turn handle。已派发但尚无
+provider-owned turn 的请求、结果未知或已结束请求拒绝取消，不能因此中断后续 turn。
+取消确认本身不等于已取消，必须有原请求的 canceled 回执。已证明的执行失败（含排队期间
+接收方停止或更换 Session）标记 failed，不确定的投递保留 unknown。
 
 GetTask 只有在原 Host 已结算回执匹配 binding、Session 和请求哈希时才能消除未知状态。
 Host 证据丢失/替换则继续未知。已授权调用方可在接收方停止后读取保存结果。撤销阻止后续

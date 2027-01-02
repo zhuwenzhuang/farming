@@ -665,9 +665,9 @@ from replayed user input so recovery compares the original admitted content.
 | Transport | Official A2A SDK embedded in the existing backend; authenticated JSON-RPC at `/api/a2a/agents/:agentId` under the configured base path |
 | Capability | Text SendMessage, GetTask, ListTasks, status/result streaming, resubscription, exact running-request cancellation and protected Agent Card; push notifications, arbitrary media and Task continuation are unsupported |
 | Identity | Local Agent credentials; external owner-issued grants scoped to exact recipients and expiry, separate from owner credentials |
-| Delivery | New requests require a live recipient Chat and, for local sends, a live source; dispatch rechecks exact recipient Session; queued Prompt by default, never raw Terminal input |
+| Delivery | New requests require a live recipient Chat and a live source for local sends. Each busy recipient has its own FIFO queue. Waiting for a turn, approval, user input, lifecycle change or submission to finish does not consume the admission timeout or block human input. Dispatch checks the original Session and starts a separate Prompt. |
 | Completion | The correlated final assistant text completes the Task, not input admission or a notification summary |
-| Recovery | Durable Config-local deduplication by caller and message ID; changed intent conflicts; unknown execution is never replayed |
+| Recovery | Farming deduplicates by caller and message ID within a Config and rejects changed intent. After restart, only unclaimed queued requests resume against the original recipient Session. Uncertain executions are never replayed. |
 | Follow-up | New Task with one `referenceTaskIds` reference; same-direction follow-up or reverse reply requires the original participants and exact Sessions; no reopening completed Tasks |
 
 SendMessage waits for a terminal or interrupted outcome unless
@@ -682,11 +682,15 @@ bounded pagination and context/status/time filters. Artifacts require explicit
 inclusion; history can be trimmed. A Task represents one request and its result,
 not a workspace TODO or scheduler entry.
 
-Cancellation targets the original Host prompt's binding and turn handle. Queued
-requests without a provider-owned turn, unknown outcomes and settled work reject
-cancellation; they must never cancel a newer turn. An acknowledgement alone is
-insufficient: only the correlated canceled receipt establishes canceled status.
-Proven execution failure becomes failed; ambiguous dispatch remains unknown.
+Canceling a queued request removes it from the queue without interrupting
+the recipient's active turn. Once
+dispatched, cancellation targets the original Host prompt's binding and turn
+handle. Dispatched requests without a provider-owned turn, unknown outcomes and
+settled work reject cancellation to protect newer turns. An
+acknowledgement alone is insufficient: only the correlated canceled receipt
+establishes canceled status. Proven execution failure (including a recipient
+stopping or replacing its session while queued) becomes failed. Ambiguous
+dispatch remains unknown.
 
 GetTask may resolve unknown outcome only from the original settled Host receipt
 matching binding, Session and request hash. Lost/replaced Host evidence remains

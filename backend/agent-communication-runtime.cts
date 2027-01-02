@@ -2,7 +2,8 @@ import type { AgentManager } from './agent-manager.cjs';
 import { AgentCommunicationCredentials, type CommunicationGrant } from './agent-communication-credentials.cjs';
 import { AgentCommunicationService } from './agent-communication-service.cjs';
 
-type CommunicationManager = Pick<AgentManager, 'resolveCommunicationAgent' | 'executePeerMessage' | 'reconcilePeerMessage'> & Partial<Pick<AgentManager, 'cancelPeerMessage'>>;
+type CommunicationManager = Pick<AgentManager, 'resolveCommunicationAgent' | 'executePeerMessage' | 'reconcilePeerMessage'>
+  & Partial<Pick<AgentManager, 'cancelPeerMessage' | 'peerMessageTargetAvailability' | 'onPeerTargetAvailabilityChange'>>;
 
 /** One instance owns credentials and the communication journal for one Config. */
 export class AgentCommunicationRuntime {
@@ -10,6 +11,8 @@ export class AgentCommunicationRuntime {
   readonly service: AgentCommunicationService;
   private readonly tokens = new Map<string, Promise<string>>();
   private readonly manager: () => CommunicationManager;
+  private unsubscribeAvailability: (() => void) | null = null;
+  private disposed = false;
 
   constructor(configDir: string, manager: () => CommunicationManager) {
     this.manager = manager;
@@ -23,6 +26,13 @@ export class AgentCommunicationRuntime {
         };
         const source = this.manager().resolveCommunicationAgent(principal.agentId);
         return { version: 1, direction: 'incoming', senderAddress: `agent:${source.agentId}`, senderName: source.name, senderAgentId: source.agentId, senderSessionKey: source.sessionKey, ...(grant.initiatedBy ? { initiatedBy: grant.initiatedBy } : {}) };
+      },
+      targetAvailability: target => {
+        this.ensureAvailabilitySubscription();
+        const current = this.manager();
+        return current.peerMessageTargetAvailability
+          ? current.peerMessageTargetAvailability(target.agentId, target.sessionKey)
+          : { status: 'ready' };
       },
       cancel: async request => {
         const manager = this.manager();
@@ -40,6 +50,25 @@ export class AgentCommunicationRuntime {
         source: { ...request.source, senderTaskId: request.taskId, ...(request.replyToTaskId ? { inReplyToTaskId: request.replyToTaskId } : {}) },
       }),
     });
+  }
+
+  private ensureAvailabilitySubscription(): void {
+    if (this.disposed || this.unsubscribeAvailability) return;
+    const current = this.manager();
+    if (!current.onPeerTargetAvailabilityChange) return;
+    this.unsubscribeAvailability = current.onPeerTargetAvailabilityChange('*', agentId => {
+      if (agentId) this.service.notifyTargetChanged(agentId);
+      // Shutdown must leave unclaimed deliveries in the journal for recovery.
+      else this.dispose();
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    const unsubscribe = this.unsubscribeAvailability;
+    this.unsubscribeAvailability = null;
+    unsubscribe?.();
+    this.service.dispose();
   }
 
   async resolveTarget(grant: CommunicationGrant, agentId: string) {

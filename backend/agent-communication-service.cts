@@ -27,12 +27,21 @@ export interface CommunicationExecution {
 
 export interface CommunicationResult { text: string; outcome?: 'completed' | 'failed' | 'canceled' }
 
+export type CommunicationTargetAvailability =
+  | { status: 'ready' }
+  | { status: 'busy'; reason?: string }
+  | { status: 'unavailable'; reason: string };
+
 export type { CommunicationExchange } from '../shared/agent-communication.js';
 import type { CommunicationExchange } from '../shared/agent-communication.js';
 
 export interface CommunicationPorts {
   resolveTarget(grant: CommunicationGrant, agentId: string): Promise<CommunicationTarget>;
   resolveSource(grant: CommunicationGrant): Promise<AcpPeerMessage>;
+  /** Inspect target readiness before entering timed Composer/Host admission. */
+  targetAvailability?(target: CommunicationTarget): Promise<CommunicationTargetAvailability> | CommunicationTargetAvailability;
+  /** Fallback poll interval while a queued request waits for a busy target. */
+  pollIntervalMs?: number;
   /** Resolves with the correlated execution result, not the input admission acknowledgement. */
   execute(request: CommunicationExecution): Promise<CommunicationResult>;
   cancel?(request: CommunicationExecution): Promise<void>;
@@ -53,6 +62,8 @@ interface RecordEntry {
 const MAX_RECORDS = 1024;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_TEXT_BYTES = 64 * 1024;
+const DEFAULT_BUSY_POLL_MS = 500;
+const DEFAULT_QUEUED_DETAIL = 'Queued while recipient is busy; will dispatch when idle.';
 const ID = /^[A-Za-z0-9._:-]{1,160}$/;
 
 function owner(grant: CommunicationGrant): string {
@@ -72,14 +83,46 @@ function taskStatus(state: TaskState, text?: string) {
 export class AgentCommunicationService {
   private readonly file: string;
   private readonly ports: CommunicationPorts;
+  private readonly pollIntervalMs: number;
   private tail: Promise<unknown> = Promise.resolve();
   private records: Map<string, RecordEntry> | null = null;
   private loading: Promise<void> | null = null;
   private readonly running = new Map<string, Promise<void>>();
+  private readonly targetPumps = new Map<string, Promise<void>>();
+  private readonly targetTimers = new Map<string, NodeJS.Timeout>();
+  private readonly pendingTargets = new Set<string>();
+  private disposed = false;
 
   constructor(configDir: string, ports: CommunicationPorts) {
     this.file = path.join(configDir, 'agent-communications.json');
     this.ports = ports;
+    const interval = Number(ports.pollIntervalMs);
+    this.pollIntervalMs = Number.isFinite(interval) && interval > 0 ? Math.floor(interval) : DEFAULT_BUSY_POLL_MS;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.pendingTargets.clear();
+    for (const timer of this.targetTimers.values()) clearTimeout(timer);
+    this.targetTimers.clear();
+  }
+
+  notifyTargetChanged(targetAgentId: string): void {
+    // Runtime changes are frequent. Only a recipient waiting for idle needs a wakeup.
+    if (this.targetTimers.has(targetAgentId) || this.targetPumps.has(targetAgentId)) {
+      this.scheduleTarget(targetAgentId);
+    }
+  }
+
+  /** Called after live Agent identities have recovered, never as a side effect of a read. */
+  async resumeQueued(): Promise<void> {
+    await this.load();
+    if (this.disposed || !this.records) return;
+    const queued = new Set<string>();
+    for (const record of this.records.values()) {
+      if (record.delivery === 'queued') queued.add(record.execution.target.agentId);
+    }
+    for (const targetAgentId of queued) this.scheduleTarget(targetAgentId);
   }
 
   private async load(): Promise<void> {
@@ -117,7 +160,19 @@ export class AgentCommunicationService {
         }
         item.task = Task.fromJSON(item.task);
         if (item.task.id !== item.execution.taskId || records.has(item.task.id)) throw new Error('Invalid communication task identity');
-        if (item.delivery === 'queued' || item.delivery === 'working') {
+        // The transition to working is durable before execute() is allowed to run.
+        // Only an intact, never-claimed request can safely resume after a restart.
+        if (item.delivery === 'queued') {
+          const source = normalizeAcpPeerMessage(item.execution.source);
+          const input = item.task.history[0];
+          if (item.task.status?.state !== TaskState.TASK_STATE_SUBMITTED
+            || !source || source.senderAddress !== item.owner || !ID.test(item.execution.target.agentId)
+            || input?.messageId !== item.messageId || item.task.contextId !== item.execution.contextId
+            || input.parts.map(part => part.content?.value).join('\n') !== item.execution.text) {
+            throw new Error('Invalid queued communication record');
+          }
+          item.execution.source = source;
+        } else if (item.delivery === 'working') {
           item.delivery = 'unknown';
           item.task.status = taskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
             'Execution outcome is unknown after restart. Reconcile the original request; it was not replayed.');
@@ -229,19 +284,151 @@ export class AgentCommunicationService {
       return { record, created: true };
     });
     if (admission.created) {
-      const run = this.execute(admission.record);
-      this.running.set(id, run);
-      void run.finally(() => this.running.delete(id)).catch(() => {});
+      this.scheduleTarget(targetAgentId);
     }
     return structuredClone(admission.record.task);
   }
 
+  private statusDetail(task: Task): string {
+    return task.status?.message?.parts.map(p => p.content?.$case === 'text' ? p.content.value : '').join('\n') || '';
+  }
+
+  private async checkTargetAvailability(target: CommunicationTarget): Promise<CommunicationTargetAvailability> {
+    if (!this.ports.targetAvailability) return { status: 'ready' };
+    try {
+      return await this.ports.targetAvailability(structuredClone(target));
+    } catch (error) {
+      return {
+        status: 'unavailable',
+        reason: error instanceof Error ? error.message : 'Communication runtime is unavailable',
+      };
+    }
+  }
+
+  private armTargetTimer(targetAgentId: string): void {
+    if (this.disposed || this.targetTimers.has(targetAgentId)) return;
+    const timer = setTimeout(() => {
+      if (this.targetTimers.get(targetAgentId) === timer) this.targetTimers.delete(targetAgentId);
+      this.scheduleTarget(targetAgentId);
+    }, this.pollIntervalMs);
+    timer.unref?.();
+    this.targetTimers.set(targetAgentId, timer);
+  }
+
+  private scheduleTarget(targetAgentId: string): void {
+    if (this.disposed || !targetAgentId) return;
+    const timer = this.targetTimers.get(targetAgentId);
+    if (timer) {
+      clearTimeout(timer);
+      this.targetTimers.delete(targetAgentId);
+    }
+    if (this.targetPumps.has(targetAgentId)) {
+      this.pendingTargets.add(targetAgentId);
+      return;
+    }
+    const pump = this.pumpTarget(targetAgentId).finally(() => {
+      if (this.targetPumps.get(targetAgentId) === pump) this.targetPumps.delete(targetAgentId);
+      if (!this.disposed && this.pendingTargets.delete(targetAgentId)) {
+        this.scheduleTarget(targetAgentId);
+      }
+    });
+    this.targetPumps.set(targetAgentId, pump);
+    void pump.catch(() => {});
+  }
+
+  private async pumpTarget(targetAgentId: string): Promise<void> {
+    while (!this.disposed) {
+      this.pendingTargets.delete(targetAgentId);
+      await this.tail;
+      await this.load();
+      if (this.disposed || !this.records) return;
+      const targetRecords = [...this.records.values()].filter(r => r.execution.target.agentId === targetAgentId);
+      if (targetRecords.some(r => r.delivery === 'working')) return;
+      const next = targetRecords.find(r => r.delivery === 'queued');
+      if (!next) return;
+      const availability = await this.checkTargetAvailability(next.execution.target);
+      if (this.disposed) return;
+      if (availability.status === 'unavailable') {
+        try {
+          await this.transaction(records => {
+            const current = records.get(next.task.id);
+            if (!current || current.delivery !== 'queued') return;
+            this.applyResult(current, {
+              outcome: 'failed',
+              text: availability.reason || 'Peer recipient is no longer available',
+            });
+          });
+        } catch {
+          this.armTargetTimer(targetAgentId);
+          return;
+        }
+        continue;
+      }
+      if (availability.status === 'busy') {
+        const detail = availability.reason || DEFAULT_QUEUED_DETAIL;
+        if (this.statusDetail(next.task) !== detail) {
+          try {
+            await this.transaction(records => {
+              const current = records.get(next.task.id);
+              if (!current || current.delivery !== 'queued') return;
+              if (this.statusDetail(current.task) !== detail) {
+                current.task.status = taskStatus(TaskState.TASK_STATE_SUBMITTED, detail);
+              }
+            });
+          } catch {
+            // Keep queued; retry on the bounded timer if persistence failed transiently.
+          }
+        }
+        if (this.pendingTargets.delete(targetAgentId)) continue;
+        this.armTargetTimer(targetAgentId);
+        return;
+      }
+      let claimed: RecordEntry | null;
+      try {
+        claimed = await this.transaction(records => {
+          if (this.disposed) return null;
+          const current = records.get(next.task.id);
+          if (!current || current.delivery !== 'queued') return null;
+          if ([...records.values()].some(r => r.execution.target.agentId === targetAgentId && r.delivery === 'working')) {
+            return null;
+          }
+          current.delivery = 'working';
+          current.task.status = taskStatus(TaskState.TASK_STATE_WORKING);
+          return structuredClone(current);
+        });
+      } catch {
+        this.armTargetTimer(targetAgentId);
+        return;
+      }
+      if (!claimed) continue;
+      if (this.disposed) {
+        // Shutdown raced the journal write. No execution has been launched yet.
+        await this.transaction(records => {
+          const current = records.get(next.task.id);
+          if (current?.delivery !== 'working') return;
+          current.delivery = 'queued';
+          current.task.status = next.task.status;
+        });
+        return;
+      }
+      this.launchDispatched(claimed);
+      return;
+    }
+  }
+
+  private launchDispatched(record: RecordEntry): void {
+    const taskId = record.task.id;
+    const targetAgentId = record.execution.target.agentId;
+    const run = this.execute(record).finally(() => {
+      this.running.delete(taskId);
+      this.scheduleTarget(targetAgentId);
+    });
+    this.running.set(taskId, run);
+    void run.catch(() => {});
+  }
+
   private async execute(record: RecordEntry): Promise<void> {
     try {
-      await this.transaction(records => {
-        const current = records.get(record.task.id)!;
-        current.delivery = 'working'; current.task.status = taskStatus(TaskState.TASK_STATE_WORKING);
-      });
       const result = await this.ports.execute(structuredClone(record.execution));
       if (typeof result.text !== 'string' || Buffer.byteLength(result.text) > MAX_TEXT_BYTES) throw new Error('Execution result exceeds the supported text limit');
       await this.transaction(records => {
@@ -299,13 +486,35 @@ export class AgentCommunicationService {
     const task = await this.get(grant, targetAgentId, taskId);
     if (task.status?.state === TaskState.TASK_STATE_CANCELED) return task;
     const record = this.records!.get(taskId)!;
-    if (!this.ports.cancel || !['working', 'queued'].includes(record.delivery)) throw new TaskNotCancelableError('Only an identifiable active request can be canceled');
-    try { await this.ports.cancel(structuredClone(record.execution)); }
+    if (record.delivery !== 'queued' && (!this.ports.cancel || record.delivery !== 'working')) {
+      throw new TaskNotCancelableError('Only an identifiable active request can be canceled');
+    }
+    let execution = structuredClone(record.execution);
+    if (record.delivery === 'queued') {
+      const outcome = await this.transaction(records => {
+        const current = records.get(taskId);
+        if (!current) throw new TaskNotFoundError();
+        if (current.delivery === 'queued') {
+          this.applyResult(current, { text: '', outcome: 'canceled' });
+          return { canceled: structuredClone(current.task) };
+        }
+        return { delivery: current.delivery, execution: structuredClone(current.execution) };
+      });
+      if (outcome.canceled) {
+        this.scheduleTarget(targetAgentId);
+        return outcome.canceled;
+      }
+      if (!this.ports.cancel || outcome.delivery !== 'working') {
+        throw new TaskNotCancelableError('Only an identifiable active request can be canceled');
+      }
+      execution = outcome.execution;
+    }
+    try { await this.ports.cancel!(execution); }
     catch (error) { throw new TaskNotCancelableError(error instanceof Error ? error.message : 'Cancellation was not confirmed; read the original Task'); }
     // Cancellation acknowledgement is not proof of settlement. Read the original receipt.
     const deadline = Date.now() + 15000;
     for (;;) {
-      const result = await this.ports.reconcile?.(structuredClone(record.execution));
+      const result = await this.ports.reconcile?.(execution);
       if (result) await this.transaction(records => {
         const current = records.get(taskId)!;
         if (['working', 'queued', 'unknown'].includes(current.delivery)) this.applyResult(current, result);
@@ -388,7 +597,14 @@ export class AgentCommunicationService {
   }
 
   /** Used by tests and lifecycle observers; never starts or replays work. */
-  async waitForSettledOperations(): Promise<void> { await Promise.allSettled([...this.running.values()]); }
+  async waitForSettledOperations(): Promise<void> {
+    for (;;) {
+      await this.tail;
+      const pending = [...this.targetPumps.values(), ...this.running.values()];
+      if (!pending.length) return;
+      await Promise.allSettled(pending);
+    }
+  }
 }
 
 export function isCommunicationTaskActive(task: Task): boolean {

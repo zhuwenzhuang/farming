@@ -562,6 +562,7 @@ const a2aExtension = new A2aExtensionService(configManager.farmingDir);
 const sharedConfigService = new SharedConfigService({ configDir: configManager.farmingDir });
 
 const agentCommunication: AgentCommunicationRuntime = new AgentCommunicationRuntime(configManager.farmingDir, () => agentManager);
+server.on('close', () => agentCommunication.dispose());
 
 const agentManager = new AgentManager(
   configManager,
@@ -4032,6 +4033,9 @@ function startServer() {
         console.log('');
       }
       setTimeout(warmCodexExecutableVersionCache, 100);
+      void agentManager.recoveryGate.wait()
+        .then(() => agentCommunication.service.resumeQueued())
+        .catch(error => console.error('Failed to recover queued Agent messages', error));
       void agentManager.recoveryGate.wait()
         .then(() => reconcileOrphanedTemporaryProjects())
         .catch(() => {});

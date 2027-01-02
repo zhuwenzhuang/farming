@@ -1,5 +1,5 @@
 import type { AgentDelegationCoordinator } from './agent-delegation.cjs';
-import type { CommunicationResult } from './agent-communication-service.cjs';
+import type { CommunicationResult, CommunicationTargetAvailability } from './agent-communication-service.cjs';
 import { isSessionIssue } from '../shared/session-resume.js';
 import { promptContentHash } from './acp-runtime-host-service.cjs';
 import type { ComposerExecutionOutcome } from './agent-composer-admission.cjs';
@@ -1413,6 +1413,7 @@ class AgentManager extends EventEmitter {
   setSubagentResourceCleanup(cleanup: (agentId: string) => Promise<void>) { this.subagentResourceCleanup = cleanup; }
   setSubagentSupervisionProbe(probe: (parentSessionKey: string) => boolean) { this.subagentSupervisionProbe = probe; }
   private readonly subagentRequests = new Map<string, Promise<AgentForkResult>>();
+  private readonly peerTargetAvailabilityListeners = new Map<string, Set<(agentId?: string) => void>>();
   declare lifecycleCoordinator: AgentLifecycleCoordinator;
   declare startAdmissionCoordinator: AgentStartAdmissionCoordinator;
   declare projectAdmissionCoordinator: ProjectOperationAdmissionCoordinator;
@@ -1627,6 +1628,7 @@ class AgentManager extends EventEmitter {
     });
     this.inputCoordinator = new AgentInputCoordinator({
       isShuttingDown: () => this.shutdownState.isShuttingDown(),
+      onIdle: agentId => this.notifyPeerTargetAvailability(agentId),
     });
     this.terminalInputFences = new Map();
     this.composerAdmissionCoordinator = new AgentComposerAdmissionCoordinator({
@@ -1751,6 +1753,7 @@ class AgentManager extends EventEmitter {
       },
       schedulePersistence: agent => this.sessionPersistence.scheduleState(agent),
       runtimeKind: agent => runtimeKind(agent),
+      onIdle: agentId => this.notifyPeerTargetAvailability(agentId),
     });
     this.terminalProviderControlCoordinator = new TerminalProviderControlCoordinator();
     this.terminalStartupCoordinator = new TerminalStartupCoordinator();
@@ -1998,6 +2001,7 @@ class AgentManager extends EventEmitter {
       observeProviderSession: agentId => this.providerSessionService.observe(agentId, { force: true }),
       onTurnSettled: ({ agent, settledTurnHandle, stopReason, summary }) => {
         this.delegation?.settled(agent.id);
+        this.notifyPeerTargetAvailability(agent.id);
         if (agent.cwd) {
           this.emit('turn-settled', {
             agentId: agent.id,
@@ -2101,7 +2105,8 @@ class AgentManager extends EventEmitter {
       }
       this.acpTranscriptService.refresh(agentId);
       const nextRuntime = publicRuntimeBinding(agent);
-      if (chatTurnChanged || JSON.stringify(previousRuntime) !== JSON.stringify(nextRuntime)) {
+      const runtimeChanged = chatTurnChanged || JSON.stringify(previousRuntime) !== JSON.stringify(nextRuntime);
+      if (runtimeChanged) {
         this.emit('agent-update', {
           agentId,
           patch: {
@@ -2141,6 +2146,7 @@ class AgentManager extends EventEmitter {
         settledTurnHandle,
         stopReason: String(lastSettledTurnStopReason ?? stopReason ?? ''),
       });
+      if (runtimeChanged && !sessionIdentityChanged) this.notifyPeerTargetAvailability(agentId);
     });
     this.acpRuntime.on('config-applied', ({ agentId, configOptions, changes }: {
       agentId: AgentId;
@@ -2217,6 +2223,11 @@ class AgentManager extends EventEmitter {
       this.sessionPersistence.persist(agent);
     });
     this.acpRuntime.on('bindings-interrupted', ({ agentIds }: { agentIds?: unknown[] }) => {
+      if (Array.isArray(agentIds)) {
+        for (const agentId of agentIds) {
+          if (typeof agentId === 'string' && agentId) this.notifyPeerTargetAvailability(agentId);
+        }
+      }
       const recoverableAgentIds = Array.isArray(agentIds)
         ? agentIds.filter((agentId): agentId is string => {
             const agent = this.agents.get(String(agentId || ''));
@@ -4892,6 +4903,7 @@ class AgentManager extends EventEmitter {
 
   dispose(options: AgentDisposeOptions = {}) {
     return this.shutdownState.run(async () => {
+      this.notifyPeerTargetAvailability();
       this.agentWorktreeRefreshQueue.cancelAllPending();
       await this.performDispose(options);
     });
@@ -6815,19 +6827,160 @@ class AgentManager extends EventEmitter {
     await this.acpRuntime.cancelPrompt(request.agentId, request.requestId);
   }
 
+  /** A missing changedAgentId signals manager shutdown to all subscribers. */
+  onPeerTargetAvailabilityChange(agentId: string, listener: (changedAgentId?: string) => void): () => void {
+    const key = String(agentId || '*');
+    let set = this.peerTargetAvailabilityListeners.get(key);
+    if (!set) {
+      set = new Set();
+      this.peerTargetAvailabilityListeners.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = this.peerTargetAvailabilityListeners.get(key);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.peerTargetAvailabilityListeners.delete(key);
+    };
+  }
+
+  private notifyPeerTargetAvailability(agentId?: string): void {
+    const invoke = (set: Set<(changedAgentId?: string) => void> | undefined, target?: string) => {
+      if (!set) return;
+      for (const listener of [...set]) {
+        try { listener(target); } catch { /* availability observers never alter manager state */ }
+      }
+    };
+    if (agentId) {
+      invoke(this.peerTargetAvailabilityListeners.get(agentId), agentId);
+      invoke(this.peerTargetAvailabilityListeners.get('*'), agentId);
+      return;
+    }
+    for (const set of [...this.peerTargetAvailabilityListeners.values()]) invoke(set, undefined);
+  }
+
+  peerMessageTargetAvailability(agentId: string, sessionKey: string): CommunicationTargetAvailability {
+    if (this.shutdownState.isShuttingDown()) {
+      return { status: 'unavailable', reason: 'Farming is shutting down; Agent operations are not accepted' };
+    }
+    const agent = this.agents.get(agentId);
+    if (!agent || !isAcpAgent(agent) || !sessionKey || agent.providerSessionKey !== sessionKey) {
+      return { status: 'unavailable', reason: 'Peer recipient no longer matches the authorized Chat session' };
+    }
+    if (agent.archived || agent.status !== 'running') {
+      return { status: 'unavailable', reason: 'Communication requires a live Chat session' };
+    }
+    if (agent.subagentParentSessionKey) {
+      const parent = [...this.agents.values()].find(candidate => candidate.providerSessionKey === agent.subagentParentSessionKey);
+      if (!parent || parent.archived || ['dead', 'stopped'].includes(parent.status || '')) {
+        return { status: 'unavailable', reason: 'The parent session is unavailable for subagent' };
+      }
+      if (this.lifecycleCoordinator.get(parent.id)) {
+        return { status: 'busy', reason: 'Queued while the parent session completes a lifecycle change; will dispatch when idle.' };
+      }
+    }
+    if (this.lifecycleCoordinator.get(agentId)) {
+      return { status: 'busy', reason: 'Queued while the recipient completes a lifecycle change; will dispatch when idle.' };
+    }
+    if (this.projectBranchSwitchBlocksInput(agentId)) {
+      return { status: 'busy', reason: 'Queued while a project branch switch is in progress; will dispatch when idle.' };
+    }
+    const runtime = runtimeBindingOf(agent, 'acp');
+    const hasBinding = typeof this.acpRuntime.hasBinding !== 'function' || this.acpRuntime.hasBinding(agentId);
+    if (!hasBinding) {
+      if (runtime?.state === 'connecting') {
+        return { status: 'busy', reason: 'Queued while the recipient Chat session connects; will dispatch when idle.' };
+      }
+      return { status: 'unavailable', reason: runtime?.error || 'ACP Agent runtime is unavailable' };
+    }
+    let snapshot: Record<string, unknown> | null = null;
+    if (typeof this.acpRuntime.getSession === 'function') {
+      try {
+        snapshot = this.acpRuntime.getSession(agentId, { includeEntries: false, includeUpdates: false });
+      } catch {
+        snapshot = null;
+      }
+    }
+    const state = String(snapshot?.state ?? runtime?.state ?? '');
+    const stopReason = String(snapshot?.stopReason ?? runtime?.stopReason ?? '');
+    const chatTurn = (isChatTurnState(snapshot?.chatTurn) ? snapshot.chatTurn : agent.chatTurn) || null;
+    const pendingPermissions = Array.isArray(snapshot?.pendingPermissions)
+      ? snapshot.pendingPermissions.length
+      : (snapshot?.pendingPermission ? 1 : (runtime?.pendingPermissions?.length || (runtime?.pendingPermission ? 1 : 0)));
+    const pendingElicitations = Array.isArray(snapshot?.pendingElicitations)
+      ? snapshot.pendingElicitations.length
+      : (snapshot?.pendingElicitation ? 1 : (runtime?.pendingElicitations?.length || (runtime?.pendingElicitation ? 1 : 0)));
+    const turnHandle = typeof snapshot?.turnHandle === 'string' ? snapshot.turnHandle : '';
+    const providerTurnId = typeof snapshot?.providerTurnId === 'string' ? snapshot.providerTurnId : '';
+    if (state === 'closed' || state === 'stopped') {
+      return { status: 'unavailable', reason: 'Communication requires a live Chat session' };
+    }
+    if (state === 'error' && (stopReason === 'cancel_timeout' || stopReason === 'cancel_error')) {
+      return { status: 'unavailable', reason: 'Peer recipient turn is blocked after cancellation failure' };
+    }
+    if (pendingPermissions > 0 || state === 'waiting-for-permission') {
+      return { status: 'busy', reason: 'Queued while the recipient awaits approval; will dispatch when idle.' };
+    }
+    if (pendingElicitations > 0 || state === 'waiting-for-input') {
+      return { status: 'busy', reason: 'Queued while the recipient awaits user input; will dispatch when idle.' };
+    }
+    if (this.composerAdmissionCoordinator.hasActive(agentId) || this.inputCoordinator.hasPending(agentId)) {
+      return { status: 'busy', reason: 'Queued while the recipient handles a pending submission; will dispatch when idle.' };
+    }
+    if (
+      chatTurn?.status === 'active'
+      || chatTurn?.status === 'cancelling'
+      || Boolean(turnHandle)
+      || Boolean(providerTurnId)
+      || !['idle', 'error'].includes(state)
+    ) {
+      return { status: 'busy', reason: 'Queued while the recipient finishes its active turn; will dispatch when idle.' };
+    }
+    return { status: 'ready' };
+  }
+
+  private waitForPeerTargetAvailabilityChange(agentId: string): Promise<void> {
+    return new Promise<void>(resolve => {
+      let settled = false;
+      const wake = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubscribe();
+        resolve();
+      };
+      const unsubscribe = this.onPeerTargetAvailabilityChange(agentId, wake);
+      const timer = setTimeout(wake, 250);
+      timer.unref?.();
+    });
+  }
+
   async executePeerMessage(request: {
     guard?: () => boolean;
     agentId: string; sessionKey: string; requestId: string; text: string; source: AcpPeerMessage;
   }): Promise<CommunicationResult> {
+    for (;;) {
+      if (request.guard && !request.guard()) {
+        throw new Error('Delegation was stopped before dispatch');
+      }
+      const current = this.agents.get(request.agentId);
+      if (current && isAcpAgent(current) && request.sessionKey && current.providerSessionKey === request.sessionKey
+        && normalizedComposerCommands(current.composerCommands).some(command => command.requestId === request.requestId)) {
+        throw Object.assign(new Error('Peer input already has admission evidence; reconcile it without replay'), { uncertain: true });
+      }
+      const availability = this.peerMessageTargetAvailability(request.agentId, request.sessionKey);
+      if (availability.status === 'ready') break;
+      if (availability.status === 'unavailable') {
+        throw new Error(availability.reason);
+      }
+      await this.waitForPeerTargetAvailabilityChange(request.agentId);
+    }
     const agent = this.agents.get(request.agentId);
     if (!agent || !isAcpAgent(agent) || !request.sessionKey
       || agent.providerSessionKey !== request.sessionKey) {
       throw new Error('Peer recipient no longer matches the authorized Chat session');
     }
     this.requireLiveAcpAgent(request.agentId);
-    if (normalizedComposerCommands(agent.composerCommands).some(command => command.requestId === request.requestId)) {
-      throw Object.assign(new Error('Peer input already has admission evidence; reconcile it without replay'), { uncertain: true });
-    }
     let resolveExecution!: (result: unknown) => void;
     let rejectExecution!: (error: unknown) => void;
     const execution = new Promise<unknown>((resolve, reject) => { resolveExecution = resolve; rejectExecution = reject; });
@@ -6889,13 +7042,19 @@ class AgentManager extends EventEmitter {
       if (options.delivery === 'steer') {
         return this.sendComposerMessageNow(agentId, message, { delivery: 'steer', expectedTurnId: options.expectedTurnId });
       }
-      return this.enqueueInputOperationUntilReleased(
+      const enqueue = () => this.enqueueInputOperationUntilReleased(
         agentId,
         (releaseInput: () => void) => this.sendComposerMessageNow(agentId, message, {
           releaseInput,
           delivery: options.delivery,
         }),
       );
+      // Keyed admissions (including peer messages) register synchronously in
+      // composerAdmissionCoordinator and enqueue on the next microtask; preserve
+      // arrival order so an unkeyed send cannot jump ahead into inputCoordinator.
+      return this.composerAdmissionCoordinator.hasActive(agentId)
+        ? Promise.resolve().then(enqueue)
+        : enqueue();
     }
     // Capture the fence phase and runtime epoch at admission time, before the
     // delivery is queued, so a fence advance between admission and delivery
@@ -8821,7 +8980,9 @@ class AgentManager extends EventEmitter {
       label,
       operation,
       sameKindConflictError,
-    );
+    ).finally(() => {
+      this.notifyPeerTargetAvailability(agentId);
+    });
   }
 
   async whenAgentLifecycleIdle(agentId: AgentId) {
@@ -8833,10 +8994,15 @@ class AgentManager extends EventEmitter {
     agentId: AgentId,
     startAdmissionToken: symbol,
   ): (() => void) | null {
-    return this.lifecycleCoordinator.beginStart(
+    const finish = this.lifecycleCoordinator.beginStart(
       agentId,
       this.startAdmissionCoordinator.has(startAdmissionToken),
     );
+    if (!finish) return null;
+    return () => {
+      finish();
+      this.notifyPeerTargetAvailability(agentId);
+    };
   }
 
   adoptAgentLifecycleOperation(agentId: AgentId, lifecycleToken: symbol | undefined): boolean {
@@ -12505,6 +12671,9 @@ class AgentManager extends EventEmitter {
       ...(change.mainPageSessionKeysChanged === true ? { mainPageSessionKeysChanged: true } : {}),
       ...(change.taskHistoryChanged === true ? { taskHistoryChanged: true } : {}),
     } satisfies AgentManagerStateChange);
+    for (const agentId of new Set([...(change.agentIds || []), ...(change.removedAgentIds || [])])) {
+      this.notifyPeerTargetAvailability(agentId);
+    }
   }
 
   getAgentState(agentId: AgentId, now = Date.now()): AgentPublicState | null {

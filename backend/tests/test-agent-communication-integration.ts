@@ -192,6 +192,7 @@ for (const provider of ['claude', 'codex', 'opencode', 'pi', 'qoder', 'qwen', 'a
     console.error(error);
     throw error;
   } finally {
+    communication.dispose();
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     try { await manager.dispose(); }
@@ -225,4 +226,180 @@ test('repeated Host disposal waits for the same checkpoint and runtime cleanup',
     assert.equal(completed, false);
     release(); await second; assert.equal(completed, true);
   } finally { release(); await host.dispose(); await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('queued peer messages and shared executePeerMessage wait out active turns, preserve FIFO/cancel/session-replacement, and avoid same-tick human races', { timeout: 30000 }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farming-peer-busy-integration-'));
+  const bin = path.join(root, 'bin');
+  await fs.mkdir(bin);
+  await fs.writeFile(path.join(bin, 'agy'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "Antigravity CLI 1.5.5"; else echo "Usage of agy:"; fi\n', { mode: 0o755 });
+  const holdFile = path.join(root, '.fake-hold-delegation');
+  const config = new ConfigManager({ configDir: root }); config.init();
+  const socketPath = path.join(root, 'host.sock');
+  const engine = new AcpRuntime({ configDir: root, resolveLaunch: () => ({
+    command: process.execPath, args: ['--import', require.resolve('tsx'), path.resolve('backend/tests/fixtures/fake-acp-agent.mts')], version: 'test',
+  }) });
+  const host = new AcpRuntimeHostProcess({ configDir: root, socketPath, runtime: engine, exitOnShutdown: false });
+  const facade = new AcpRuntimeHostRuntime({ configDir: root, socketPath, connectRetries: 5 });
+  const communication: AgentCommunicationRuntime = new AgentCommunicationRuntime(root, () => manager);
+  const manager = new AgentManager(config, {
+    acpRuntime: facade,
+    skipExecutablePreflight: true,
+    agentShellEnvProvider: () => ({ ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH || ''}` }),
+    communicationToken: id => communication.tokenForLaunch(id),
+  });
+  try {
+    await host.start();
+    await manager.recoveryGate.wait();
+    let startError = '';
+    const target = await manager.startAgent('agy', root, (_id, error) => { startError = error || ''; }, { agentRuntimeMode: 'chat', wantsMain: false });
+    assert.ok(target, startError);
+    const live = manager.resolveCommunicationAgent(target);
+    const grant = (await communication.credentials.issue({ kind: 'external', peerId: 'busy-peer', name: 'Busy Peer' }, [target], Date.now() + 60000)).grant;
+
+    // 1. Hold an active turn open, queue peer messages + shared executePeerMessage calls.
+    await fs.writeFile(holdFile, 'hold');
+    const activeTurn = manager.sendComposerMessage(target, 'farming peer integration active-turn peer-delay=3000');
+    const activeDeadline = Date.now() + 5000;
+    while (Date.now() < activeDeadline) {
+      if (manager.peerMessageTargetAvailability(target, live.sessionKey).status === 'busy'
+        && !manager.inputCoordinator.hasPending(target)) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(manager.peerMessageTargetAvailability(target, live.sessionKey).status, 'busy');
+    assert.equal(manager.inputCoordinator.hasPending(target), false, 'released active turn leaves inputCoordinator free');
+
+    const m1 = await communication.service.send(grant, target, SendMessageRequest.fromJSON({
+      message: { messageId: 'busy-m1', parts: [{ text: 'farming peer integration queued-1' }] },
+    }));
+    const m2 = await communication.service.send(grant, target, SendMessageRequest.fromJSON({
+      message: { messageId: 'busy-m2', parts: [{ text: 'farming peer integration queued-2-cancel' }] },
+    }));
+    const m3 = await communication.service.send(grant, target, SendMessageRequest.fromJSON({
+      message: { messageId: 'busy-m3', parts: [{ text: 'farming peer integration queued-3' }] },
+    }));
+    await bounded(communication.service.waitForSettledOperations());
+
+    assert.equal((await communication.service.get(grant, target, m1.id)).status?.state, TaskState.TASK_STATE_SUBMITTED);
+    assert.equal((await communication.service.get(grant, target, m2.id)).status?.state, TaskState.TASK_STATE_SUBMITTED);
+    assert.equal((await communication.service.get(grant, target, m3.id)).status?.state, TaskState.TASK_STATE_SUBMITTED);
+    assert.equal(manager.inputCoordinator.hasPending(target), false, 'queued peer messages must not occupy inputCoordinator');
+
+    // Cancel m2 while queued: settles locally without touching the active turn.
+    const canceledM2 = await communication.service.cancel(grant, target, m2.id);
+    assert.equal(canceledM2.status?.state, TaskState.TASK_STATE_CANCELED);
+    assert.equal(manager.peerMessageTargetAvailability(target, live.sessionKey).status, 'busy',
+      'canceling a queued message must not interrupt the active turn');
+
+    // Shared executePeerMessage waiters (used by delegation) wait before timed admission.
+    let guardAllowed = true;
+    const directReport = manager.executePeerMessage({
+      agentId: target,
+      sessionKey: live.sessionKey,
+      requestId: 'direct-report-1',
+      text: 'farming peer integration direct-report-1',
+      source: { version: 1, direction: 'incoming', senderAddress: 'agent:peer-sender', senderName: 'Peer Sender' },
+    });
+    const abortedDirect = manager.executePeerMessage({
+      agentId: target,
+      sessionKey: live.sessionKey,
+      requestId: 'direct-report-aborted',
+      text: 'farming peer integration direct-report-aborted',
+      source: { version: 1, direction: 'incoming', senderAddress: 'agent:peer-sender', senderName: 'Peer Sender' },
+      guard: () => guardAllowed,
+    });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(manager.inputCoordinator.hasPending(target), false, 'waiting executePeerMessage must not block human input');
+    guardAllowed = false;
+    await assert.rejects(abortedDirect, /stopped before dispatch/);
+
+    // Release active turn; all surviving queued/shared requests settle cleanly.
+    await fs.rm(holdFile, { force: true });
+    await bounded(activeTurn);
+    const directResult = await bounded(directReport);
+    assert.match(directResult.text, /direct-report-1/);
+    const settleDeadline = Date.now() + 10000;
+    while (Date.now() < settleDeadline) {
+      const s1 = (await communication.service.get(grant, target, m1.id)).status?.state;
+      const s3 = (await communication.service.get(grant, target, m3.id)).status?.state;
+      if (s1 === TaskState.TASK_STATE_COMPLETED && s3 === TaskState.TASK_STATE_COMPLETED) break;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    const done1 = await communication.service.get(grant, target, m1.id);
+    const done2 = await communication.service.get(grant, target, m2.id);
+    const done3 = await communication.service.get(grant, target, m3.id);
+    assert.equal(done1.status?.state, TaskState.TASK_STATE_COMPLETED);
+    assert.equal(done2.status?.state, TaskState.TASK_STATE_CANCELED);
+    assert.equal(done3.status?.state, TaskState.TASK_STATE_COMPLETED);
+
+    // Confirm FIFO order (m1 before m3) and m2/abortedDirect never delivered.
+    const transcript = await manager.getAcpSessionForRead(target);
+    const userTexts = ((transcript?.entries || []) as Array<{ role?: string; content?: Array<{ text?: string }> }>)
+      .filter(entry => entry.role === 'user')
+      .map(entry => entry.content?.[0]?.text || '');
+    const indexM1 = userTexts.findIndex(text => text.includes('queued-1'));
+    const indexM3 = userTexts.findIndex(text => text.includes('queued-3'));
+    assert.ok(indexM1 >= 0 && indexM3 > indexM1, `expected queued-1 before queued-3, got ${JSON.stringify(userTexts)}`);
+    assert.equal(userTexts.some(text => text.includes('queued-2-cancel')), false);
+    assert.equal(userTexts.some(text => text.includes('direct-report-aborted')), false);
+
+    // 2. Same-tick arrival of unkeyed human sendComposerMessage + shared executePeerMessage (both orders).
+    const humanFirst = manager.sendComposerMessage(target, 'farming peer integration race-human-first');
+    const peerAfterHuman = manager.executePeerMessage({
+      agentId: target,
+      sessionKey: live.sessionKey,
+      requestId: 'race-peer-after-human',
+      text: 'farming peer integration race-peer-after-human',
+      source: { version: 1, direction: 'incoming', senderAddress: 'agent:peer-sender', senderName: 'Peer Sender' },
+    });
+    const [, peerAfterHumanResult] = await bounded(Promise.all([humanFirst, peerAfterHuman]));
+    assert.match(peerAfterHumanResult.text, /race-peer-after-human/);
+
+    const peerFirst = manager.executePeerMessage({
+      agentId: target,
+      sessionKey: live.sessionKey,
+      requestId: 'race-peer-first',
+      text: 'farming peer integration race-peer-first',
+      source: { version: 1, direction: 'incoming', senderAddress: 'agent:peer-sender', senderName: 'Peer Sender' },
+    });
+    const humanAfterPeer = manager.sendComposerMessage(target, 'farming peer integration race-human-after-peer');
+    const [peerFirstResult] = await bounded(Promise.all([peerFirst, humanAfterPeer]));
+    assert.match(peerFirstResult.text, /race-peer-first/);
+
+    // 3. Session replacement while queued fails cleanly without dispatching.
+    await fs.writeFile(holdFile, 'hold');
+    const holdForReplace = manager.sendComposerMessage(target, 'farming peer integration hold-replace peer-delay=3000');
+    const replaceWaitDeadline = Date.now() + 5000;
+    while (Date.now() < replaceWaitDeadline) {
+      if (manager.peerMessageTargetAvailability(target, live.sessionKey).status === 'busy') break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const replacedQueued = await communication.service.send(grant, target, SendMessageRequest.fromJSON({
+      message: { messageId: 'busy-replaced', parts: [{ text: 'farming peer integration should-not-deliver' }] },
+    }));
+    await bounded(communication.service.waitForSettledOperations());
+    const agentRecord = manager.agents.get(target)!;
+    agentRecord.providerSessionKey = 'replaced-session-key';
+    manager.emitStateChange({ agentIds: [target] });
+    const failDeadline = Date.now() + 5000;
+    while (Date.now() < failDeadline) {
+      if ((await communication.service.get(grant, target, replacedQueued.id)).status?.state === TaskState.TASK_STATE_FAILED) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal((await communication.service.get(grant, target, replacedQueued.id)).status?.state, TaskState.TASK_STATE_FAILED);
+    await fs.rm(holdFile, { force: true });
+    await bounded(holdForReplace);
+  } finally {
+    await fs.rm(holdFile, { force: true }).catch(() => {});
+    communication.dispose();
+    try { await manager.dispose(); }
+    finally {
+      facade.disconnect();
+      try { await host.dispose(); }
+      finally {
+        try { await manager.sessionPersistence.flushState(); }
+        finally { await fs.rm(root, { recursive: true, force: true }); }
+      }
+    }
+  }
 });

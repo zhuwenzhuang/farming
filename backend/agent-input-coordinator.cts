@@ -3,6 +3,7 @@ type ReleasedInputOperation<Result> = (releaseInput: () => void) => Result | Pro
 
 interface AgentInputCoordinatorOptions {
   isShuttingDown: () => boolean;
+  onIdle?: (agentId: string) => void;
 }
 
 interface InputQueueOptions {
@@ -14,9 +15,11 @@ class AgentInputCoordinator {
   readonly #active = new Set<Promise<unknown>>();
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #isShuttingDown: () => boolean;
+  readonly #onIdle?: (agentId: string) => void;
 
-  constructor({ isShuttingDown }: AgentInputCoordinatorOptions) {
+  constructor({ isShuttingDown, onIdle }: AgentInputCoordinatorOptions) {
     this.#isShuttingDown = isShuttingDown;
+    this.#onIdle = onIdle;
   }
 
   async enqueue<Result>(
@@ -32,7 +35,10 @@ class AgentInputCoordinator {
     try {
       return await next;
     } finally {
-      if (this.#queues.get(agentId) === next) this.#queues.delete(agentId);
+      if (this.#queues.get(agentId) === next) {
+        this.#queues.delete(agentId);
+        this.#notifyIdle(agentId);
+      }
     }
   }
 
@@ -60,7 +66,10 @@ class AgentInputCoordinator {
     const boundary = ready.then(() => releasedPromise);
     this.#queues.set(agentId, boundary);
     boundary.then(() => {
-      if (this.#queues.get(agentId) === boundary) this.#queues.delete(agentId);
+      if (this.#queues.get(agentId) === boundary) {
+        this.#queues.delete(agentId);
+        this.#notifyIdle(agentId);
+      }
     });
     return completion;
   }
@@ -84,6 +93,11 @@ class AgentInputCoordinator {
   dispose(): void {
     this.#active.clear();
     this.#queues.clear();
+  }
+
+  #notifyIdle(agentId: string): void {
+    try { this.#onIdle?.(agentId); }
+    catch { /* Observers do not affect input ordering. */ }
   }
 
   #assertAccepted(admitted: boolean): void {

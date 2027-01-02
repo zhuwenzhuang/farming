@@ -62,6 +62,7 @@ export interface AgentComposerAdmissionPorts {
   deliver(request: ComposerDeliveryRequest): Promise<unknown>;
   schedulePersistence(agent: AgentRecord): void;
   runtimeKind(agent: AgentRecord): ComposerRuntimeKind;
+  onIdle?(agentId: string): void;
 }
 
 export type ComposerExecutionOutcome = { result: unknown; error?: never } | { result?: never; error: unknown };
@@ -378,7 +379,13 @@ export class AgentComposerAdmissionCoordinator {
         };
         if (recordExact) this.#remember(agent, failed);
         this.phase(agent.id, requestId, uncertain ? 'unknown' : 'failed', failed.error);
-        if (agentAdmissions.get(requestId) === entry) agentAdmissions.delete(requestId);
+        if (agentAdmissions.get(requestId) === entry) {
+          agentAdmissions.delete(requestId);
+          if (agentAdmissions.size === 0) {
+            this.#admissions.delete(agent.id);
+            this.#notifyIdle(agent.id);
+          }
+        }
         rejectAdmission(composerAdmissionError(failed.error, uncertain));
       })
       .finally(() => { clearTimeout(deadlineTimer); settleCompletion(); });
@@ -386,7 +393,10 @@ export class AgentComposerAdmissionCoordinator {
       const currentAgentAdmissions = this.#admissions.get(agent.id);
       if (currentAgentAdmissions?.get(requestId) === entry) {
         currentAgentAdmissions.delete(requestId);
-        if (currentAgentAdmissions.size === 0) this.#admissions.delete(agent.id);
+        if (currentAgentAdmissions.size === 0) {
+          this.#admissions.delete(agent.id);
+          this.#notifyIdle(agent.id);
+        }
       }
     }).catch(() => {});
     return admissionPromise;
@@ -408,6 +418,10 @@ export class AgentComposerAdmissionCoordinator {
       updatedAt: saved?.updatedAt || Date.now(),
       ...(saved?.error ? { message: saved.error } : {}),
     };
+  }
+
+  hasActive(agentId: string): boolean {
+    return (this.#admissions.get(agentId)?.size || 0) > 0;
   }
 
   async whenIdle(agentId: string): Promise<boolean> {
@@ -435,6 +449,11 @@ export class AgentComposerAdmissionCoordinator {
       createdAt: saved?.createdAt ?? submittedAt, updatedAt: submittedAt,
     });
     return this.status(agent, requestId);
+  }
+
+  #notifyIdle(agentId: string) {
+    try { this.#ports.onIdle?.(agentId); }
+    catch { /* Observers do not alter admission. */ }
   }
 
   #remember(agent: AgentRecord, command: ComposerCommandRecord) {
