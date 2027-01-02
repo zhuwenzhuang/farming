@@ -1137,7 +1137,8 @@ class FakeAgent {
       } });
       return { stopReason: 'end_turn' };
     }
-    if (promptText === 'farming delegate sample' || promptText.startsWith('Farming reports completed or blocked child work.')
+    if (promptText === 'farming delegate sample' || promptText === 'farming delegate icons'
+      || promptText.startsWith('Farming reports completed or blocked child work.')
       || promptText.startsWith('Farming observed no new reply or tool progress')) {
       const environment = { ...process.env, ...sessionEnvironments.get(params.sessionId) };
       const cli = (...args: string[]) => runFarmingCli(environment, ...args);
@@ -1146,6 +1147,16 @@ class FakeAgent {
         await Promise.all(['Typography', 'Motion'].map(title => cli('spawn', '--id', 'test-' + title, '--title', title,
           '--task', 'farming peer integration: ' + title + ' peer-delay=3000', '--json')));
         response = 'I split the typography and motion tests between two workers.';
+      } else if (promptText === 'farming delegate icons') {
+        await Promise.all([
+          cli('spawn', '--id', 'icon-provider', '--title', 'Provider Audit', '--icon', 'provider',
+            '--task', 'farming peer integration: Provider Audit peer-delay=3000', '--json'),
+          cli('spawn', '--id', 'icon-emoji', '--title', 'Emoji Review', '--icon', '👩🏽‍💻',
+            '--task', 'farming peer integration: Emoji Review report-progress peer-delay=3000', '--json'),
+          cli('spawn', '--id', 'icon-auto', '--title', 'Default Slot', '--icon', 'auto',
+            '--task', 'farming peer integration: Default Slot peer-delay=3000', '--json'),
+        ]);
+        response = 'Spawned provider, emoji, and default delegated workers.';
       } else if (promptText.startsWith('Farming observed')) {
         const work = JSON.parse(await cli('children', '--json'));
         const quiet = work.children.filter((job: { status: string; quietForMs: number; agentId: string }) =>
@@ -1200,6 +1211,9 @@ class FakeAgent {
         return { stopReason: 'cancelled' };
       }
       if (promptText.includes('peer-failure')) return { stopReason: 'max_tokens' };
+      if (promptText.includes('report-progress')) {
+        await runFarmingCli({ ...process.env, ...environment }, 'parent', 'report', '--', 'Progress from emoji worker');
+      }
       if (promptText.includes('peer-delay=3000')) {
         const hold = path.join(environment.FARMING_PROJECT_WORKSPACE || process.cwd(), '.fake-hold-delegation');
         if (!fs.existsSync(hold)) await new Promise(resolve => setTimeout(resolve, 3000));

@@ -987,6 +987,13 @@ body.code-mode.code-compact-layout .code-agent-row.related-child {
   transform: none;
 }
 
+.code-agent-row.related-child > .code-collaboration-agent-icon.is-emoji {
+  inset-inline-start: calc(var(--related-label-inset) - 22px);
+  top: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+}
+
 .code-agent-row.related-child > .code-related-disclosure-icon {
   top: calc(50% - 6px);
 }

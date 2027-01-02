@@ -303,8 +303,9 @@ observed attention sequence and archives accepted, idle work. A newer result,
 active turn, pending decision or failed child prevents unattended archival.
 A failed or uncertain command requires a fresh inventory read before retry.
 
-The optional `delegation` projection identifies the immediate parent and
-stable sibling slot, plus counts for that Agent's own current batch. Routine
+The optional `delegation` projection identifies the immediate parent,
+stable sibling slot, optional persisted child icon (`provider` or a single
+native emoji), and counts for that Agent's own current batch. Routine
 activity and review receipts in a managed tree stay out of the human unread
 inventory. Manual unread, permission and input requests, and unresolved parent
 reviews stay actionable. The projection never advances the stored read cursor.

@@ -1,12 +1,18 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { isValidDelegationIcon, normalizeDelegationIcon } from '../shared/agent-state-wire.js';
 import { atomicWriteJsonAsync } from './atomic-json-store.cjs';
 
 const key = z.string().regex(/^[A-Za-z0-9._:-]{1,160}$/);
 const timestamp = z.number().int().nonnegative();
 const text = z.string().trim().min(1).max(16384);
 const reportText = z.string().trim().min(1).max(4096);
+const storedIcon = z.string().refine(isValidDelegationIcon, 'Invalid delegation icon');
+const commandIcon = z.string().refine(
+  value => normalizeDelegationIcon(value) !== null,
+  'Invalid delegation icon',
+);
 const identity = z.object({
   id: key, recordId: z.string().min(1), sessionKey: z.string().min(1).max(2048),
   project: z.string().max(4096).optional(), providerSessionId: z.string().max(2048).optional(),
@@ -15,13 +21,17 @@ const spawn = z.object({
   requestId: key, command: z.string().trim().min(1).max(2048), task: text,
   title: z.string().trim().max(100).optional(), workspace: z.string().max(4096).optional(),
   dangerouslySkipPermissions: z.boolean().optional(),
+  icon: storedIcon.optional(),
+});
+const spawnCommand = spawn.extend({
+  icon: commandIcon.optional(),
 });
 const owned = z.object({ agentId: key, revision: z.number().int().positive() });
 const childReport = z.object({
   revision: z.number().int().positive(), createdAt: timestamp, text: reportText,
 });
 export const delegationCommand = z.discriminatedUnion('action', [
-  spawn.extend({ action: z.literal('spawn') }).strict(),
+  spawnCommand.extend({ action: z.literal('spawn') }).strict(),
   z.object({ action: z.literal('list') }).strict(),
   owned.extend({ action: z.literal('accept'), through: timestamp }).strict(),
   owned.extend({ action: z.literal('send'), task: text }).strict(),

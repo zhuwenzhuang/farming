@@ -12,6 +12,7 @@ const path = require('path');
 import { renderMainAgentSkills } from './main-agent-skills.cjs';
 import { bearerAuthorizationHeader } from './auth.cjs';
 import * as storageLayout from './storage-layout.cjs';
+import { normalizeDelegationIcon } from '../shared/agent-state-wire.js';
 
 interface AuthOptions {
   authDisabled?: boolean;
@@ -111,6 +112,7 @@ type ParsedArgs =
         independent: boolean;
         requestId: string;
         title: string;
+        icon?: string;
       };
     }
   | { command: 'output'; options: { agentId: string; tail: number; json: boolean } }
@@ -154,7 +156,7 @@ function usage(): string {
   farming skills
   farming capabilities [--json]
   farming list [--json] [--parent <agentId>]
-  farming spawn [--workspace <path>] [--task <text>] [--parent <agentId>] [--id <requestId>] [--title <title>] [--independent] [--ephemeral-project] [--json] [-- <command...>]
+  farming spawn [--workspace <path>] [--task <text>] [--parent <agentId>] [--id <requestId>] [--title <title>] [--icon <provider|auto|emoji>] [--independent] [--ephemeral-project] [--json] [-- <command...>]
   farming children [list|wait] [--json]  (end the Chat turn to wait without polling)
   farming children accept <agentId> --revision <n> --through <attentionSeq>
   farming children send <agentId> --revision <n> -- <text...>
@@ -290,6 +292,7 @@ function parseArgs(argv: string[]): ParsedArgs {
       independent: boolean;
       requestId: string;
       title: string;
+      icon?: string;
     } = {
       workspace: '',
       task: '',
@@ -301,6 +304,7 @@ function parseArgs(argv: string[]): ParsedArgs {
       independent: false,
       requestId: '',
       title: '',
+      icon: undefined,
     };
     const childParts = [];
     let passthrough = false;
@@ -327,6 +331,13 @@ function parseArgs(argv: string[]): ParsedArgs {
       } else if (arg === '--id' || arg === '--title') {
         options[arg === '--id' ? 'requestId' : 'title'] = splitOptionValue(rest, i, arg);
         i++;
+      } else if (arg === '--icon' || arg.startsWith('--icon=')) {
+        const rawIcon = arg === '--icon' ? splitOptionValue(rest, i, arg) : arg.slice('--icon='.length);
+        if (arg === '--icon') i++;
+        if (normalizeDelegationIcon(rawIcon) === null) {
+          throw new Error('Invalid --icon value. Use "provider", "auto", or a single emoji.');
+        }
+        options.icon = rawIcon.trim();
       } else if (arg === '--ephemeral-project') {
         options.ephemeralProject = true;
       } else if (arg === '--dangerously-skip-permissions') {
@@ -721,15 +732,19 @@ async function run(argv: string[] = process.argv.slice(2), io: CliIo = process):
 
   if (parsed.command === 'spawn') {
     if (managedSpawn(parsed.options)) {
-      const { parent, workspace, childCommand: command, task, dangerouslySkipPermissions, title } = parsed.options;
+      const { parent, workspace, childCommand: command, task, dangerouslySkipPermissions, title, icon } = parsed.options;
       const requestId = parsed.options.requestId || randomUUID();
       const result = await delegationCommand({
         action: 'spawn', parentAgentId: parent, requestId, command, task,
         ...(dangerouslySkipPermissions !== undefined ? { dangerouslySkipPermissions } : {}),
+        ...(icon !== undefined ? { icon } : {}),
         title: title || undefined, workspace: workspace || undefined,
       }).catch(error => { throw new Error(errorMessage(error) + ' (delegation ID ' + requestId + ')'); });
       io.stdout.write(JSON.stringify(result, null, 2) + '\n');
       return 0;
+    }
+    if (parsed.options.icon !== undefined) {
+      throw new Error('--icon is only supported for delegated Chat children');
     }
     const result = await request<{ agentId: string }>('/api/control/agents', {
       method: 'POST',

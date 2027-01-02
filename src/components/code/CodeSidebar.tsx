@@ -7,7 +7,7 @@ import {
 import { useAgentSidebarDisclosure } from './AgentSidebarDisclosure'
 import { useScheduledCountdownNow } from '@/lib/shared-now'
 import { useModalFocusScope } from '@/hooks/useModalFocusScope'
-import { CollaborationAgentIcon } from './CollaborationAgentIcon'
+import { DelegatedAgentIcon, isDelegatedChildAgent } from './DelegatedAgentIcon'
 import { pendingAgentQuestions, revealQuestions } from './acp/acp-elicitation-presentation'
 import { NativeRelatedRows } from './NativeRelatedRows'
 import type { RelatedSessionTarget } from './related-session-navigation'
@@ -2957,9 +2957,12 @@ function AgentHoverPreview({ preview, now, copy, ...interaction }: PreviewIntera
 }) {
   const agent = useAgentWithLiveState(preview.agent)
   const row = agent ? buildAgentRowDisplayState({ kind: 'agent', agent }, now, { copy }) : null
+  const delegatedEmojiIcon = isDelegatedChildAgent(agent) && agent?.delegation?.icon && agent.delegation.icon !== 'provider'
+    ? <DelegatedAgentIcon sessionId={agent.providerSessionId || agent.providerSessionKey || agent.id} agent={agent} />
+    : null
   return (
     <InfoCard anchor={preview.anchor} testId="code-agent-hover-preview"
-      icon={preview.provider ? <AgentLaunchIcon name={preview.provider} variant="color" /> : <ChatBubblesGlyph />}
+      icon={delegatedEmojiIcon || (preview.provider ? <AgentLaunchIcon name={preview.provider} variant="color" /> : <ChatBubblesGlyph />)}
       title={preview.title} meta={formatRelativeAge(preview.lastActive, now)} {...interaction}>
       {row?.failureMessage && <InfoCardRow icon={<ChatFailureGlyph />} testId="code-agent-hover-preview-failure">
         {row.failureMessage}
@@ -3445,7 +3448,7 @@ function AgentRow({
         }
       }}
     >
-      {childSessionId ? <CollaborationAgentIcon sessionId={childSessionId} slot={workerSlot} /> : providerIcon && (
+      {childSessionId ? <DelegatedAgentIcon sessionId={childSessionId} slot={workerSlot} agent={isNestedDelegatedChild ? liveAgent : undefined} /> : providerIcon && (
         <span className="code-agent-row-provider-icon" aria-hidden="true">
           <AgentLaunchIcon name={providerIcon} variant="color" />
         </span>

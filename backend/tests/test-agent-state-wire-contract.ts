@@ -190,6 +190,31 @@ assert.strictEqual(validateServerMessage({
   },
 }).ok, true);
 
+for (const validIcon of ['provider', '🔍', '👩🏽‍💻', '🏳️‍🌈', '🏴󠁧󠁢󠁥󠁮󠁧󠁿', '1️⃣', '🇨🇳', '⚙️']) {
+  assert.strictEqual(validateServerMessage({
+    type: 'state',
+    generation: 'delegation-icon-validation',
+    sequence: 0,
+    state: {
+      agents: [{
+        ...wireAgent('icon-child', 'running', 'Icon child'),
+        delegation: {
+          parentId: 'agent-a',
+          slot: 0,
+          icon: validIcon,
+          total: 0,
+          done: 0,
+          running: 0,
+          queued: 0,
+          review: 0,
+          blocked: 0,
+          needsAttention: false,
+        },
+      }],
+    },
+  }).ok, true, `delegation must accept valid icon ${JSON.stringify(validIcon)}`);
+}
+
 for (const invalidDelegation of [
   {
     parentId: 'agent-a',
@@ -198,6 +223,52 @@ for (const invalidDelegation of [
     total: 0,
     done: 0,
     running: 0,
+    queued: 0,
+    review: 0,
+    blocked: 0,
+    needsAttention: false,
+  },
+  {
+    parentId: 'agent-a',
+    slot: 0,
+    icon: 'auto',
+    total: 0,
+    done: 0,
+    running: 0,
+    queued: 0,
+    review: 0,
+    blocked: 0,
+    needsAttention: false,
+  },
+  {
+    parentId: 'agent-a',
+    slot: 0,
+    icon: '<b>🔍</b>',
+    total: 0,
+    done: 0,
+    running: 0,
+    queued: 0,
+    review: 0,
+    blocked: 0,
+    needsAttention: false,
+  },
+  {
+    parentId: 'agent-a',
+    slot: 0,
+    icon: '🔍🔥',
+    total: 0,
+    done: 0,
+    running: 0,
+    queued: 0,
+    review: 0,
+    blocked: 0,
+    needsAttention: false,
+  },
+  {
+    icon: '🔍',
+    total: 1,
+    done: 0,
+    running: 1,
     queued: 0,
     review: 0,
     blocked: 0,

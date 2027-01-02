@@ -1,6 +1,6 @@
 import type { ComposerInputElement } from './composer-input-element'
 import { flushSync } from 'react-dom'
-import { CollaborationAgentIcon } from './CollaborationAgentIcon'
+import { DelegatedAgentIcon } from './DelegatedAgentIcon'
 import { MobileUnreadNavigation } from './MobileUnreadNavigation'
 import type { UnreadAgentTarget } from './mobile-unread-navigation'
 import { sameAgentGoal, type AgentGoal } from '../../../shared/agent-goal'
@@ -1703,7 +1703,7 @@ export function CodeMainArea({
         }} /> : null}
       {relatedSessionVisible && (relatedSession?.subagentSessionKey || relatedSession?.subagentAgentId || relatedSession?.preparation) ? <aside className="code-related-session-panel code-subagent-panel" data-testid="code-subagent-panel" aria-label="Subagent">
         <header className="code-related-session-header">
-          <CollaborationAgentIcon sessionId={subagentAgent ? subagentAgent.providerSessionId || subagentAgent.providerSessionKey || subagentAgent.id : relatedSession.sessionId || relatedSession.subagentSessionKey || relatedSession.preparation?.requestId || ''} />
+          <DelegatedAgentIcon sessionId={subagentAgent ? subagentAgent.providerSessionId || subagentAgent.providerSessionKey || subagentAgent.id : relatedSession.sessionId || relatedSession.subagentSessionKey || relatedSession.preparation?.requestId || ''} agent={subagentAgent} />
           <SubagentHeading agent={subagentAgent} fallback={copy.subagent} />
           <button type="button" className="code-agent-transcript-subagent-control" onClick={closeRelatedSession} aria-label="Collapse related session"><CloseGlyph /></button>
         </header>

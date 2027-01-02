@@ -564,15 +564,20 @@ error instead of leaving it pending.
 
 Inside a live Farming Chat, `farming spawn --id KEY --title TITLE --task TEXT`
 creates a child using the current provider unless a different Chat command
-is supplied after `--`. Use a stable key for retries. Reusing a key with a
-different task is rejected. `--independent` keeps a standalone launch.
-Terminal, taskless and ephemeral launches retain their existing behavior.
+is supplied after `--`. Optional `--icon provider`, `--icon <emoji>` (a single
+native emoji), or `--icon auto` selects the delegated child's icon without
+altering its title or prompt; omitting `--icon` keeps the default slot icon.
+Use a stable key for retries. Reusing a key with a
+different task or icon is rejected. `--independent` keeps a standalone launch.
+Terminal, taskless and ephemeral launches retain their existing behavior and do
+not accept `--icon`.
 Unless an explicit permission choice is supplied, spawned children follow
 Farming's default skip-permissions setting and inherit full-access permissions
 from a full-access parent.
 
 The user can stay in one conversation. The sidebar groups work by its
-immediate parent and retains each sibling's icon through edits and recovery.
+immediate parent and retains each sibling's icon (including any persisted
+`--icon` choice) through edits, progress reports, and recovery.
 Children can delegate one level deeper. A tree shares five execution slots.
 A waiting lead yields its slot. When a parent finishes its turn, Farming
 groups ready results into a continuation for that parent. No browser needs to

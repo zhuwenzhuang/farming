@@ -342,3 +342,120 @@ test('stopped delegated children stay nested under their parent instead of jumpi
     fs.rmSync(hold, { force: true })
   }
 })
+
+test('delegated spawn --icon renders provider, single emoji, and auto icons consistently across sidebar, reports, themes, and reload', async ({ page, workspaceRoot }, testInfo) => {
+  await page.setViewportSize({ width: 1360, height: 840 })
+  const hold = path.join(workspaceRoot, '.fake-hold-delegation')
+  fs.writeFileSync(hold, '')
+  try {
+    await page.request.post('/farming/api/settings', { data: { language: 'zh' } })
+    const response = await page.request.post('/farming/api/control/agents', {
+      data: { command: 'codex', workspace: workspaceRoot, customTitle: '图标委派父会话', agentRuntimeMode: 'chat' },
+    })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    const { agentId } = await response.json() as { agentId: string }
+    await openFarming(page)
+    const parent = page.locator('[data-testid="code-agent-row"][data-agent-id="' + agentId + '"]')
+    await parent.click()
+    const input = page.getByTestId('code-acp-composer-input')
+    await expect(input).toBeEditable()
+    await input.fill('farming delegate icons')
+    await page.getByTestId('code-acp-composer-send').click()
+
+    const section = page.getByTestId('code-agent-delegation')
+    const toggle = section.locator('> header > button[aria-expanded]')
+    await expect(toggle).toContainText('3 项进行中')
+    await toggle.click()
+    await expect(section.getByTestId('code-agent-row')).toHaveCount(3)
+
+    const providerRow = section.getByTestId('code-agent-row').filter({ hasText: 'Provider Audit' })
+    const emojiRow = section.getByTestId('code-agent-row').filter({ hasText: 'Emoji Review' })
+    const autoRow = section.getByTestId('code-agent-row').filter({ hasText: 'Default Slot' })
+
+    // Titles remain clean and unpolluted by icons.
+    await expect(providerRow.locator('.code-agent-name')).toHaveText('Provider Audit')
+    await expect(emojiRow.locator('.code-agent-name')).toHaveText('Emoji Review')
+    await expect(autoRow.locator('.code-agent-name')).toHaveText('Default Slot')
+
+    // Provider icon reuses AgentLaunchIcon with theme adaptation.
+    const providerIcon = providerRow.locator('.code-collaboration-agent-icon')
+    await expect(providerIcon).toHaveAttribute('data-delegation-icon', 'provider')
+    await expect(providerIcon.locator('svg.agent-launch-icon-codex')).toBeVisible()
+
+    // Emoji icon renders native 16px color emoji with no shadow, border, or background plate.
+    const emojiIcon = emojiRow.locator('.code-collaboration-agent-icon')
+    await expect(emojiIcon).toHaveAttribute('data-delegation-icon', 'emoji')
+    await expect(emojiIcon).toHaveText('👩🏽‍💻')
+    const emojiStyle = await emojiIcon.evaluate(node => {
+      const style = getComputedStyle(node)
+      return {
+        fontSize: style.fontSize,
+        backgroundColor: style.backgroundColor,
+        borderWidth: style.borderTopWidth,
+        boxShadow: style.boxShadow,
+        textShadow: style.textShadow,
+      }
+    })
+    expect(emojiStyle).toEqual({
+      fontSize: '16px',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      borderWidth: '0px',
+      boxShadow: 'none',
+      textShadow: 'none',
+    })
+
+    // Explicit auto keeps the existing slot glyph and collaboration tone.
+    const autoIcon = autoRow.locator('.code-collaboration-agent-icon')
+    await expect(autoIcon).not.toHaveAttribute('data-delegation-icon', /.+/)
+    await expect(autoIcon.locator('svg')).toBeVisible()
+
+    // Child progress report in parent transcript reuses the exact emoji icon with no avatar background plate.
+    const reportMessage = page.locator('.code-agent-transcript-peer-message', { hasText: 'Progress from emoji worker' })
+    await expect(reportMessage).toBeVisible({ timeout: 15_000 })
+    const reportIcon = reportMessage.locator('.code-collaboration-agent-icon')
+    await expect(reportIcon).toHaveAttribute('data-delegation-icon', 'emoji')
+    await expect(reportIcon).toHaveText('👩🏽‍💻')
+    const reportAvatarBg = await reportMessage.locator('.code-agent-transcript-peer-avatar')
+      .evaluate(node => getComputedStyle(node).backgroundColor)
+    expect(reportAvatarBg).toBe('rgba(0, 0, 0, 0)')
+
+    // Hover preview for the emoji child matches its emoji icon.
+    await emojiRow.hover()
+    const hoverPreview = page.getByTestId('code-agent-hover-preview')
+    await expect(hoverPreview).toBeVisible()
+    await expect(hoverPreview.locator('.code-collaboration-agent-icon')).toHaveText('👩🏽‍💻')
+    await page.mouse.move(790, 460)
+
+    // Verify Light, Dark, and Paper appearance adaptation (including provider icon color contrast).
+    const providerColors = new Set<string>()
+    for (const appearance of ['light', 'dark', 'paper']) {
+      await page.locator('body').evaluate((body, value) => { body.dataset.appearance = value }, appearance)
+      providerColors.add(await providerIcon.locator('svg.agent-launch-icon-codex')
+        .evaluate(node => getComputedStyle(node).color))
+      await section.screenshot({
+        path: testInfo.outputPath(`delegated-icons-${appearance}.png`),
+        animations: 'disabled',
+      })
+    }
+    expect(providerColors.size).toBeGreaterThanOrEqual(2)
+
+    // Interrupt parent so children move to Finished, reload page, and verify icons persist durably.
+    await page.getByRole('button', { name: '中止 Agent' }).click()
+    fs.unlinkSync(hold)
+    const finished = section.getByTestId('code-delegation-finished')
+    await expect(finished).toBeVisible({ timeout: 15_000 })
+    await page.reload()
+    const reloadedSection = page.getByTestId('code-agent-delegation')
+    await reloadedSection.locator('> header > button[aria-expanded]').click()
+    const reloadedFinished = reloadedSection.getByTestId('code-delegation-finished')
+    await reloadedFinished.locator('> header > button[aria-expanded]').click()
+    await expect(reloadedFinished.getByTestId('code-agent-row').filter({ hasText: 'Provider Audit' })
+      .locator('.code-collaboration-agent-icon')).toHaveAttribute('data-delegation-icon', 'provider')
+    await expect(reloadedFinished.getByTestId('code-agent-row').filter({ hasText: 'Emoji Review' })
+      .locator('.code-collaboration-agent-icon')).toHaveText('👩🏽‍💻')
+    await expect(reloadedFinished.getByTestId('code-agent-row').filter({ hasText: 'Default Slot' })
+      .locator('.code-collaboration-agent-icon')).not.toHaveAttribute('data-delegation-icon', /.+/)
+  } finally {
+    fs.rmSync(hold, { force: true })
+  }
+})

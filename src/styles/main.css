@@ -4326,6 +4326,31 @@ body.code-resizing-language-server-dock .code-language-server-resizer {
   justify-content: center;
 }
 .code-collaboration-agent-icon > svg { width: 14px; height: 14px; }
+.code-collaboration-agent-icon.is-provider { color: var(--code-text); }
+body.code-mode .code-collaboration-agent-icon.is-provider > .agent-launch-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.code-collaboration-agent-icon.is-emoji {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: none;
+  filter: none;
+  color: inherit;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  font-size: 16px;
+  font-style: normal;
+  font-weight: 400;
+  font-variant-emoji: emoji;
+  line-height: 1;
+}
 .code-related-finished > summary {
   cursor: pointer;
   color: var(--code-text-muted);

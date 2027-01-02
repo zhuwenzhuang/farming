@@ -436,6 +436,31 @@ test('delegated children honor default skip-permissions and inherit live parent 
       revision: agyToCodex.revision, through: agyToCodex.through,
     });
 
+    // Invalid --icon rejected at runtime boundary; valid provider / combined emoji / auto flow cleanly to Agent state without polluting title or prompt.
+    await assert.rejects(delegate(parentGrant, {
+      action: 'spawn', parentAgentId: parentId, requestId: 'bad-icon-text',
+      command: 'codex', title: 'Bad Icon', task: 'Bad icon check', icon: '<svg>',
+    }), /Invalid --icon/);
+    const emojiSpawn = await delegate(parentGrant, {
+      action: 'spawn', parentAgentId: parentId, requestId: 'icon-emoji-int',
+      command: 'codex', title: 'Emoji Int', task: 'farming peer integration: Emoji Int', icon: '👩🏽‍💻',
+    }) as { agentId: string; icon?: string };
+    assert.equal(emojiSpawn.icon, '👩🏽‍💻');
+    await waitUntil(() => Boolean(manager.getAgentState(emojiSpawn.agentId)?.delegation?.icon === '👩🏽‍💻'), 'emoji icon must project into live Agent state');
+    const emojiAgentState = manager.getAgentState(emojiSpawn.agentId)!;
+    assert.equal(emojiAgentState.customTitle, 'Emoji Int');
+    assert.equal(emojiAgentState.task, 'farming peer integration: Emoji Int');
+    const providerSpawn = await delegate(parentGrant, {
+      action: 'spawn', parentAgentId: parentId, requestId: 'icon-provider-int',
+      command: 'claude', title: 'Provider Int', task: 'farming peer integration: Provider Int', icon: 'provider',
+    }) as { agentId: string; icon?: string };
+    assert.equal(providerSpawn.icon, 'provider');
+    await waitUntil(() => Boolean(manager.getAgentState(providerSpawn.agentId)?.delegation?.icon === 'provider'), 'provider icon must project into live Agent state');
+    await delegate(parentGrant, { action: 'stop', parentAgentId: parentId, agentId: emojiSpawn.agentId, revision: 1 });
+    await delegate(parentGrant, { action: 'stop', parentAgentId: parentId, agentId: providerSpawn.agentId, revision: 1 });
+    await manager.archiveAgent(emojiSpawn.agentId, { reason: 'test-cleanup', recordHistory: false });
+    await manager.archiveAgent(providerSpawn.agentId, { reason: 'test-cleanup', recordHistory: false });
+
     // Downgrade parent live back to restricted mode: next child must NOT inherit full access.
     await manager.setAcpSessionConfigOption(parentId, 'permission', 'agent');
     assert.equal(manager.effectivePermissionModeForAgent(manager.agents.get(parentId)), 'approve');

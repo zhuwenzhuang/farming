@@ -523,6 +523,11 @@
   background: var(--code-bg-inset);
 }
 
+.code-agent-transcript-peer-avatar:has(> .code-collaboration-agent-icon.is-emoji) {
+  background: transparent;
+  border-radius: 0;
+}
+
 .code-agent-work-pane.runtime-switchable .code-agent-transcript-peer-content > .code-agent-transcript-user,
 .code-agent-transcript-peer-content > .code-agent-transcript-user,
 .code-agent-transcript-peer-content > .user {
@@ -3675,6 +3680,9 @@ button.code-agent-transcript-result-summary:is(:focus-visible) .code-agent-trans
   grid-template-columns: 14px minmax(0, 1fr) 14px;
   max-width: 680px;
   line-height: 20px;
+}
+.code-agent-transcript-outgoing-preview:has(> .code-collaboration-agent-icon.is-emoji) {
+  grid-template-columns: 16px minmax(0, 1fr) 14px;
 }
 .code-agent-transcript-outgoing-preview-line {
   overflow: hidden;

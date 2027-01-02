@@ -937,3 +937,88 @@ test('nested worker reports only to direct lead, respects takeover/stale guards,
     await rm(badDir, { recursive: true, force: true });
   }
 });
+
+test('delegation icons validate, persist across restart and stop, keep legacy journals compatible, and never pollute titles or tasks', async t => {
+  const h = await setup(t);
+  const spawnWithIcon = async (requestId: string, icon?: string, title = requestId, task = `Task ${requestId}`) => {
+    const result = await h.service.command(h.root.id, {
+      action: 'spawn', command: 'codex', requestId, title, task,
+      ...(icon !== undefined ? { icon } : {}),
+    });
+    assert('agentId' in result);
+    return result;
+  };
+
+  const providerChild = await spawnWithIcon('icon-provider', 'provider', 'Provider Work');
+  const emojiChild = await spawnWithIcon('icon-emoji', '👩🏽‍💻', 'Emoji Work');
+  const barePictographChild = await spawnWithIcon('icon-tool', '🛠', 'Tool Work');
+  const autoChild = await spawnWithIcon('icon-auto', 'auto', 'Auto Work');
+  const defaultChild = await spawnWithIcon('icon-default', undefined, 'Default Work');
+
+  assert.equal(providerChild.icon, 'provider');
+  assert.equal(emojiChild.icon, '👩🏽‍💻');
+  assert.equal(barePictographChild.icon, '🛠️');
+  assert.equal(autoChild.icon, undefined);
+  assert.equal(defaultChild.icon, undefined);
+
+  // Explicit auto matches omitted idempotency; conflicting icon with same requestId is rejected.
+  const autoRetry = await spawnWithIcon('icon-auto', undefined, 'Auto Work');
+  assert.equal(autoRetry.agentId, autoChild.agentId);
+  const emojiRetry = await spawnWithIcon('icon-emoji', '👩🏽‍💻', 'Emoji Work');
+  assert.equal(emojiRetry.agentId, emojiChild.agentId);
+  await assert.rejects(spawnWithIcon('icon-emoji', '🔥', 'Emoji Work'), /already used/);
+  for (const invalid of ['text', '<b>', '🔍🔥', '1', '🔍\uFE0E', '🔍\u200B']) {
+    await assert.rejects(spawnWithIcon(`bad-${invalid}`, invalid), /Invalid --icon/);
+  }
+
+  await until(() => h.calls.length === 5, 'all five icon test children must start');
+  assert.equal(h.service.projection(providerChild.agentId)?.icon, 'provider');
+  assert.equal(h.service.projection(emojiChild.agentId)?.icon, '👩🏽‍💻');
+  assert.equal(h.service.projection(barePictographChild.agentId)?.icon, '🛠️');
+  assert.equal(h.service.projection(autoChild.agentId)?.icon, undefined);
+  assert.equal(h.service.projection(defaultChild.agentId)?.icon, undefined);
+
+  // Neither titles nor dispatched task prompts contain the icon value.
+  for (const run of h.calls) {
+    assert.ok(!run.text.includes('👩🏽‍💻') && !run.text.includes('🛠️') && !run.text.includes('--icon'));
+  }
+  const listed = await h.list();
+  assert.equal(listed.find(c => c.agentId === emojiChild.agentId)?.title, 'Emoji Work');
+  assert.equal(listed.find(c => c.agentId === providerChild.agentId)?.title, 'Provider Work');
+
+  // Stop the emoji child (still live/unarchived) and restart coordinator: both active and stopped icons persist.
+  await h.service.stop(emojiChild.agentId, false, 1);
+  assert.equal(h.service.projection(emojiChild.agentId)?.stoppedParentId, h.root.id);
+  assert.equal(h.service.projection(emojiChild.agentId)?.icon, '👩🏽‍💻');
+
+  await h.restart();
+  assert.equal(h.service.projection(providerChild.agentId)?.icon, 'provider');
+  assert.equal(h.service.projection(emojiChild.agentId)?.icon, '👩🏽‍💻');
+  assert.equal(h.service.projection(emojiChild.agentId)?.stoppedParentId, h.root.id);
+  assert.equal(h.service.projection(barePictographChild.agentId)?.icon, '🛠️');
+  assert.equal(h.service.projection(autoChild.agentId)?.icon, undefined);
+  assert.equal(h.service.projection(defaultChild.agentId)?.icon, undefined);
+
+  await h.service.stop(h.root.id);
+
+  // Legacy journal without icon field loads cleanly.
+  const legacyDir = await mkdtemp(path.join(os.tmpdir(), 'farm-delegate-legacy-'));
+  try {
+    const store = new DelegationStore(legacyDir, () => {});
+    const now = Date.now();
+    await store.write(state => {
+      state.jobs.push({
+        id: 'legacy-child', requestId: 'legacy-1', command: 'codex', task: 'legacy work', title: 'Legacy',
+        intent: 'b'.repeat(64),
+        parent: { id: 'director', recordId: 'record-director', sessionKey: 'session-director' },
+        child: { id: 'legacy-child', recordId: 'record-legacy', sessionKey: 'session-legacy' },
+        root: 'director', batch: 'batch-1', slot: 0, depth: 1, revision: 1, phase: 'running', updatedAt: now,
+      });
+    });
+    const reloaded = new DelegationStore(legacyDir, () => {});
+    await reloaded.load();
+    assert.equal(reloaded.current.jobs[0]?.icon, undefined);
+  } finally {
+    await rm(legacyDir, { recursive: true, force: true });
+  }
+});

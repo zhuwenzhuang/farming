@@ -176,6 +176,9 @@ export function attachAgentDelegation(configDir: string, manager: AgentManager, 
     }
     const parsed = delegationCommand.safeParse(params);
     if (!parsed.success) {
+      if (parsed.error.issues.some(issue => issue.path[0] === 'icon')) {
+        throw new Error('Invalid --icon value. Use "provider", "auto", or a single emoji.');
+      }
       throw new Error(isReport
         ? 'Invalid parent report. Check farming parent --help'
         : 'Invalid child request. Check farming children --help');

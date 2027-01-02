@@ -54,4 +54,31 @@ for (let index = 0; index < 128; index++) {
 }
 assert.strictEqual(renderedTones.size, collaborationToneTokens.length);
 
+// Explicit delegated icon modes: single native emoji and provider icon render without tone tint; invalid values fall back.
+const emojiElement = CollaborationAgentIcon({ sessionId: 'child-emoji', slot: 0, icon: '👩🏽‍💻' });
+assert.strictEqual(emojiElement.props.className, 'code-collaboration-agent-icon is-emoji');
+assert.strictEqual(emojiElement.props['data-delegation-icon'], 'emoji');
+assert.strictEqual(emojiElement.props.style, undefined);
+assert.strictEqual(emojiElement.props.children, '👩🏽‍💻');
+
+const fakeProviderNode = { type: 'svg', props: { className: 'agent-launch-icon' } };
+const providerElement = CollaborationAgentIcon({
+  sessionId: 'child-provider',
+  slot: 1,
+  icon: 'provider',
+  providerIcon: fakeProviderNode,
+});
+assert.strictEqual(providerElement.props.className, 'code-collaboration-agent-icon is-provider');
+assert.strictEqual(providerElement.props['data-delegation-icon'], 'provider');
+assert.strictEqual(providerElement.props.style, undefined);
+assert.strictEqual(providerElement.props.children, fakeProviderNode);
+
+const fallbackProviderElement = CollaborationAgentIcon({ sessionId: 'child-provider-missing', slot: 1, icon: 'provider' });
+assert.strictEqual(fallbackProviderElement.props.className, 'code-collaboration-agent-icon');
+assert(collaborationToneTokens.some(token => fallbackProviderElement.props.style.color === `var(${token})`));
+
+const invalidIconElement = CollaborationAgentIcon({ sessionId: 'child-invalid', slot: 2, icon: '<b>bad</b>' });
+assert.strictEqual(invalidIconElement.props.className, 'code-collaboration-agent-icon');
+assert(collaborationToneTokens.some(token => invalidIconElement.props.style.color === `var(${token})`));
+
 console.log('test-code-collaboration-icon-colors passed');

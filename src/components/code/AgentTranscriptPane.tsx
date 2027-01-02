@@ -44,7 +44,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { Element as HastElement } from 'hast'
 import { rehypeTranscriptImages, type TranscriptImageTarget } from './transcript-images'
-import { CollaborationAgentIcon } from './CollaborationAgentIcon'
+import { DelegatedAgentIcon } from './DelegatedAgentIcon'
 import { CommunicationPeerNavigation, RelatedSessionNavigation } from './related-session-navigation'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import { shareNoticeAnchor, type ShareNoticeAnchor } from './share-notice'
@@ -1963,7 +1963,14 @@ function AgentTranscriptIncomingMessage({ copy, turn, continued = false, hasNext
   copy: CodeCopy; turn: Pick<AgentTranscriptTurn, 'userSource' | 'startedAt'> & Partial<Pick<AgentTranscriptTurn, 'userMessage'>>; continued?: boolean; hasNext?: boolean; children: ReactNode
 }) {
   const source = turn.userSource
+  const navigation = useContext(CommunicationPeerNavigation)
   const { agentId } = useContext(TranscriptFileOpenContext)
+  const peer = source
+    ? (source.senderAgentId && source.senderSessionKey
+      ? navigation?.resolveAgent?.(source.senderAgentId, source.senderSessionKey)
+      : agentId && source.senderSessionId ? navigation?.resolve(agentId, source.senderSessionId) : null)
+    : null
+  const currentPeer = useAgentWithLiveState(peer)
   if (!source) return <>{children}</>
   if (source.senderAddress === 'farming:children') {
     return <div className="code-agent-transcript-autonomous-heading" data-testid="delegation-report">
@@ -1973,7 +1980,7 @@ function AgentTranscriptIncomingMessage({ copy, turn, continued = false, hasNext
   const identity = source.senderSessionKey || source.senderSessionId || `${agentId}:${source.senderAddress}`
   return <div className={`code-agent-transcript-peer-message ${hasNext ? 'peer-group-open' : ''}`}>
     <div className={`code-agent-transcript-peer-avatar ${continued ? 'peer-avatar-spacer' : ''}`} aria-hidden="true">
-      {!continued ? <CollaborationAgentIcon sessionId={identity} /> : null}
+      {!continued ? <DelegatedAgentIcon sessionId={identity} agent={currentPeer} /> : null}
     </div>
     <div className="code-agent-transcript-peer-content">
       {!continued ? <AgentTranscriptMessageSource source={source} copy={copy} /> : null}
@@ -1999,7 +2006,7 @@ function AgentTranscriptOutgoingPreview({ activity, peer, name, open, onToggle }
       event.stopPropagation()
       toggleTranscriptDisclosureWithStableAnchor(event.currentTarget, onToggle)
     }}>
-    <CollaborationAgentIcon sessionId={activity.threadId} />
+    <DelegatedAgentIcon sessionId={activity.threadId} agent={currentPeer} />
     <span className="code-agent-transcript-outgoing-preview-line">
       <span className="code-agent-transcript-outgoing-preview-recipient">{recipient}</span>
       <span className="code-agent-transcript-outgoing-preview-text">{' · '}{preview}</span>
@@ -2135,7 +2142,7 @@ function AgentTranscriptCollaborationTimeline({
         <button type="button" className="code-agent-transcript-collaboration-event" data-testid="code-agent-transcript-collaboration-event"
           data-process-item-id={activity.processItemId} aria-expanded={open}
           onClick={toggleDetails}>
-          <CollaborationAgentIcon sessionId={activity.threadId} />
+          <DelegatedAgentIcon sessionId={activity.threadId} agent={peer} />
           <span className="code-agent-transcript-collaboration-event-detail">
             {!agentLinks?.aliases.get(activity.threadId) ? <><span className="code-agent-transcript-collaboration-agent" title={activity.senderThreadId ? `${activity.senderThreadId} → ${activity.threadId}` : activity.threadId}><AgentTranscriptCommunicationRecipient peer={peer || null} fallback={recipientName} directed={Boolean(activity.senderThreadId && activity.message)} copy={copy} /></span>{' · '}</> : null}
             <span className={`code-agent-transcript-collaboration-action ${activity.action}`}>{collaborationActionLabel(activity.action, copy)}</span>

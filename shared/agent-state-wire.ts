@@ -58,6 +58,7 @@ export interface AgentDelegationWire {
   stoppedParentId?: string
   takenOver?: boolean
   slot?: number
+  icon?: string
   total: number
   done: number
   running: number
@@ -65,6 +66,40 @@ export interface AgentDelegationWire {
   review: number
   blocked: number
   needsAttention: boolean
+}
+
+const SINGLE_RGI_EMOJI_RE = (() => {
+  try {
+    return new RegExp('^\\p{RGI_Emoji}$', 'v')
+  } catch {
+    return /^(?:[\u{1F1E6}-\u{1F1FF}]{2}|[0-9#*]\uFE0F\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?){0,7})$/u
+  }
+})()
+
+/**
+ * Normalizes a delegated child icon option:
+ * - `'auto'` -> `undefined` (explicit default slot icon)
+ * - `'provider'` -> `'provider'`
+ * - a single native RGI emoji (with optional VS16 upgrade for text-default pictographs) -> emoji string
+ * - any other value -> `null` (invalid)
+ */
+export function normalizeDelegationIcon(value: unknown): string | undefined | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 32 || /\s/.test(trimmed) || trimmed.includes('\uFE0E')) return null
+  const lower = trimmed.toLowerCase()
+  if (lower === 'auto') return undefined
+  if (lower === 'provider') return 'provider'
+  if (SINGLE_RGI_EMOJI_RE.test(trimmed)) return trimmed
+  const first = trimmed.codePointAt(0)
+  if (first !== undefined && first >= 0x2300 && SINGLE_RGI_EMOJI_RE.test(`${trimmed}\uFE0F`)) {
+    return `${trimmed}\uFE0F`
+  }
+  return null
+}
+
+export function isValidDelegationIcon(value: unknown): value is string {
+  return typeof value === 'string' && normalizeDelegationIcon(value) === value
 }
 
 /** Stable browser-facing projection. Backend-private Agent fields do not belong here. */
@@ -204,6 +239,8 @@ function validDelegation(value: unknown) {
     && (state.takenOver === undefined || typeof state.takenOver === 'boolean')
     && !(state.takenOver === true && state.stoppedParentId === undefined)
     && (state.slot === undefined || (Number.isSafeInteger(state.slot) && Number(state.slot) >= 0))
+    && (state.icon === undefined || isValidDelegationIcon(state.icon))
+    && !(state.icon !== undefined && state.parentId === undefined && state.stoppedParentId === undefined)
     && typeof state.needsAttention === 'boolean'
     && ['total', 'done', 'running', 'queued', 'review', 'blocked']
       .every(key => Number.isSafeInteger(state[key]) && Number(state[key]) >= 0)

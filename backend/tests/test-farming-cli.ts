@@ -56,6 +56,34 @@ async function test() {
   assert.strictEqual(dangerousSpawn.options.dangerouslySkipPermissions, true);
   assert.strictEqual(dangerousSpawn.options.childCommand, 'agy');
 
+  assert.strictEqual(
+    parseArgs(['spawn', '--icon', 'provider', '--task', 'Check icon', '--', 'codex']).options.icon,
+    'provider',
+  );
+  assert.strictEqual(
+    parseArgs(['spawn', '--icon', 'auto', '--task', 'Check auto', '--', 'codex']).options.icon,
+    'auto',
+  );
+  assert.strictEqual(
+    parseArgs(['spawn', '--icon', '🔍', '--task', 'Check emoji', '--', 'codex']).options.icon,
+    '🔍',
+  );
+  assert.strictEqual(
+    parseArgs(['spawn', '--icon=👩🏽‍💻', '--task', 'Check combined emoji', '--', 'codex']).options.icon,
+    '👩🏽‍💻',
+  );
+  assert.strictEqual(
+    parseArgs(['spawn', '--icon', '🛠', '--task', 'Check bare pictograph', '--', 'codex']).options.icon,
+    '🛠',
+  );
+  for (const invalidIcon of ['abc', '1', '<svg>', '<b>🔍</b>', '🔍🔥', '🔍a', '©', '🔍\uFE0E', '🔍\u200B', '🔍\u200D🔥', '   ']) {
+    assert.throws(
+      () => parseArgs(['spawn', '--icon', invalidIcon, '--task', 'Invalid', '--', 'codex']),
+      /Invalid --icon/,
+      `should reject invalid --icon ${JSON.stringify(invalidIcon)}`,
+    );
+  }
+
   const ephemeralSpawn = parseArgs([
     'spawn',
     '--workspace',
@@ -353,6 +381,10 @@ async function test() {
     lastControlRequests = [];
     await run(['spawn', '--workspace', '/tmp/release-lane', '--ephemeral-project', '--', 'bash'], io);
     await run(['spawn', '--workspace', '/tmp/release-lane', '--dangerously-skip-permissions', '--independent', '--', 'agy'], io);
+    await assert.rejects(
+      () => run(['spawn', '--workspace', '/tmp/release-lane', '--icon', '🔍', '--independent', '--', 'agy'], io),
+      /only supported for delegated Chat children/,
+    );
     await run(['kill', 'agent-ephemeral', '--remove-project'], io);
     await run(['project', 'remove', '/tmp/release-lane'], io);
     assert.strictEqual(lastControlRequests[0].method, 'POST');
@@ -387,14 +419,25 @@ async function test() {
         'spawn', '--id', 'child-skip', '--title', 'Check skip', '--task', 'Run checks',
         '--dangerously-skip-permissions', '--', 'agy',
       ], io);
+      await run(['spawn', '--id', 'child-provider', '--title', 'Check provider icon', '--icon', 'provider', '--task', 'Run checks'], io);
+      await run(['spawn', '--id', 'child-emoji', '--title', 'Check emoji icon', '--icon', '👩🏽‍💻', '--task', 'Run checks'], io);
+      await run(['spawn', '--id', 'child-auto', '--title', 'Check auto icon', '--icon', 'auto', '--task', 'Run checks'], io);
       assert.strictEqual(lastControlRequests[0].path, '/api/control/children');
       assert.strictEqual(
         Object.prototype.hasOwnProperty.call(lastControlRequests[0].body, 'dangerouslySkipPermissions'),
         false,
         'managed Chat spawn without --dangerously-skip-permissions must omit dangerouslySkipPermissions',
       );
+      assert.strictEqual(
+        Object.prototype.hasOwnProperty.call(lastControlRequests[0].body, 'icon'),
+        false,
+        'managed Chat spawn without --icon must omit icon',
+      );
       assert.strictEqual(lastControlRequests[1].path, '/api/control/children');
       assert.strictEqual(lastControlRequests[1].body.dangerouslySkipPermissions, true);
+      assert.strictEqual(lastControlRequests[2].body.icon, 'provider');
+      assert.strictEqual(lastControlRequests[3].body.icon, '👩🏽‍💻');
+      assert.strictEqual(lastControlRequests[4].body.icon, 'auto');
 
       lastControlRequests = [];
       await run(['parent', 'report', '--', '--step=1', 'compiled', 'ok'], io);
@@ -409,6 +452,7 @@ async function test() {
       let helpOut = '';
       await run(['parent', '--help'], { stdout: { write(chunk) { helpOut += chunk; } } });
       assert(helpOut.includes('farming parent report -- <text...>'));
+      assert(helpOut.includes('--icon <provider|auto|emoji>'));
     } finally {
       if (prevRuntime === undefined) delete process.env.FARMING_AGENT_RUNTIME;
       else process.env.FARMING_AGENT_RUNTIME = prevRuntime;

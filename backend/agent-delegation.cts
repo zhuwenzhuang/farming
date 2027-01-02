@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { AgentDelegationWire } from '../shared/agent-state-wire.js';
+import { normalizeDelegationIcon, type AgentDelegationWire } from '../shared/agent-state-wire.js';
 import {
   DelegationStore, sameSession, type DelegationSession, type DelegationJob, type DelegationState,
   type DelegationCommand, type DelegationDelivery, type DelegationReport,
@@ -142,6 +142,7 @@ function describe(job: DelegationJob, state: DelegationState, live?: DelegationA
     : undefined;
   return {
     agentId: job.id, requestId: job.requestId, title: job.title, status: job.phase, revision: job.revision,
+    ...(job.icon ? { icon: job.icon } : {}),
     ...(executingRevision !== undefined ? { executingRevision } : {}),
     ...(queuedRevision !== undefined ? { queuedRevision } : {}),
     ...(job.through !== undefined && job.phase === 'review' ? { through: job.through } : {}),
@@ -337,6 +338,7 @@ export class AgentDelegationCoordinator {
           const child = get(job.id);
           child.parentId = job.parent.id;
           child.slot = job.slot;
+          if (job.icon) child.icon = job.icon;
         }
       }
       if (this.isLiveStoppedChild(job)) {
@@ -344,6 +346,7 @@ export class AgentDelegationCoordinator {
         child.stoppedParentId = job.parent.id;
         if (job.takenOver || this.takenOverIds.has(job.id)) child.takenOver = true;
         child.slot = job.slot;
+        if (job.icon) child.icon = job.icon;
       }
     }
     const ids = new Set([...next.keys(), ...this.projections.keys()]);
@@ -426,7 +429,15 @@ export class AgentDelegationCoordinator {
       };
     }
     if (command.action === 'spawn') {
-      const { action: _action, ...params } = command;
+      const { action: _action, icon: rawIcon, ...rest } = command;
+      const normalizedIcon = rawIcon === undefined ? undefined : normalizeDelegationIcon(rawIcon);
+      if (normalizedIcon === null) {
+        throw new Error('Invalid --icon value. Use "provider", "auto", or a single emoji.');
+      }
+      const params = {
+        ...rest,
+        ...(normalizedIcon !== undefined ? { icon: normalizedIcon } : {}),
+      };
       const intent = createHash('sha256').update(JSON.stringify(params)).digest('hex');
       const result = await this.store.write(state => {
         if (!sameSession(this.owner(id), parent)) throw new Error('Parent session changed');
