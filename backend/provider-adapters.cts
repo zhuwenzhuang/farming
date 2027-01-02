@@ -104,6 +104,7 @@ interface ProviderEnvironmentOptions {
 
 interface ProviderAcpLaunchOptions {
   agentId?: string;
+  allowAcpTelemetry?: boolean;
   configDir?: string;
   executable?: string;
   cwd?: string;
@@ -181,6 +182,7 @@ interface ProviderAcpContract {
   childSessionFromToolResult?: (toolName: unknown, output: unknown) => string | undefined;
   clientCapabilityMetadata?: Readonly<Record<string, unknown>>;
   acceptsMcpServers?: boolean;
+  supportsTelemetryOptOut?: boolean;
   minimumClientMcpVersion?: string;
   binaryPromptResourcesSince?: string;
   executablePolicy: 'managed' | 'system';
@@ -244,6 +246,7 @@ interface ProviderUsageContract {
 
 interface ProviderLaunchEnvironmentOptions {
   homePath?: string;
+  modelProxyUrl?: string;
   runtime: ProviderRuntime;
   startupPromptFile?: string;
 }
@@ -253,6 +256,7 @@ interface ProviderAdapter {
   displayName: string;
   executable: string;
   homeEnvKey: string;
+  modelProxyEnvKey?: string;
   homeDiscoveryMarkers: readonly string[];
   homeDiscoveryXdgDirectory?: string;
   interruptInput: string;
@@ -1345,6 +1349,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
     displayName: 'Antigravity',
     executable: 'agy',
     homeEnvKey: 'AGY_HOME',
+    modelProxyEnvKey: 'AGY_LLM_GATEWAY_PROXY_URL',
     homeDiscoveryMarkers: ['settings.json', 'oauth_creds.json', 'conversation_summaries.db', 'conversations', 'brain'],
     interruptInput: '\x1b',
     runtimeObservationKind: 'process',
@@ -1367,6 +1372,7 @@ const PROVIDER_ADAPTERS = Object.freeze<ProviderAdapter[]>([
       executablePolicy: 'system',
       version: 'native',
       minimumClientMcpVersion: '1.5.26',
+      supportsTelemetryOptOut: true,
       binaryPromptResourcesSince: '1.5.27',
       steering: { kind: 'concurrent-prompt', agentName: 'Antigravity ACP Server' },
       sharedRuntime: false,
@@ -1824,6 +1830,9 @@ function applyProviderLaunchEnvironment(
   const adapter = getProviderAdapter(provider);
   if (!adapter) return env;
   if (options.homePath) env[adapter.homeEnvKey] = options.homePath;
+  if (adapter.modelProxyEnvKey && options.modelProxyUrl) {
+    env[adapter.modelProxyEnvKey] = options.modelProxyUrl;
+  }
   return adapter.applyLaunchEnvironment?.(env, options) || env;
 }
 

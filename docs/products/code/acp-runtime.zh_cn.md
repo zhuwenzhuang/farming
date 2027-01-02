@@ -158,7 +158,10 @@ Browser 与 Computer 使用实例内共享能力服务。Session 身份用于路
 偏好补成可选项，或在发现失败后改用静态选项。原生启动选择器每次打开时查询原生运行时；
 ACP Session 使用 Provider 声明的配置。发现必须有时限并明确显示失败，迟到响应不得
 填充另一个 Home 的选择器。继承配置表示交由 Provider 决定，不能证明某个具体模型或
-推理能力可用。Antigravity 要求原生 ACP 运行时（1.5.5 或更新版本）。Chat 使用确切 Agent Home 启动
+推理能力可用。Antigravity 要求原生 ACP 运行时（1.5.5 或更新版本）。Chat 默认通过
+`--disable-telemetry` 关闭 agy 遥测。在「插件 → Agent Homes」勾选「允许 agy 在 Chat 中发送遥测」后，
+该 Home 新启动的 Chat 进程沿用 agy 自身的遥测偏好。已运行的进程、Terminal 和 Farming 自身的遥测设置不受影响。
+Chat 使用确切 Agent Home 启动
 `agy acp`，直接消费其声明的模型、思考档位、权限和 Session 生命周期。Farming 不解析
 `agy models`，也不把 print 模式输出转换成 ACP；系统上下文通过原生 ACP 元数据协议追加。
 运行时未声明的能力保持不可用。

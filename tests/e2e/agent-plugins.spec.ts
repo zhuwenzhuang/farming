@@ -443,6 +443,65 @@ test('Agent Homes discovers a newly created Home and keeps it with its provider'
   }
 })
 
+test('Antigravity model proxy is saved and cleared per Home', async ({ page, workspaceRoot }, testInfo) => {
+  const workPath = path.join(workspaceRoot, 'agy-work')
+  const configured = await page.request.post('/farming/api/settings', {
+    data: { agentHomes: { agy: [{ id: 'work', path: workPath }] } },
+  })
+  expect(configured.ok()).toBeTruthy()
+  await openFarming(page)
+  const panel = page.getByTestId('code-plugins-panel')
+  const openHomes = async () => {
+    await page.getByTestId('code-nav-plugins').click()
+    await panel.getByTestId('code-plugin-tab-homes').click()
+  }
+  await openHomes()
+  const home = panel.getByTestId('code-plugin-section-agent-agy-work')
+  const proxy = home.getByRole('textbox', { name: 'Model proxy' })
+  const defaultProxy = panel.getByTestId('code-plugin-section-agent-agy-default').getByRole('textbox', { name: 'Model proxy' })
+  const telemetry = home.getByRole('checkbox', { name: 'Allow agy telemetry in Chat' })
+  const defaultTelemetry = panel.getByTestId('code-plugin-section-agent-agy-default').getByRole('checkbox', { name: 'Allow agy telemetry in Chat' })
+  await expect(telemetry).not.toBeChecked()
+  await expect(defaultTelemetry).not.toBeChecked()
+  await expect(panel.getByTestId('code-plugin-section-agent-codex-default').getByRole('checkbox', { name: 'Allow agy telemetry in Chat' })).toHaveCount(0)
+  await expect(panel.getByTestId('code-plugin-section-agent-codex-default').getByRole('textbox', { name: 'Model proxy' })).toHaveCount(0)
+  await proxy.fill('http://user:password@proxy.example')
+  await proxy.press('Enter')
+  await expect(home.getByRole('alert')).toContainText('Not saved')
+  await proxy.press('Escape')
+  await expect(proxy).toHaveValue('')
+  const address = 'http://proxy.example:8080'
+  await proxy.fill(address)
+  await proxy.press('Enter')
+  await expect(proxy).toBeEnabled()
+  await telemetry.check()
+  await expect(telemetry).toBeEnabled()
+  await page.reload()
+  await openHomes()
+  await expect(telemetry).toBeChecked()
+  await expect(defaultTelemetry).not.toBeChecked()
+  await expect(proxy).toHaveValue(address)
+  await expect(defaultProxy).toHaveValue('')
+  for (const appearance of ['light', 'dark', 'paper']) {
+    await page.locator('body').evaluate((body, theme) => { body.dataset.appearance = theme }, appearance)
+    await home.screenshot({ path: testInfo.outputPath(`agy-proxy-${appearance}.png`), animations: 'disabled' })
+    await telemetry.uncheck()
+    await expect(telemetry).toBeEnabled()
+    await home.screenshot({ path: testInfo.outputPath(`agy-telemetry-off-${appearance}.png`), animations: 'disabled' })
+    if (appearance !== 'paper') {
+      await telemetry.check()
+      await expect(telemetry).toBeEnabled()
+    }
+  }
+  await proxy.fill('')
+  await proxy.blur()
+  await expect(proxy).toBeEnabled()
+  await page.reload()
+  await openHomes()
+  await expect(proxy).toHaveValue('')
+  await expect(telemetry).not.toBeChecked()
+})
+
 test('Agent Homes use the Farming-managed ACP runtime without a user-facing runtime selector', {
   tag: ['@critical-behavior', '@behavior-CODE-PLUGINS-MANAGED-RUNTIME'],
 }, async ({ page }) => {

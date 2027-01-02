@@ -188,6 +188,13 @@ which Homes accept new Agents and their display order. Existing Agent records
 retain an immutable binding to the exact Provider Home used for their Session;
 removing or reordering a configuration must not relabel existing Sessions.
 
+Each Antigravity Home has an optional **Model proxy** field in Plugins → Agent
+Homes. Enter an HTTP(S) proxy address without credentials or a path. Enter or
+leaving the field saves the change. Escape cancels the edit. New Chat and
+Terminal processes receive `AGY_LLM_GATEWAY_PROXY_URL` for that Home. Clearing
+the field restores environment inheritance. Running processes and standard
+proxy variables used by tools are unchanged.
+
 Settings and Agent Home inventory reads discover existing Homes from provider
 Home environment variables, default directories, and sibling directories with
 `.` / `-` / `_` suffixes (including nested layouts such as `.gemini/antigravity` and `.pi/agent`).

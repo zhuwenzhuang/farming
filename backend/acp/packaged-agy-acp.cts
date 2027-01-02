@@ -4,10 +4,15 @@ import { agyExplicitHomeCliArgs } from '../agy-conversation-store.cjs';
 function resolveAgyAcpLaunch(options: {
   executable?: string;
   providerHomePath?: string;
+  allowAcpTelemetry?: boolean;
 } = {}): { command: string; args: string[] } {
   return {
     command: options.executable?.trim() || 'agy',
-    args: ['acp', '--stdio', ...agyExplicitHomeCliArgs(options.providerHomePath)],
+    args: [
+      'acp', '--stdio',
+      ...(options.allowAcpTelemetry === true ? [] : ['--disable-telemetry']),
+      ...agyExplicitHomeCliArgs(options.providerHomePath),
+    ],
   };
 }
 

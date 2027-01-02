@@ -350,6 +350,7 @@ interface AcpRuntimeOptions extends PrepareAgentOptions {
   terminalSpawn?: typeof spawn;
 }
 interface PrepareAgentOptions extends UnknownRecord {
+  allowAcpTelemetry?: boolean;
   clientPromptId?: string;
   peerMessage?: AcpPeerMessage;
   retained?: boolean;

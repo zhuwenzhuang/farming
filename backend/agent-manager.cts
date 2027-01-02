@@ -3916,6 +3916,7 @@ class AgentManager extends EventEmitter {
           retained: record.subagentParentSessionKey && record.subagentRetained === true,
           providerHomeId: agent.providerHomeId || record.providerHomeId || 'default',
           providerHomePath: agent.providerHomePath || record.providerHomePath || '',
+          allowAcpTelemetry: this.launchHomeSettings(provider, agent)?.allowAcpTelemetry,
           approvalMode,
           // Let Codex resolve its selected Home config and existing session
           // state instead of applying today's Farming launch defaults.
@@ -4644,6 +4645,14 @@ class AgentManager extends EventEmitter {
     };
   }
 
+  private launchHomeSettings(provider: string, agent: TypedAgentRecord): AgentHome | undefined {
+    const adapter = getProviderAdapter(provider);
+    if (!agent.providerHomePath || !(adapter?.modelProxyEnvKey || adapter?.acp.supportsTelemetryOptOut)) return;
+    const home = this.configManager?.getAgentHome?.(provider, agent.providerHomeId || 'default');
+    if (home && (home.path === agent.providerHomePath
+      || canonicalWorkspacePath(home.path) === canonicalWorkspacePath(agent.providerHomePath))) return home;
+  }
+
   async buildAgentEnv(
     agentId: AgentId,
     agent: TypedAgentRecord,
@@ -4720,6 +4729,7 @@ class AgentManager extends EventEmitter {
     const provider = agent.providerSessionProvider || agentHomeProviderForProgram(agent.forkCommand || agent.command || '');
     applyProviderLaunchEnvironment(env, provider, {
       homePath: agent.providerHomePath || '',
+      modelProxyUrl: this.launchHomeSettings(provider, agent)?.modelProxyUrl,
       runtime: runtimeKind(agent) === 'acp' ? 'acp' : 'terminal',
       startupPromptFile: env.FARMING_STARTUP_PROMPT_FILE || '',
     });
@@ -6308,6 +6318,7 @@ class AgentManager extends EventEmitter {
             : (options.acpHistoryMode === 'load' ? 'load' : 'checkpoint'),
           providerHomeId: agentRecord.providerHomeId || 'default',
           providerHomePath: agentRecord.providerHomePath || '',
+          allowAcpTelemetry: this.launchHomeSettings(structuredRuntimeProvider, agentRecord)?.allowAcpTelemetry,
           approvalMode: agentRecord.launchPermissionMode || 'approve',
           model: runtimeLaunchProfile.model,
           reasoningEffort: runtimeLaunchProfile.reasoningEffort,

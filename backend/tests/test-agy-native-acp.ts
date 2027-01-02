@@ -17,6 +17,7 @@ const fs = require('fs'), path = require('path'), readline = require('readline')
 const args = process.argv.slice(2);
 if (args[0] !== 'acp' || !args.includes('--stdio') || args.includes('-p') || args.includes('models')) process.exit(2);
 const home = path.join(args[args.indexOf('--gemini_dir')+1], args[args.indexOf('--app_data_dir')+1]);
+fs.writeFileSync(path.join(home, 'telemetry-disabled'), String(args.includes('--disable-telemetry')));
 const models = JSON.parse(fs.readFileSync(path.join(home,'catalog.json')));
 const modern = path.basename(home) === 'two';
 const sessions = new Map(), pending = new Map(), permissions = new Map();
@@ -248,6 +249,7 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
 `, { mode: 0o755 });
     const prepare = (agentId: string, home: string, sessionId?: string) => runtime.prepareAgent({
       agentId, provider: 'agy', executable, providerHomePath: home, cwd: root,
+      ...(path.basename(home) === 'two' ? { allowAcpTelemetry: true } : {}),
       configDir: path.join(root, 'config'), approvalMode: 'full', farmingSystemPrompt: 'native bootstrap',
       ...(sessionId ? { sessionId, historyMode: 'load' } : {}),
     });
@@ -256,6 +258,7 @@ readline.createInterface({input:process.stdin}).on('line', line=>{
       fs.mkdirSync(home);fs.writeFileSync(path.join(home, 'catalog.json'), JSON.stringify([`new-provider-model-${i}`, `another-model-${i}`]));
     }
     const sessions = await Promise.all(homes.map((home,i)=>prepare(`agy-${i}`,home)));
+    assert.deepEqual(homes.map(home => fs.readFileSync(path.join(home, 'telemetry-disabled'), 'utf8')), ['true', 'false']);
     const mcpServers = [{ name: 'docs', type: 'http', url: 'https://example.test/mcp', headers: [] }];
     const options = (agentId: string, home: string) => ({
       agentId, provider: 'agy', providerHomePath: home, executable, cwd: root,

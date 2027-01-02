@@ -1,5 +1,6 @@
 import { canonicalWorkspacePath } from './project-workspace-canonicalizer.cjs';
 import { normalizeReadOnlyShareHours } from '../shared/read-only-share-duration.js';
+import { validModelProxyUrl } from '../shared/model-proxy.js';
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -39,6 +40,8 @@ interface ConfigManagerOptions {
 
 export interface AgentHome {
   id: string;
+  modelProxyUrl?: string;
+  allowAcpTelemetry?: boolean;
   acpRuntime: {
     mode: 'managed' | 'custom';
     executable: string;
@@ -941,6 +944,15 @@ class ConfigManager {
         }
         seenPaths.set(canonicalPath, id);
         const rawDefaults = objectRecord(record.newAgentDefaults) || {};
+        const proxy = typeof record.modelProxyUrl === 'string'
+          ? record.modelProxyUrl.trim() : record.modelProxyUrl;
+        let modelProxyUrl: string | undefined;
+        if (proxy != null && proxy !== '') {
+          if (!getProviderAdapter(provider)?.modelProxyEnvKey || !validModelProxyUrl(proxy)) {
+            throw new Error('Invalid model proxy for this Agent Home. Use an HTTP(S) address without credentials or a path.');
+          }
+          modelProxyUrl = proxy;
+        }
         const model = String(rawDefaults.model || 'inherit').trim();
         const reasoning = String(rawDefaults.reasoning || 'inherit').trim();
         const fast = String(rawDefaults.fast || 'inherit').trim();
@@ -949,6 +961,9 @@ class ConfigManager {
         homes.push({
           id,
           path: homePath,
+          ...(modelProxyUrl ? { modelProxyUrl } : {}),
+          ...(record.allowAcpTelemetry === true && getProviderAdapter(provider)?.acp.supportsTelemetryOptOut
+            ? { allowAcpTelemetry: true } : {}),
           order: Number.isFinite(requestedOrder) && requestedOrder >= 0
             ? requestedOrder
             : (providerRank * 1000) + homeIndex,

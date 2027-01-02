@@ -201,6 +201,24 @@ function run() {
       );
     }
     assert.strictEqual(manager.normalizeAgentLaunchDefaults('bash', { runtimeMode: 'chat' }).runtimeMode, 'terminal');
+    const proxyHome = (modelProxyUrl: unknown) => ({ id: 'work', path: projectB, modelProxyUrl });
+    for (const invalid of ['ftp://proxy.example', 'http://user:pass@proxy.example', 'http://proxy.example/api',
+      'http://proxy.example?token=abc', 'https://proxy.example:99999', 'bad value', 42]) {
+      assert.throws(() => manager.normalizeAgentHomes({ agy: [proxyHome(invalid)] }), /Invalid model proxy/);
+    }
+    assert.throws(() => manager.normalizeAgentHomes({ codex: [proxyHome('http://proxy.example')] }), /Invalid model proxy/);
+    const proxyHomes = manager.normalizeAgentHomes({ agy: [proxyHome('  http://[::1]:7890  ')] });
+    const telemetryHomes = manager.normalizeAgentHomes({
+      agy: [
+        { id: 'default', path: projectA, allowAcpTelemetry: 'true' },
+        { id: 'work', path: projectB, allowAcpTelemetry: true },
+      ],
+      codex: [{ id: 'default', path: projectA, allowAcpTelemetry: true }],
+    });
+    assert.strictEqual(telemetryHomes.agy[0].allowAcpTelemetry, undefined);
+    assert.strictEqual(telemetryHomes.agy[1].allowAcpTelemetry, true);
+    assert.strictEqual(telemetryHomes.codex[0].allowAcpTelemetry, undefined);
+    assert.strictEqual(proxyHomes.agy.find(home => home.id === 'work').modelProxyUrl, 'http://[::1]:7890');
     manager.updateSettings({ agentLaunchProfiles: { codex: { runtimeMode: 'terminal' } } });
     const reloaded = new ConfigManager();
     reloaded.init();

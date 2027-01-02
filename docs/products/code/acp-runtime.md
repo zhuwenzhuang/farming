@@ -205,7 +205,11 @@ pickers query their native runtime on opening; ACP Sessions use provider-adverti
 configuration. Discovery is bounded and failures stay explicit. Late responses
 cannot populate another Home's picker. An inherited setting delegates to the
 provider; it is not evidence of a particular model or reasoning capability.
-Antigravity requires a native ACP runtime (1.5.5 or newer). Chat launches `agy acp`
+Antigravity requires a native ACP runtime (1.5.5 or newer). Chat disables agy
+telemetry by default with `--disable-telemetry`. Enabling **Allow agy telemetry
+in Chat** in Plugins → Agent Homes lets new Chat processes for that Home follow
+agy's own preference. Existing processes, Terminal and Farming's own telemetry
+settings are unaffected. Chat launches `agy acp`
 with the exact Agent Home and consumes its advertised models, thinking levels,
 permissions and Session lifecycle directly. Farming does not parse `agy models`
 or translate print-mode output into ACP. System context is appended through the

@@ -1,3 +1,5 @@
+import { getProviderAdapter } from './provider-adapters.cjs';
+
 const express = require('express');
 
 interface ExpressRequest {
@@ -35,6 +37,8 @@ interface AvailableAgent {
 
 interface AgentHome {
   acpRuntime: unknown;
+  modelProxyUrl?: string;
+  allowAcpTelemetry?: boolean;
   id: string;
   newAgentDefaults: unknown;
   order: number;
@@ -129,6 +133,8 @@ function createAgentExtensionRouter(service: AgentExtensionRouterPort): ExpressR
           available: Boolean(agent),
           discoverySupported: true,
           acpExecutablePolicy: service.getProviderAcpExecutablePolicy(provider),
+          modelProxyEnvKey: getProviderAdapter(provider)?.modelProxyEnvKey,
+          supportsTelemetryOptOut: getProviderAdapter(provider)?.acp.supportsTelemetryOptOut,
           launchDefaults: {
             homeId: typeof launchProfile.homeId === 'string' ? launchProfile.homeId : 'default',
             runtimeMode: (!supportsTerminal && supportsChat) || launchProfile.runtimeMode === 'chat'
@@ -144,6 +150,8 @@ function createAgentExtensionRouter(service: AgentExtensionRouterPort): ExpressR
               id: home.id,
               path: home.path,
               order: home.order,
+              modelProxyUrl: home.modelProxyUrl,
+              allowAcpTelemetry: home.allowAcpTelemetry,
               acpRuntime: home.acpRuntime,
               newAgentDefaults: home.newAgentDefaults,
               configuration: {

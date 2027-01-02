@@ -650,6 +650,12 @@
   font-weight: 560;
 }
 
+.code-plugin-agent-configuration .code-field {
+  min-width: 0;
+  max-width: 420px;
+  flex: 1;
+}
+
 .code-plugin-agent-configuration span {
   min-width: 0;
   overflow: hidden;

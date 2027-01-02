@@ -1,4 +1,5 @@
 import { A2aPluginCard } from '../../../extensions/a2a/frontend/A2aPluginCard'
+import { validModelProxyUrl } from '../../../shared/model-proxy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
@@ -65,6 +66,8 @@ type AgentExtensionGroup = {
   available: boolean
   discoverySupported: boolean
   acpExecutablePolicy: 'managed' | 'system'
+  modelProxyEnvKey?: string
+  supportsTelemetryOptOut?: boolean
   launchDefaults: {
     homeId: string
     runtimeMode: 'terminal' | 'chat'
@@ -80,6 +83,8 @@ type AgentExtensionGroup = {
       executable: string
     }
     newAgentDefaults: NewAgentDefaults
+    modelProxyUrl?: string
+    allowAcpTelemetry?: boolean
     configuration: {
       exists: boolean
       filePath: string
@@ -220,6 +225,12 @@ function pluginCopy(language: UiLanguage) {
     sandbox: zh ? '沙箱' : 'Sandbox',
     permission: zh ? '权限' : 'Permission',
     homeConfiguration: zh ? 'Home 配置' : 'Home configuration',
+    modelProxy: zh ? '模型代理' : 'Model proxy',
+    allowAcpTelemetry: zh ? '允许 agy 在 Chat 中发送遥测' : 'Allow agy telemetry in Chat',
+    proxyPlaceholder: zh ? '留空沿用当前环境' : 'Leave blank to inherit the environment',
+    invalidProxy: zh
+      ? '未保存。请输入不含账号、密码或路径的 HTTP(S) 地址。'
+      : 'Not saved. Enter an HTTP(S) address without credentials or a path.',
     inheritConfiguration: (filePath: string) => zh
       ? `继承 ${filePath}`
       : `Inherited from ${filePath}`,
@@ -655,6 +666,8 @@ function settingsHomes(groups: AgentExtensionGroup[]) {
       order: home.order,
       acpRuntime: { mode: 'managed', executable: '' },
       newAgentDefaults: { ...home.newAgentDefaults },
+      modelProxyUrl: home.modelProxyUrl || undefined,
+      allowAcpTelemetry: home.allowAcpTelemetry === true || undefined,
     })),
   ]))
 }
@@ -677,6 +690,48 @@ function homeIdForPath(homePath: string) {
     .replace(/[^A-Za-z0-9._-]+/g, '-')
     .replace(/^[.-]+|[.-]+$/g, '')
     .slice(0, 64) || 'home'
+}
+
+function ModelProxyField({ copy, envKey, value, disabled, onSave }: {
+  copy: ReturnType<typeof pluginCopy>
+  envKey: string
+  value: string
+  disabled: boolean
+  onSave: (url: string) => void
+}) {
+  const [invalid, setInvalid] = useState(false)
+  return (
+    <>
+      <label className="code-plugin-agent-configuration" title={envKey}>
+        <strong>{copy.modelProxy}</strong>
+        <input
+          className="code-field"
+          type="url"
+          defaultValue={value}
+          placeholder={copy.proxyPlaceholder}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          aria-invalid={invalid}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' && event.key !== 'Escape' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            if (event.key === 'Escape') event.currentTarget.value = value
+            event.currentTarget.blur()
+          }}
+          onBlur={event => {
+            const url = event.currentTarget.value.trim()
+            const error = Boolean(url && !validModelProxyUrl(url))
+            setInvalid(error)
+            if (error) return
+            event.currentTarget.value = url
+            if (url !== value) onSave(url)
+          }}
+        />
+      </label>
+      {invalid ? <div className="code-plugin-error" role="alert">{copy.invalidProxy}</div> : null}
+    </>
+  )
 }
 
 export function PluginsPanel({
@@ -2191,6 +2246,14 @@ export function PluginsPanel({
         ) : agentConfigurations.map(configuration => {
           const { provider, home } = configuration
           const key = agentConfigurationKey(provider.id, home.id)
+          const updateHome = (patch: { modelProxyUrl?: string; allowAcpTelemetry?: boolean }) => {
+            void saveAgentGroups(agentGroups.map(group => group.id === provider.id
+              ? {
+                  ...group,
+                  homes: group.homes.map(item => item.id === home.id ? { ...item, ...patch } : item),
+                }
+              : group))
+          }
           const isLaunchDefault = provider.launchDefaults.homeId === home.id
           const extensionCount = home.extensions.length
           const configurationSummary = home.configuration.summary.length > 0
@@ -2294,6 +2357,27 @@ export function PluginsPanel({
                 <strong>{copy.homeConfiguration}</strong>
                 <span>{configurationSummary}</span>
               </div>
+              {provider.modelProxyEnvKey ? (
+                <ModelProxyField
+                  key={home.modelProxyUrl || ''}
+                  copy={copy}
+                  envKey={provider.modelProxyEnvKey}
+                  value={home.modelProxyUrl || ''}
+                  disabled={agentSaving}
+                  onSave={url => updateHome({ modelProxyUrl: url || undefined })}
+                />
+              ) : null}
+              {provider.supportsTelemetryOptOut ? (
+                <label className="code-plugin-agent-configuration">
+                  <input
+                    type="checkbox"
+                    disabled={agentSaving}
+                    checked={home.allowAcpTelemetry === true}
+                    onChange={event => updateHome({ allowAcpTelemetry: event.currentTarget.checked })}
+                  />
+                  <strong>{copy.allowAcpTelemetry}</strong>
+                </label>
+              ) : null}
 
               {!provider.discoverySupported ? (
                 <p className="code-plugin-agent-note">{copy.unsupportedDiscovery}</p>

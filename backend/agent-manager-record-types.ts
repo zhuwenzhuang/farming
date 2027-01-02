@@ -374,6 +374,8 @@ export interface DeleteProjectWorktreeOptions {
 
 export interface AgentHome {
   id: string;
+  modelProxyUrl?: string;
+  allowAcpTelemetry?: boolean;
   acpRuntime: {
     mode: 'managed' | 'custom';
     executable: string;

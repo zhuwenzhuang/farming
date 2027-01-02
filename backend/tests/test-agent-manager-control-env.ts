@@ -21,12 +21,16 @@ async function run() {
   const farmingSystemPrompt = renderFarmingAgentBootstrap();
 
   const captured = [];
+  let modelProxyUrl = 'http://proxy.example:8080';
   const previousLdLibraryPath = process.env.LD_LIBRARY_PATH;
   const previousNodeOptions = process.env.NODE_OPTIONS;
   process.env.LD_LIBRARY_PATH = '/server/runtime-libraries';
   process.env.NODE_OPTIONS = '--max-old-space-size=99999';
   const manager = new AgentManager({
     farmingDir,
+    getAgentHome(provider, id) {
+      return provider === 'agy' && id === 'work' ? { id, path: workspace, modelProxyUrl } : null;
+    },
     getWorkspace() {
       return farmingDir;
     },
@@ -79,6 +83,27 @@ async function run() {
   manager.sendInput = async () => {};
 
   try {
+    const agy = {
+      category: 'coding', command: 'agy', providerHomeId: 'work', providerHomePath: workspace,
+    };
+    const other = await manager.buildAgentEnv('other-home', { ...agy, providerHomeId: 'default' });
+    const terminal = await manager.buildAgentEnv('agy-terminal', agy);
+    assert.strictEqual(terminal.AGY_LLM_GATEWAY_PROXY_URL, modelProxyUrl);
+    modelProxyUrl = 'https://second.example:8443';
+    const chat = await manager.buildAgentEnv('agy-chat', { ...agy, agentRuntimeMode: 'acp' });
+    assert.strictEqual(chat.AGY_LLM_GATEWAY_PROXY_URL, modelProxyUrl);
+    assert.strictEqual(terminal.AGY_LLM_GATEWAY_PROXY_URL, 'http://proxy.example:8080');
+    for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy']) {
+      assert.strictEqual(chat[name], other[name]);
+      assert.strictEqual(terminal[name], other[name]);
+    }
+    assert.notStrictEqual(other.AGY_LLM_GATEWAY_PROXY_URL, modelProxyUrl);
+    const stale = await manager.buildAgentEnv('stale-home', { ...agy, providerHomePath: farmingDir });
+    assert.strictEqual(stale.AGY_LLM_GATEWAY_PROXY_URL, other.AGY_LLM_GATEWAY_PROXY_URL);
+    modelProxyUrl = '';
+    const cleared = await manager.buildAgentEnv('cleared', agy);
+    assert.strictEqual(cleared.AGY_LLM_GATEWAY_PROXY_URL, other.AGY_LLM_GATEWAY_PROXY_URL);
+
     const parentId = await startAgent(manager, 'claude', workspace, {
       wantsMain: true,
       source: 'ui',

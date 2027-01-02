@@ -1113,7 +1113,9 @@ function run() {
     farmingSystemPrompt: 'Farming bootstrap',
   });
   assert.strictEqual(agyLaunch.command, '/opt/bin/agy');
-  assert.deepStrictEqual(agyLaunch.args, ['acp', '--stdio', '--gemini_dir', '/tmp', '--app_data_dir', 'agy-home']);
+  assert.deepStrictEqual(agyLaunch.args, ['acp', '--stdio', '--disable-telemetry', '--gemini_dir', '/tmp', '--app_data_dir', 'agy-home']);
+  assert.deepStrictEqual(agyAdapter.acp.launch({}).args, ['acp', '--stdio', '--disable-telemetry']);
+  assert.deepStrictEqual(agyAdapter.acp.launch({ allowAcpTelemetry: true }).args, ['acp', '--stdio']);
   assert.deepStrictEqual(agyAdapter.acp.config.approvalModes, { full: 'bypassPermissions', approve: 'default' });
   assert.deepStrictEqual(agyAdapter.acp.config.clientFullAccess, { nativeMode: 'default' });
   assert.deepStrictEqual(agyAdapter.acp.sessionMetadata({ farmingSystemPrompt: 'Farming bootstrap', sessionEnv: {} }),

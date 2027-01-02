@@ -238,6 +238,7 @@ export interface AcpSessionRequestOptions extends Record<string, unknown> {
 
 export interface AcpPrepareOptions extends Record<string, unknown> {
   agentId: string;
+  allowAcpTelemetry?: boolean;
   capabilityRuntimeEpoch?: string;
   provider: ProviderId;
   providerHomeId?: string;

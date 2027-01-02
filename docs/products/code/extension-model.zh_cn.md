@@ -150,6 +150,11 @@ Provider 加 Agent Home ID 是一份 Configuration Identity。Global Settings �
 的 Home 与展示顺序；Existing Agent Record 保留创建 Session 时使用的精确 Provider Home
 不可变绑定，移除或重排配置不能给已有 Session 改身份。
 
+在「插件 → Agent Homes」中，每个 Antigravity Home 都可单独填写「模型代理」。
+填写不含账号、密码或路径的 HTTP(S) 代理地址，按回车或移开焦点保存，按 Esc 取消。
+此后从该 Home 启动的 Chat 和 Terminal 进程会使用 `AGY_LLM_GATEWAY_PROXY_URL`。
+清空后恢复继承环境。此设置不改变运行中的进程，也不修改工具使用的通用代理变量。
+
 读取 Settings 和 Agent Home Inventory 时，从 Provider Home 环境变量、默认目录及带
 `.` / `-` / `_` 后缀的同级目录发现已有 Home（包括 `.gemini/antigravity` 与 `.pi/agent` 这类嵌套布局）。
 OpenCode 也检查其 XDG 配置目录。Provider Adapter 定义识别标记；候选必须是

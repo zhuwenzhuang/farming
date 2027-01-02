@@ -47,6 +47,8 @@ export type CodeModelPickerPane = 'model' | 'speed' | null
 
 export interface AgentHomeSetting {
   id: string
+  modelProxyUrl?: string
+  allowAcpTelemetry?: boolean
   acpRuntime?: {
     mode: 'managed' | 'custom'
     executable: string
